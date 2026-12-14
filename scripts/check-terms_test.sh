@@ -327,6 +327,8 @@ case_termos_fora_do_repo() {
 }
 
 # F15: falha de escrita sai 2; 1 só quando encontrou ocorrência.
+# Decisão deste executor: num repositório limpo só há escrita em stderr, então
+# >/dev/full sozinho não falha; o caso usa 2>&1 e um hit para o stdout.
 case_falha_de_escrita() {
   new_repo
   printf 'limpo\n' > "$REPO/arquivo.txt"
