@@ -89,8 +89,8 @@ main() {
   mapfile -d '' -t records < "$list_tmp"
 
   for rec in "${records[@]}"; do
-    # Decisão deste executor: BOM e CR são lixo na lista e saem antes do uso.
-    rec="${rec//$'\r'/}"
+    # F17: o CR do caminho não sai do registro; só a impressão troca
+    # caracteres de controle por ?.
     rec="${rec#$'\xef\xbb\xbf'}"
     [ -n "$rec" ] || continue
     entry=$((entry + 1))
@@ -110,7 +110,8 @@ main() {
       *) fail_closed "não foi possível verificar o caminho da entrada $entry" ;;
     esac
 
-    label="$path"
+    # F17: controle no caminho aparece como ?, para não confundir dois nomes.
+    label="${path//[[:cntrl:]]/?}"
     if [ "$path_has" -eq 1 ]; then
       # Nada do caminho é impresso, nem em parte: só a posição na lista.
       printf 'caminho oculto (entrada %d de git ls-files): caminho contém termo proibido\n' "$entry"

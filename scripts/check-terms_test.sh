@@ -259,11 +259,13 @@ case_bom_cr() {
   [ "$STATUS" -eq 1 ] || return 1
 
   new_repo
+  printf 'limpo\n' > "$REPO/arquivo.txt"
   printf '%s\n' "$T_A" > "$REPO/arquivo"$'\r'".txt"
   git -C "$REPO" add .
   run_check env FORBIDDEN_TERMS="$T_A" bash "$CHECK"
   [ "$STATUS" -eq 1 ] || return 1
-  [[ "$OUT" != *$'\r'* ]]
+  # F17: o CR do nome não é removido; a impressão mostra controle como ?.
+  [ "$OUT" = "arquivo?.txt:1: termo proibido" ]
 }
 
 # F09: TMPDIR inutilizável é falha operacional (2), nunca 0 nem 1.
