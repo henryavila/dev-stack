@@ -17,6 +17,11 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+# --dest pode vir relativo; resolve para absoluto antes de criar links, senão
+# os links de bin/ apontam para caminho relativo ao diretório atual e quebram.
+mkdir -p "$dest"
+dest="$(cd "$dest" && pwd -P)"
+
 # Decisão do executor: erro de uso e arquivo de versões ausente saem com 2,
 # como a plataforma não suportada; hash diferente sai com 1.
 if [[ ! -f "$versions" ]]; then
@@ -28,6 +33,13 @@ if [[ "$(uname -s)" != "Linux" || "$(uname -m)" != "x86_64" ]]; then
   echo "tools.sh: plataforma não suportada: $(uname -s) $(uname -m) (só Linux x86_64)" >&2
   exit 2
 fi
+
+# O arquivo de versões é a única fonte das chaves: descarta variáveis herdadas
+# do ambiente com o mesmo esquema de nomes, para que uma chave ausente no
+# arquivo falhe como declaração incompleta em vez de ser preenchida por fora.
+while IFS= read -r inherited; do
+  unset "$inherited"
+done < <(compgen -e | grep -E '^(TOOLS|[[:alnum:]_]+_(version|file|url|sha256))$' || true)
 
 # shellcheck source=/dev/null
 source "$versions"
@@ -93,8 +105,10 @@ link() { # <dir instalado> <nome do binário>
 install() { # <ferramenta> <versão> <arquivo>
   local tool=$1 version=$2 archive="$cache/$3"
   local dir="$dest/$tool-$version"
-  local name names=()
-  if [[ ! -f "$dir/.installed" ]]; then
+  local name names=() sha marker=""
+  sha="$(sha_of "$archive")"
+  [[ ! -f "$dir/.installed" ]] || marker="$(cat "$dir/.installed")"
+  if [[ "$marker" != "$sha" ]]; then
     tmp_extract="$(mktemp -d "$dest/.extract.XXXXXX")"
     case "$archive" in
       *.tar.gz) tar -xzf "$archive" -C "$tmp_extract" ;;
@@ -104,7 +118,7 @@ install() { # <ferramenta> <versão> <arquivo>
     rm -rf "$dir"
     mv "$tmp_extract" "$dir"
     tmp_extract=""
-    : > "$dir/.installed"
+    printf '%s\n' "$sha" > "$dir/.installed"
   fi
   read -ra names <<< "$(binaries "$tool")"
   for name in "${names[@]}"; do link "$dir" "$name"; done
@@ -127,4 +141,14 @@ for tool in $TOOLS; do
   fetch "$tool" "$url" "$file" "$sha"
   install "$tool" "$version" "$file"
   echo "$tool $version"
+done
+
+# Todo link de bin/ precisa resolver para um alvo executável; link quebrado
+# (por exemplo, de uma instalação antiga) é erro.
+for installed_link in "$bin"/*; do
+  [[ -e "$installed_link" || -L "$installed_link" ]] || continue
+  if [[ ! -x "$installed_link" ]]; then
+    echo "tools.sh: link quebrado ou não executável em $bin: $installed_link" >&2
+    exit 1
+  fi
 done
