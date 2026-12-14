@@ -20,7 +20,7 @@ I made no changes. I did not run the test suite because it writes under $HOME. P
 - **Profiles.** `scripts/data/dx-profiles.yaml` is the only list: removed bundles, removed commands, workstation and server, default and optional.
 - **YAML parser.** `yaml-parse.sh` (516) parses a bash 3.2 subset and prints `BUNDLE_<b>_ITEM_<i>_*` for `eval`, with a sentinel `__YAML_PARSE_OK` (yaml-parse.sh:12-17). Plan: drop.
 - **TS menu.** `scripts/menu` is blink-tui/React (3.8k src + 2.2k tests) running on a private Node (`menu-node.sh`). Plan: drop.
-- **Secrets** (`secret.sh` 904, `secrets*.sh`). git-crypt on mesh-identity. Verbs: init, unlock, add, set, rm, list, doctor, deploy, push, env.
+- **Secrets** (`secret.sh` 904, `secrets*.sh`). git-crypt on <repo-pessoal>. Verbs: init, unlock, add, set, rm, list, doctor, deploy, push, env.
   - Integration types: `file` (with `dest_resolver`, e.g. composer home, secrets-resolve.sh), env-token, and `login` (check command + interactive login command, secret.sh:232-245). Integrations can be scoped by `machines:`.
   - PR #51 (`e5dd242`) is `mesh secret env`: `--path`, `--keys` (names only), `--print` (`%q`-quoted, warning on stderr), `--install/--uninstall`. It writes to a `~/.zshrc.d/98-mesh-secrets.sh` fragment, or else a managed block in the rc (secret.sh:436-606). The runtime file is `~/.local/state/mesh/secrets.env` (0600).
 - **Dropped per plan.** `mesh run` (run.sh 766), `auto-update.sh` (928, fired by `auto-update.zsh` at every zsh login), `mesh-status` (1054), `mesh-snap` (800), Syncthing (`syncthing-rest.py` 1086 + runner 278).
@@ -36,7 +36,7 @@ I made no changes. I did not run the test suite because it writes under $HOME. P
 |---|---|---|---|---|---|
 | foundation/base | core packages; on mac, brew with a custom-prefix ladder | m/w/l | 614 | weak (brew-prefix only) | KEEP D40 |
 | identity/identity | gh, wslu, `setup-identity.sh` (gh auth, **SSH keygen, uploads key to GitHub**) | m/w | 478 | 1 | KEEP gh; SSH-key part UNCLEAR |
-| personal/personal | clones mesh-identity and runs its install.sh | all | 257 | 2 | Replaced by `profile add` (F6) |
+| personal/personal | clones <repo-pessoal> and runs its install.sh | all | 257 | 2 | Replaced by `profile add` (F6) |
 | git/config | `gitconfig.keys` + `gitconfig.removed` tombstones, shell fragments | all | ~300 | 4 | KEEP D41 |
 | git/lazygit | links config | all | 83 | – | KEEP |
 | git/gpg-signing | opt-in signing | all | 60 | 1 | KEEP |

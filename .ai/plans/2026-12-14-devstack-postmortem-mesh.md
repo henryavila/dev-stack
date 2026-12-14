@@ -1,6 +1,6 @@
 # Post-mortem do mesh e risco de repetição no devstack
 
-Data: 2026-12-14. Fonte: duas auditorias só de leitura do histórico git: mesh-workstation (706 commits), mesh-identity (794) e `machine/` do App-A (246 commits, 12-09 a 12-14). Os números vêm de `git log --numstat`, `git archive | wc -l` e grep. Relatórios completos em `.ai/research/2026-12-14-devstack/` (06 e 07).
+Data: 2026-12-14. Fonte: duas auditorias só de leitura do histórico git: mesh-workstation (706 commits), <repo-pessoal> (794) e `machine/` do App-A (246 commits, 12-09 a 12-14). Os números vêm de `git log --numstat`, `git archive | wc -l` e grep. Relatórios completos em `.ai/research/2026-12-14-devstack/` (06 e 07).
 
 ## 1. O que aconteceu com o mesh, em números
 
@@ -19,7 +19,7 @@ Data: 2026-12-14. Fonte: duas auditorias só de leitura do histórico git: mesh-
 - 24% das correções caíram em código que depois foi apagado.
 
 **Documentação e IA**
-- No mesh-identity, 74% dos commits mexem só em docs, memória ou planos. O `PROJECT_STATUS.md` chegou a 1.428 linhas.
+- No <repo-pessoal>, 74% dos commits mexem só em docs, memória ou planos. O `PROJECT_STATUS.md` chegou a 1.428 linhas.
 - 31% dos commits do mesh-workstation têm coautoria de IA, concentrados em rajadas: 54 commits em 04-22, 38 em 05-19.
 
 **Prova real**

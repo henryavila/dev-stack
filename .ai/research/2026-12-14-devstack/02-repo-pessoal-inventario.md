@@ -1,8 +1,8 @@
-<!-- Pesquisa de 2026-12-14 para o plano da devstack: Inventário do mesh-identity e migração dos segredos. Relatório de um agente de investigação, só leitura. Fonte das conclusões em ../../plans/2026-12-14-devstack-escopo.md e ../../plans/2026-12-14-devstack-postmortem-mesh.md. -->
+<!-- Pesquisa de 2026-12-14 para o plano da devstack: Inventário do <repo-pessoal> e migração dos segredos. Relatório de um agente de investigação, só leitura. Fonte das conclusões em ../../plans/2026-12-14-devstack-escopo.md e ../../plans/2026-12-14-devstack-postmortem-mesh.md. -->
 
-# mesh-identity: what's in it and how it moves to devstack
+# <repo-pessoal>: what's in it and how it moves to devstack
 
-The investigation was read-only. I printed no secret values; key names and structure only. Repo: `~/mesh-identity`, 794 commits, `main` matches `origin/main` (last commit 2026-11-12), worktree clean.
+The investigation was read-only. I printed no secret values; key names and structure only. Repo: `~/<repo-pessoal>`, 794 commits, `main` matches `origin/main` (last commit 2026-11-12), worktree clean.
 
 ## 1. Structure
 
@@ -57,7 +57,7 @@ The investigation was read-only. I printed no secret values; key names and struc
 |---|---|---|
 | `deploy.map`:37 ssh/config, :40-54 git/shell/config (14 lines) | `files overwrite` | OK. `aliases.sh` goes to 2 destinations (:46-47), so `files` needs multiple dst. |
 | `deploy.map`:38 authorized_keys | `files managed_block` 0600 | OK |
-| `deploy.map`:56 codex/config.toml | `files overwrite` 0600 | **Does not fit.** Codex rewrites `[projects]` and `[hooks.state]`, and the file hard-codes `/Users/henry/...` and `/Volumes/External/...` (lines 14, 55-99). Use `once` or a template. |
+| `deploy.map`:56 codex/config.toml | `files overwrite` 0600 | **Does not fit.** Codex rewrites `[projects]` and `[hooks.state]`, and the file hard-codes `<home do Mac>/...` and `<volume externo>/...` (lines 14, 55-99). Use `once` or a template. |
 | `deploy.map`:58-63 claude manifest, stignore, 3 scripts | `files` (0755) | The stignore is already dead (Syncthing has no folders). Drop it. |
 | `deploy.map`:65 claudebar | `files` | OK |
 | `deploy.map`:66 mesh-status.conf `once` | none | Drop (mesh-status is removed) |
@@ -93,7 +93,7 @@ The Syncthing/`.stignore` sync is **already inert** (`folders: []`), and claude-
 - `config/autoupdate.default.mac`.
 - `code-server/settings.json` (the mac code-server topic).
 - The `/Users` and `/Volumes` paths in `codex/config.toml`.
-- `CLAUDE.md`:45 and `install.sh`:24-27: the workstation lives at `/Volumes/External/code`.
+- `CLAUDE.md`:45 and `install.sh`:24-27: the workstation lives at `<volume externo>/code`.
 - composer-home differs between Linux and Mac.
 - mac is the Syncthing hub.
 - `docs/onboard-mac.md`: brew prefix, Keychain with gh, `/etc/shells` before chsh, iTerm2 vs Terminal.app.
@@ -102,7 +102,7 @@ The Syncthing/`.stignore` sync is **already inert** (`folders: []`), and claude-
 ## 6. Risks moving from git-crypt to age
 
 - **Where the key is:** the plan says the Mac is needed, but **maquina-trabalho already holds the key and cleartext**, so the migration could run here. That conflicts with the spec rule "never run `unlock` on `maquina-trabalho`" (`docs/2026-06-02-secrets-layer-spec.md`:212), which was broken on purpose on 2026-06-15 (`PROJECT_STATUS.md`:1107). The key also sits in 1Password as base64 (spec:205), and probably on mac and maquina-3.
-- **Mac is coupled to these files:** the Mac stays on mesh until F9. Its `mesh secret deploy` reads `secrets/*` from git-crypt and now fails with rc≠0 when the files are missing or locked. Auto-update pulls `mesh-identity` on login. If `secrets/` is deleted from `main`, the Mac breaks. A **dual-write period** is needed (keep `secrets/` until F9, or pin the Mac to a branch).
+- **Mac is coupled to these files:** the Mac stays on mesh until F9. Its `mesh secret deploy` reads `secrets/*` from git-crypt and now fails with rc≠0 when the files are missing or locked. Auto-update pulls `<repo-pessoal>` on login. If `secrets/` is deleted from `main`, the Mac breaks. A **dual-write period** is needed (keep `secrets/` until F9, or pin the Mac to a branch).
 - **Old ciphertext stays in history:** it remains decryptable with the git-crypt key forever. Rotate the tokens or accept that.
 - **Removing the filter safely:** drop the `.gitattributes` block and `git rm secrets/` **in the same commit**, then unset `filter.git-crypt.*` in every clone. Otherwise there is a risk of committing cleartext or a smudge failing (`required=true`).
 - **The pre-commit hook will break:** `.git/hooks/pre-commit` (workstation template-check plus the encryption guard) depends on mesh-workstation. Once that repo is archived, the hook breaks or blocks commits, so it must be uninstalled.
@@ -122,7 +122,7 @@ The Syncthing/`.stignore` sync is **already inert** (`folders: []`), and claude-
 
 ## Questions the operator must answer
 
-1. May maquina-trabalho (a corporate machine) hold the personal vault? If not, `mesh-identity` needs per-machine item filtering (an equivalent of `machines:`), and this clone should be re-locked.
+1. May maquina-trabalho (a corporate machine) hold the personal vault? If not, `<repo-pessoal>` needs per-machine item filtering (an equivalent of `machines:`), and this clone should be re-locked.
 2. Split composer `auth.json`: http-basic into the team vault and github-oauth into the personal one?
 3. Do Forge, Cloudflare-dev and the corporate TablePlus connections go to the team vault or stay personal?
 4. Rotate all 6 tokens and the npm/composer credentials after the migration, given the ciphertext left in history?
@@ -133,4 +133,4 @@ The Syncthing/`.stignore` sync is **already inert** (`folders: []`), and claude-
 9. Is the TablePlus merge/export kept as a `step` (Python plus RNCryptor), or reduced to a plain file?
 10. Is the `MOSHI_PAIRING_TOKEN` dropped along with moshi-hook? What replaces `mesh ai` and its defaults?
 11. Are the dead pieces deleted (code-server, tuios, syncthing yaml, mesh-status, stale `auto-update.conf`, claude-mem scripts and tests), or kept until the Mac moves?
-12. Do the AI governance files (`CLAUDE.md`, `.ai/memory`, `.atomic-skills`) stay in `mesh-identity` or move to `devstack`/`app-a`?
+12. Do the AI governance files (`CLAUDE.md`, `.ai/memory`, `.atomic-skills`) stay in `<repo-pessoal>` or move to `devstack`/`app-a`?

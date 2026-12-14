@@ -2,7 +2,7 @@
 
 # Mesh post-mortem: findings
 
-Both repos were opened read-only. Counts come from `git log --numstat/-M`, `git archive | wc -l` and grep. One caveat on mesh-identity: `git archive` gets cut short by the git-crypt smudge filter, so its sizes come from cumulative numstat instead.
+Both repos were opened read-only. Counts come from `git log --numstat/-M`, `git archive | wc -l` and grep. One caveat on <repo-pessoal>: `git archive` gets cut short by the git-crypt smudge filter, so its sizes come from cumulative numstat instead.
 
 ## Numbers
 
@@ -21,7 +21,7 @@ Both repos were opened read-only. Counts come from `git log --numstat/-M`, `git 
 - Commits per month: Apr 146, May 208, Jun 198, Jul 54, Aug 33, Sep 37, Oct 28, Nov 21, Dec 1. So 78% of commits landed in the first 10 weeks.
 - Today's ws code: 26.8k shell, 24.8k tests, 10.4k other (mostly TypeScript), 7.8k md.
 
-**Growth of mesh-identity (id)**
+**Growth of <repo-pessoal> (id)**
 - Net lines peaked at 85k (Jul) and are ~62k now.
 - Only ~14k of that is code or config. The rest is md, `.ai/`, `.atomic-skills/` and `docs/`, so about 77% is docs or agent state.
 - 589 of 794 commits (74%) touch only docs, memory or plans. 489 commits are `docs:`.
@@ -102,7 +102,7 @@ By fix commits:
 3. **Coupling runs through global shell state and sourced libraries.**
    - There are 362 `source`/`.` statements and 223 files using `set -u`.
    - Helpers have no namespaces: `log.sh`'s `fail()` shadows `assert.sh`'s `fail()`.
-   - mesh-identity's `install.sh` sources the workstation's internal `env.sh`, `log.sh` and `deploy.sh` by path.
+   - <repo-pessoal>'s `install.sh` sources the workstation's internal `env.sh`, `log.sh` and `deploy.sh` by path.
    - 59 ws files reach into identity by hardcoded paths (`$MESH_IDENTITY_DIR/shell/mesh-repos.list`, `sync/syncthing-mesh.yaml`, `code-server/settings.json`, `.git/hooks`…). None of those paths is declared in a schema.
 
 4. **Tests were mostly static greps written after breakage, so they passed while real runs failed.**

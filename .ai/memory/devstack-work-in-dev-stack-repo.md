@@ -13,3 +13,4 @@ Planos, pesquisas e código da devstack são salvos, commitados e enviados só e
 - Este repositório é público. Antes de cada commit, tirar o nome da org, os repositórios privados, hostnames, nomes de máquinas e domínios internos. Usar os nomes neutros da legenda em [[devstack-plan-location]].
 - Detalhe privado que for indispensável: perguntar onde guardar antes de escrever.
 - Vale também para `.ai/` e `.claude/`, que são versionados.
+- Cartão que precisa mudar um repositório da org (D10, D40–D44 do escopo v2) roda numa sessão aberta naquele repositório, com o sim do operador (decisão 21). O plano da devstack só o lista e espera o resultado.

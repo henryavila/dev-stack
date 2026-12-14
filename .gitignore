@@ -1,7 +1,7 @@
 # Config local do Claude Code (caminho absoluto da máquina)
 .claude/settings.local.json
 
-# Estado do runner de delegação: é por máquina e gerou churn enorme no mesh-identity
+# Estado do runner de delegação: é por máquina e gerou churn enorme no <repo-pessoal>
 .atomic-skills/
 
 # Build e teste

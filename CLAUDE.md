@@ -34,7 +34,7 @@ Antes do M0: ainda não há código. O plano vigente é `.ai/plans/2026-12-14-de
 | `.claude/rules/keeping-rules-current.md` | Sempre (always-on). Depois de mudar contrato ou padrão. |
 | `.claude/rules/placement.md` | Ao criar plano, pesquisa, memória, ADR ou doc. |
 
-As regras por caminho do código (`internal/**`, `internal/provider/**`, `catalog/**`, `internal/platform/**`, `internal/vault/**`, testes) nascem no M0, junto com o ADR de cada uma. A regra aponta para o ADR; não repete o texto dele.
+As regras por caminho do código nascem junto com o ADR de cada uma: as transversais no M0 (D05); a de site na abertura do M1, a de cofre (`internal/provider/vault/**`) na do M2, a de worker na do M3 e a de `files` na do M5. Cada regra nova ganha linha na tabela acima. A regra aponta para o ADR; não repete o texto dele.
 
 ## Comandos
 

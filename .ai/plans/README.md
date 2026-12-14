@@ -2,10 +2,10 @@
 
 Os planos e as pesquisas da devstack, de 2026-12-14.
 
-- `2026-12-14-devstack.md`: plano v1. O escopo v2 substitui as seções de decisões, arquitetura e fases.
+- `2026-12-14-devstack.md`: plano v1. O escopo v2 substitui tudo, exceto o Objetivo.
 - `2026-12-14-devstack-escopo.md`: escopo v2. É a fonte única de arquitetura, qualidade e marcos.
 - `2026-12-14-devstack-postmortem-mesh.md`: por que o mesh decaiu e o risco de repetir.
-- `../research/2026-12-14-devstack/`: os sete relatórios de investigação em que os planos se apoiam.
+- `../research/2026-12-14-devstack/`: os relatórios de investigação em que os planos se apoiam (01–07) e a revisão adversarial do escopo v2 (08).
 
 Este repositório é público. Nomes da organização e dos projetos dela foram trocados por nomes neutros:
 
@@ -16,7 +16,10 @@ Este repositório é público. Nomes da organização e dos projetos dela foram 
 | `app-b` | aplicação Laravel legada, que compartilha o remoto com a `app-a` |
 | `app-c` | site WordPress |
 | `app-d`, `app-e` | repositórios pequenos, fora do escopo inicial |
+| `app-f` | aplicação Laravel com Inertia e dois builds do Vite (`public/hot` e `public/inertia.hot`) |
 | `maquina-trabalho`, `maquina-3` | máquinas do operador |
 | `kit-ia` | kit de credenciais de um serviço interno de IA |
 | `servico-x` | serviço interno com variáveis no `.env` |
 | `<org>/team-dev-secrets` | repositório do cofre do time |
+| `henryavila/mesh-workstation` | repositório pessoal **público** do operador; pode ser citado pelo nome |
+| `<usuario>/<repo-pessoal>` | repositório pessoal privado de um dev (dotfiles e cofre pessoal). Nenhum arquivo da árvore cita o nome nem o slug real (decisão 22: só o histórico dos dois primeiros commits ainda os tem) |
