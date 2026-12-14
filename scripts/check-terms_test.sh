@@ -32,9 +32,13 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# $1 opcional: nome da pasta do repositório (usado para pôr termo no caminho).
 new_repo() {
-  REPO="$(mktemp -d)"
-  TMPDIRS+=("$REPO")
+  local base
+  base="$(mktemp -d)"
+  TMPDIRS+=("$base")
+  REPO="$base${1:+/$1}"
+  mkdir -p "$REPO"
   git -C "$REPO" init -q
 }
 
@@ -163,7 +167,7 @@ case_repo_limpo() {
 # F01: nenhum termo, caminho ou pasta do repositório chega ao argv dos comandos.
 case_argv_sem_termo() {
   local wrap log cmd real
-  new_repo
+  new_repo "$T_A-repo"
   mkdir -p "$REPO/$T_A-dir"
   printf 'conteudo limpo\n' > "$REPO/$T_A-dir/arquivo-$T_A.txt"
   git -C "$REPO" add .
@@ -182,7 +186,7 @@ EOF
   done
   run_check env PATH="$wrap:$PATH" ARGV_LOG="$log" FORBIDDEN_TERMS="$T_A" bash "$CHECK"
   [ "$STATUS" -eq 1 ] || return 1
-  no_term "$(<"$log")" "$T_A"
+  no_term "$(<"$log")" "$T_A" && no_term "$ERR" "$T_A"
 }
 
 # F02: a saída não carrega nem pedaço de termo (nada de redação por troca).
