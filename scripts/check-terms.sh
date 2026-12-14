@@ -48,25 +48,28 @@ load_terms() {
 
 main() {
   local terms_file root rec mode sha rest path label hits line_match
-  local status count=0 entry=0 path_has=0
+  local status count=0 entry=0 path_has=0 source_label=""
   local -a records=()
 
   terms_tmp="$(make_tmp)" || fail_closed "não foi possível criar arquivo temporário"
   list_tmp="$(make_tmp)" || fail_closed "não foi possível criar arquivo temporário"
   blob_tmp="$(make_tmp)" || fail_closed "não foi possível criar arquivo temporário"
 
+  # F14: a mensagem diz a fonte da lista e se ela faltou ou veio sem termo.
   if [ -n "${FORBIDDEN_TERMS:-}" ]; then
+    source_label="variável FORBIDDEN_TERMS"
     load_terms "$terms_tmp" <<< "$FORBIDDEN_TERMS"
   else
     terms_file="${DEVSTACK_FORBIDDEN_TERMS:-${HOME:-}/.config/devstack-dev/forbidden-terms.txt}"
+    source_label="arquivo $terms_file"
     if [ ! -f "$terms_file" ] || [ ! -r "$terms_file" ]; then
-      fail_closed "lista de termos proibidos ilegível (defina FORBIDDEN_TERMS ou DEVSTACK_FORBIDDEN_TERMS)"
+      fail_closed "$source_label: lista de termos proibidos ilegível"
     fi
     load_terms "$terms_tmp" < "$terms_file"
   fi
 
   if [ ! -s "$terms_tmp" ]; then
-    fail_closed "nenhum termo válido na lista de termos proibidos"
+    fail_closed "$source_label: nenhum termo válido na lista de termos proibidos"
   fi
 
   if ! git rev-parse --is-inside-work-tree > /dev/null 2>&1; then

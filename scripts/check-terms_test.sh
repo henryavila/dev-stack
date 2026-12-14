@@ -70,14 +70,20 @@ report() {
 case_sem_lista() {
   new_repo
   run_check env -u FORBIDDEN_TERMS DEVSTACK_FORBIDDEN_TERMS="$REPO/ausente.txt" bash "$CHECK"
-  [ "$STATUS" -eq 2 ]
+  [ "$STATUS" -eq 2 ] || return 1
+  [[ "$ERR" == *"arquivo $REPO/ausente.txt"* ]] && [[ "$ERR" == *ilegível* ]]
 }
 
 case_lista_sem_termo() {
   new_repo
   printf '# só comentário\n\n   \n# outro\n' > "$REPO/terms.txt"
   run_check env -u FORBIDDEN_TERMS DEVSTACK_FORBIDDEN_TERMS="$REPO/terms.txt" bash "$CHECK"
-  [ "$STATUS" -eq 2 ]
+  [ "$STATUS" -eq 2 ] || return 1
+  [[ "$ERR" == *"arquivo $REPO/terms.txt"* ]] || return 1
+  [[ "$ERR" == *"nenhum termo válido"* ]] || return 1
+  run_check env FORBIDDEN_TERMS=$'\n  \n# x\n' bash "$CHECK"
+  [ "$STATUS" -eq 2 ] || return 1
+  [[ "$ERR" == *"variável FORBIDDEN_TERMS"* ]] && [[ "$ERR" == *"nenhum termo válido"* ]]
 }
 
 case_termo_em_arquivo() {
