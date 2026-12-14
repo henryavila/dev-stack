@@ -48,17 +48,59 @@ cached_archive() { # <dest>
   find "$1/cache" -maxdepth 1 -type f -name '*.tar.*' -print -quit
 }
 
+# Arquivo de versões de fixture com um pacote local, sem rede.
+write_fixture_versions() { # <arquivo> <dir da fixture> <sha>
+  local out=$1 dir=$2 sha=$3
+  {
+    printf 'TOOLS="shellcheck"\n'
+    printf 'shellcheck_version="1.0.0"\n'
+    printf 'shellcheck_file="fixture.tar.gz"\n'
+    printf 'shellcheck_url="file://%s/"\n' "$dir"
+    printf 'shellcheck_sha256="%s"\n' "$sha"
+  } >"$out"
+}
+
+# curl falso no PATH do teste: só copia a URL file:// pedida.
+fake_curl() { # <fakebin>
+  mkdir -p "$1"
+  cat >"$1/curl" <<'EOF'
+#!/usr/bin/env bash
+out=""
+url=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -o) out=$2; shift 2 ;;
+    --retry) shift 2 ;;
+    -*) shift ;;
+    *) url=$1; shift ;;
+  esac
+done
+[[ -n "$out" && -n "$url" ]] || exit 1
+cp "${url#file://}" "$out"
+EOF
+  chmod +x "$1/curl"
+}
+
+sha_of_file() { # <arquivo>
+  local out
+  out="$(sha256sum "$1")"
+  printf '%s' "${out%% *}"
+}
+
 case_hash_errado() { # <dir>
-  local dir=$1 expected rc=0
-  expected="$(real_sha shellcheck)"
-  write_versions "$dir/versions" shellcheck "shellcheck=$(printf '0%.0s' {1..64})"
+  local dir=$1 wrong obtained rc=0
+  wrong="$(printf '0%.0s' {1..64})"
+  obtained="$(real_sha shellcheck)"
+  write_versions "$dir/versions" shellcheck "shellcheck=$wrong"
   "$tools_sh" --versions "$dir/versions" --dest "$dir/dest" \
     >"$dir/out" 2>"$dir/err" || rc=$?
   [[ $rc -eq 1 ]] || { echo "código $rc, esperado 1"; return 1; }
   [[ ! -e "$dir/dest/bin/shellcheck" && ! -L "$dir/dest/bin/shellcheck" ]] ||
     { echo "bin/shellcheck foi criado"; return 1; }
-  grep -F -- "$expected" "$dir/err" >/dev/null ||
-    { echo "stderr não cita o hash esperado"; cat "$dir/err"; return 1; }
+  grep -F -- "$wrong" "$dir/err" >/dev/null ||
+    { echo "stderr não cita o hash esperado da fixture"; cat "$dir/err"; return 1; }
+  grep -F -- "$obtained" "$dir/err" >/dev/null ||
+    { echo "stderr não cita o hash obtido"; cat "$dir/err"; return 1; }
 }
 
 case_instala() { # <dir>
@@ -97,6 +139,89 @@ case_sem_redownload() { # <dir>
   [[ "$before" == "$after" ]] || { echo "mtime mudou: $before -> $after"; return 1; }
 }
 
+case_dest_relativo() { # <dir>
+  local dir=$1 out
+  mkdir -p "$dir/work"
+  git init -q "$dir/work" || return 1
+  write_versions "$dir/versions" shellcheck
+  (
+    cd "$dir/work" || exit 1
+    "$tools_sh" --versions "$dir/versions" --dest out >"$dir/out" 2>"$dir/err"
+  ) || { cat "$dir/err"; return 1; }
+  out="$("$dir/work/out/bin/shellcheck" --version)" ||
+    { echo "link de --dest relativo não executa"; return 1; }
+  [[ "$out" == *"0.12.0"* ]] || { echo "versão inesperada: $out"; return 1; }
+}
+
+case_chave_ausente() { # <dir>
+  local dir=$1 sha rc=0
+  sha="$(real_sha shellcheck)"
+  write_versions "$dir/versions" shellcheck
+  grep -v '^shellcheck_sha256=' "$dir/versions" >"$dir/versions_sem_sha"
+  shellcheck_sha256="$sha" "$tools_sh" --versions "$dir/versions_sem_sha" --dest "$dir/dest" \
+    >"$dir/out" 2>"$dir/err" || rc=$?
+  [[ $rc -eq 2 ]] || { echo "código $rc, esperado 2"; return 1; }
+  grep -F "declaração incompleta" "$dir/err" >/dev/null ||
+    { echo "stderr não diz declaração incompleta"; cat "$dir/err"; return 1; }
+  [[ ! -e "$dir/dest/bin/shellcheck" && ! -L "$dir/dest/bin/shellcheck" ]] ||
+    { echo "bin/shellcheck foi criado"; return 1; }
+}
+
+case_sha_do_marcador() { # <dir>
+  local dir=$1
+  local pkg="$dir/pkg" fakebin="$dir/fakebin" sha1 sha2 out rc=0
+  fake_curl "$fakebin"
+  mkdir -p "$pkg/bin"
+  printf '#!/usr/bin/env bash\necho fixture-v1\n' >"$pkg/bin/shellcheck"
+  chmod +x "$pkg/bin/shellcheck"
+  tar -czf "$dir/fixture.tar.gz" -C "$pkg" .
+  sha1="$(sha_of_file "$dir/fixture.tar.gz")"
+  write_fixture_versions "$dir/versions" "$dir" "$sha1"
+  PATH="$fakebin:$PATH" "$tools_sh" --versions "$dir/versions" --dest "$dir/dest" \
+    >"$dir/out" 2>"$dir/err" || { cat "$dir/err"; return 1; }
+  out="$("$dir/dest/bin/shellcheck")" || { echo "fixture v1 não executa"; return 1; }
+  [[ "$out" == "fixture-v1" ]] || { echo "saída inesperada: $out"; return 1; }
+
+  printf '#!/usr/bin/env bash\necho fixture-v2\n' >"$pkg/bin/shellcheck"
+  chmod +x "$pkg/bin/shellcheck"
+  tar -czf "$dir/fixture.tar.gz" -C "$pkg" .
+  sha2="$(sha_of_file "$dir/fixture.tar.gz")"
+  [[ "$sha1" != "$sha2" ]] || { echo "tarball da fixture não mudou"; return 1; }
+  write_fixture_versions "$dir/versions" "$dir" "$sha2"
+  # O cache antigo é apagado e a execução falha pelo hash; a seguinte baixa
+  # o pacote novo e precisa trocar a instalação da mesma versão.
+  PATH="$fakebin:$PATH" "$tools_sh" --versions "$dir/versions" --dest "$dir/dest" \
+    >"$dir/out" 2>"$dir/err" || rc=$?
+  [[ $rc -eq 1 ]] || { echo "código $rc, esperado 1 ao trocar o hash"; return 1; }
+  PATH="$fakebin:$PATH" "$tools_sh" --versions "$dir/versions" --dest "$dir/dest" \
+    >"$dir/out" 2>"$dir/err" || { cat "$dir/err"; return 1; }
+  out="$("$dir/dest/bin/shellcheck")" || { echo "fixture v2 não executa"; return 1; }
+  [[ "$out" == "fixture-v2" ]] || { echo "binário antigo continua ligado: $out"; return 1; }
+  grep -qx -- "$sha2" "$dir/dest/shellcheck-1.0.0/.installed" ||
+    { echo "marcador não guarda o SHA novo"; return 1; }
+}
+
+case_plataforma() { # <dir>
+  local dir=$1
+  local fakebin="$dir/fakebin" rc=0
+  mkdir -p "$fakebin"
+  cat >"$fakebin/uname" <<'EOF'
+#!/usr/bin/env bash
+case "${1:-}" in
+  -s) printf 'Darwin\n' ;;
+  -m) printf 'arm64\n' ;;
+  *) printf 'Darwin\n' ;;
+esac
+EOF
+  chmod +x "$fakebin/uname"
+  write_versions "$dir/versions" shellcheck
+  PATH="$fakebin:$PATH" "$tools_sh" --versions "$dir/versions" --dest "$dir/dest" \
+    >"$dir/out" 2>"$dir/err" || rc=$?
+  [[ $rc -eq 2 ]] || { echo "código $rc, esperado 2"; return 1; }
+  [[ -z "$(find "$dir/dest/bin" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" ]] ||
+    { echo "algo foi instalado em bin/"; return 1; }
+}
+
 run_case() { # <nome> <código>
   local name=$1 rc=$2
   if [[ $rc -eq 0 ]]; then
@@ -119,5 +244,17 @@ run_case "cache adulterado é apagado e falha" $?
 tmp="$(mktemp -d)"
 ( trap 'rm -rf "$tmp"' EXIT; case_sem_redownload "$tmp" )
 run_case "segunda execução não baixa de novo" $?
+tmp="$(mktemp -d)"
+( trap 'rm -rf "$tmp"' EXIT; case_dest_relativo "$tmp" )
+run_case "instala com --dest relativo e o link executa" $?
+tmp="$(mktemp -d)"
+( trap 'rm -rf "$tmp"' EXIT; case_chave_ausente "$tmp" )
+run_case "chave ausente no arquivo não vem do ambiente" $?
+tmp="$(mktemp -d)"
+( trap 'rm -rf "$tmp"' EXIT; case_sha_do_marcador "$tmp" )
+run_case "SHA novo na mesma versão reextrai e religa" $?
+tmp="$(mktemp -d)"
+( trap 'rm -rf "$tmp"' EXIT; case_plataforma "$tmp" )
+run_case "recusa fora de Linux x86_64" $?
 
 exit $((failures > 0))
