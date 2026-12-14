@@ -26,7 +26,18 @@ fail_closed() {
 # Cria um temporário seguro em TMPDIR e devolve o caminho em stdout.
 make_tmp() {
   umask 077
-  mktemp "${TMPDIR:-/tmp}/check-terms.XXXXXX"
+  # F12: o stderr do mktemp não passa cru (pode conter o termo no TMPDIR).
+  mktemp "${TMPDIR:-/tmp}/check-terms.XXXXXX" 2>/dev/null || return $?
+}
+
+# $1 é o nome da variável global que recebe o caminho do temporário.
+new_tmp() {
+  local p status=0
+  p="$(make_tmp)" || status=$?
+  if [ "$status" -ne 0 ]; then
+    fail_closed "mktemp falhou (código $status); não foi possível criar arquivo temporário"
+  fi
+  printf -v "$1" '%s' "$p"
 }
 
 # Lê termos do stdin, tira BOM, CR e espaços das pontas, ignora vazios e
@@ -51,9 +62,9 @@ main() {
   local status count=0 entry=0 path_has=0 source_label=""
   local -a records=()
 
-  terms_tmp="$(make_tmp)" || fail_closed "não foi possível criar arquivo temporário"
-  list_tmp="$(make_tmp)" || fail_closed "não foi possível criar arquivo temporário"
-  blob_tmp="$(make_tmp)" || fail_closed "não foi possível criar arquivo temporário"
+  new_tmp terms_tmp
+  new_tmp list_tmp
+  new_tmp blob_tmp
 
   # F14: a mensagem diz a fonte da lista e se ela faltou ou veio sem termo.
   if [ -n "${FORBIDDEN_TERMS:-}" ]; then
@@ -75,16 +86,20 @@ main() {
   if ! git rev-parse --is-inside-work-tree > /dev/null 2>&1; then
     fail_closed "não é um repositório git; não há arquivos rastreados para verificar"
   fi
-  root="$(git rev-parse --show-toplevel)" || fail_closed "não foi possível localizar a raiz do repositório"
+  status=0
+  root="$(git rev-parse --show-toplevel 2>/dev/null)" || status=$?
+  if [ "$status" -ne 0 ]; then
+    fail_closed "git rev-parse falhou (código $status); não foi possível localizar a raiz do repositório"
+  fi
   # Sem -C: a pasta do repositório nunca entra no argv de um comando.
   cd "$root" || fail_closed "não foi possível entrar na raiz do repositório"
 
   # A lista vem do índice do git e é gravada antes de ser usada: falha do git
   # nunca pode virar "nenhum arquivo rastreado" (falha fechada).
   status=0
-  git ls-files -s -z > "$list_tmp" || status=$?
+  git ls-files -s -z > "$list_tmp" 2>/dev/null || status=$?
   if [ "$status" -ne 0 ]; then
-    fail_closed "git ls-files falhou; a lista de arquivos rastreados não é confiável"
+    fail_closed "git ls-files falhou (código $status); a lista de arquivos rastreados não é confiável"
   fi
   mapfile -d '' -t records < "$list_tmp"
 
@@ -126,9 +141,9 @@ main() {
     esac
 
     status=0
-    git cat-file blob "$sha" > "$blob_tmp" || status=$?
+    git cat-file blob "$sha" > "$blob_tmp" 2>/dev/null || status=$?
     if [ "$status" -ne 0 ]; then
-      fail_closed "não foi possível ler o conteúdo da entrada $entry"
+      fail_closed "git cat-file falhou (código $status) na entrada $entry"
     fi
 
     status=0

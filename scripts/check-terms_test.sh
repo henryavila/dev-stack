@@ -332,9 +332,30 @@ case_submodulo; report "F05 submódulo só confere caminho" $?
 case_xtrace_sem_termo; report "F06 xtrace sem termo" $?
 case_locale_fixo; report "F07 locale fixo" $?
 case_bom_cr; report "F08 BOM e CR na lista" $?
+# F12: stderr de git e mktemp não vaza termo do caminho nem do TMPDIR.
+case_stderr_sem_termo() {
+  local td sha obj
+  new_repo "$T_A-repo"
+  printf 'limpo\n' > "$REPO/arquivo.txt"
+  git -C "$REPO" add arquivo.txt
+  td="$(mktemp -d)"
+  TMPDIRS+=("$td")
+  run_check env TMPDIR="$(dirname "$REPO")/$T_A-inexistente" FORBIDDEN_TERMS="$T_A" bash "$CHECK"
+  [ "$STATUS" -eq 2 ] || return 1
+  no_term "$ERR" "$T_A" || return 1
+  sha="$(git -C "$REPO" rev-parse :arquivo.txt)"
+  obj="$REPO/.git/objects/${sha:0:2}/${sha:2}"
+  chmod u+w "$obj"
+  : > "$obj"
+  run_check env TMPDIR="$td" FORBIDDEN_TERMS="$T_A" bash "$CHECK"
+  [ "$STATUS" -eq 2 ] || return 1
+  no_term "$ERR" "$T_A"
+}
+
 case_tmpdir_invalido; report "F09 TMPDIR inválido sai 2" $?
 case_tmpdir_limpo; report "F10 TMPDIR termina limpo" $?
 case_termos_fora_do_repo; report "F11 termos da suíte fora do repositório" $?
+case_stderr_sem_termo; report "F12 stderr sem termo" $?
 
 if [ "$FAILED" -ne 0 ]; then
   exit 1
