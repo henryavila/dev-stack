@@ -57,6 +57,18 @@ run_check() {
   run_check_in "$REPO" "$@"
 }
 
+# Roda o verificador com stdout, stderr ou ambos apontando para /dev/full.
+run_check_full() {
+  local mode="$1"
+  shift
+  STATUS=0
+  case "$mode" in
+    out) ( cd "$REPO" && "$@" >/dev/full 2>/dev/null ) || STATUS=$? ;;
+    err) ( cd "$REPO" && "$@" >/dev/null 2>/dev/full ) || STATUS=$? ;;
+    both) ( cd "$REPO" && "$@" >/dev/full 2>&1 ) || STATUS=$? ;;
+  esac
+}
+
 # Verdadeiro quando o texto não contém o termo em nenhuma caixa.
 no_term() {
   [[ "${1,,}" != *"${2,,}"* ]]
@@ -314,6 +326,21 @@ case_termos_fora_do_repo() {
   done
 }
 
+# F15: falha de escrita sai 2; 1 só quando encontrou ocorrência.
+case_falha_de_escrita() {
+  new_repo
+  printf 'limpo\n' > "$REPO/arquivo.txt"
+  git -C "$REPO" add arquivo.txt
+  run_check_full both env FORBIDDEN_TERMS="$T_A" bash "$CHECK"
+  [ "$STATUS" -eq 2 ] || return 1
+  run_check_full err env FORBIDDEN_TERMS="$T_A" bash "$CHECK"
+  [ "$STATUS" -eq 2 ] || return 1
+  printf '%s\n' "$T_A" > "$REPO/arquivo2.txt"
+  git -C "$REPO" add arquivo2.txt
+  run_check_full out env FORBIDDEN_TERMS="$T_A" bash "$CHECK"
+  [ "$STATUS" -eq 2 ]
+}
+
 case_sem_lista; report "sem lista falha fechado" $?
 case_lista_sem_termo; report "lista só com comentários falha fechado" $?
 case_termo_em_arquivo; report "termo em arquivo rastreado" $?
@@ -356,6 +383,7 @@ case_tmpdir_invalido; report "F09 TMPDIR inválido sai 2" $?
 case_tmpdir_limpo; report "F10 TMPDIR termina limpo" $?
 case_termos_fora_do_repo; report "F11 termos da suíte fora do repositório" $?
 case_stderr_sem_termo; report "F12 stderr sem termo" $?
+case_falha_de_escrita; report "F15 falha de escrita sai 2" $?
 
 if [ "$FAILED" -ne 0 ]; then
   exit 1

@@ -2,6 +2,7 @@
 # Verifica termos proibidos em todo arquivo rastreado pelo git.
 # Nunca imprime um termo: só caminho, linha e o total.
 set -euo pipefail
+set -E # o trap ERR vale também dentro de funções e substituições
 set +xv
 export LC_ALL=C.UTF-8
 
@@ -17,6 +18,17 @@ cleanup() {
   return 0
 }
 trap cleanup EXIT
+
+# F15: qualquer falha que não seja "ocorrência encontrada" termina em 2; o
+# código 1 só sai pelo caminho que encontrou ocorrência.
+# shellcheck disable=SC2329
+on_err() {
+  local s=$?
+  trap - ERR
+  printf 'erro: falha inesperada (código %d); nada foi verificado\n' "$s" >&2 || :
+  exit 2
+}
+trap on_err ERR
 
 fail_closed() {
   printf 'erro: %s; nada foi verificado\n' "$1" >&2
