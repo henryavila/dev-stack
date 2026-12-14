@@ -2,6 +2,8 @@
 # Baixa as ferramentas do gate para .tools/, conferindo o SHA-256 de cada
 # arquivo antes de extrair. Falha fechado se o hash não bate.
 set -euo pipefail
+# CDPATH faz `cd` imprimir o caminho e resolver --dest relativo em outro lugar.
+unset CDPATH
 
 root="$(git rev-parse --show-toplevel)"
 versions="$root/scripts/tools.versions"
@@ -17,11 +19,6 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-# --dest pode vir relativo; resolve para absoluto antes de criar links, senão
-# os links de bin/ apontam para caminho relativo ao diretório atual e quebram.
-mkdir -p "$dest"
-dest="$(cd "$dest" && pwd -P)"
-
 # Decisão do executor: erro de uso e arquivo de versões ausente saem com 2,
 # como a plataforma não suportada; hash diferente sai com 1.
 if [[ ! -f "$versions" ]]; then
@@ -29,10 +26,16 @@ if [[ ! -f "$versions" ]]; then
   exit 2
 fi
 
+# Antes de qualquer efeito (mkdir, download): nada é criado em plataforma errada.
 if [[ "$(uname -s)" != "Linux" || "$(uname -m)" != "x86_64" ]]; then
   echo "tools.sh: plataforma não suportada: $(uname -s) $(uname -m) (só Linux x86_64)" >&2
   exit 2
 fi
+
+# --dest pode vir relativo; resolve para absoluto antes de criar links, senão
+# os links de bin/ apontam para caminho relativo ao diretório atual e quebram.
+mkdir -p "$dest"
+dest="$(cd -- "$dest" && pwd -P)"
 
 # O arquivo de versões é a única fonte das chaves: descarta variáveis herdadas
 # do ambiente com o mesmo esquema de nomes, para que uma chave ausente no
@@ -44,7 +47,7 @@ done < <(compgen -e | grep -E '^(TOOLS|[[:alnum:]_]+_(version|file|url|sha256))$
 # shellcheck source=/dev/null
 source "$versions"
 if [[ -z "${TOOLS:-}" ]]; then
-  echo "tools.sh: nenhuma ferramenta declarada em $versions" >&2
+  echo "tools.sh: declaração incompleta: TOOLS não declarado em $versions" >&2
   exit 2
 fi
 
