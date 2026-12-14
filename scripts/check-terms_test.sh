@@ -6,6 +6,14 @@ set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CHECK="$SCRIPT_DIR/check-terms.sh"
 
+# Termos de teste montados em tempo de execução: nenhum aparece literal e
+# contíguo em arquivo versionado (F11).
+T_A="tatu-se""creto"
+T_B="ze""bra"
+T_C="$T_B-se""creta"
+T_D="lobo-ausen""te"
+T_E="tatu-aç""ão"
+
 REPO=""
 TMPDIRS=()
 OUT=""
@@ -30,14 +38,19 @@ new_repo() {
   git -C "$REPO" init -q
 }
 
-run_check() {
-  local err_file
+run_check_in() {
+  local dir="$1" err_file
+  shift
   err_file="$(mktemp)"
   TMPDIRS+=("$err_file")
   STATUS=0
-  OUT="$( cd "$REPO" && "$@" 2>"$err_file" )" || STATUS=$?
+  OUT="$( cd "$dir" && "$@" 2>"$err_file" )" || STATUS=$?
   ERR="$(<"$err_file")"
   rm -f "$err_file"
+}
+
+run_check() {
+  run_check_in "$REPO" "$@"
 }
 
 # Verdadeiro quando o texto não contém o termo em nenhuma caixa.
@@ -69,67 +82,67 @@ case_lista_sem_termo() {
 
 case_termo_em_arquivo() {
   new_repo
-  printf 'primeira\ntermo tatu-secreto aqui\nterceira\n' > "$REPO/arquivo.txt"
+  printf 'primeira\ntermo %s aqui\nterceira\n' "$T_A" > "$REPO/arquivo.txt"
   git -C "$REPO" add arquivo.txt
-  run_check env FORBIDDEN_TERMS=$'tatu-secreto\n' bash "$CHECK"
+  run_check env FORBIDDEN_TERMS="$T_A" bash "$CHECK"
   [ "$STATUS" -eq 1 ] || return 1
   [ "$OUT" = "arquivo.txt:2: termo proibido" ] || return 1
-  no_term "$OUT" tatu-secreto && no_term "$ERR" tatu-secreto
+  no_term "$OUT" "$T_A" && no_term "$ERR" "$T_A"
 }
 
 case_caixa_diferente() {
   new_repo
-  printf 'TATU-SeCrEtO no meio\n' > "$REPO/arquivo.txt"
+  printf '%s no meio\n' "${T_A^^}" > "$REPO/arquivo.txt"
   git -C "$REPO" add arquivo.txt
-  run_check env FORBIDDEN_TERMS=$'tatu-secreto\n' bash "$CHECK"
+  run_check env FORBIDDEN_TERMS="$T_A" bash "$CHECK"
   [ "$STATUS" -eq 1 ] || return 1
   [ "$OUT" = "arquivo.txt:1: termo proibido" ] || return 1
-  no_term "$OUT" tatu-secreto && no_term "$ERR" tatu-secreto
+  no_term "$OUT" "$T_A" && no_term "$ERR" "$T_A"
 }
 
 case_nao_rastreado() {
   new_repo
   printf 'limpo\n' > "$REPO/rastreado.txt"
   git -C "$REPO" add rastreado.txt
-  printf 'tatu-secreto\n' > "$REPO/solto.txt"
-  run_check env FORBIDDEN_TERMS=$'tatu-secreto\n' bash "$CHECK"
+  printf '%s\n' "$T_A" > "$REPO/solto.txt"
+  run_check env FORBIDDEN_TERMS="$T_A" bash "$CHECK"
   [ "$STATUS" -eq 0 ]
 }
 
 case_termo_binario() {
   new_repo
-  printf 'a\0b\ntatu-secreto\0x\n' > "$REPO/bin.dat"
+  printf 'a\0b\n%s\0x\n' "$T_A" > "$REPO/bin.dat"
   git -C "$REPO" add bin.dat
-  run_check env FORBIDDEN_TERMS=$'tatu-secreto\n' bash "$CHECK"
+  run_check env FORBIDDEN_TERMS="$T_A" bash "$CHECK"
   [ "$STATUS" -eq 1 ] || return 1
   [ "$OUT" = "bin.dat:2: termo proibido" ] || return 1
-  no_term "$OUT" tatu-secreto && no_term "$ERR" tatu-secreto
+  no_term "$OUT" "$T_A" && no_term "$ERR" "$T_A"
 }
 
 case_espacos_na_lista() {
   new_repo
-  printf 'tatu-secreto\n' > "$REPO/arquivo.txt"
+  printf '%s\n' "$T_A" > "$REPO/arquivo.txt"
   git -C "$REPO" add arquivo.txt
-  run_check env FORBIDDEN_TERMS=$'   tatu-secreto   \n' bash "$CHECK"
+  run_check env FORBIDDEN_TERMS="   $T_A   " bash "$CHECK"
   [ "$STATUS" -eq 1 ]
 }
 
 case_termo_no_nome() {
   new_repo
-  printf 'conteudo limpo\n' > "$REPO/tatu-secreto.txt"
-  git -C "$REPO" add tatu-secreto.txt
-  run_check env FORBIDDEN_TERMS=$'tatu-secreto\n' bash "$CHECK"
+  printf 'conteudo limpo\n' > "$REPO/$T_A.txt"
+  git -C "$REPO" add "$T_A.txt"
+  run_check env FORBIDDEN_TERMS="$T_A" bash "$CHECK"
   [ "$STATUS" -eq 1 ] || return 1
   [[ "$OUT" == *"caminho contém termo proibido"* ]] || return 1
-  no_term "$OUT" tatu-secreto && no_term "$ERR" tatu-secreto
+  no_term "$OUT" "$T_A" && no_term "$ERR" "$T_A"
 }
 
 case_variavel_vence_arquivo() {
   new_repo
-  printf 'tatu-secreto\n' > "$REPO/arquivo.txt"
+  printf '%s\n' "$T_A" > "$REPO/arquivo.txt"
   git -C "$REPO" add arquivo.txt
-  printf 'tatu-secreto\n' > "$REPO/terms.txt"
-  run_check env FORBIDDEN_TERMS=$'lobo-ausente\n' DEVSTACK_FORBIDDEN_TERMS="$REPO/terms.txt" bash "$CHECK"
+  printf '%s\n' "$T_A" > "$REPO/terms.txt"
+  run_check env FORBIDDEN_TERMS="$T_D" DEVSTACK_FORBIDDEN_TERMS="$REPO/terms.txt" bash "$CHECK"
   [ "$STATUS" -eq 0 ]
 }
 
@@ -137,7 +150,7 @@ case_repo_limpo() {
   new_repo
   printf 'nada aqui\n' > "$REPO/arquivo.txt"
   git -C "$REPO" add arquivo.txt
-  run_check env FORBIDDEN_TERMS=$'tatu-secreto\n' bash "$CHECK"
+  run_check env FORBIDDEN_TERMS="$T_A" bash "$CHECK"
   [ "$STATUS" -eq 0 ]
 }
 
@@ -145,8 +158,8 @@ case_repo_limpo() {
 case_argv_sem_termo() {
   local wrap log cmd real
   new_repo
-  mkdir -p "$REPO/tatu-secreto-dir"
-  printf 'conteudo limpo\n' > "$REPO/tatu-secreto-dir/arquivo-tatu-secreto.txt"
+  mkdir -p "$REPO/$T_A-dir"
+  printf 'conteudo limpo\n' > "$REPO/$T_A-dir/arquivo-$T_A.txt"
   git -C "$REPO" add .
   wrap="$(mktemp -d)"
   TMPDIRS+=("$wrap")
@@ -161,20 +174,20 @@ exec "$real" "\$@"
 EOF
     chmod +x "$wrap/$cmd"
   done
-  run_check env PATH="$wrap:$PATH" ARGV_LOG="$log" FORBIDDEN_TERMS=$'tatu-secreto\n' bash "$CHECK"
+  run_check env PATH="$wrap:$PATH" ARGV_LOG="$log" FORBIDDEN_TERMS="$T_A" bash "$CHECK"
   [ "$STATUS" -eq 1 ] || return 1
-  no_term "$(<"$log")" tatu-secreto
+  no_term "$(<"$log")" "$T_A"
 }
 
 # F02: a saída não carrega nem pedaço de termo (nada de redação por troca).
 case_saida_sem_pedaco() {
   new_repo
-  printf 'zebra\nzebra-secreta\n' > "$REPO/zebra-secreta.txt"
-  git -C "$REPO" add zebra-secreta.txt
-  run_check env FORBIDDEN_TERMS=$'zebra\nzebra-secreta\n' bash "$CHECK"
+  printf '%s\n%s\n' "$T_B" "$T_C" > "$REPO/$T_C.txt"
+  git -C "$REPO" add "$T_C.txt"
+  run_check env FORBIDDEN_TERMS="$T_B"$'\n'"$T_C" bash "$CHECK"
   [ "$STATUS" -eq 1 ] || return 1
-  no_term "$OUT" zebra && no_term "$OUT" secreta &&
-    no_term "$ERR" zebra && no_term "$ERR" secreta
+  no_term "$OUT" "$T_B" && no_term "$OUT" sec"reta" &&
+    no_term "$ERR" "$T_B" && no_term "$ERR" sec"reta"
 }
 
 # F03: índice corrompido é falha operacional (2), não "repositório limpo".
@@ -183,22 +196,22 @@ case_indice_corrompido() {
   printf 'limpo\n' > "$REPO/arquivo.txt"
   git -C "$REPO" add arquivo.txt
   printf 'isto nao e um indice\n' > "$REPO/.git/index"
-  run_check env FORBIDDEN_TERMS=$'tatu-secreto\n' bash "$CHECK"
+  run_check env FORBIDDEN_TERMS="$T_A" bash "$CHECK"
   [ "$STATUS" -eq 2 ]
 }
 
 # F04: symlink é verificado pelo texto do link, sem seguir alvo no disco.
 case_symlink() {
   new_repo
-  ln -s 'tatu-secreto-alvo' "$REPO/link"
+  ln -s "$T_A-alvo" "$REPO/link"
   git -C "$REPO" add link
-  run_check env FORBIDDEN_TERMS=$'tatu-secreto\n' bash "$CHECK"
+  run_check env FORBIDDEN_TERMS="$T_A" bash "$CHECK"
   [ "$STATUS" -eq 1 ] || return 1
 
   new_repo
   ln -s 'alvo-ausente' "$REPO/pendente"
   git -C "$REPO" add pendente
-  run_check env FORBIDDEN_TERMS=$'tatu-secreto\n' bash "$CHECK"
+  run_check env FORBIDDEN_TERMS="$T_A" bash "$CHECK"
   [ "$STATUS" -eq 0 ]
 }
 
@@ -207,42 +220,42 @@ case_submodulo() {
   new_repo
   git -C "$REPO" update-index --add \
     --cacheinfo 160000,1111111111111111111111111111111111111111,sub
-  run_check env FORBIDDEN_TERMS=$'tatu-secreto\n' bash "$CHECK"
+  run_check env FORBIDDEN_TERMS="$T_A" bash "$CHECK"
   [ "$STATUS" -eq 0 ]
 }
 
 # F06: xtrace do chamador não imprime termo.
 case_xtrace_sem_termo() {
   new_repo
-  printf 'tatu-secreto\n' > "$REPO/arquivo.txt"
+  printf '%s\n' "$T_A" > "$REPO/arquivo.txt"
   git -C "$REPO" add arquivo.txt
-  run_check env FORBIDDEN_TERMS=$'tatu-secreto\n' bash -x "$CHECK"
-  no_term "$ERR" tatu-secreto
+  run_check env FORBIDDEN_TERMS="$T_A" bash -x "$CHECK"
+  no_term "$ERR" "$T_A"
 }
 
 # F07: locale fixo; termo acentuado casa em caixa diferente mesmo com LC_ALL=C.
 case_locale_fixo() {
   new_repo
-  printf 'AÇÃO no meio\n' > "$REPO/arquivo.txt"
+  printf 'TATU-AÇ%s no meio\n' 'ÃO' > "$REPO/arquivo.txt"
   git -C "$REPO" add arquivo.txt
-  run_check env LC_ALL=C FORBIDDEN_TERMS=$'ação\n' bash "$CHECK"
+  run_check env LC_ALL=C FORBIDDEN_TERMS="$T_E" bash "$CHECK"
   [ "$STATUS" -eq 1 ] || return 1
-  no_term "$OUT" ação && no_term "$ERR" ação
+  no_term "$OUT" "$T_E" && no_term "$ERR" "$T_E"
 }
 
 # F08: BOM e CR na lista de termos, e CR no nome vindo do git, são limpos.
 case_bom_cr() {
   new_repo
-  printf 'tatu-secreto\n' > "$REPO/arquivo.txt"
+  printf '%s\n' "$T_A" > "$REPO/arquivo.txt"
   git -C "$REPO" add arquivo.txt
-  printf '\xef\xbb\xbftatu-secreto\r\n' > "$REPO/terms.txt"
+  printf '\xef\xbb\xbf   %s   \r\n' "$T_A" > "$REPO/terms.txt"
   run_check env -u FORBIDDEN_TERMS DEVSTACK_FORBIDDEN_TERMS="$REPO/terms.txt" bash "$CHECK"
   [ "$STATUS" -eq 1 ] || return 1
 
   new_repo
-  printf 'tatu-secreto\n' > "$REPO/arquivo"$'\r'".txt"
+  printf '%s\n' "$T_A" > "$REPO/arquivo"$'\r'".txt"
   git -C "$REPO" add .
-  run_check env FORBIDDEN_TERMS=$'tatu-secreto\n' bash "$CHECK"
+  run_check env FORBIDDEN_TERMS="$T_A" bash "$CHECK"
   [ "$STATUS" -eq 1 ] || return 1
   [[ "$OUT" != *$'\r'* ]]
 }
@@ -252,7 +265,7 @@ case_tmpdir_invalido() {
   new_repo
   printf 'limpo\n' > "$REPO/arquivo.txt"
   git -C "$REPO" add arquivo.txt
-  run_check env TMPDIR=/nao/existe FORBIDDEN_TERMS=$'tatu-secreto\n' bash "$CHECK"
+  run_check env TMPDIR=/nao/existe FORBIDDEN_TERMS="$T_A" bash "$CHECK"
   [ "$STATUS" -eq 2 ]
 }
 
@@ -264,13 +277,13 @@ case_tmpdir_limpo() {
   new_repo
   printf 'limpo\n' > "$REPO/arquivo.txt"
   git -C "$REPO" add arquivo.txt
-  run_check env TMPDIR="$td" FORBIDDEN_TERMS=$'tatu-secreto\n' bash "$CHECK"
+  run_check env TMPDIR="$td" FORBIDDEN_TERMS="$T_A" bash "$CHECK"
   [ "$STATUS" -eq 0 ] || return 1
   [ -z "$(ls -A "$td")" ] || return 1
 
-  printf 'tatu-secreto\n' > "$REPO/arquivo2.txt"
+  printf '%s\n' "$T_A" > "$REPO/arquivo2.txt"
   git -C "$REPO" add arquivo2.txt
-  run_check env TMPDIR="$td" FORBIDDEN_TERMS=$'tatu-secreto\n' bash "$CHECK"
+  run_check env TMPDIR="$td" FORBIDDEN_TERMS="$T_A" bash "$CHECK"
   [ "$STATUS" -eq 1 ] || return 1
   [ -z "$(ls -A "$td")" ] || return 1
 
@@ -278,6 +291,15 @@ case_tmpdir_limpo() {
     DEVSTACK_FORBIDDEN_TERMS="$REPO/ausente.txt" bash "$CHECK"
   [ "$STATUS" -eq 2 ] || return 1
   [ -z "$(ls -A "$td")" ]
+}
+
+# F11: nenhum termo da suíte aparece literal em arquivo versionado.
+case_termos_fora_do_repo() {
+  local t
+  for t in "$T_A" "$T_B" "$T_C" "$T_D" "$T_E"; do
+    run_check_in "$SCRIPT_DIR/.." env FORBIDDEN_TERMS="$t" bash "$CHECK"
+    [ "$STATUS" -eq 0 ] || return 1
+  done
 }
 
 case_sem_lista; report "sem lista falha fechado" $?
@@ -300,6 +322,7 @@ case_locale_fixo; report "F07 locale fixo" $?
 case_bom_cr; report "F08 BOM e CR na lista" $?
 case_tmpdir_invalido; report "F09 TMPDIR inválido sai 2" $?
 case_tmpdir_limpo; report "F10 TMPDIR termina limpo" $?
+case_termos_fora_do_repo; report "F11 termos da suíte fora do repositório" $?
 
 if [ "$FAILED" -ne 0 ]; then
   exit 1

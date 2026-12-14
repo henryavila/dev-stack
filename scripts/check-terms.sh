@@ -34,10 +34,11 @@ make_tmp() {
 load_terms() {
   local dest="$1" line
   while IFS= read -r line || [ -n "$line" ]; do
+    # F13: o BOM sai antes do corte dos espaços das pontas.
+    line="${line#$'\xef\xbb\xbf'}"
     line="${line//$'\r'/}"
     line="${line#"${line%%[![:space:]]*}"}"
     line="${line%"${line##*[![:space:]]}"}"
-    line="${line#$'\xef\xbb\xbf'}"
     case "$line" in
       '' | '#'*) continue ;;
     esac
