@@ -1,11 +1,11 @@
-# Planos e pesquisas
+# Planos
 
 Os planos e as pesquisas da devstack, de 2026-12-14.
 
 - `2026-12-14-devstack.md`: plano v1. O escopo v2 substitui as seções de decisões, arquitetura e fases.
 - `2026-12-14-devstack-escopo.md`: escopo v2. É a fonte única de arquitetura, qualidade e marcos.
 - `2026-12-14-devstack-postmortem-mesh.md`: por que o mesh decaiu e o risco de repetir.
-- `research/2026-12-14-devstack/`: os sete relatórios de investigação em que os planos se apoiam.
+- `../research/2026-12-14-devstack/`: os sete relatórios de investigação em que os planos se apoiam.
 
 Este repositório é público. Nomes da organização e dos projetos dela foram trocados por nomes neutros:
 

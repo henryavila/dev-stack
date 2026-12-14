@@ -1,0 +1,41 @@
+# devstack — instruções para IA
+
+CLI pública de plataforma de desenvolvimento. Cada repositório declara em `.devstack/devstack.toml` o que precisa, e a devstack instala e configura no host (WSL agora; Linux e Mac depois). Núcleo em Go.
+
+**Contrato:** este arquivo + `.claude/rules/*`. Outras ferramentas entram por `AGENTS.md`, que só roteia. Nunca duplicar regra em outro lugar.
+
+## Estado
+
+Antes do M0: ainda não há código. O plano vigente é `.ai/plans/2026-12-14-devstack-escopo.md`, fonte única de decisões, arquitetura, qualidade e marcos. Não começar um marco sem o sim do operador.
+
+## Onde fica cada coisa
+
+| Caminho | O que é |
+|---|---|
+| `.ai/plans/` | planos de agente, `AAAA-MM-DD-feature.md` |
+| `.ai/research/` | relatórios de investigação que sustentam os planos |
+| `.ai/memory/` | memória do projeto (índice `MEMORY.md` + tópicos) |
+| `.claude/rules/` | regras por caminho (`paths:`); poucas carregam sempre |
+| `docs/` | só leitura humana: `SPEC.md`, `adr/`, contratos, notas do Mac |
+
+## HARD GATES
+
+- **Repositório público.** Nada da org entra em código, docs, `.ai/` ou `.claude/`: nome, repositórios privados, hostnames, máquinas, domínios internos, segredos. Usar os nomes neutros de `.ai/plans/README.md`.
+- **Gate que falha se corrige pela causa, nunca removendo o gate.** Proibido usar `--no-verify`, `//nolint` sem ADR, `t.Skip` sem issue ou baixar limite e cobertura. Limites só mudam por ADR.
+- **Regra e ADR andam com o código.** Mudou contrato, interface ou padrão: a regra e o ADR afetados mudam no mesmo commit (`.claude/rules/keeping-rules-current.md`).
+- **Estrutura não nasce em cartão de funcionalidade.** Pacote de topo novo, dependência nova ou interface nova pedem ADR e cartão próprio, revisado pelo operador.
+- **Cartão só fecha com o e2e real da área verde.** Fake sozinho não prova nada.
+- **Antipadrões** AP-1..AP-14 em `.ai/memory/antipatterns.md`: consultar antes de desenhar hook, executor, teste ou config.
+
+## Regras por contexto
+
+| Regra | Quando |
+|---|---|
+| `.claude/rules/keeping-rules-current.md` | Sempre (always-on). Depois de mudar contrato ou padrão. |
+| `.claude/rules/placement.md` | Ao criar plano, pesquisa, memória, ADR ou doc. |
+
+As regras por caminho do código (`internal/**`, `internal/provider/**`, `catalog/**`, `internal/platform/**`, `internal/vault/**`, testes) nascem no M0, junto com o ADR de cada uma. A regra aponta para o ADR; não repete o texto dele.
+
+## Comandos
+
+Definidos no M0 (D01). Até lá, não há build nem testes.

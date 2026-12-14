@@ -5,7 +5,7 @@ Data: 2026-12-14. Status: escopo, arquitetura e marcos fechados em entrevista co
 Base: `2026-12-14-devstack.md` (v1). Este documento **substitui** da v1 as seções Decisões, Decisões em aberto, Arquitetura, Fases e Ordem. Continuam valendo da v1 o Objetivo, o fluxo de quem configura a máquina (com o ajuste da CLI no passo 5) e a lista de interações humanas.
 
 Fontes:
-- Sete investigações só de leitura feitas em 2026-12-14, salvas em `research/2026-12-14-devstack/`: mesh-workstation, mesh-identity, `machine/` do App-A, projetos consumidores, ferramentas existentes, post-mortem do mesh e padrão de decadência do `machine/`.
+- Sete investigações só de leitura feitas em 2026-12-14, salvas em `.ai/research/2026-12-14-devstack/`: mesh-workstation, mesh-identity, `machine/` do App-A, projetos consumidores, ferramentas existentes, post-mortem do mesh e padrão de decadência do `machine/`.
 - O post-mortem em `2026-12-14-devstack-postmortem-mesh.md`. É ele que justifica as seções Arquitetura, Qualidade e Marcos.
 
 ## O produto em uma frase
@@ -120,7 +120,10 @@ devstack/                        (público, Go)
   packs/laravel/                 modelos de worker: horizon, reverb, schedule, pulse, vite
   windows/install-wsl.ps1
   bootstrap.sh                   só bash e curl: baixa o binário fixado com SHA
-  docs/                          SPEC.md, ADRs, contratos, macos-notes.md
+  docs/                          leitura humana: SPEC.md, adr/, contratos, macos-notes.md
+  .ai/                           trabalho de agente: plans/, research/, memory/
+  .claude/rules/                 regras por caminho; apontam para os ADRs
+  AGENTS.md, CLAUDE.md           roteador multi-ferramenta e entrada (contrato único)
 ```
 
 ### Regras
@@ -231,7 +234,7 @@ Nenhum código fora de `platform/` testa o nome da plataforma. Isso é verificad
 3. **Uma worktree por execução.** O runner recusa pasta suja ou compartilhada.
 4. **Sem "não mexa em X" que force cópia.** Código compartilhado nasce num cartão próprio, na fila antes.
 5. **O cartão só fecha com o e2e da área verde.**
-6. **Status com no máximo 200 linhas**, reescrito e não acumulado. Plano encerrado vai para o arquivo morto.
+6. **Status com no máximo 30 linhas** (`.ai/memory/devstack-status.md`), reescrito e não acumulado. Plano encerrado vai para `.ai/plans/archive/`.
 
 ### Sinais de alerta
 
@@ -332,7 +335,7 @@ Cada marco é vertical: termina com algo usável de ponta a ponta e com o e2e re
 
 - **D01.** Repositório, licença, README e `docs/SPEC.md` (objetivos e não-objetivos). A CI cobre:
   - `go test`, `golangci-lint`, limites de tamanho, regras de dependência, `dupl`, shellcheck;
-  - checagem de termos proibidos (lista fora do repositório público; também no pre-push);
+  - checagem de termos proibidos em todo arquivo versionado, inclusive `.ai/` e `.claude/` (lista fora do repositório público; também no pre-push);
   - o script dos sinais de alerta.
 - **D02.** ADRs (orquestrador):
   1. modelo de recursos;
@@ -346,7 +349,15 @@ Cada marco é vertical: termina com algo usável de ponta a ponta e com o e2e re
   9. contrato de plataforma.
 - **D03.** Esqueleto de pacotes com as interfaces (`domain`, portas de `host`, interface de provider, `Event`) e `testkit` com o harness de contrato. É um cartão estrutural, revisado pelo operador.
 - **D04.** Infraestrutura de e2e: container Ubuntu 26.04 com systemd na CI e runner self-hosted no Windows do operador com distro WSL descartável. Um e2e "hello" verde nos dois.
-- **D05.** Pôr `machine/tests` na CI do App-A, como linha de base do comportamento a portar.
+- **D05.** Pôr `machine/tests` na CI da app-a, como linha de base do comportamento a portar.
+- **D06.** Camada de instruções para IA, adaptada da app-a.
+  - **Já feito em 2026-12-14:** `AGENTS.md` (roteador), `CLAUDE.md` (entrada e HARD GATES), `.claude/rules/` com `keeping-rules-current` (sempre ativa) e `placement`, `.ai/memory/` com índice e o registro de antipadrões AP-1..AP-14, `autoMemoryDirectory` local.
+  - **Falta (código, pelo delegate):**
+    - hook `ai-context-lint`: memória órfã, índice acima de 120 linhas, regra que carrega sempre fora da lista, link morto;
+    - hook `adversarial-review`: impressões digitais dos AP-x numa edição (`--no-verify`, `//nolint`, `t.Skip`, limite reduzido, `source` de hook, `| grep -q`);
+    - rodar os dois também na CI.
+  - **Regras por caminho:** escritas junto com cada ADR do D02, apontando para ele.
+  - **Não portar da app-a:** `.context/`, `.ai/guidelines/`, gerador de ponteiros do Cursor, doctor de adapters, `AGENTS.md` aninhados e ledgers. Só entram se houver consumidor.
 
 ### M1. Esqueleto andando
 

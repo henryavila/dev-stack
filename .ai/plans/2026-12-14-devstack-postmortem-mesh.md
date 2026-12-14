@@ -1,6 +1,6 @@
 # Post-mortem do mesh e risco de repetição no devstack
 
-Data: 2026-12-14. Fonte: duas auditorias só de leitura do histórico git: mesh-workstation (706 commits), mesh-identity (794) e `machine/` do App-A (246 commits, 12-09 a 12-14). Os números vêm de `git log --numstat`, `git archive | wc -l` e grep. Relatórios completos em `research/2026-12-14-devstack/` (06 e 07).
+Data: 2026-12-14. Fonte: duas auditorias só de leitura do histórico git: mesh-workstation (706 commits), mesh-identity (794) e `machine/` do App-A (246 commits, 12-09 a 12-14). Os números vêm de `git log --numstat`, `git archive | wc -l` e grep. Relatórios completos em `.ai/research/2026-12-14-devstack/` (06 e 07).
 
 ## 1. O que aconteceu com o mesh, em números
 

@@ -1,4 +1,4 @@
-<!-- Pesquisa de 2026-12-14 para o plano da devstack: Inventário do mesh-identity e migração dos segredos. Relatório de um agente de investigação, só leitura. Fonte das conclusões em ../../2026-12-14-devstack-escopo.md e ../../2026-12-14-devstack-postmortem-mesh.md. -->
+<!-- Pesquisa de 2026-12-14 para o plano da devstack: Inventário do mesh-identity e migração dos segredos. Relatório de um agente de investigação, só leitura. Fonte das conclusões em ../../plans/2026-12-14-devstack-escopo.md e ../../plans/2026-12-14-devstack-postmortem-mesh.md. -->
 
 # mesh-identity: what's in it and how it moves to devstack
 
