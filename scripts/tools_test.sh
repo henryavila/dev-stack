@@ -222,6 +222,81 @@ EOF
     { echo "algo foi instalado em bin/"; return 1; }
 }
 
+case_dest_relativo_cdpath() { # <dir>
+  local dir=$1 out
+  mkdir -p "$dir/work" "$dir/cdpath/out"
+  git init -q "$dir/work" || return 1
+  write_versions "$dir/versions" shellcheck
+  (
+    cd "$dir/work" || exit 1
+    CDPATH="$dir/cdpath" "$tools_sh" --versions "$dir/versions" --dest out \
+      >"$dir/out" 2>"$dir/err"
+  ) || { cat "$dir/err"; return 1; }
+  out="$("$dir/work/out/bin/shellcheck" --version)" ||
+    { echo "link de --dest relativo com CDPATH não executa"; return 1; }
+  [[ "$out" == *"0.12.0"* ]] || { echo "versão inesperada: $out"; return 1; }
+}
+
+case_tools_ausente() { # <dir>
+  local dir=$1 rc=0
+  write_versions "$dir/versions" shellcheck
+  grep -v '^TOOLS=' "$dir/versions" >"$dir/versions_sem_tools"
+  "$tools_sh" --versions "$dir/versions_sem_tools" --dest "$dir/dest" \
+    >"$dir/out" 2>"$dir/err" || rc=$?
+  [[ $rc -eq 2 ]] || { echo "sem TOOLS: código $rc, esperado 2"; return 1; }
+  grep -F "declaração incompleta" "$dir/err" >/dev/null ||
+    { echo "sem TOOLS: stderr não diz declaração incompleta"; cat "$dir/err"; return 1; }
+  rc=0
+  TOOLS="shellcheck" "$tools_sh" --versions "$dir/versions_sem_tools" --dest "$dir/dest" \
+    >"$dir/out" 2>"$dir/err" || rc=$?
+  [[ $rc -eq 2 ]] || { echo "TOOLS no ambiente: código $rc, esperado 2"; return 1; }
+  grep -F "declaração incompleta" "$dir/err" >/dev/null ||
+    { echo "TOOLS no ambiente: stderr não diz declaração incompleta"; cat "$dir/err"; return 1; }
+}
+
+case_plataforma_antes_de_efeito() { # <dir>
+  local dir=$1
+  local fakebin="$dir/fakebin" rc=0
+  mkdir -p "$fakebin"
+  cat >"$fakebin/uname" <<'EOF'
+#!/usr/bin/env bash
+case "${1:-}" in
+  -s) printf 'Darwin\n' ;;
+  -m) printf 'arm64\n' ;;
+  *) printf 'Darwin\n' ;;
+esac
+EOF
+  chmod +x "$fakebin/uname"
+  write_versions "$dir/versions" shellcheck
+  : >"$dir/arquivo"
+  PATH="$fakebin:$PATH" "$tools_sh" --versions "$dir/versions" --dest "$dir/arquivo/x" \
+    >"$dir/out" 2>"$dir/err" || rc=$?
+  [[ $rc -eq 2 ]] || { echo "código $rc, esperado 2"; return 1; }
+  grep -F "plataforma não suportada" "$dir/err" >/dev/null ||
+    { echo "stderr não fala de plataforma"; cat "$dir/err"; return 1; }
+  [[ ! -e "$dir/arquivo/x" ]] || { echo "mkdir rodou antes da checagem"; return 1; }
+}
+
+case_link_quebrado() { # <dir>
+  local dir=$1
+  local pkg="$dir/pkg" fakebin="$dir/fakebin" sha rc=0
+  fake_curl "$fakebin"
+  mkdir -p "$pkg/bin"
+  printf '#!/usr/bin/env bash\necho fixture-v1\n' >"$pkg/bin/shellcheck"
+  chmod +x "$pkg/bin/shellcheck"
+  tar -czf "$dir/fixture.tar.gz" -C "$pkg" .
+  sha="$(sha_of_file "$dir/fixture.tar.gz")"
+  write_fixture_versions "$dir/versions" "$dir" "$sha"
+  PATH="$fakebin:$PATH" "$tools_sh" --versions "$dir/versions" --dest "$dir/dest" \
+    >"$dir/out" 2>"$dir/err" || { cat "$dir/err"; return 1; }
+  ln -s "$dir/nao_existe" "$dir/dest/bin/quebrado"
+  PATH="$fakebin:$PATH" "$tools_sh" --versions "$dir/versions" --dest "$dir/dest" \
+    >"$dir/out" 2>"$dir/err" || rc=$?
+  [[ $rc -eq 1 ]] || { echo "código $rc, esperado 1"; return 1; }
+  grep -F "quebrado" "$dir/err" >/dev/null ||
+    { echo "stderr não cita o link quebrado"; cat "$dir/err"; return 1; }
+}
+
 run_case() { # <nome> <código>
   local name=$1 rc=$2
   if [[ $rc -eq 0 ]]; then
@@ -256,5 +331,17 @@ run_case "SHA novo na mesma versão reextrai e religa" $?
 tmp="$(mktemp -d)"
 ( trap 'rm -rf "$tmp"' EXIT; case_plataforma "$tmp" )
 run_case "recusa fora de Linux x86_64" $?
+tmp="$(mktemp -d)"
+( trap 'rm -rf "$tmp"' EXIT; case_dest_relativo_cdpath "$tmp" )
+run_case "instala com --dest relativo mesmo com CDPATH" $?
+tmp="$(mktemp -d)"
+( trap 'rm -rf "$tmp"' EXIT; case_tools_ausente "$tmp" )
+run_case "TOOLS ausente do arquivo é declaração incompleta" $?
+tmp="$(mktemp -d)"
+( trap 'rm -rf "$tmp"' EXIT; case_plataforma_antes_de_efeito "$tmp" )
+run_case "plataforma é checada antes de criar --dest" $?
+tmp="$(mktemp -d)"
+( trap 'rm -rf "$tmp"' EXIT; case_link_quebrado "$tmp" )
+run_case "link quebrado em bin/ falha no fim" $?
 
 exit $((failures > 0))
