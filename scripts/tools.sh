@@ -1,0 +1,157 @@
+#!/usr/bin/env bash
+# Baixa as ferramentas do gate para .tools/, conferindo o SHA-256 de cada
+# arquivo antes de extrair. Falha fechado se o hash não bate.
+set -euo pipefail
+# CDPATH faz `cd` imprimir o caminho e resolver --dest relativo em outro lugar.
+unset CDPATH
+
+root="$(git rev-parse --show-toplevel)"
+versions="$root/scripts/tools.versions"
+dest="$root/.tools"
+usage() { echo "uso: $0 [--versions <arquivo>] [--dest <dir>]" >&2; }
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --versions) [[ $# -ge 2 ]] || { usage; exit 2; }; versions="$2"; shift 2 ;;
+    --dest) [[ $# -ge 2 ]] || { usage; exit 2; }; dest="$2"; shift 2 ;;
+    -h|--help) usage; exit 0 ;;
+    *) usage; exit 2 ;;
+  esac
+done
+
+# Decisão do executor: erro de uso e arquivo de versões ausente saem com 2,
+# como a plataforma não suportada; hash diferente sai com 1.
+if [[ ! -f "$versions" ]]; then
+  echo "tools.sh: arquivo de versões não encontrado: $versions" >&2
+  exit 2
+fi
+
+# Antes de qualquer efeito (mkdir, download): nada é criado em plataforma errada.
+if [[ "$(uname -s)" != "Linux" || "$(uname -m)" != "x86_64" ]]; then
+  echo "tools.sh: plataforma não suportada: $(uname -s) $(uname -m) (só Linux x86_64)" >&2
+  exit 2
+fi
+
+# --dest pode vir relativo; resolve para absoluto antes de criar links, senão
+# os links de bin/ apontam para caminho relativo ao diretório atual e quebram.
+mkdir -p "$dest"
+dest="$(cd -- "$dest" && pwd -P)"
+
+# O arquivo de versões é a única fonte das chaves: descarta variáveis herdadas
+# do ambiente com o mesmo esquema de nomes, para que uma chave ausente no
+# arquivo falhe como declaração incompleta em vez de ser preenchida por fora.
+while IFS= read -r inherited; do
+  unset "$inherited"
+done < <(compgen -e | grep -E '^(TOOLS|[[:alnum:]_]+_(version|file|url|sha256))$' || true)
+
+# shellcheck source=/dev/null
+source "$versions"
+if [[ -z "${TOOLS:-}" ]]; then
+  echo "tools.sh: declaração incompleta: TOOLS não declarado em $versions" >&2
+  exit 2
+fi
+
+cache="$dest/cache"
+bin="$dest/bin"
+mkdir -p "$cache" "$bin"
+
+tmp_download=""
+tmp_extract=""
+cleanup() {
+  [[ -z "$tmp_download" ]] || rm -f "$tmp_download"
+  [[ -z "$tmp_extract" ]] || rm -rf "$tmp_extract"
+}
+trap cleanup EXIT
+
+sha_of() {
+  local out
+  out="$(sha256sum "$1")"
+  printf '%s' "${out%% *}"
+}
+
+hash_error() { echo "tools.sh: hash inválido para $1: esperado $2, obtido $3" >&2; exit 1; }
+
+fetch() { # <ferramenta> <url> <arquivo> <sha esperado>
+  local tool=$1 url=$2 file=$3 expected=$4
+  local archive="$cache/$file" got
+  if [[ ! -f "$archive" ]]; then
+    tmp_download="$cache/.$file.$$"
+    curl -fsSL --retry 3 -o "$tmp_download" "$url$file"
+    mv -f "$tmp_download" "$archive"
+    tmp_download=""
+  fi
+  got="$(sha_of "$archive")"
+  if [[ "$got" != "$expected" ]]; then
+    rm -f "$archive"
+    hash_error "$tool" "$expected" "$got"
+  fi
+}
+
+binaries() { # <ferramenta>
+  case "$1" in
+    go) printf 'go gofmt' ;;
+    *) printf '%s' "$1" ;;
+  esac
+}
+
+link() { # <dir instalado> <nome do binário>
+  local target
+  target="$(find "$1" -type f -name "$2" -perm -u+x -print -quit)"
+  if [[ -z "$target" ]]; then
+    echo "tools.sh: binário $2 não encontrado em $1" >&2
+    exit 1
+  fi
+  ln -sfn "$target" "$bin/.$2.$$"
+  mv -Tf "$bin/.$2.$$" "$bin/$2"
+}
+
+install() { # <ferramenta> <versão> <arquivo>
+  local tool=$1 version=$2 archive="$cache/$3"
+  local dir="$dest/$tool-$version"
+  local name names=() sha marker=""
+  sha="$(sha_of "$archive")"
+  [[ ! -f "$dir/.installed" ]] || marker="$(cat "$dir/.installed")"
+  if [[ "$marker" != "$sha" ]]; then
+    tmp_extract="$(mktemp -d "$dest/.extract.XXXXXX")"
+    case "$archive" in
+      *.tar.gz) tar -xzf "$archive" -C "$tmp_extract" ;;
+      *.tar.xz) tar -xJf "$archive" -C "$tmp_extract" ;;
+      *) echo "tools.sh: formato desconhecido: $archive" >&2; exit 1 ;;
+    esac
+    rm -rf "$dir"
+    mv "$tmp_extract" "$dir"
+    tmp_extract=""
+    printf '%s\n' "$sha" > "$dir/.installed"
+  fi
+  read -ra names <<< "$(binaries "$tool")"
+  for name in "${names[@]}"; do link "$dir" "$name"; done
+}
+
+for tool in $TOOLS; do
+  prefix="${tool//-/_}"
+  version_var="${prefix}_version"
+  file_var="${prefix}_file"
+  url_var="${prefix}_url"
+  sha_var="${prefix}_sha256"
+  version="${!version_var-}"
+  file="${!file_var-}"
+  url="${!url_var-}"
+  sha="${!sha_var-}"
+  if [[ -z "$version" || -z "$file" || -z "$url" || -z "$sha" ]]; then
+    echo "tools.sh: declaração incompleta para $tool em $versions" >&2
+    exit 2
+  fi
+  fetch "$tool" "$url" "$file" "$sha"
+  install "$tool" "$version" "$file"
+  echo "$tool $version"
+done
+
+# Todo link de bin/ precisa resolver para um alvo executável; link quebrado
+# (por exemplo, de uma instalação antiga) é erro.
+for installed_link in "$bin"/*; do
+  [[ -e "$installed_link" || -L "$installed_link" ]] || continue
+  if [[ ! -x "$installed_link" ]]; then
+    echo "tools.sh: link quebrado ou não executável em $bin: $installed_link" >&2
+    exit 1
+  fi
+done

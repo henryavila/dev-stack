@@ -1,0 +1,20 @@
+# Versões fixadas das ferramentas do gate, para linux-amd64.
+# Lido por `source` apenas por scripts/tools.sh; só atribuições, sem lógica.
+# TOOLS lista as ferramentas que o tools.sh instala: só o que está aqui.
+
+TOOLS="go golangci-lint shellcheck"
+
+go_version="1.27.5"
+go_file="go1.27.5.linux-amd64.tar.gz"
+go_url="https://go.dev/dl/"
+go_sha256="174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91"
+
+golangci_lint_version="2.16.0"
+golangci_lint_file="golangci-lint-2.16.0-linux-amd64.tar.gz"
+golangci_lint_url="https://github.com/golangci/golangci-lint/releases/download/v2.16.0/"
+golangci_lint_sha256="9bb2f6f4a1d527a30f4dbf185efcb6435e86578f3bef62eb0a476467ca15e758"
+
+shellcheck_version="0.12.0"
+shellcheck_file="shellcheck-v0.12.0.linux.x86_64.tar.xz"
+shellcheck_url="https://github.com/koalaman/shellcheck/releases/download/v0.12.0/"
+shellcheck_sha256="28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754"
