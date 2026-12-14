@@ -2,13 +2,19 @@
 # Verifica termos proibidos em todo arquivo rastreado pelo git.
 # Nunca imprime um termo: só caminho, linha e o total.
 set -euo pipefail
+set +xv
+export LC_ALL=C.UTF-8
 
-terms_tmp=""
-
+terms_tmp="" list_tmp="" blob_tmp=""
+# shellcheck disable=SC2329
 cleanup() {
-  if [ -n "$terms_tmp" ]; then
-    rm -f "$terms_tmp"
-  fi
+  local f
+  for f in "$terms_tmp" "$list_tmp" "$blob_tmp"; do
+    if [ -n "$f" ]; then
+      rm -f "$f"
+    fi
+  done
+  return 0
 }
 trap cleanup EXIT
 
@@ -17,13 +23,21 @@ fail_closed() {
   exit 2
 }
 
-# Lê termos do stdin, tira espaços das pontas, ignora vazios e comentários,
-# e grava um por linha no arquivo $1.
+# Cria um temporário seguro em TMPDIR e devolve o caminho em stdout.
+make_tmp() {
+  umask 077
+  mktemp "${TMPDIR:-/tmp}/check-terms.XXXXXX"
+}
+
+# Lê termos do stdin, tira BOM, CR e espaços das pontas, ignora vazios e
+# comentários, e grava um por linha no arquivo $1.
 load_terms() {
   local dest="$1" line
   while IFS= read -r line || [ -n "$line" ]; do
+    line="${line//$'\r'/}"
     line="${line#"${line%%[![:space:]]*}"}"
     line="${line%"${line##*[![:space:]]}"}"
+    line="${line#$'\xef\xbb\xbf'}"
     case "$line" in
       '' | '#'*) continue ;;
     esac
@@ -32,62 +46,97 @@ load_terms() {
 }
 
 main() {
-  local terms_file source root path display term line_match
-  local out status count=0
-  local -a terms=() tracked=()
+  local terms_file root rec mode sha rest path label hits line_match
+  local status count=0 entry=0 path_has=0
+  local -a records=()
 
-  terms_tmp="$(umask 077 && mktemp "${TMPDIR:-/tmp}/check-terms.XXXXXX")"
+  terms_tmp="$(make_tmp)" || fail_closed "não foi possível criar arquivo temporário"
+  list_tmp="$(make_tmp)" || fail_closed "não foi possível criar arquivo temporário"
+  blob_tmp="$(make_tmp)" || fail_closed "não foi possível criar arquivo temporário"
 
   if [ -n "${FORBIDDEN_TERMS:-}" ]; then
-    source="FORBIDDEN_TERMS"
     load_terms "$terms_tmp" <<< "$FORBIDDEN_TERMS"
   else
     terms_file="${DEVSTACK_FORBIDDEN_TERMS:-${HOME:-}/.config/devstack-dev/forbidden-terms.txt}"
-    source="$terms_file"
     if [ ! -f "$terms_file" ] || [ ! -r "$terms_file" ]; then
-      fail_closed "lista de termos proibidos ilegível em '$source' (defina FORBIDDEN_TERMS ou DEVSTACK_FORBIDDEN_TERMS)"
+      fail_closed "lista de termos proibidos ilegível (defina FORBIDDEN_TERMS ou DEVSTACK_FORBIDDEN_TERMS)"
     fi
     load_terms "$terms_tmp" < "$terms_file"
   fi
 
   if [ ! -s "$terms_tmp" ]; then
-    fail_closed "nenhum termo válido em '$source'"
+    fail_closed "nenhum termo válido na lista de termos proibidos"
   fi
-  mapfile -t terms < "$terms_tmp"
 
   if ! git rev-parse --is-inside-work-tree > /dev/null 2>&1; then
     fail_closed "não é um repositório git; não há arquivos rastreados para verificar"
   fi
-  root="$(git rev-parse --show-toplevel)"
-  mapfile -d '' -t tracked < <(git -C "$root" ls-files -z)
+  root="$(git rev-parse --show-toplevel)" || fail_closed "não foi possível localizar a raiz do repositório"
+  # Sem -C: a pasta do repositório nunca entra no argv de um comando.
+  cd "$root" || fail_closed "não foi possível entrar na raiz do repositório"
 
-  for path in "${tracked[@]}"; do
-    display="$path"
-    if grep -F -i -q -f "$terms_tmp" <<< "$path"; then
-      # O caminho exibido nunca carrega o termo: cada termo vira ***.
-      shopt -s nocasematch
-      for term in "${terms[@]}"; do
-        display="${display//"$term"/***}"
-      done
-      shopt -u nocasematch
-      if grep -F -i -q -f "$terms_tmp" <<< "$display"; then
-        display="***"
-      fi
-      printf '%s: caminho contém termo proibido\n' "$display"
+  # A lista vem do índice do git e é gravada antes de ser usada: falha do git
+  # nunca pode virar "nenhum arquivo rastreado" (falha fechada).
+  status=0
+  git ls-files -s -z > "$list_tmp" || status=$?
+  if [ "$status" -ne 0 ]; then
+    fail_closed "git ls-files falhou; a lista de arquivos rastreados não é confiável"
+  fi
+  mapfile -d '' -t records < "$list_tmp"
+
+  for rec in "${records[@]}"; do
+    # Decisão deste executor: BOM e CR são lixo na lista e saem antes do uso.
+    rec="${rec//$'\r'/}"
+    rec="${rec#$'\xef\xbb\xbf'}"
+    [ -n "$rec" ] || continue
+    entry=$((entry + 1))
+
+    mode="${rec%% *}"
+    rest="${rec#* }"
+    sha="${rest%% *}"
+    rest="${rest#* }"
+    path="${rest#*$'\t'}"
+
+    # O caminho vai ao grep por stdin, nunca como argumento.
+    status=0
+    hits="$(grep -F -i -f "$terms_tmp" <<< "$path")" || status=$?
+    case "$status" in
+      0) path_has=1 ;;
+      1) path_has=0 ;;
+      *) fail_closed "não foi possível verificar o caminho da entrada $entry" ;;
+    esac
+
+    label="$path"
+    if [ "$path_has" -eq 1 ]; then
+      # Nada do caminho é impresso, nem em parte: só a posição na lista.
+      printf 'caminho oculto (entrada %d de git ls-files): caminho contém termo proibido\n' "$entry"
+      label="caminho oculto (entrada $entry)"
       count=$((count + 1))
     fi
 
-    out=""
+    case "$mode" in
+      160000) continue ;; # submódulo: só o caminho é verificado
+      100644 | 100755 | 120000) ;;
+      *) fail_closed "modo git inesperado na entrada $entry" ;;
+    esac
+
     status=0
-    out="$(grep -a -F -i -n -o -f "$terms_tmp" -- "$root/$path" 2> /dev/null)" || status=$?
-    if [ "$status" -eq 2 ]; then
-      fail_closed "não foi possível ler '$display'"
+    git cat-file blob "$sha" > "$blob_tmp" || status=$?
+    if [ "$status" -ne 0 ]; then
+      fail_closed "não foi possível ler o conteúdo da entrada $entry"
     fi
-    if [ -n "$out" ]; then
+
+    status=0
+    hits="$(grep -a -F -i -n -o -f "$terms_tmp" < "$blob_tmp")" || status=$?
+    case "$status" in
+      0 | 1) ;;
+      *) fail_closed "não foi possível verificar o conteúdo da entrada $entry" ;;
+    esac
+    if [ "$status" -eq 0 ]; then
       while IFS= read -r line_match; do
-        printf '%s:%s: termo proibido\n' "$display" "${line_match%%:*}"
+        printf '%s:%s: termo proibido\n' "$label" "${line_match%%:*}"
         count=$((count + 1))
-      done <<< "$out"
+      done <<< "$hits"
     fi
   done
 
