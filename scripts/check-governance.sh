@@ -13,6 +13,11 @@
 # mais de uma merge-base ou com conflito, o PR é recusado (rebase sobre a
 # base) e as regras R2 a R5 não rodam.
 #
+# A garantia vale para a base do momento do check. O ruleset da main tem de
+# exigir branch atualizada antes do merge (ou fila de merge); sem isso, um PR
+# verde contra uma base antiga entra numa main que já mudou e o resultado
+# nunca foi verificado.
+#
 # Regras (escopo v2: "Governança protegida (AP-9)", "Governo do escopo",
 # decisões 25 e 26):
 #   R1 fork: head.repo diferente de base.repo no evento. Sem --event, não roda.
@@ -37,6 +42,8 @@
 # programa ssh fixo, gpg e x509 em false, e atributos lidos da árvore vazia
 # (o .gitattributes do PR não vale); diff sempre como texto, sem driver
 # externo e sem textconv, e leitura de blob por cat-file (sem filtros).
+# Precisa do git 2.43 ou mais novo (--attr-source no merge-tree); com git
+# mais antigo ou versão ilegível sai 2.
 set -euo pipefail
 set -E
 unset CDPATH GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_EXTERNAL_DIFF GIT_PAGER
@@ -140,8 +147,19 @@ resolve_commit() {
   printf -v "$1" '%s' "$full"
 }
 
+# O --attr-source chegou no git 2.41, e o merge-tree com ele só deixou de
+# quebrar no 2.43 (RelNotes 2.41.0 e 2.43.0). Versão ilegível também para.
+git_new_enough() {
+  local v re='^git version ([0-9]+)\.([0-9]+)'
+  v="$(git version 2> /dev/null)" || return 1
+  [[ "$v" =~ $re ]] || return 1
+  local major=$((10#${BASH_REMATCH[1]})) minor=$((10#${BASH_REMATCH[2]}))
+  ((major > 2 || (major == 2 && minor >= 43)))
+}
+
 setup() {
   command -v git > /dev/null 2>&1 || incomplete "git ausente"
+  git_new_enough || incomplete "precisa do git 2.43 ou mais novo (--attr-source no merge-tree)"
   [ -d "$REPO" ] || incomplete "--repo não é uma pasta: $(show "$REPO")"
   git_ro rev-parse --git-dir > /dev/null 2>&1 || incomplete "--repo não é um repositório git"
   EMPTY_TREE="$(git_ro hash-object -t tree /dev/null)" ||
