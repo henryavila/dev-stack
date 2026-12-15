@@ -16,6 +16,7 @@ function load_rules(   line, f, r, g) {
     else if (f[2] == "literal") lit[f[3]] = f[1]
     else if (f[2] == "contains") { ncont++; ct_rule[ncont] = f[1]; ct_val[ncont] = f[3] }
     else if (f[2] == "word") { nwd++; wd_rule[nwd] = f[1]; wd_val[nwd] = f[3] }
+    else if (f[2] == "pkgconfig") { npc++; pc_rule[npc] = f[1]; pc_val[npc] = f[3] }
     else if (f[2] == "goal") { g = line; sub(/^[^ ]+ goal /, "", g); goal[f[1]] = g }
     else fail("linha inválida na tabela de regras: " line)
   }

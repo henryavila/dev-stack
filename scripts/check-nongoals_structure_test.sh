@@ -110,6 +110,24 @@ case_symlink_fora() {
     'ext: symlink para fora do repositório não é suportado (exige ADR)'
 }
 
+# Symlink rastreado cujo alvo não existe na árvore é achado "quebrado",
+# falte a pasta do alvo ou só o arquivo, inclusive por cadeia; o que sai
+# da árvore continua "para fora", mesmo quando o alvo não existe.
+case_symlink_quebrado() {
+  local q='symlink quebrado: o alvo não existe no repositório'
+  local f='symlink para fora do repositório não é suportado (exige ADR)'
+  new_module
+  mkdir -p "$REPO/d"
+  ln -s nada/x "$REPO/a"
+  ln -s nada.txt "$REPO/b"
+  ln -s ../../fora/nada/x "$REPO/c"
+  ln -s ../a "$REPO/d/e"
+  ln -s /nada-l2b/x "$REPO/f"
+  git -C "$REPO" add a b c d/e f
+  run_check
+  expect_hits "a: $q" "b: $q" "c: $f" "d/e: $q" "f: $f"
+}
+
 case_submodulo() {
   new_module
   git -C "$REPO" update-index --add --cacheinfo 160000,1111111111111111111111111111111111111111,lib/sub
@@ -175,6 +193,7 @@ case_gowork_replace; report "F02 go.work com replace e go.work.sum" $?
 case_gowork_do_ambiente; report "GOWORK do ambiente não muda a leitura" $?
 case_replace_fora; report "replace local fora do índice é achado" $?
 case_symlink_fora; report "symlink para fora do repositório é achado" $?
+case_symlink_quebrado; report "symlink quebrado é achado com mensagem própria" $?
 case_submodulo; report "submódulo é achado" $?
 case_controle_no_caminho; report "F06 controle no caminho de .go sai 2" $?
 case_leitura_falha; report ".go ilegível sai 2" $?

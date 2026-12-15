@@ -6,6 +6,7 @@
 # <regra> literal <nome>     palavra de uma string Go com esse basename (sem .exe)
 # <regra> contains <texto>   string Go que contém o texto
 # <regra> word <nome>        nome de framework fora de testdata/ e de _test.go, como palavra
+# <regra> pkgconfig <prefixo> pacote do #cgo pkg-config que começa com o prefixo, sem caixa
 
 NG-container goal containers
 NG-container import github.com/docker
@@ -28,6 +29,12 @@ NG-container literal lxd
 NG-container literal incus
 NG-container literal limactl
 NG-container literal colima
+NG-container literal runc
+NG-container literal buildah
+NG-container literal ctr
+NG-container literal minikube
+NG-container literal k3s
+NG-container literal k3d
 NG-container contains docker.sock
 NG-container contains containerd.sock
 
@@ -60,6 +67,9 @@ NG-gui import github.com/andlabs/ui
 NG-gui import github.com/zserge/lorca
 NG-gui import github.com/getlantern/systray
 NG-gui import github.com/go-gl/glfw
+NG-gui pkgconfig gtk
+NG-gui pkgconfig qt
+NG-gui pkgconfig webkit
 
 NG-autoupdate goal auto-update no login
 NG-autoupdate import github.com/inconshreveable/go-update
@@ -75,3 +85,4 @@ NG-framework word laravel
 NG-framework word artisan
 NG-framework word horizon
 NG-framework word wordpress
+NG-framework literal wp

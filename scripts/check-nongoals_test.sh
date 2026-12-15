@@ -36,6 +36,31 @@ case_framework_internal() {
   expect_hits "$(hit internal/app/x.go:3 NG-framework word laravel)"
 }
 
+# wp (WP-CLI) é literal de NG-framework: casa a string que é wp ou que
+# tem a palavra wp (exec.Command("wp", ...)), inclusive pelo basename
+# ("public/wp"). Identificador, comentário, o caminho do próprio .go e
+# vizinhos (wpa, WPA2, awp, wps, wp-cli.phar) não casam.
+case_framework_wp() {
+  new_module
+  put internal/app/x.go <<'EOF'
+package x
+
+import "os/exec"
+
+// roda o wp core install
+func f() { _ = exec.Command("wp", "core", "install") }
+var s = "sh -c 'wp plugin list'"
+func runWP() { wp := 1; _ = wp }
+var t = []string{"wpa", "wpa_supplicant", "WPA2", "awp", "wps", "wp-cli.phar"}
+var u = "public/wp"
+EOF
+  printf 'package x\n' | put internal/wp/cli.go
+  run_check
+  expect_hits "$(hit internal/app/x.go:6 NG-framework literal wp)" \
+    "$(hit internal/app/x.go:7 NG-framework literal wp "sh -c 'wp plugin list'")" \
+    "$(hit internal/app/x.go:10 NG-framework literal wp public/wp)"
+}
+
 # O nome de framework não conta em _test.go nem em testdata/.
 case_framework_isento() {
   new_module
@@ -181,6 +206,7 @@ case_repositorio_real() {
 case_sem_go; report "sem go.mod: Go não é exigido, .go é lido" $?
 case_go_ausente; report "go.mod sem .tools/bin/go sai 2" $?
 case_framework_internal; report "framework em internal/ falha" $?
+case_framework_wp; report "wp (WP-CLI) é literal de framework" $?
 case_framework_isento; report "framework em testdata/ e _test.go passa" $?
 case_import_bloco_e_linha; report "import em bloco e em linha única" $?
 case_import_alias; report "import com alias, _, . e crase" $?

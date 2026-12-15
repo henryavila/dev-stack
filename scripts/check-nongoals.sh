@@ -35,7 +35,8 @@ LIB="$HERE/nongoals"
 # pacote do repositório (import mal escrito, por exemplo) sai 2.
 TOLERATED='build constraints exclude all Go files'
 
-# Um registro por linha, separado por tab; veja scan.awk (G é arquivo cgo).
+# Um registro por linha, separado por tab; veja scan.awk (G é arquivo cgo,
+# K é pacote do #cgo pkg-config).
 # Com -test, as variantes de teste do pacote trazem nos Imports os imports
 # dos _test.go.
 # shellcheck disable=SC2016 # o texto é template do go list, não expansão do shell
@@ -43,6 +44,7 @@ TPL='{{$d := .Dir}}P	{{$d}}	{{if .Error}}{{printf "%q" .Error.Err}}{{end}}
 {{range .Imports}}I	{{$d}}	{{.}}
 {{end}}{{range .GoFiles}}F	{{$d}}	{{.}}
 {{end}}{{range .CgoFiles}}G	{{$d}}	{{.}}
+{{end}}{{range .CgoPkgConfig}}K	{{$d}}	{{.}}
 {{end}}{{range .TestGoFiles}}F	{{$d}}	{{.}}
 {{end}}{{range .XTestGoFiles}}F	{{$d}}	{{.}}
 {{end}}'
@@ -167,15 +169,39 @@ export_index() {
   check_links
 }
 
-# Symlink rastreado que resolve fora da árvore aponta para o que o índice
-# não tem: vira achado.
+# Normaliza pelo texto o caminho absoluto $1 (., .. e barras repetidas).
+lexical() {
+  local part out=""
+  local -a parts=()
+  IFS=/ read -r -d '' -a parts < <(printf '%s\0' "$1") || :
+  for part in "${parts[@]}"; do
+    case "$part" in
+      '' | .) ;;
+      ..) out="${out%/*}" ;;
+      *) out+="/$part" ;;
+    esac
+  done
+  printf '%s\n' "${out:-/}"
+}
+
+# Symlink rastreado que resolve fora da árvore, ou cujo alvo não existe
+# nela, aponta para o que o índice não tem: vira achado. Quando nem a
+# pasta do alvo existe, readlink -f falha, e o lugar sai do texto do alvo.
 check_links() {
-  local path real
+  local path real target
   [ ${#links[@]} -gt 0 ] || return 0
   for path in "${links[@]}"; do
-    real="$(readlink -f -- "$tree/$path" 2>/dev/null)" || real=""
+    if ! real="$(readlink -f -- "$tree/$path" 2>/dev/null)"; then
+      target="$(readlink -- "$tree/$path")"
+      case "$target" in
+        /*) real="$target" ;;
+        *) real="$(lexical "$(dirname -- "$tree/$path")/$target")" ;;
+      esac
+    fi
     case "$real" in
-      "$tree" | "$tree"/*) ;;
+      "$tree" | "$tree"/*)
+        [ -e "$tree/$path" ] || unsupported "$path" 'symlink quebrado: o alvo não existe no repositório'
+        ;;
       *) unsupported "$path" 'symlink para fora do repositório não é suportado (exige ADR)' ;;
     esac
   done
@@ -245,7 +271,7 @@ normalize() {
     $2 != root && index($2, root "/") != 1 { next }
     { rel = ($2 == root) ? "." : substr($2, length(root) + 2) }
     $1 == "P" && $3 != "" && $3 !~ tol { print "E\t" rel "\t" $3; next }
-    $1 == "I" { print "I\t" rel "\t" $3 }
+    $1 == "I" || $1 == "K" { print $1 "\t" rel "\t" $3 }
     ($1 == "F" || $1 == "G") && $3 !~ /\// { print $1 "\t" rel "\t" $3 }
   ' "$work/raw" | sort -u > "$work/records" || status=$?
   [ "$status" -eq 0 ] || fail_closed "não foi possível ler a saída do go list"
