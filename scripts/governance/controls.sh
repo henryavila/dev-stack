@@ -23,7 +23,7 @@ rule_workflows() {
   while IFS= read -r f; do
     is_workflow "$f" || continue
     base_ids="$(job_ids "$BASE" "$f")"
-    head_ids="$(job_ids "$HEAD" "$f")"
+    head_ids="$(job_ids "$MERGED" "$f")"
     seen=()
     while IFS= read -r id; do
       [ -z "$id" ] || seen["$id"]=1
@@ -73,7 +73,7 @@ check_gate_steps() {
 
 check_golangci() {
   local p="$1" n
-  blob_of "$HEAD" "$p" > "$TMP_DIR/golangci"
+  blob_of "$MERGED" "$p" > "$TMP_DIR/golangci"
   patch_of "$p" > "$TMP_DIR/golangci.patch"
   n="$(awk -f "$GOV_DIR/golangci-exclusions.awk" "$TMP_DIR/golangci" "$TMP_DIR/golangci.patch")"
   if [ -n "$n" ]; then

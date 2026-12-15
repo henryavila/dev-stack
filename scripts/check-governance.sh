@@ -8,10 +8,15 @@
 # stdout); 2 incompleto (uso, ambiente, entrada ausente ou falha inesperada:
 # nada foi verificado). Avisos e o resumo vão para o stderr.
 #
+# O diff avaliado é o da base até o que entra na main: a árvore de
+# "git merge-tree --write-tree base head", sem detecção de renomeação. Com
+# mais de uma merge-base ou com conflito, o PR é recusado (rebase sobre a
+# base) e as regras R2 a R5 não rodam.
+#
 # Regras (escopo v2: "Governança protegida (AP-9)", "Governo do escopo",
 # decisões 25 e 26):
 #   R1 fork: head.repo diferente de base.repo no evento. Sem --event, não roda.
-#   R2 caminho de governança (GOV_PATHS) no diff base...head: o commit head
+#   R2 caminho de governança (GOV_PATHS) no diff: o commit head
 #      tem de passar no git verify-commit contra o .github/allowed_signers
 #      lido do commit base.
 #   R3 desligar controle sem ADR novo no mesmo PR (com ADR, segue para o R2).
@@ -19,9 +24,9 @@
 #   R5 estrutura nova (domain, raiz de host/provider, go.mod, pacote de topo)
 #      sem ADR novo e sem mudança em .claude/rules/*.md.
 #
-# Detecção do R3, por diff base...head, sem interpretar YAML de verdade:
+# Detecção do R3, pelo diff, sem interpretar YAML de verdade:
 #   - job some: chave do primeiro nível sob "jobs:" de um workflow do base que
-#     falta no mesmo arquivo do head (arquivo apagado ou renomeado conta);
+#     falta no mesmo arquivo do merge (arquivo apagado ou renomeado conta);
 #   - linha nova "if: false" ou "continue-on-error: true" (também com aspas ou
 #     ${{ }}) em qualquer workflow, seja no job, seja num passo;
 #   - arquivo apagado em scripts/hooks/, ou hook que perde o bit de execução;
@@ -39,8 +44,9 @@
 # matrix ou workflow reutilizável com nome calculado (R4).
 #
 # Segurança: todo git passa por git_ro, com hooks e fsmonitor desligados,
-# programa ssh fixo, diff sem driver externo e sem textconv, e leitura de
-# blob por cat-file (sem filtros do .gitattributes).
+# programa ssh fixo e atributos lidos da árvore vazia (o .gitattributes do PR
+# não vale); diff sempre como texto, sem driver externo e sem textconv, e
+# leitura de blob por cat-file (sem filtros).
 set -euo pipefail
 set -E
 unset CDPATH GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_EXTERNAL_DIFF GIT_PAGER
@@ -61,6 +67,8 @@ GOV_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/governance"
 source "$GOV_DIR/controls.sh"
 
 REPO="" BASE="" HEAD="" EVENT="" TMP_DIR="" EMPTY_TREE=""
+# Árvore do merge de HEAD em BASE: o que de fato entra na main.
+MERGED=""
 REASONS=()
 RAW_STATUS=() RAW_PATH=() RAW_OLDMODE=() RAW_NEWMODE=()
 
@@ -103,7 +111,7 @@ git_ro() {
 # textconv.
 patch_of() {
   git_ro diff --text --no-ext-diff --no-textconv --no-renames --no-color -U0 \
-    "$BASE...$HEAD" -- ":(literal)$1"
+    "$BASE" "$MERGED" -- ":(literal)$1"
 }
 
 # Conteúdo de um caminho num commit, sem filtros; vazio se não existe.
@@ -151,19 +159,40 @@ setup() {
     incomplete "não foi possível calcular a árvore vazia"
   resolve_commit BASE
   resolve_commit HEAD
-  git_ro merge-base "$BASE" "$HEAD" > /dev/null 2>&1 ||
-    incomplete "base e head não têm ancestral comum"
   umask 077
   TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/check-governance.XXXXXX")" ||
     incomplete "mktemp falhou"
 }
 
-# Lista do diff base...head (modos, status e caminho), sem renomeação.
+# O que entra na main é o merge de HEAD em BASE (escopo: merge commit). Com
+# mais de uma merge-base o resultado depende da estratégia, e com conflito
+# não há resultado: os dois casos são recusados e nada mais é avaliado.
+merge_target() {
+  local bases status=0 out
+  bases="$(git_ro merge-base --all "$BASE" "$HEAD")" || status=$?
+  [ "$status" -le 1 ] || incomplete "git merge-base falhou (código $status)"
+  [ -n "$bases" ] || incomplete "base e head não têm ancestral comum"
+  if [ "$(printf '%s\n' "$bases" | wc -l)" -gt 1 ]; then
+    refuse merge-base-multipla "histórico com mais de uma merge-base; rebase sobre a base"
+    return 1
+  fi
+  status=0
+  out="$(git_ro -c merge.renames=true -c merge.directoryRenames=conflict \
+    merge-tree --write-tree --no-messages "$BASE" "$HEAD")" || status=$?
+  case "$status" in
+    0) MERGED="${out%%$'\n'*}" ;;
+    1) refuse conflito "conflito com a base; atualize o PR sobre a base"; return 1 ;;
+    *) incomplete "git merge-tree falhou (código $status)" ;;
+  esac
+}
+
+# Lista do diff entre a base e o que entra (modos, status e caminho), sem
+# renomeação.
 load_diff() {
   local -a recs=()
   local i old new status
   git_ro diff --text --no-ext-diff --no-textconv --no-renames --raw -z \
-    "$BASE...$HEAD" > "$TMP_DIR/raw" || incomplete "git diff falhou"
+    "$BASE" "$MERGED" > "$TMP_DIR/raw" || incomplete "git diff falhou"
   mapfile -d '' -t recs < "$TMP_DIR/raw"
   for ((i = 0; i + 1 < ${#recs[@]}; i += 2)); do
     read -r old new _ _ status <<< "${recs[i]#:}"
@@ -244,11 +273,11 @@ rule_signature() {
 # verificadores (id, name: ou qualquer outro lugar do arquivo).
 rule_homonym() {
   local files f c text
-  files="$(workflows_at "$HEAD")"
+  files="$(workflows_at "$MERGED")"
   while IFS= read -r f; do
     is_workflow "$f" || continue
     [ "$f" != "$VERIFIER_WORKFLOW" ] || continue
-    text="$(blob_of "$HEAD" "$f")"
+    text="$(blob_of "$MERGED" "$f")"
     text="${text,,}"
     for c in "${VERIFIER_CHECKS[@]}"; do
       if [[ "$text" == *"$c"* ]]; then
@@ -292,12 +321,14 @@ main() {
   local r
   parse_args "$@"
   setup
-  load_diff
   rule_fork
-  rule_signature
-  rule_controls
-  rule_homonym
-  rule_structure
+  if merge_target; then
+    load_diff
+    rule_signature
+    rule_controls
+    rule_homonym
+    rule_structure
+  fi
   if [ ${#REASONS[@]} -eq 0 ]; then
     printf 'governança: aceito (%d arquivo(s) no diff)\n' "${#RAW_PATH[@]}" >&2
     exit 0
