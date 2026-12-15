@@ -26,11 +26,12 @@
 #     salvo "# shellcheck disable=<código> # <motivo>" com um código só, da
 #     lista governance/shellcheck-allowed.txt; "disable=" no .shellcheckrc;
 #   - em workflow, linha nova com BASH_ENV ou ENV (com caixa, palavra
-#     inteira): o bash lê esse arquivo antes de cada passo (D05-95);
-#   - em workflow, linha nova com chave que a tabela não lê por texto:
-#     escape (\) em chave entre aspas duplas, tag (! ou !!), âncora (&) ou
-#     alias (*) antes da chave, chave explícita "? " ou merge "<<:"; recusada
-#     como yaml-nao-suportado, nunca aceita sem ler.
+#     inteira), só como texto: o bash lê esse arquivo antes de cada passo
+#     (D05-95);
+#   - em workflow, linha nova com TAB, ou com chave que a tabela não lê por
+#     texto: escape (\) em chave entre aspas duplas, tag (! ou !!), âncora
+#     (&) ou alias (*) antes da chave, chave explícita "? " ou merge "<<:";
+#     recusada como yaml-nao-suportado, nunca aceita sem ler.
 # Não pega: continuação de um "if: >-" de várias linhas, .SkipNow passado
 # como valor (f := t.SkipNow; f()), passo apagado de dentro de um job, "on:"
 # ou paths-ignore que impedem o workflow de rodar, "exit 0" novo no gate.sh,
@@ -43,9 +44,12 @@
 # build e o lint não olham essa pasta; importado, o passo "pacotes
 # permitidos" o acusa, ADR 0002), job criado por matrix ou workflow
 # reutilizável com nome calculado (R4), "run:" trocado no passo do gate da
-# CI (fica com o R2).
-# Falso positivo conhecido: linha de um "run: |" que começa com "shell:",
-# "defaults:" ou "if:" (o texto do script é lido como chave).
+# CI, o conteúdo de um run: que monta o BASH_ENV por partes ou reescreve o
+# gate.sh num passo anterior, e env: calculado por expressão (fica com o R2).
+# Falsos positivos conhecidos, que falham fechado: linha de um "run: |" que
+# começa com "shell:", "defaults:", "if:", "! " ou "* "; que tem ", *" ou
+# "{!"; que traz \ dentro de "..." num item ("- "); que traz ENV num
+# comentário ou em --build-arg ENV=. O texto do script é lido como YAML.
 
 job_ids() {
   blob_of "$1" "$2" | awk -v q="'" -f "$GOV_DIR/job-ids.awk"
@@ -127,6 +131,9 @@ BASH_ENV_RE='(^|[^A-Za-z0-9_])(BASH_ENV|ENV)([^A-Za-z0-9_]|$)'
 
 # Linhas novas de workflow que a tabela não pega por texto (D05-95).
 check_workflow_lines() { # <caminho> <linhas>
+  if [[ "$2" == *$'\t'* ]]; then
+    refuse yaml-nao-suportado "$(show "$1") ganha TAB; o R3 não lê essa forma de YAML"
+  fi
   if printf '%s\n' "$2" | grep -a -E -e "$YAML_KEY_TRICK_RE" > /dev/null; then
     refuse yaml-nao-suportado "$(show "$1") ganha chave com escape, tag, âncora, alias, ? ou <<; o R3 não lê essa forma de YAML"
   fi

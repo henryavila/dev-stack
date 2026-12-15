@@ -72,6 +72,22 @@ case_chave_yaml_disfarcada() {
   expect 0
 }
 
+# F12: TAB em linha nova de workflow falha fechado (as regexes só aceitam
+# espaço), também depois da chave e depois de "- ".
+case_tab_em_workflow() {
+  local ed
+  for ed in "s/^      - run: bash scripts\/gate.sh\$/&\n        shell\t: \"true {0}\"/" \
+    "s/^      - run: echo lint\$/      -\tshell: \"true {0}\"\n        run: echo lint/" \
+    "s/^jobs:\$/defaults:\n  run:\n    working-directory:\ttmp\njobs:/"; do
+    new_fixture
+    sed -i "$ed" "$REPO/.github/workflows/ci.yml"
+    pr_commit
+    sign operador
+    run_gov
+    expect 1 yaml-nao-suportado && [[ "$OUT" == *"ganha TAB"* ]] || { OUT="$ed: $OUT"; return 1; }
+  done
+}
+
 # Os workflows reais, inteiros como linhas novas, não têm chave disfarçada.
 case_workflows_reais_sem_chave_disfarcada() {
   local wf
@@ -105,6 +121,7 @@ case_bash_env() {
 
 case_shell_e_defaults; report "D05-95 shell: e defaults: novos em workflow pedem ADR" $?
 case_chave_yaml_disfarcada; report "D05-95 chave com escape, tag, ?, âncora, alias ou merge falha fechado" $?
+case_tab_em_workflow; report "F12 TAB em linha nova de workflow falha fechado" $?
 case_workflows_reais_sem_chave_disfarcada; report "D05-95 os workflows reais não têm chave disfarçada" $?
 case_bash_env; report "D05-95 BASH_ENV e ENV novos em workflow pedem ADR" $?
 

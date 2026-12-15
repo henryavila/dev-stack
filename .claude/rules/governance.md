@@ -25,7 +25,7 @@ Vale ao mexer nos workflows, no verificador de governança, no programa de assin
 | `# shellcheck disable=` sem ADR só na forma `# shellcheck disable=<código> # <motivo>`, com um código da lista `scripts/governance/shellcheck-allowed.txt` (hoje só o `SC2329`) | [0017](../../docs/adr/0017-governanca-protegida.md) |
 | Mantenha o `gate.sh` na forma que o `gate-steps.awk` lê: passo é `run_step <nome>` no começo da linha; um nome que some é passo perdido; o resto do `gate.sh` fica com a revisão do operador | [0017](../../docs/adr/0017-governanca-protegida.md) |
 | O `check-governance.sh` sai 2 se um auxiliar de `scripts/governance/` falta, é ilegível, é link ou não carrega, e se uma regex da tabela do R3 não compila; auxiliar novo entra no `GOV_LIBS` ou `GOV_DATA` dele | [0021](../../docs/adr/0021-modos-de-script-e-auxiliares-do-gate.md) |
-| YAML que o verificador não lê falha fechado (inclusive chave com escape, tag, âncora, alias, `?` ou `<<`); não afrouxe essa recusa | [0017](../../docs/adr/0017-governanca-protegida.md) |
+| YAML que o verificador não lê falha fechado (inclusive TAB e chave com escape, tag, âncora, alias, `?` ou `<<`); não afrouxe essa recusa | [0017](../../docs/adr/0017-governanca-protegida.md) |
 | PR de fork é recusado | [0017](../../docs/adr/0017-governanca-protegida.md) |
 | Assine só pelo `ssh-keygen.exe` do OpenSSH fixado no `.versions`, com chave `ed25519-sk` e toque | [0018](../../docs/adr/0018-assinatura-de-commit-no-wsl.md) |
 | O programa de assinatura roda da cópia instalada fora do clone, nunca do clone | [0018](../../docs/adr/0018-assinatura-de-commit-no-wsl.md) |
