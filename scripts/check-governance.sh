@@ -60,7 +60,7 @@ GOV_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/governance"
 # shellcheck source-path=SCRIPTDIR source=governance/controls.sh
 source "$GOV_DIR/controls.sh"
 
-REPO="" BASE="" HEAD="" EVENT="" TMP_DIR=""
+REPO="" BASE="" HEAD="" EVENT="" TMP_DIR="" EMPTY_TREE=""
 REASONS=()
 RAW_STATUS=() RAW_PATH=() RAW_OLDMODE=() RAW_NEWMODE=()
 
@@ -90,15 +90,19 @@ show() {
   printf '%s' "${1//[[:cntrl:]]/?}"
 }
 
-# Todo git do PR passa por aqui: nada configurado pelo repositório roda.
+# Todo git do PR passa por aqui: nada configurado pelo repositório roda, e os
+# atributos (.gitattributes do PR, core.attributesFile) não valem: a fonte
+# deles é a árvore vazia.
 git_ro() {
-  git -C "$REPO" --no-pager -c core.hooksPath=/dev/null -c core.fsmonitor=false \
-    -c core.pager=cat -c gpg.ssh.program=ssh-keygen "$@"
+  git -C "$REPO" --no-pager ${EMPTY_TREE:+"--attr-source=$EMPTY_TREE"} \
+    -c core.attributesFile=/dev/null -c core.hooksPath=/dev/null \
+    -c core.fsmonitor=false -c core.pager=cat -c gpg.ssh.program=ssh-keygen "$@"
 }
 
-# Diff com patch de um arquivo, sem driver externo e sem textconv.
+# Diff com patch de um arquivo, sempre como texto, sem driver externo e sem
+# textconv.
 patch_of() {
-  git_ro diff --no-ext-diff --no-textconv --no-renames --no-color -U0 \
+  git_ro diff --text --no-ext-diff --no-textconv --no-renames --no-color -U0 \
     "$BASE...$HEAD" -- ":(literal)$1"
 }
 
@@ -143,6 +147,8 @@ setup() {
   command -v git > /dev/null 2>&1 || incomplete "git ausente"
   [ -d "$REPO" ] || incomplete "--repo não é uma pasta: $(show "$REPO")"
   git_ro rev-parse --git-dir > /dev/null 2>&1 || incomplete "--repo não é um repositório git"
+  EMPTY_TREE="$(git_ro hash-object -t tree /dev/null)" ||
+    incomplete "não foi possível calcular a árvore vazia"
   resolve_commit BASE
   resolve_commit HEAD
   git_ro merge-base "$BASE" "$HEAD" > /dev/null 2>&1 ||
@@ -156,7 +162,7 @@ setup() {
 load_diff() {
   local -a recs=()
   local i old new status
-  git_ro diff --no-ext-diff --no-textconv --no-renames --raw -z \
+  git_ro diff --text --no-ext-diff --no-textconv --no-renames --raw -z \
     "$BASE...$HEAD" > "$TMP_DIR/raw" || incomplete "git diff falhou"
   mapfile -d '' -t recs < "$TMP_DIR/raw"
   for ((i = 0; i + 1 < ${#recs[@]}; i += 2)); do

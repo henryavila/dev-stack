@@ -57,7 +57,7 @@ check_added_patterns() {
   lines="$(patch_of "$p" | awk -v want=+ -f "$GOV_DIR/patch-lines.awk")"
   while IFS=$'\t' read -r k re what; do
     [ "$k" = "$kind" ] || continue
-    if printf '%s\n' "$lines" | grep -E -i -c -e "$re" > /dev/null; then
+    if printf '%s\n' "$lines" | grep -a -E -i -c -e "$re" > /dev/null; then
       refuse controle-desligado "$(show "$p") $what"
     fi
   done < "$GOV_DIR/disabling-lines.tsv"
