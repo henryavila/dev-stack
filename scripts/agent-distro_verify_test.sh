@@ -151,7 +151,8 @@ case_sudo() {
 }
 
 # O wsl.conf como o WSL o lê: seção e chave sem caixa, # comenta, o padrão
-# é true e vale a última linha.
+# é true e, com a chave repetida, vale a primeira linha, mesmo com valor
+# inválido (que deixa o padrão true).
 conf_says() { # <código> <conteúdo do wsl.conf>
   make_fake_root
   printf '%b' "$2" > "$ROOT/etc/wsl.conf"
@@ -166,7 +167,13 @@ case_append_path() {
   conf_says 1 '[interop]\nenabled=false\n' || return 1
   conf_says 1 '[automount]\nappendWindowsPath=false\n' || return 1
   conf_says 1 '[interop]\n# appendWindowsPath=false\n' || return 1
-  conf_says 1 '[interop]\nappendWindowsPath=false\nappendWindowsPath=true\n' || return 1
+  conf_says 0 '[interop]\nappendWindowsPath=false\nappendWindowsPath=true\n' || return 1
+  conf_says 0 '[interop]\nappendWindowsPath=false\n[Interop]\nappendwindowspath=true\n' || return 1
+  conf_says 1 '[interop]\nappendWindowsPath=true\nappendWindowsPath=false\n' || return 1
+  conf_says 1 '[interop]\nappendWindowsPath=nao\nappendWindowsPath=false\n' || return 1
+  conf_says 1 '[interop]\nappendWindowsPath=\nappendWindowsPath=false\n' || return 1
+  conf_says 1 '[interop]\nappendWindowsPath=false talvez\nappendWindowsPath=false\n' || return 1
+  conf_says 0 '[interop]\nappendWindowsPath = "false"\nappendWindowsPath=true\n' || return 1
   make_fake_root
   rm "$ROOT/etc/wsl.conf"
   expect 1 "FALHA: PATH do Windows fora do PATH" run_verify || return 1
@@ -206,7 +213,7 @@ case_wslg_gpu; report "verify: WSLg, lock do wayland ou 9p de drivers sai 1; X11
 case_mnt_wsl; report "verify: diretório atravessável em /mnt/wsl sai 1; /mnt/wsl ilegível ou só-x sai 2" $?
 case_discos; report "verify: disco legível sai 1; /dev ilegível sai 2" $?
 case_sudo; report "verify: sudo sem senha sai 1" $?
-case_append_path; report "verify: appendWindowsPath diferente de false no wsl.conf sai 1; ilegível sai 2" $?
+case_append_path; report "verify: appendWindowsPath diferente de false no wsl.conf (vale a primeira) sai 1; ilegível sai 2" $?
 case_falha_vence; report "verify: FALHA vence não verificado" $?
 case_rede; report "verify: AVISO lista portas do loopback e o modo espelhado" $?
 
