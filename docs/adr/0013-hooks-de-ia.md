@@ -20,7 +20,7 @@ Os antipadrões AP-1..AP-14 têm impressões digitais mecânicas (`--no-verify`,
 | Recusa | memória órfã; índice `.ai/memory/MEMORY.md` acima de 120 linhas; `.ai/memory/devstack-status.md` acima de 30 linhas; regra que carrega sempre (sem `paths:`) fora da lista de `keeping-rules-current`; link morto | as impressões digitais dos AP-x numa edição: `--no-verify`, `//nolint`, `t.Skip`, limite reduzido, exclusão nova em config de lint, `source` de hook, `\| grep -q`, assert de texto |
 
 - **Memória órfã:** arquivo-tópico de `.ai/memory/` sem linha-ponteiro no `MEMORY.md`.
-- **Fonte das impressões digitais:** o campo "Como reconhecer" de cada AP em `.ai/memory/antipatterns.md`.
+- **Lista fechada:** as impressões digitais do `adversarial-review` são só as oito da tabela, as do D08. O campo "Como reconhecer" de cada AP em `.ai/memory/antipatterns.md` só inspira itens novos, e cada item novo entra por ADR.
 
 **Contrato comum:**
 - **Entrada:** a lista dos arquivos alterados.
