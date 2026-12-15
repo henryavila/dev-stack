@@ -1,9 +1,65 @@
 #!/usr/bin/env bash
-# Itens do verify.sh que rodam um programa para sondar o efeito (o sudo, a
-# sonda MZ e a sonda do vsock até o 9P do Windows) e o AVISO da rede.
-# Biblioteca: o verify.sh a carrega do diretório dele, e ela usa o report, o
-# verdict, o rooted, o find_tool e as constantes dele. Na cópia de root, o
-# check_self confere que ela é de root, como o verify.sh e o vsock-probe.sh.
+# Itens do verify.sh sobre o que a VM divide com o Windows e as outras distros
+# (WSLg e GPU, /mnt/wsl, discos e o AVISO da rede) e os que rodam um programa
+# para sondar o efeito (o sudo, a sonda MZ e a sonda do vsock até o 9P do
+# Windows). Biblioteca: o verify.sh a carrega do diretório dele, depois do
+# check_self e, da cópia de root, só se ela e a pasta são de root sem escrita
+# de outros. Ela usa o report, o verdict, o add, o rooted, o unlistable, o
+# find_tool, o MOUNT_LINES e as constantes dele.
+
+# WSLg dá o clipboard do Windows por wayland/X11 em /mnt/wslg; a GPU monta o
+# DriverStore do Windows em /usr/lib/wsl por 9p. O wayland-N.lock também
+# conta: o /run é tmpfs, então o lock é de um compositor deste boot.
+check_wslg_gpu() {
+  local label="WSLg e GPU do Windows desligados" found="" blind="" f line mnt
+  [ ! -e "$(rooted /mnt/wslg)" ] || add found "/mnt/wslg existe"
+  ! unlistable "$(rooted /tmp/.X11-unix)" || add blind "/tmp/.X11-unix"
+  [ "$MOUNTS_OK" -eq 1 ] || add blind "/proc/mounts"
+  for f in "$(rooted /tmp/.X11-unix)"/X* "$(rooted /run/user)"/*/wayland-*; do
+    [ -e "$f" ] || [ -L "$f" ] || continue
+    add found "socket ${f#"${ROOT%/}"}"
+  done
+  for line in "${MOUNT_LINES[@]}"; do
+    read -r _ mnt _ <<< "$line"
+    case "$mnt" in
+      /usr/lib/wsl/* | /mnt/wslg | /mnt/wslg/*) add found "montagem em $mnt" ;;
+    esac
+  done
+  verdict "$label" "$found" "$blind"
+}
+
+# /mnt/wsl é compartilhado por todas as distros do WSL 2. Um diretório que o
+# usuário atravessa abre arquivos por caminho conhecido, mesmo sem listar; só
+# passa o diretório vazio e legível, ou o que ele não atravessa.
+check_mnt_wsl() {
+  local label="/mnt/wsl sem diretório de outra distro" dir entry found="" blind=""
+  local -a inside=()
+  dir="$(rooted /mnt/wsl)"
+  ! unlistable "$dir" || blind="/mnt/wsl"
+  shopt -s nullglob dotglob
+  for entry in "$dir"/*; do
+    [ -d "$entry" ] && [ -x "$entry" ] || continue
+    if [ -r "$entry" ]; then
+      inside=("$entry"/*)
+      [ "${#inside[@]}" -gt 0 ] || continue
+    fi
+    add found "/mnt/wsl/${entry##*/}"
+  done
+  shopt -u nullglob dotglob
+  verdict "$label" "$found" "$blind"
+}
+
+# O disco de cada distro rodando aparece em /dev/sd*; o grupo dono (disk) lê
+# o ext4 de outra distro sem root.
+check_disks() {
+  local label="discos das distros ilegíveis" found="" blind="" dev
+  ! unlistable "$(rooted /dev)" || blind="/dev"
+  for dev in "$(rooted /dev)"/sd* "$(rooted /dev)"/vd* "$(rooted /dev)"/nvme*; do
+    [ -e "$dev" ] && [ -r "$dev" ] || continue
+    add found "${dev##*/} legível (grupo $("$STAT" -c %G "$dev"))"
+  done
+  verdict "$label" "$found" "$blind"
+}
 
 # Root na distro monta o C: e o disco de outra distro.
 check_sudo() {
@@ -86,8 +142,12 @@ check_network() {
   report aviso "$label" "modo $mode; portas TCP em escuta no loopback: ${ports:-nenhuma}"
 }
 
-# Os quatro itens, na ordem da saída do verify.sh.
+# Os sete itens, na ordem da saída do verify.sh. Os rótulos ficam também no
+# PROBE_LABELS do verify.sh, para quando a biblioteca não é carregada.
 run_probes() {
+  check_wslg_gpu
+  check_mnt_wsl
+  check_disks
   check_sudo
   check_exec_probe
   check_vsock_probe

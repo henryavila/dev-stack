@@ -172,7 +172,7 @@ case_sem_suporte() {
   vsock_says "não verificado" "vsock-probe.sh" || return 1
   cp "$VERIFY" "$FAKE/solo/"
   run_sealed "$FAKE/solo/verify.sh" ""
-  [[ "$OUT" == *"não verificado: sondas do sudo, MZ e vsock, e rede: verify-sondas.sh ausente"* ]]
+  [[ "$OUT" == *"não verificado: $LABEL: verify-sondas.sh ausente"* ]]
 }
 
 # Só o código 0 com a linha de sucesso é ok: sonda vazia, sonda cortada antes

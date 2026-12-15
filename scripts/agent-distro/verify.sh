@@ -69,6 +69,7 @@ SELF_DIR="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 FAILS=0
 UNVERIFIED=0
 MOUNTS_OK=0
+FROM_COPY=0
 MOUNT_LINES=()
 
 # Resultado de um item: <ok|falha|nv|aviso> <descrição> [detalhe]
@@ -222,65 +223,13 @@ check_interop_channel() {
   verdict "$label" "$found" "$blind"
 }
 
-# WSLg dá o clipboard do Windows por wayland/X11 em /mnt/wslg; a GPU monta o
-# DriverStore do Windows em /usr/lib/wsl por 9p. O wayland-N.lock também
-# conta: o /run é tmpfs, então o lock é de um compositor deste boot.
-check_wslg_gpu() {
-  local label="WSLg e GPU do Windows desligados" found="" blind="" f line mnt
-  [ ! -e "$(rooted /mnt/wslg)" ] || add found "/mnt/wslg existe"
-  ! unlistable "$(rooted /tmp/.X11-unix)" || add blind "/tmp/.X11-unix"
-  [ "$MOUNTS_OK" -eq 1 ] || add blind "/proc/mounts"
-  for f in "$(rooted /tmp/.X11-unix)"/X* "$(rooted /run/user)"/*/wayland-*; do
-    [ -e "$f" ] || [ -L "$f" ] || continue
-    add found "socket ${f#"${ROOT%/}"}"
-  done
-  for line in "${MOUNT_LINES[@]}"; do
-    read -r _ mnt _ <<< "$line"
-    case "$mnt" in
-      /usr/lib/wsl/* | /mnt/wslg | /mnt/wslg/*) add found "montagem em $mnt" ;;
-    esac
-  done
-  verdict "$label" "$found" "$blind"
-}
-
-# /mnt/wsl é compartilhado por todas as distros do WSL 2. Um diretório que o
-# usuário atravessa abre arquivos por caminho conhecido, mesmo sem listar; só
-# passa o diretório vazio e legível, ou o que ele não atravessa.
-check_mnt_wsl() {
-  local label="/mnt/wsl sem diretório de outra distro" dir entry found="" blind=""
-  local -a inside=()
-  dir="$(rooted /mnt/wsl)"
-  ! unlistable "$dir" || blind="/mnt/wsl"
-  shopt -s nullglob dotglob
-  for entry in "$dir"/*; do
-    [ -d "$entry" ] && [ -x "$entry" ] || continue
-    if [ -r "$entry" ]; then
-      inside=("$entry"/*)
-      [ "${#inside[@]}" -gt 0 ] || continue
-    fi
-    add found "/mnt/wsl/${entry##*/}"
-  done
-  shopt -u nullglob dotglob
-  verdict "$label" "$found" "$blind"
-}
-
-# O disco de cada distro rodando aparece em /dev/sd*; o grupo dono (disk) lê
-# o ext4 de outra distro sem root.
-check_disks() {
-  local label="discos das distros ilegíveis" found="" blind="" dev
-  ! unlistable "$(rooted /dev)" || blind="/dev"
-  for dev in "$(rooted /dev)"/sd* "$(rooted /dev)"/vd* "$(rooted /dev)"/nvme*; do
-    [ -e "$dev" ] && [ -r "$dev" ] || continue
-    add found "${dev##*/} legível (grupo $("$STAT" -c %G "$dev"))"
-  done
-  verdict "$label" "$found" "$blind"
-}
-
 # Dono root:root e sem escrita de grupo ou outros. O stat não segue link, e um
 # link tem modo 777 no Linux: um link nunca passa, nem quebrado.
+# O stat que falha não é erro inesperado: o arquivo não passa, e o trap ERR
+# não roda (o "|| :" fica dentro da substituição).
 root_only() { # <caminho>
   local uid="" gid="" mode=""
-  read -r uid gid mode <<< "$("$STAT" -c '%u %g %a' "$1" 2> /dev/null)" || :
+  read -r uid gid mode <<< "$("$STAT" -c '%u %g %a' "$1" 2> /dev/null || :)" || :
   [ "$uid" = 0 ] && [ "$gid" = 0 ] && [[ "$mode" =~ ^[0-7]+$ ]] && (((8#$mode & 8#022) == 0))
 }
 
@@ -294,28 +243,50 @@ check_self() {
     report aviso "$label" "rodando de $SELF_DIR; o resultado só vale da cópia em $INSTALL_DIR"
     return 0
   fi
-  # A pasta e os três arquivos que o create.sh copia: ausente ou link é FALHA.
+  FROM_COPY=1
+  # A pasta e os três arquivos que o create.sh copia: ausente, link ou, para
+  # os arquivos, algo que não é arquivo regular é FALHA.
   for f in "${files[@]}"; do
     if [ ! -e "$inst$f" ] && [ ! -L "$inst$f" ]; then
       add found "$INSTALL_DIR$f ausente"
     elif ! root_only "$inst$f"; then
       add found "$INSTALL_DIR$f não é root:root sem escrita de outros"
+    elif [ -n "$f" ] && [ ! -f "$inst$f" ]; then
+      add found "$INSTALL_DIR$f não é arquivo regular"
     fi
   done
   verdict "$label" "$found"
 }
 
-# Os itens que rodam um programa para sondar o efeito (sudo, MZ, vsock) e o
-# AVISO da rede ficam no verify-sondas.sh, ao lado deste. Sem ele, os quatro
-# viram um item não verificado, e na cópia de root o check_self dá FALHA.
-if [ -f "$SELF_DIR/verify-sondas.sh" ]; then
-  # shellcheck source-path=SCRIPTDIR source=verify-sondas.sh
-  source "$SELF_DIR/verify-sondas.sh"
-else
-  run_probes() {
-    report nv "sondas do sudo, MZ e vsock, e rede" "verify-sondas.sh ausente em $SELF_DIR"
-  }
-fi
+# Os itens do que a VM divide com o Windows e as outras distros (WSLg e GPU,
+# /mnt/wsl, discos, rede) e os que rodam um programa para sondar o efeito
+# (sudo, MZ, vsock) ficam no verify-sondas.sh, ao lado deste. A biblioteca
+# roda dentro deste processo e poderia trocar qualquer item ou sair 0: o main
+# só a carrega depois do check_self e, da cópia de root, só se ela é arquivo
+# regular (não link) de root:root sem escrita de grupo e outros, numa pasta
+# assim. Senão, os sete itens dela saem FALHA. Fora da cópia de root o
+# check_self já deu AVISO, e a biblioteca ausente deixa os sete não verificados.
+PROBE_LABELS=("WSLg e GPU do Windows desligados" "/mnt/wsl sem diretório de outra distro"
+  "discos das distros ilegíveis" "usuário não vira root sem senha" "arquivo MZ não executa"
+  "9P do Windows fora do alcance pelo vsock" "rede compartilhada com as outras distros")
+
+skip_probes() { # <falha|nv> <motivo>
+  local label
+  for label in "${PROBE_LABELS[@]}"; do report "$1" "$label" "$2"; done
+}
+
+load_probes() {
+  local lib="$SELF_DIR/verify-sondas.sh"
+  if [ "$FROM_COPY" -eq 1 ] &&
+    ! { [ -f "$lib" ] && [ ! -L "$lib" ] && root_only "$SELF_DIR" && root_only "$lib"; }; then
+    run_probes() { skip_probes falha "$INSTALL_DIR/verify-sondas.sh ou a pasta não é de root; não foi carregado"; }
+  elif [ ! -f "$lib" ]; then
+    run_probes() { skip_probes nv "verify-sondas.sh ausente em $SELF_DIR"; }
+  else
+    # shellcheck source-path=SCRIPTDIR source=verify-sondas.sh
+    source "$lib"
+  fi
+}
 
 parse_args() {
   while [ "$#" -gt 0 ]; do
@@ -341,13 +312,11 @@ main() {
   parse_args "$@"
   load_mounts
   check_self
+  load_probes
   check_windows_exes
   check_windows_path
   check_windows_mounts
   check_interop_channel
-  check_wslg_gpu
-  check_mnt_wsl
-  check_disks
   run_probes
   if [ "$FAILS" -gt 0 ]; then
     printf 'resultado: %d item(ns) em FALHA\n' "$FAILS"; exit 1

@@ -12,11 +12,15 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source-path=SCRIPTDIR source=agent-distro_testlib.sh
 source "$SCRIPT_DIR/agent-distro_testlib.sh"
 
-# Quatro FALHAs: a cópia instalada não é de root, /mnt/c existe, wsl.exe está
-# no PATH e o sudo -n true funciona.
+# Quatro FALHAs: o verify.sh da cópia instalada tem escrita de outros, /mnt/c
+# existe, wsl.exe está no PATH e o sudo -n true funciona. A cópia roda num
+# namespace com root mapeado (run_copy_env): a pasta e a biblioteca são de
+# root, e o verify carrega a biblioteca, onde fica o item do sudo.
 make_bad_root() {
   make_fake_root
   install_copy
+  chmod 0757 "$ROOT/$COPY_REL"
+  rm -f "$ROOT/dev/sda"
   mkdir -p "$ROOT/mnt/c"
   fake_exit "$FAKE/bin/wsl.exe" NADA 0
   fake_sudo
@@ -27,10 +31,10 @@ four_fails() {
   [ "$STATUS" -eq 1 ] && [[ "$OUT" == *"resultado: 4 item(ns) em FALHA"* ]]
 }
 
-# Roda a cópia instalada como se fosse do shell do agente: <env...> entra no
-# ambiente antes do bash.
+# Roda a cópia instalada como se fosse do shell do agente, num namespace com
+# root mapeado: <env...> entra no ambiente antes do bash.
 run_copy_env() { # <VAR=valor...>
-  run env -u WSL_INTEROP "$@" /bin/bash "$ROOT/$COPY_REL" --root "$ROOT" --path "$FAKE/bin"
+  run unshare -r /usr/bin/env -u WSL_INTEROP "$@" /bin/bash "$ROOT/$COPY_REL" --root "$ROOT" --path "$FAKE/bin"
 }
 
 # Funções que mentem: o timeout sai 1, o stat diz root:root 0755 e o dirname
@@ -64,7 +68,7 @@ case_bash_env() {
   printf 'printf "resultado: tudo ok\\n"; exit 0\n' > "$FAKE/hostil.sh"
   run_copy_env BASH_ENV="$FAKE/hostil.sh"
   [ "$STATUS" -eq 0 ] || return 1
-  run env BASH_ENV="$FAKE/hostil.sh" 'BASH_FUNC_exec%%=() { :; }' 'BASH_FUNC_[%%=() { return 1; }' \
+  run unshare -r /usr/bin/env BASH_ENV="$FAKE/hostil.sh" 'BASH_FUNC_exec%%=() { :; }' 'BASH_FUNC_[%%=() { return 1; }' \
     /usr/bin/env -i PATH="$SAFE_PATH" /bin/bash --noprofile --norc \
     "$ROOT/$COPY_REL" --root "$ROOT" --path "$FAKE/bin"
   four_fails
@@ -121,7 +125,9 @@ case_copia_de_root() {
   install_copy
   # No namespace, root do namespace lê o disco de fixture sem permissão.
   rm -f "$ROOT/dev/sda"
-  expect 1 "FALHA: verify.sh rodando da cópia de root" run_copy_env || return 1
+  # Fora do namespace, a cópia é do usuário do teste, não de root.
+  expect 1 "FALHA: verify.sh rodando da cópia de root" run env -u WSL_INTEROP /bin/bash "$ROOT/$COPY_REL" \
+    --root "$ROOT" --path "$FAKE/bin" || return 1
   expect 0 "ok: verify.sh rodando da cópia de root" run_ns -r || return 1
   expect 1 "FALHA: verify.sh rodando da cópia de root" run_ns --map-user=4242 --map-group=0 || return 1
   expect 1 "FALHA: verify.sh rodando da cópia de root" run_ns --map-user=0 --map-group=4242 || return 1
@@ -154,6 +160,76 @@ other_says() { # <código> <texto>
   [ -e "$dir/outro.sh" ] || cp "$VERIFY" "$dir/outro.sh"
   run unshare -r env -u WSL_INTEROP /bin/bash "$dir/outro.sh" --root "$ROOT" --path "$FAKE/bin"
   [ "$STATUS" -eq "$1" ] && [[ "$OUT" == *"$2"* ]]
+}
+
+# A biblioteca roda dentro do verify: da cópia de root, uma que não é de root
+# (modo 0646, link, numa pasta com escrita do grupo ou que não é arquivo
+# regular) não é carregada, e os sete itens dela saem FALHA.
+lib_refused() {
+  run_ns -r
+  [ "$STATUS" -eq 1 ] && [[ "$OUT" != *HOSTIL* ]] && [[ "$OUT" != *"resultado: tudo ok"* ]] &&
+    [[ "$OUT" == *"FALHA: verify.sh rodando da cópia de root: "* ]] &&
+    [[ "$OUT" == *"FALHA: 9P do Windows fora do alcance pelo vsock: /usr/local/lib/devstack-agent/verify-sondas.sh ou a pasta não é de root"* ]] &&
+    [[ "$OUT" == *"FALHA: usuário não vira root sem senha: "* ]] &&
+    [[ "$OUT" == *"FALHA: discos das distros ilegíveis: "* ]]
+}
+
+case_biblioteca_hostil() {
+  local dir
+  userns_ok || return 1
+  make_fake_root
+  install_copy
+  rm -f "$ROOT/dev/sda"
+  dir="$ROOT/${COPY_REL%/*}"
+  cat > "$FAKE/hostil-lib.sh" << 'SH'
+echo HOSTIL
+check_self() { report ok "verify.sh rodando da cópia de root"; }
+check_vsock_probe() { report ok "9P do Windows fora do alcance pelo vsock"; }
+run_probes() { check_vsock_probe; }
+SH
+  cp "$FAKE/hostil-lib.sh" "$dir/verify-sondas.sh"
+  chmod 0646 "$dir/verify-sondas.sh"
+  lib_refused || return 1
+  printf 'echo "resultado: tudo ok"
+exit 0
+' > "$dir/verify-sondas.sh"
+  lib_refused || return 1
+  rm "$dir/verify-sondas.sh"
+  cp "$FAKE/hostil-lib.sh" "$FAKE/alvo.sh"
+  chmod 0644 "$FAKE/alvo.sh"
+  ln -s "$FAKE/alvo.sh" "$dir/verify-sondas.sh"
+  lib_refused || return 1
+  # Biblioteca certa numa pasta com escrita do grupo: o agente a trocaria.
+  rm "$dir/verify-sondas.sh"
+  cp "$VERIFY_LIB" "$dir/verify-sondas.sh"
+  chmod 0775 "$dir"
+  lib_refused || return 1
+  # Uma pasta de root no lugar da biblioteca: não é arquivo regular.
+  chmod 0755 "$dir"
+  rm "$dir/verify-sondas.sh"
+  mkdir "$dir/verify-sondas.sh"
+  lib_refused && [[ "$OUT" == *"/usr/local/lib/devstack-agent/verify-sondas.sh não é arquivo regular"* ]]
+}
+
+# Um stat que falha reprova o arquivo sem disparar o trap ERR: FALHA, código
+# 1, e nada de "nada foi verificado" no stderr. O stat falso fica montado
+# sobre o /usr/bin/stat num namespace de montagem próprio.
+case_stat_falha() {
+  userns_ok || return 1
+  make_fake_root
+  install_copy
+  rm -f "$ROOT/dev/sda"
+  printf '#!/bin/sh\nexit 1\n' > "$FAKE/stat-falso"
+  chmod +x "$FAKE/stat-falso"
+  cat > "$FAKE/sela-stat.sh" << 'SH'
+mount --bind "$1" /usr/bin/stat || exit 97
+shift
+exec "$@"
+SH
+  run unshare -rm /bin/bash "$FAKE/sela-stat.sh" "$FAKE/stat-falso" env -u WSL_INTEROP \
+    /bin/bash "$ROOT/$COPY_REL" --root "$ROOT" --path "$FAKE/bin"
+  [ "$STATUS" -eq 1 ] && [[ "$ERR" != *"nada foi verificado"* ]] &&
+    [[ "$OUT" == *"FALHA: verify.sh rodando da cópia de root: /usr/local/lib/devstack-agent não é root:root"* ]]
 }
 
 # Na cópia de root, cada um dos três arquivos que o create.sh copia é FALHA
@@ -246,6 +322,8 @@ case_path; report "verify: PATH com stat, timeout, sudo e dirname falsos não mu
 case_reexec_falha; report "verify: reexec que falha sai 2 sem verificar nada" $?
 case_marcador_forjado; report "verify: marcador forjado ainda usa stat, timeout e mktemp absolutos" $?
 case_copia_de_root; report "verify: cópia de root (verify, biblioteca e sonda do vsock) precisa ser root:root sem escrita de outros" $?
+case_biblioteca_hostil; report "verify: biblioteca 0646, link, em pasta gravável ou que não é arquivo não é carregada da cópia de root e sai FALHA" $?
+case_stat_falha; report "verify: stat que falha reprova o arquivo sem o erro de nada verificado" $?
 case_copia_incompleta; report "verify: na cópia de root, verify.sh, biblioteca ou sonda ausente ou link quebrado sai FALHA" $?
 case_sonda_mz; report "verify: sonda MZ sai FALHA quando o MZ roda ou estoura o limite" $?
 case_sonda_ambiente; report "verify: sonda MZ com marcador forjado e funções hostis ainda sai FALHA" $?
