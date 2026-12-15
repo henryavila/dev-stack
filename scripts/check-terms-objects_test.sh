@@ -112,6 +112,60 @@ case_rotulo_mensagem() {
     [ "$OUT" = "commit $c: (mensagem):1: termo proibido"$'\n'"commit $c (mensagem):1: termo proibido" ]
 }
 
+# Re-revisão F1: um marcador de assinatura falso no meio da mensagem da tag
+# não esconde o que vem depois, em PGP e em SSH.
+case_tag_assinatura_falsa() {
+  local kind
+  base_repo || return 1
+  for kind in PGP SSH; do
+    printf 'limpa\n-----BEGIN %s SIGNATURE-----\n%s\n' "$kind" "$T_A" > "$REPO/.git/msg-tag"
+    cgit tag -a -F "$REPO/.git/msg-tag" "v-$kind" || return 1
+    run_objects "tag $(rev "v-$kind")"$'\n'
+    found "tag $(short "v-$kind") (mensagem):3: termo proibido" || return 1
+  done
+}
+
+# Re-revisão F2: o gpgsig do commit é conferido, na primeira linha e na
+# linha de continuação.
+case_gpgsig() {
+  local c sig line=3
+  base_repo || return 1
+  for sig in "valor-$T_A" $'-----BEGIN PGP SIGNATURE-----\n '"$T_A"$'\n -----END PGP SIGNATURE-----'; do
+    c="$(printf 'tree %s\nauthor a <a@x.invalid> 1 +0000\ncommitter a <a@x.invalid> 1 +0000\ngpgsig %s\n\nlimpo\n' \
+      "$(rev 'HEAD^{tree}')" "$sig" |
+      git -C "$REPO" hash-object -t commit -w --literally --stdin)" || return 1
+    run_objects "commit $c"$'\n'
+    found "commit $(short "$c") (cabeçalho):$line: termo proibido" || return 1
+    line=4
+  done
+}
+
+# Re-revisão F3: o cache de caminho não pula o blob. O mesmo caminho, limpo
+# no primeiro commit e com o termo no segundo, acusa no segundo.
+case_cache_caminho() {
+  local c1
+  base_repo || return 1
+  c1="$(rev HEAD)"
+  echo "$T_A" >> "$REPO/LEIA"
+  cgit commit -q -a -m limpo || return 1
+  run_objects "commit $c1"$'\n'"commit $(rev HEAD)"$'\n'
+  found "commit $(short HEAD): LEIA:2: termo proibido"
+}
+
+# Re-revisão F4: a mensagem sai em UTF-8 mesmo com i18n.logOutputEncoding
+# hostil na configuração global.
+case_encoding_hostil() {
+  local term="$T_B-se""cret"$'\xc3\xa1' cfg
+  base_repo || return 1
+  cfg="$REPO/.git/global-hostil"
+  printf '[i18n]\n\tlogOutputEncoding = ISO-8859-1\n' > "$cfg"
+  echo outro >> "$REPO/LEIA"
+  cgit commit -q -a -m "assunto $term" || return 1
+  run_check env GIT_CONFIG_GLOBAL="$cfg" FORBIDDEN_TERMS="$term" \
+    bash -c 'printf "%s" "$1" | bash "$2" --objects' _ "commit $(rev HEAD)"$'\n' "$CHECK"
+  found "commit $(short HEAD) (mensagem):1: termo proibido" "$term"
+}
+
 # Registro malformado sai 2 sem repetir o valor.
 case_registro_invalido() {
   local blob rec
@@ -170,6 +224,10 @@ case_mensagem_latin1; report "--objects: mensagem em ISO-8859-1 é lida em UTF-8
 case_autor_email; report "--objects: termo no e-mail do autor" $?
 case_cabecalho_extra; report "--objects: termo em cabeçalho extra do commit" $?
 case_rotulo_mensagem; report "--objects: arquivo (mensagem) não se confunde com a mensagem" $?
+case_tag_assinatura_falsa; report "--objects: marcador de assinatura falso na tag não esconde o termo" $?
+case_gpgsig; report "--objects: termo no gpgsig e na continuação dele" $?
+case_cache_caminho; report "--objects: caminho em cache ainda confere o blob" $?
+case_encoding_hostil; report "--objects: logOutputEncoding hostil não muda a leitura" $?
 case_registro_invalido; report "--objects: registro malformado sai 2 sem o valor" $?
 case_argv_so_sha; report "--objects: só sha vai ao argv do git" $?
 case_sem_biblioteca; report "--objects: sem a biblioteca sai 2" $?

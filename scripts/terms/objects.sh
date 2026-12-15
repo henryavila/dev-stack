@@ -16,21 +16,20 @@
 declare -gA SEEN=()
 
 # Separa o objeto cru de $OBJ_TMP em cabeçalhos ($HDR) e mensagem ($MSG).
-# Saem os cabeçalhos que são só sha (tree, parent, object), a linha "commit
-# <sha>" do git log e a assinatura: o gpgsig do commit e o bloco do fim da
-# mensagem da tag, que são base64. A mensagem do git log --pretty=raw vem
-# recuada em quatro espaços. LC_ALL=C: o awk lê bytes, sem validar UTF-8.
+# Só saem as linhas que são exatamente um sha (tree, parent, object) e a
+# linha "commit <sha>" do git log. A assinatura fica: o gpgsig do commit, com
+# as linhas de continuação, e o bloco do fim da mensagem da tag são
+# conferidos como o resto, porque um marcador falso esconderia texto livre.
+# A mensagem do git log --pretty=raw vem recuada em quatro espaços.
+# LC_ALL=C: o awk lê bytes, sem validar UTF-8.
 read -r -d '' SPLIT_AWK << 'AWK' || :
 BEGIN { hdr = ENVIRON["HDR"]; msg = ENVIRON["MSG"]; tag = ENVIRON["TAG"] }
 NR == 1 && /^commit [0-9a-f]+$/ { next }
 !body && $0 == "" { body = 1; next }
-!body && /^ / { if (!sig) print > hdr; next }
 !body {
-  sig = ($0 ~ /^gpgsig(-sha256)? /)
-  if (!sig && $0 !~ /^(tree|parent|object) [0-9a-f]+$/) print > hdr
+  if ($0 !~ /^(tree|parent|object) [0-9a-f]+$/) print > hdr
   next
 }
-tag && /^-----BEGIN (PGP|SSH) SIGNATURE-----$/ { exit }
 { if (!tag) sub(/^    /, ""); print > msg }
 AWK
 

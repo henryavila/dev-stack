@@ -317,6 +317,20 @@ case_push_mensagem_tag() {
   push_refused "tag $t (mensagem):1: termo proibido"
 }
 
+# Re-revisão F1: um marcador de assinatura falso na mensagem da tag não
+# esconde o termo que vem depois, em PGP e em SSH.
+case_push_tag_assinatura_falsa() {
+  local kind t
+  terms_repo || return 1
+  for kind in PGP SSH; do
+    printf 'nota\n-----BEGIN %s SIGNATURE-----\n%s\n' "$kind" "$TERM_X" > "$REPO/.git/msg-tag"
+    "${GIT[@]}" -C "$REPO" tag -a -F "$REPO/.git/msg-tag" "v-$kind" || return 1
+    t="$(git -C "$REPO" rev-parse --short "v-$kind")"
+    tgit push -q "$BARE" "refs/tags/v-$kind"
+    push_refused "tag $t (mensagem):3: termo proibido" || return 1
+  done
+}
+
 # F4: o xtrace herdado pelo SHELLOPTS não mostra o nome da ref.
 case_push_xtrace() {
   terms_repo || return 1
@@ -359,6 +373,7 @@ case_push_tag_anotada; report "pre-push confere tag anotada pelo commit" $?
 case_push_mensagem; report "pre-push recusa termo só na mensagem de commit, com outra caixa" $?
 case_push_nome_ref; report "pre-push recusa termo só no nome da ref" $?
 case_push_mensagem_tag; report "pre-push recusa termo só na mensagem de tag anotada" $?
+case_push_tag_assinatura_falsa; report "pre-push recusa termo depois de marcador de assinatura falso na tag" $?
 case_push_xtrace; report "pre-push com SHELLOPTS=xtrace não mostra o nome da ref" $?
 case_push_graft; report "pre-push confere o commit que um enxerto esconde" $?
 finish
