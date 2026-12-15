@@ -180,7 +180,7 @@ case_rede() {
 EOF
   mkdir -p "$ROOT/sys/class/net/loopback0"
   expect 0 "modo espelhado" run_verify || return 1
-  [[ "$OUT" == *"loopback: 22,5432"* ]]
+  [[ "$OUT" == *"loopback: 22,5432"$'\n'* ]]
 }
 
 # Cópia instalada: o verify roda de <root>/usr/local/lib/devstack-agent.
