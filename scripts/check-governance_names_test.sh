@@ -82,6 +82,53 @@ case_jobs_entre_aspas() {
   done
 }
 
+# Rodada 3: o R4 lê o YAML por linha. Num workflow novo ou alterado, jobs em
+# fluxo, job em fluxo e name: de job em bloco (> ou |) são recusados com
+# motivo próprio, em vez de passar sem o nome lido.
+case_yaml_nao_suportado() {
+  local -a wf
+  local i
+  for i in 1 2 3 4; do
+    case "$i" in
+      1) wf=('jobs: {lint: {name: governance-verifier, runs-on: ubuntu-latest}}') ;;
+      2) wf=('jobs:' '  lint: {name: governance-verifier, runs-on: ubuntu-latest}') ;;
+      3) wf=('jobs:' '  lint:' '    name: >-' '      governance-verifier' '    runs-on: ubuntu-latest') ;;
+      4) wf=('jobs:' '  lint:' '    name: |' '      terms-verifier' '    runs-on: ubuntu-latest') ;;
+    esac
+    new_fixture
+    w .github/workflows/outro.yml 'on: pull_request' "${wf[@]}"
+    pr_commit
+    sign operador
+    run_gov
+    expect 1 yaml-nao-suportado || { OUT="caso $i: $OUT"; return 1; }
+  done
+}
+
+# Um workflow comum (sequência compacta, name: com aspas e comentário, chaves
+# entre aspas) continua aceito; um workflow em fluxo que já estava na base e
+# que o PR não toca não trava o PR.
+case_yaml_comum_e_base() {
+  new_fixture
+  w .github/workflows/outro.yml 'name: outro' 'on: pull_request' 'jobs:' '  build:  # x' \
+    "    'name': \"build (linux)\"  # comentário" '    runs-on: ubuntu-latest' '    needs:' \
+    '    - lint' '    env: {A: b}' '    steps:' '    - name: passo' '      run: |' \
+    '        echo governance-verifier' '  "lint":' '    runs-on: ubuntu-latest' \
+    '    steps: [{run: "true"}]'
+  pr_commit
+  sign operador
+  run_gov
+  expect 0 || return 1
+  new_fixture
+  w .github/workflows/velho.yml 'on: pull_request' 'jobs: {velho: {runs-on: ubuntu-latest}}'
+  g add -A
+  g commit -q -m 'base em fluxo'
+  BASE="$(g rev-parse HEAD)"
+  w README.md '# fixture' 'mudou'
+  pr_commit
+  run_gov
+  expect 0
+}
+
 # Mutante vivo da rodada 2 (!injobs): um name: no nível do workflow, em
 # defaults: ou env:, antes ou depois de jobs:, não é name: de job. Depois de
 # jobs: os níveis do último job ainda estão guardados.
@@ -150,6 +197,8 @@ case_job_homonimo; report "R4 job governance-verifier em outro workflow" $?
 case_homonimo_so_name_de_job; report "R4 só olha o name: do job" $?
 case_homonimo_so_id_e_name; report "F12 R4 ignora o nome citado em comentário ou comando" $?
 case_jobs_entre_aspas; report "R4 com 'jobs': ou \"jobs\": entre aspas" $?
+case_yaml_nao_suportado; report "R4 recusa jobs ou job em fluxo e name: em bloco" $?
+case_yaml_comum_e_base; report "R4 aceita workflow comum e workflow em fluxo intocado da base" $?
 case_name_fora_de_jobs; report "R4 ignora name: em defaults: ou env: do workflow" $?
 case_domain; report "R5 internal/domain" $?
 case_pacote_de_topo_internal; report "R5 pacote de topo novo em internal/" $?
