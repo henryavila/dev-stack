@@ -7,8 +7,10 @@
 #
 # Com --refresh (D05-91), numa distro que já existe, só recopia como root o
 # verify.sh, o verify-sondas.sh e o vsock-probe.sh, lidos de um ref conferido
-# (--ref, padrão origin/main) pelo banco de objetos do git e nunca da árvore
-# de trabalho, e roda o verify.sh do mesmo jeito. Não roda o setup.sh, não
+# (--ref, padrão refs/remotes/origin/main) pelo banco de objetos do git e
+# nunca da árvore de trabalho, e roda o verify.sh do mesmo jeito. O ref é um
+# nome completo ou um SHA completo: um nome curto como origin/main o git
+# resolve antes por uma tag refs/tags/origin/main, que o agente pode publicar. Não roda o setup.sh, não
 # recria nem apaga a distro: o clone e o token do agente ficam.
 #
 # A imagem vem de "wsl.exe --install <imagem> --name <nome> --no-launch": o WSL
@@ -28,7 +30,7 @@ NAME="devstack-agent"
 AGENT_USER="agent"
 DRY_RUN=0
 MODE=create
-REF="origin/main"
+REF="refs/remotes/origin/main"
 REF_SET=0
 STAGE=""
 REFRESH_FILES=(verify.sh verify-sondas.sh vsock-probe.sh)
@@ -58,7 +60,8 @@ Windows, e roda o teste negativo (verify.sh) dentro dela.
                    o verify-sondas.sh e o vsock-probe.sh de <ref> e roda o
                    verify.sh; não roda o setup.sh nem recria a distro
   --ref <ref>      de onde o --refresh lê os três arquivos, pelo git, no clone
-                   do diretório atual (padrão: origin/main)
+                   do diretório atual: nome completo (refs/...) ou SHA completo
+                   (padrão: refs/remotes/origin/main)
 EOF
 }
 
@@ -112,7 +115,8 @@ parse_args() {
     usage_error "nome de usuário inválido: $AGENT_USER"
   fi
   [ "$REF_SET" -eq 0 ] || [ "$MODE" = refresh ] || usage_error "--ref só vale com --refresh"
-  [[ "$REF" != -* ]] || usage_error "ref inválido: $REF"
+  [[ "$REF" == refs/* || "$REF" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] ||
+    usage_error "o ref precisa ser um nome completo (refs/...) ou um SHA completo: $REF"
 }
 
 # Roda (ou, no --dry-run, imprime) um comando. $1 é o arquivo do stdin ou "-".
@@ -169,10 +173,17 @@ check_inputs() {
 
 # Lê os três arquivos do commit de $REF pelo banco de objetos do git, nunca da
 # árvore de trabalho, para uma pasta temporária (apagada na saída).
+# O nome completo é lido pelo show-ref --verify, que não tenta outros prefixos;
+# objetos de troca (git replace) não valem, como no pre-push.
 stage_from_ref() {
-  local sha f
+  local obj="$REF" sha f
+  export GIT_NO_REPLACE_OBJECTS=1
+  command -v git > /dev/null 2>&1 || die "git não está no PATH, e o --refresh lê o ref pelo git; nada foi feito"
   git rev-parse --git-dir > /dev/null 2>&1 || die "rode de dentro do clone da devstack; nada foi feito"
-  sha="$(git rev-parse --verify --quiet "$REF^{commit}")" || die "ref não encontrado: $REF; nada foi feito"
+  if [[ "$REF" == refs/* ]]; then
+    obj="$(git show-ref --verify --hash "$REF" 2> /dev/null)" || die "ref não encontrado: $REF; nada foi feito"
+  fi
+  sha="$(git rev-parse --verify --quiet "$obj^{commit}")" || die "ref não encontrado: $REF; nada foi feito"
   STAGE="$(mktemp -d)"
   for f in "${REFRESH_FILES[@]}"; do
     git cat-file blob "$sha:scripts/agent-distro/$f" > "$STAGE/$f" 2> /dev/null ||

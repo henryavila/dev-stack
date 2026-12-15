@@ -51,12 +51,13 @@ Quando o `verify.sh`, o `verify-sondas.sh` ou o `vsock-probe.sh` mudam na `main`
 
 ```bash
 git fetch origin
-git log -p origin/main -- scripts/agent-distro/      # confira o que vai ser copiado
-bash <(git show origin/main:scripts/agent-distro/create.sh) --refresh
+git log -p refs/remotes/origin/main -- scripts/agent-distro/      # confira o que vai ser copiado
+bash <(git show refs/remotes/origin/main:scripts/agent-distro/create.sh) --refresh
 ```
 
 O `--refresh`:
-- lê o `verify.sh`, o `verify-sondas.sh` e o `vsock-probe.sh` do commit de `--ref` (padrão `origin/main`) pelo banco de objetos do git, nunca da árvore de trabalho, e imprime o ref e o commit; o `git show` faz o mesmo com o próprio `create.sh`. Assim, estar na branch de um PR não muda o que é copiado. Um ref que não existe ou sem um dos três arquivos sai 2 sem chamar o `wsl.exe`;
+- lê o `verify.sh`, o `verify-sondas.sh` e o `vsock-probe.sh` do commit de `--ref` (padrão `refs/remotes/origin/main`) pelo banco de objetos do git, nunca da árvore de trabalho, sem os objetos de troca do `git replace`, e imprime o ref e o commit; o `git show` faz o mesmo com o próprio `create.sh`. Assim, estar na branch de um PR não muda o que é copiado. Um ref que não existe ou sem um dos três arquivos sai 2 sem chamar o `wsl.exe`;
+- só aceita no `--ref` um nome completo (`refs/...`, lido sem outros prefixos) ou um SHA completo. Um nome curto como `origin/main` sai 2: o git o resolveria antes por uma tag `refs/tags/origin/main`, que o agente pode publicar e que o `git fetch` traz. Pelo mesmo motivo, os comandos acima usam `refs/remotes/origin/main`;
 - sai 2, sem mexer em nada, se a distro não existe (para criá-la, rode o `create.sh` sem `--refresh`);
 - copia os três arquivos como root para `/usr/local/lib/devstack-agent/`, pelo mesmo `wsl.exe -u root --exec dd` da criação;
 - roda o `verify.sh` pela invocação do passo 3 e sai com o código dele.
@@ -121,7 +122,7 @@ O usuário `agent` não tem sudo, nem com senha, e a senha dele fica bloqueada. 
 
 ## Testes
 
-As suítes ficam em `scripts/agent-distro_test.sh` (create, o `--refresh` com um clone falso, e setup), `scripts/agent-distro_verify_test.sh` (itens do verify, com raiz falsa), `scripts/agent-distro_verify_env_test.sh` (ambiente hostil, cópia de root completa e sonda MZ) e `scripts/agent-distro_vsock_test.sh` (sonda do vsock). Nenhuma chama o WSL nem o GitHub, nem roda a sonda do vsock de verdade: o `wsl.exe`, o `gh`, o `sudo` e o conector do vsock são falsos, e a suíte do verify confere que ele não chama nenhum `gh`.
+As suítes ficam em `scripts/agent-distro_test.sh` (create e setup), `scripts/agent-distro_refresh_test.sh` (o `--refresh`, com um clone falso), `scripts/agent-distro_verify_test.sh` (itens do verify, com raiz falsa), `scripts/agent-distro_verify_env_test.sh` (ambiente hostil, cópia de root completa e sonda MZ) e `scripts/agent-distro_vsock_test.sh` (sonda do vsock). Nenhuma chama o WSL nem o GitHub, nem roda a sonda do vsock de verdade: o `wsl.exe`, o `gh`, o `sudo` e o conector do vsock são falsos, e a suíte do verify confere que ele não chama nenhum `gh`.
 
 A suíte do vsock roda o verify na raiz real, num namespace sem rede, com o `/usr/bin/python3` e o `/usr/bin/timeout` do host tapados: o vsock não tem namespace, e a sonda de verdade chegaria ao Windows. No lugar do `python3` fica o de verdade com o módulo `socket` trocado por um conector falso, que nunca abre socket, responde o que cada caso pede e anota o `connect` e o `setsockopt`; o `timeout` falso anota os argumentos. As suítes isolam o `python3` pelo `run_sealed`; um filtro extra, que recuse `socket(AF_VSOCK, …)`, é recomendado ao mutar o isolamento. Ela precisa do mesmo user namespace da suíte do ambiente e de um `python3` no host.
 

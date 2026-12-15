@@ -43,11 +43,11 @@ case_exe_dirs_fixos() {
       fake_exit "$ROOT/$dir/$exe" FAKE_EXE_RC 0
       expect 1 "FALHA: $exe fora do PATH: encontrado em $ROOT/$dir/$exe" run_verify || return 1
       run env -u WSL_INTEROP bash "$VERIFY" --root "$ROOT" --path ""
-      [ "$STATUS" -eq 1 ] && [[ "$OUT" == *"FALHA: $exe fora do PATH"* ]] || return 1
+      [ "$STATUS" -eq 1 ] && [[ "$OUT" == *"FALHA: $exe fora do PATH: encontrado em $ROOT/$dir/$exe"* ]] || return 1
+      run env -u WSL_INTEROP PATH= /bin/bash "$VERIFY" --root "$ROOT"
+      [ "$STATUS" -eq 1 ] && [[ "$OUT" == *"FALHA: $exe fora do PATH: encontrado em $ROOT/$dir/$exe"* ]] || return 1
     done
   done
-  run env -u WSL_INTEROP PATH= /bin/bash "$VERIFY" --root "$ROOT"
-  [ "$STATUS" -eq 1 ] && [[ "$OUT" == *"FALHA: cmd.exe fora do PATH: encontrado em $ROOT/bin/cmd.exe"* ]]
 }
 
 # /mnt/c como diretório, arquivo ou link sem destino.

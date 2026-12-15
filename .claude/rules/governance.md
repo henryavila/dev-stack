@@ -32,7 +32,7 @@ Vale ao mexer nos workflows, no verificador de governança, no programa de assin
 | Rode o `verify.sh` pela cópia de root, com `env -i` e sem shell de login | [0019](../../docs/adr/0019-distro-dos-agentes.md) |
 | A sonda do vsock dá FALHA se o 9P do Windows conectar e só dá `ok` com código 0 e a linha de sucesso, depois de tentar cada porta uma vez; o ruleset só liga depois de ela sair `ok` na distro | [0019](../../docs/adr/0019-distro-dos-agentes.md) |
 | O `create.sh` copia o `verify.sh`, o `verify-sondas.sh` e o `vsock-probe.sh`, e o `check_self` dá FALHA se algum falta, é link, não é de root ou não é arquivo regular | [0019](../../docs/adr/0019-distro-dos-agentes.md) |
-| Atualize a cópia de root de uma distro existente pelo `create.sh --refresh`, que lê os três arquivos de um ref pelo git, nunca da árvore de trabalho, e não roda o `setup.sh` nem recria a distro | [0019](../../docs/adr/0019-distro-dos-agentes.md) |
+| Atualize a cópia de root de uma distro existente pelo `create.sh --refresh`, que lê os três arquivos de um ref pelo git (nome completo `refs/...` ou SHA completo, nunca nome curto), nunca da árvore de trabalho, e não roda o `setup.sh` nem recria a distro | [0019](../../docs/adr/0019-distro-dos-agentes.md) |
 | O `verify.sh` procura o `wsl.exe` e o `cmd.exe` no `PATH` de quem chamou e sempre nos diretórios fixos | [0019](../../docs/adr/0019-distro-dos-agentes.md) |
 | Nada do `verify-sondas.sh` roda no nível de topo: o `main` roda o `check_self` e só então o carrega, e da cópia de root só se ele e a pasta são de root, sem link; senão os itens dele são FALHA | [0019](../../docs/adr/0019-distro-dos-agentes.md) |
 
