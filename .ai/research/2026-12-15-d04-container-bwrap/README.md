@@ -3,7 +3,7 @@
 - **Cartão:** M0-D04, leva 5. Só descoberta: mede e relata, não decide e não edita ADR.
 - **Fecha:** o "Em aberto" 1 do [ADR 0003](../../../docs/adr/0003-efeitos-executor-so-leitura-e-sandbox.md) e do [ADR 0012](../../../docs/adr/0012-estrategia-de-testes.md); alimenta D05-80 e D05-81 (`.ai/plans/2026-12-15-d05-decisoes-em-aberto.md`).
 - **Branches:** `m0/d04-experimento` (este relatório e os scripts, a partir da `main` 38534a9) e `exp/d04-ci` (a mesma árvore mais `.github/workflows/d04-experimento.yml`; descartável, nunca integrada).
-- **Situação:** só o H3 foi medido. H1, H1b e H2 **aguardam o operador** (passos ✋ no fim).
+- **Situação:** H3 medido. H1 e H1b medidos no run 49618547067 (sobre 1b9fbf0): o host e o `bwrap` estão fechados; o container é **provisório** até o rerun, porque o C1 e a causa da parada do Docker saíram de um defeito da medida (seção "Run do H1"). H2 **aguarda o operador** (✋ 2 e 3).
 
 ## Arquivos
 
@@ -48,7 +48,7 @@ bwrap --ro-bind / / --dev /dev --tmpfs /run --ro-bind /run/<banco> /run/<banco> 
 |---|---|---|
 | `--dev /dev` | o `--ro-bind / /` monta com `nodev`: sem ela, nem o `/dev/null` abre de dentro (`sh: cannot open /dev/null: Permission denied`). Qualquer `doctor` real usa `/dev/null`. | validação no H3, B0.1 |
 
-Opções do container e do host da CI: **aguardam o operador** (escada abaixo).
+No runner da CI, a mesma linha passou de B0 a B7 sem opção nova (H1 e H1b, depois do `ci-userns`; no 26.04 também antes). Dentro do Podman sem root, também, exceto o B2, que ficou `nao-medido` (seção "Run do H1"). Opções do container: **provisório**, aguarda o rerun.
 
 ## Escada de opções do container
 
@@ -72,10 +72,10 @@ O workflow roda a escada duas vezes por imagem: com o sysctl de fábrica e depoi
 
 | Id | Host | Resultado | Opção decisiva | Evidência |
 |---|---|---|---|---|
-| C0–C9 | H1 (26.04), H1b (24.04) | aguarda o operador | — | job `d04-container` |
-| B0–B11 no container | H1, H1b | aguarda o operador | — | job `d04-container`, passo do Docker e do Podman |
-| B0–B11 direto | H1, H1b | aguarda o operador | — | job `d04-host`, antes e depois do `ci-userns` |
-| U1–U4 | H1, H1b | aguarda o operador | — | job `d04-host` |
+| U1–U4 | H1 (26.04), H1b (24.04) | medido | `ci-userns` | seção "Run do H1" |
+| B0–B11 direto | H1, H1b | medido | `ci-userns` no 24.04 | seção "Run do H1" |
+| B0–B11 no container | H1, H1b | Podman medido; Docker **provisório** | — | seção "Run do H1" |
+| C0–C9 | H1, H1b | **provisório** (defeito da medida no C1) | — | seção "Run do H1"; aguarda o rerun |
 | W1–W3 | H2 | aguarda o operador | — | ✋ 2 |
 | W4 | H2 | aguarda o operador | — | ✋ 3 |
 | U1 | H3 | info | — | kernel 6.18.58.1-microsoft-standard-WSL2; Ubuntu 26.04.1 LTS; `apparmor_restrict_unprivileged_userns`, `..._unconfined`, `..._io_uring` e `unprivileged_userns_clone` ausentes; `user.max_user_namespaces=63931`; `dev.tty.legacy_tiocsti=0`; AppArmor `N` |
@@ -106,6 +106,79 @@ Para não gastar o push do operador com script quebrado, o `bwrap-probe.sh` rodo
 | B11 | info | `legacy_tiocsti=0`: TIOCSTI negado (`EIO`) fora, dentro e com `--new-session` |
 | W4a | info | de dentro: `/run/WSL` some; `WSL_INTEROP` presente (o `bwrap` passa o ambiente); binfmt `WSLInterop` registrado (é global do kernel) |
 
+## Run do H1 (run 49618547067, sobre 1b9fbf0)
+
+Os 4 jobs ficaram verdes, como o `continue-on-error` manda; o resultado está nas linhas `RESULTADO`. H1 é o runner `ubuntu-26.04` (o rótulo existe) e H1b o `ubuntu-24.04`. "Antes" e "depois" são relativos ao `scripts/ci-userns.sh`. O que depende do rerun está marcado **provisório**.
+
+### Host da CI (U1–U4)
+
+| Medida | H1 26.04 antes | H1 26.04 depois | H1b 24.04 antes | H1b 24.04 depois |
+|---|---|---|---|---|
+| U1 kernel | 7.0.0-1020-azure | igual | 7.0.0-1018-aws (job `d04-host`); 7.0.0-1020-azure (job `d04-container`) | igual |
+| U1 `apparmor_restrict_unprivileged_userns` | 1 | 0 | 1 | 0 |
+| U1 `apparmor_restrict_unprivileged_unconfined` | 1 | 1 | 0 | 0 |
+| U1 outros | `legacy_tiocsti=0`, `unprivileged_userns_clone=1`, AppArmor `Y` | igual | igual | igual |
+| U2 perfis | `unprivileged_userns`, `unpriv_bwrap` e `docker-default` carregados; `bwrap-userns-restrict` ausente | igual | `unprivileged_userns` e `docker-default` carregados; `unpriv_bwrap` e `bwrap-userns-restrict` ausentes | igual |
+| U3.1–U3.4 `unshare -r` e afins | falhou (`write failed /proc/self/uid_map`) | passou | falhou (idem) | passou |
+| U3.5 `bwrap --ro-bind / / true` | passou (0.11.1) | passou | não medido (bwrap ainda não instalado) | passou (0.9.0) |
+| U4 suítes | `verify_env` e `vsock` saem 1; `verify` 0 | as três 0 | igual ao 26.04 antes | as três 0 |
+
+Leitura: nos dois runners, o namespace de usuário sem privilégio só existe depois do `ci-userns`. No 26.04, o `bwrap` passa mesmo antes, pelo perfil `unpriv_bwrap` que a imagem já carrega; o `unshare` puro não passa. No 24.04, o `bwrap` 0.9.0 precisa do `ci-userns`.
+
+### `bwrap` direto no runner (B0–B11), como o usuário do runner
+
+| Id | H1 26.04 antes | H1 26.04 depois | H1b 24.04 antes | H1b 24.04 depois |
+|---|---|---|---|---|
+| B0 | passou | passou | **falhou**: `setting up uid map: Permission denied`; o script para aí | passou |
+| B0.1 | `--dev /dev` acrescentada | idem | — | idem |
+| B1, B3, B4, B5, B6, B7 | passou | passou | — | passou |
+| B2 | passou (controles fora 0; de dentro tudo falha; units paradas) | passou | — | passou |
+| B2a | 8 sockets abstratos, 5 com `dbus`/`systemd` | idem | — | 7, 5 |
+| B8 mediana | 5,05 ms | 4,91 ms | — | 3,19 ms |
+| B9 | 0.11.1, opções todas | idem | 0.9.0, opções todas | idem |
+| B10 | igual ao H3 | igual | — | igual |
+| B11 | `legacy_tiocsti=0`; `EIO` fora, dentro e com `--new-session` | idem | — | idem |
+| W4a | `nao-medido` (não é WSL) | idem | — | idem |
+
+Leitura: a linha do `bwrap` cabe no runner sem opção nova além do `--dev /dev`. A única condição é o host: no 24.04, o `ci-userns` (ou outro meio de liberar o userns) é pré-requisito do B0.
+
+### Container: Podman sem root (P1, `--cgroupns=private`)
+
+Os quatro passos do Podman (26.04 e 24.04, antes e depois) deram o mesmo resultado. Versões: Podman 5.7.0 no 26.04, 4.9.3 no 24.04. A imagem é `ubuntu:26.04`, nos dois runners.
+
+| Id | Resultado | Leitura |
+|---|---|---|
+| C0 | info | digest fixado; para a mesma tag, o Podman registra um digest diferente do Docker (o rerun não muda isso; o D07 escolhe qual fixar) |
+| C1 | falhou, **defeito da medida** | o `systemctl is-system-running --wait` rodou em 0 s, antes de o systemd criar o socket privado, e saiu com `Failed to connect to system scope bus`. O `--wait` não espera o socket existir. O systemd subiu logo depois: o C3, o C7 e o F5 mostram `/proc/1/cgroup=0::/init.scope` e o `user@<uid>.service` ativo. **Provisório.** |
+| C2 | passou | `Privileged=false`, `CapAdd=[]`, sem montagens |
+| C3 | passou | namespace de cgroup próprio (`0::/init.scope`, nenhum escopo do host), cgroup2 gravável, unit de usuário com `MemoryMax=64M` tem `memory.max=67108864` |
+| C4 | passou | `/run` e `/tmp` são tmpfs |
+| C5 | passou | `sudo -n true` nega o `dstest` |
+| C6 | falhou, causa **não medida** | `systemctl start` como `dstest` deu `Connection timed out` nas duas units. O tempo esgotado é o do pedido de autorização: o polkitd não respondeu. O run não registrou o estado do `polkit.service`. **Provisório.** |
+| C7 | passou | linger sobe o `user@<uid>`; unit de usuário ativa com `XDG_RUNTIME_DIR` e `DBUS_SESSION_BUS_ADDRESS` passados no `exec` |
+| C8 | passou | `exec -t`: stdin é TTY e `/dev/tty` abre |
+| C9 | — | só roda no passo do Docker |
+| B0, B1, B3–B7 | passou | a linha do `bwrap` roda como `dstest` dentro do container sem root, sem `seccomp` nem `apparmor` `unconfined`, e já antes do `ci-userns`, nos dois runners |
+| B2 | `nao-medido` | o controle fora (`systemctl start d04-allowed` pela regra de polkit) saiu 1, a mesma causa do C6 |
+| B2a | info | 3 sockets abstratos, os 3 com `dbus`/`systemd` |
+| B8 | info | mediana de 6,8 a 8,9 ms |
+| B10, B11 | info | iguais ao H3 e ao runner |
+
+### Container: Docker (S1–S8)
+
+Versões: Docker 29.4.2 no 26.04 e 28.0.4 no 24.04. A escada inteira deu `Failed to connect to system scope bus` em 0 s, pelo mesmo defeito do C1 do Podman. Para S2–S8, o run não diz mais nada: o degrau só media o C1 e o B0, e o B0 nem rodou.
+
+Nas medidas completas, feitas com S1, o container **parou** logo depois do `run`. Do C3 ao C8, tudo deu `container … is not running`, e o B0–B11 não rodou. No 24.04 o `fixtures-root.sh` ainda criou o `dstest` (F1) antes de o container parar. **A causa da parada não está no log:** o `docker logs` foi lido em 0 s e veio vazio, e o código de saída não foi lido. Hipótese, a conferir no rerun: o Docker monta `/sys/fs/cgroup` só leitura fora do modo privilegiado; sem poder criar o `init.scope`, o systemd como PID 1 num container sai em vez de travar. A imagem não falta init: o `CMD` é `/usr/lib/systemd/systemd`, o mesmo que sobe no Podman. O C2 passou (`Privileged=false`, `CapAdd=null`; vem do `inspect`, vale mesmo com o container parado). O "passou" do C5 é falso: o `exec` falhou porque o container tinha parado, e o script leu isso como o `sudo` negado; com a correção abaixo, o C5 não roda com o container parado. O C9 passou nos dois runners (duas construções iguais, com o limite descrito acima). **Docker: provisório.**
+
+### Correções da medida para o rerun (nesta branch)
+
+- O `start` do `container-probe.sh` espera o systemd por até 90 s, de 2 em 2 s. O `Failed to connect` enquanto o socket não existe deixa de ser estado final. Se o container parar, o C1 registra o código de saída, o `OOMKilled` e o erro do runtime, e mostra o fim do `logs`.
+- Nas medidas completas, se o container parou, o C3–C8 e o B0–B11 viram um `C0.2 nao-medido`, em vez de dezenas de `is not running` e de um C5 que passava por engano.
+- O F4 do `fixtures-root.sh` reinicia o `polkit.service` (antes era `try-restart`, que não sobe o que não roda) e registra se ficou `active`. Se não ficou, mostra o fim do `systemctl status`. O C6 e o controle do B2 mostram o estado do `polkit.service` quando o `start` falha.
+- O C2 não imprime mais o erro de template do Podman, que não tem o campo `CgroupnsMode`.
+
+Os limites do workflow não mudaram. A espera do C1 custa no máximo 90 s por degrau, 8 degraus no Docker, e cabe nos 40 min do passo.
+
 ## Itens novos para o operador (o ADR 0003 não prevê)
 
 1. **B10, processo em segundo plano.** Medido no H3, com a saída do `bwrap` num pipe, como um chamador que lê a saída:
@@ -117,20 +190,22 @@ Para não gastar o push do operador com script quebrado, o `bwrap-probe.sh` rodo
    | `--unshare-pid` | sim | **não** | **sim** |
    | `--die-with-parent --unshare-pid` | sim | sim | não |
 
-   Sem `--unshare-pid`, o código do projeto deixa um processo vivo depois do `check`. Só com `--unshare-pid`, o init do namespace segura o pipe da saída enquanto o filho vive, e o chamador que lê a saída trava (um primeiro teste com `$(...)` travou até o filho ser morto). Só a combinação das duas encerrou o filho e fechou o pipe. Confirmar no H1 e no H2.
-2. **B11, TIOCSTI.** No H3 o kernel já nega (`dev.tty.legacy_tiocsti=0`), com ou sem `--new-session`. Num kernel com `legacy_tiocsti=1`, sem `--new-session`, o código da sandbox pode escrever no terminal de quem chamou. Confirmar o valor no H1 e no H2.
-3. **B2a, sockets Unix abstratos.** Como a rede fica (B6), os sockets abstratos do host (`@...`) continuam alcançáveis de dentro; o `--tmpfs /run` não os esconde. O script conta quantos são e quantos têm `dbus` ou `systemd` no nome. Aguarda H1 e H2.
+   Sem `--unshare-pid`, o código do projeto deixa um processo vivo depois do `check`. Só com `--unshare-pid`, o init do namespace segura o pipe da saída enquanto o filho vive, e o chamador que lê a saída trava (um primeiro teste com `$(...)` travou até o filho ser morto). Só a combinação das duas encerrou o filho e fechou o pipe. **Confirmado no H1 e no H1b:** as 7 medidas do run (runner e Podman, antes e depois) deram a mesma tabela. Falta o H2.
+2. **B11, TIOCSTI.** No H3 o kernel já nega (`dev.tty.legacy_tiocsti=0`), com ou sem `--new-session`. Num kernel com `legacy_tiocsti=1`, sem `--new-session`, o código da sandbox pode escrever no terminal de quem chamou. No H1 e no H1b, `legacy_tiocsti=0` também (runner e container). Falta o H2.
+3. **B2a, sockets Unix abstratos.** Como a rede fica (B6), os sockets abstratos do host (`@...`) continuam alcançáveis de dentro; o `--tmpfs /run` não os esconde. O script conta quantos são e quantos têm `dbus` ou `systemd` no nome. H1: 8 no runner 26.04 (5 de `dbus`/`systemd`), 7 no 24.04 (5), 3 no Podman (3). Falta o H2.
 4. **W3, `/mnt/c` só leitura**, e **W4, `.exe` de dentro**. No H3, o binfmt `WSLInterop` aparece de dentro e o `WSL_INTEROP` passa para dentro; só o `/run/WSL` some. Se o W4 mostrar que o `.exe` roda, a sandbox tem saída para o Windows e pode pedir `--unsetenv WSL_INTEROP` ou outra medida. Aguarda ✋ 2 e 3.
 5. **Ambiente do H3 diferente do ADR 0019.** A distro onde este executor rodou tem `WSL_INTEROP` definido, `/run/WSL`, binfmt `WSLInterop` ligado e `/mnt/c` montado. O ADR 0019 diz que a distro dos agentes fica sem interop e sem automount. Ou o executor não rodou na distro dos agentes, ou ela não está como o ADR diz. O executor não investigou além dessa leitura; o operador confere.
 
 ## O que "não cabe" até aqui
 
-Nada medido não coube. Os pontos de risco, que só H1 e H2 respondem:
+Nada medido não coube até aqui; o Docker e o C6 estão provisórios. Os pontos de risco:
 
 - **B0 no container.** O seccomp padrão do Docker barra `unshare`/`clone` de namespace e o perfil `docker-default` do AppArmor pode barrar o namespace de usuário. Se só passar com `seccomp=unconfined` ou `apparmor=unconfined`, é achado para o operador.
 - **C1 e C3 sem `--privileged`.** O Docker monta o cgroup só leitura fora do modo privilegiado. Se o systemd só subir com o bind de `/sys/fs/cgroup` do host (degraus 5–8), o container vê e pode escrever na árvore de cgroup do host: o relatório dirá "não cabe" para o Docker com cgroup próprio, e o Podman sem root vira a comparação.
 - **B3.** Se o `connect` falhar na montagem só leitura, a propriedade não cabe como está (o cartão manda parar e relatar). Na validação do H3 o `connect` passou; falta o real.
-- **H1.** O rótulo `ubuntu-26.04` do runner pode não existir; aí o job dele falha sem medir e o H1b (24.04) fica como única medida da CI.
+- **H1b sem `ci-userns`.** No 24.04, o B0 falha sem o `ci-userns`. Cabe, com o `ci-userns` como pré-requisito do e2e.
+- **Docker sem `--privileged`.** No run, o container do S1 parou. Se o rerun mostrar que nenhum degrau sobe o systemd com cgroup próprio, o Docker não cabe, e o Podman sem root, que passou C2–C5, C7, C8 e o `bwrap`, vira a opção. **Provisório.**
+- **C6, polkit no container.** **Provisório**, aguarda o estado do `polkit.service` no rerun.
 
 ## Passos do operador (✋)
 

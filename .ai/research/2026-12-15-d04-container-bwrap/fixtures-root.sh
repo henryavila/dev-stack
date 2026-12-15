@@ -96,9 +96,18 @@ polkit.addRule(function(action, subject) {
 });
 EOF
   chmod 0644 "$RULE"
-  # O polkitd relê rules.d sozinho; o restart só garante.
-  systemctl try-restart polkit.service > /dev/null 2>&1
-  res F4 info "regra de polkit gravada em rules.d (manage-units, só d04-allowed)"
+  # O polkitd relê rules.d sozinho. O restart também sobe o polkitd que
+  # ainda não rodou (ativação por D-Bus), para o estado dele entrar no F4:
+  # sem polkitd, o B2 e o C6 dão "Connection timed out" e não dizem a causa.
+  local st
+  systemctl restart polkit.service > /dev/null 2>&1
+  st=$(systemctl is-active polkit.service 2>&1)
+  if [ "$st" != active ]; then
+    ev "$(systemctl status polkit.service --no-pager -n 8 -o cat 2>&1 | tail -n 6)"
+    res F4 falhou "regra gravada, mas polkit.service está $st"
+    return 0
+  fi
+  res F4 info "regra de polkit gravada em rules.d (manage-units, só d04-allowed); polkit.service active"
 }
 
 enable_linger() {

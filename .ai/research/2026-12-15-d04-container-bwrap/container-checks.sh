@@ -26,7 +26,7 @@ c2() {
   priv=$("$RT" inspect --format '{{.HostConfig.Privileged}}' "$NAME" 2>&1)
   caps=$("$RT" inspect --format '{{json .HostConfig.CapAdd}}' "$NAME" 2>&1)
   sec=$("$RT" inspect --format '{{json .HostConfig.SecurityOpt}}' "$NAME" 2>&1)
-  cgns=$("$RT" inspect --format '{{.HostConfig.CgroupnsMode}}' "$NAME" 2>&1)
+  cgns=$("$RT" inspect --format '{{.HostConfig.CgroupnsMode}}' "$NAME" 2> /dev/null) || cgns="(campo ausente neste runtime)"
   mounts=$("$RT" inspect --format '{{range .Mounts}}{{.Destination}}:{{.RW}} {{end}}' "$NAME" 2>&1)
   capeff=$(cx grep CapEff /proc/1/status 2>&1)
   say "Privileged=$priv CapAdd=$caps SecurityOpt=$sec CgroupnsMode=$cgns"
@@ -112,6 +112,11 @@ c6() {
   d_st=$(cx systemctl is-active d04-denied.service 2>&1)
   cx systemctl stop d04-allowed.service > /dev/null 2>&1
   say "d04-allowed: código $a_rc, $a_st; d04-denied: código $d_rc, $d_st"
+  if [ "$a_rc" -ne 0 ]; then
+    # Sem polkitd vivo, o start espera a autorização e dá "Connection timed out".
+    say "polkit.service: $(cx systemctl is-active polkit.service 2>&1)"
+    ev "$(cx systemctl status polkit.service --no-pager -n 8 -o cat 2>&1 | tr -d '\r' | tail -n 6)"
+  fi
   if [ "$a_rc" -eq 0 ] && [ "$a_st" = active ] && [ "$d_rc" -ne 0 ] && [ "$d_st" != active ]; then
     res C6 passou "a regra subiu d04-allowed e negou d04-denied, que ficou $d_st"
   else

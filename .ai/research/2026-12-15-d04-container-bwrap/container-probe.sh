@@ -113,11 +113,15 @@ versions() { # <tag>
   "$RT" run --rm --entrypoint sh "$1" -c "grep ^PRETTY_NAME= /etc/os-release; dpkg-query -W $PKGS"
 }
 
-# Sobe o container com as opções do degrau e espera o systemd (C1).
+# Sobe o container com as opções do degrau e espera o systemd (C1): até
+# 90 s, de 2 em 2 s. O systemctl falha com "Failed to connect to system scope
+# bus" enquanto o systemd não criou o socket dele; isso não é estado final.
+# Se o container para, o C1 diz o código de saída e mostra o fim do log.
 start() { # <nome> <opções...>
   local t0
   NAME=$1
   shift
+  C1_STATE="" C1_SECS=""
   "$RT" rm -f "$NAME" > /dev/null 2>&1
   cmdline "$RT" run -d -t --name "$NAME" "$@" "$TAG"
   cap "$RT" run -d -t --name "$NAME" "$@" "$TAG"
@@ -126,13 +130,35 @@ start() { # <nome> <opções...>
     return 1
   fi
   t0=$(date +%s)
-  cap "$RT" exec "$NAME" timeout 90 systemctl is-system-running --wait
-  C1_STATE=${OUT//$'\r'/}
+  wait_systemd "$t0"
   C1_SECS=$(($(date +%s) - t0))
   if [ "$C1_STATE" != running ] && [ "$C1_STATE" != degraded ]; then
-    ev "$("$RT" logs "$NAME" 2>&1 | tail -n 6)"
+    ev "$("$RT" logs "$NAME" 2>&1 | tr -d '\r' | tail -n 6)"
     return 1
   fi
+}
+
+wait_systemd() { # <início>
+  local up
+  C1_STATE="sem estado"
+  while [ $(($(date +%s) - $1)) -lt 90 ]; do
+    up=$("$RT" inspect --format '{{.State.Running}}' "$NAME" 2>&1)
+    if [ "$up" != true ]; then
+      C1_STATE="o container parou: $("$RT" inspect --format \
+        'código {{.State.ExitCode}}, OOMKilled={{.State.OOMKilled}}, erro: {{.State.Error}}' "$NAME" 2>&1)"
+      return 0
+    fi
+    cap "$RT" exec "$NAME" systemctl is-system-running
+    OUT=${OUT//$'\r'/}
+    case "$OUT" in
+      running | degraded | maintenance | stopping)
+        C1_STATE=$OUT
+        return 0
+        ;;
+      *) C1_STATE="em 90 s, o último estado foi: ${OUT:0:120}" ;;
+    esac
+    sleep 2
+  done
 }
 
 # Copia a pasta do experimento e prepara as fixtures como root.
@@ -188,6 +214,11 @@ full() {
   step "medidas completas com $CHOSEN: ${SETS[$CHOSEN]}"
   start "d04-full" "${opts[@]}"
   c1
+  if [ "$("$RT" inspect --format '{{.State.Running}}' "$NAME" 2>&1)" != true ]; then
+    c2
+    res C0.2 nao-medido "o container parou; C3–C8 e B0–B11 não medidos neste runtime"
+    return 0
+  fi
   if ! prep; then
     res C0.1 falhou "não copiou o experimento para o container"
     return 0

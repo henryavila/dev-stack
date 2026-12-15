@@ -161,7 +161,11 @@ b2_controls() {
   cap busctl --system list
   [ "$RC" -eq 0 ] || B2CTL+=" busctl=$RC"
   cap systemctl --no-ask-password start d04-allowed.service
-  [ "$RC" -eq 0 ] || B2CTL+=" start-sistema=$RC"
+  if [ "$RC" -ne 0 ]; then
+    B2CTL+=" start-sistema=$RC"
+    ev "$OUT"
+    say "polkit.service: $(systemctl is-active polkit.service 2>&1)"
+  fi
   systemctl --no-ask-password stop d04-allowed.service > /dev/null 2>&1
   cap systemd-run --user --unit "d04-b2c-$$" true
   [ "$RC" -eq 0 ] || B2CTL+=" systemd-run-user=$RC"
