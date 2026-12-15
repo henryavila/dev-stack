@@ -8,6 +8,9 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source-path=SCRIPTDIR source=agent-distro_testlib.sh
 source "$SCRIPT_DIR/agent-distro_testlib.sh"
 
+# Invocação limpa do verify (regex): env -i, PATH fixo, bash sem rc.
+CLEAN_RUN='/usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin /bin/bash --noprofile --norc /usr/local/lib/devstack-agent/verify\.sh'
+
 # wsl.exe falso: uma linha de log por chamada; --list em UTF-16LE com CRLF (pior
 # caso); guarda o que chega por dd; cada etapa sai com o código pedido.
 make_fake_wsl() {
@@ -93,7 +96,7 @@ case_create_sequencia() {
   cp_verify="$(log_line 'devstack-agent .*-u root .*of=.*/verify\.sh')"
   setup="$(log_line 'devstack-agent .*-u root .*bash .*/setup\.sh')"
   term="$(log_line '--terminate devstack-agent')"
-  verify="$(log_line 'devstack-agent .*-u agent .*bash .*/verify\.sh')"
+  verify="$(log_line "devstack-agent .*-u agent --exec $CLEAN_RUN")"
   [ "$inst" -gt 1 ] && [ "$cp_setup" -gt "$inst" ] && [ "$cp_verify" -gt "$inst" ] || return 1
   [ "$setup" -gt "$cp_setup" ] && [ "$setup" -gt "$cp_verify" ] || return 1
   [ "$term" -gt "$setup" ] && [ "$verify" -gt "$term" ] || return 1
@@ -114,7 +117,7 @@ case_create_flags() {
   [ "$STATUS" -eq 0 ] || return 1
   [ "$(log_line '--install .*outra-distro')" -gt 0 ] &&
     [ "$(log_line 'outra-distro .*-u root .*setup\.sh .*bot')" -gt 0 ] &&
-    [ "$(log_line 'outra-distro .*-u bot .*verify\.sh')" -gt 0 ]
+    [ "$(log_line "outra-distro .*-u bot --exec $CLEAN_RUN")" -gt 0 ]
 }
 
 case_create_user_root() {
@@ -255,11 +258,14 @@ case_setup_apt_falha() {
   done
 }
 
+# O verify roda da distro do operador, com o ambiente limpo, nunca do shell
+# de login do agente.
 case_setup_proximos_passos() {
   make_fake_setup
   run_setup
-  [ "$STATUS" -eq 0 ] && [[ "$OUT" == *"bash /usr/local/lib/devstack-agent/verify.sh"* ]] &&
-    [[ "$OUT" != *"code/dev-stack/scripts/agent-distro/verify.sh"* ]]
+  [ "$STATUS" -eq 0 ] && [[ "$OUT" =~ wsl\.exe\ -d\ [^\ ]+\ -u\ agent\ --exec\ $CLEAN_RUN ]] &&
+    [[ "$OUT" != *"code/dev-stack/scripts/agent-distro/verify.sh"* ]] &&
+    [[ "$OUT" != *"4. bash "* ]]
 }
 
 case_create_existente; report "create: distro existente é recusada sem mexer" $?
