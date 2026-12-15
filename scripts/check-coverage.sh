@@ -3,25 +3,32 @@
 #
 # Para cada pasta da lista fixa abaixo (mudar a lista exige ADR):
 #   - pasta que não existe: linha informativa `<pasta>: ainda não existe`,
-#     sem achado;
-#   - cada pacote dentro dela (a própria pasta e as subpastas com .go que não
-#     é teste; testdata, _* e .* ficam fora, como no go): roda
-#     `go test -coverprofile` e exige cobertura >= 90,0%;
-#   - pacote sem _test.go conta como 0,0%;
-#   - `go test` que falha (teste quebrado ou que não compila) é achado.
+#     sem achado; pasta sem pacote Go: `<pasta>: sem pacote Go`;
+#   - os pacotes dela vêm de `go list ./<pasta>/...` (segue a pasta mesmo
+#     quando é symlink; testdata, _* e .* ficam fora, como no go); para cada
+#     um com .go que não é teste, roda `go test -coverprofile` e exige
+#     cobertura >= 90,0%;
+#   - pacote sem arquivo de teste conta como 0,0%;
+#   - `go test` que falha (teste quebrado ou que não compila) é achado;
+#   - perfil sem bloco nenhum (TestMain que não chama m.Run) com instruções no
+#     pacote é 0,0%. O número de instruções vem do próprio instrumentador do
+#     go (`go tool cover -mode=set -var`, soma do NumStmt de cada arquivo),
+#     que é o que gera os blocos do perfil; sem instrução nenhuma, passa.
 #
 # A cobertura é a fração de instruções cobertas do perfil, comparada em
-# inteiros (sem arredondar para cima). O go é sempre o de <raiz>/.tools/bin/go,
-# com GOTOOLCHAIN=local para não trocar de versão sozinho.
+# inteiros (sem arredondar para cima). O go é sempre o de <raiz>/.tools/bin/go
+# e o ambiente do go é fixo: GOTOOLCHAIN=local (não troca de versão sozinho),
+# GOFLAGS vazio, GOENV=off (ignora `go env -w`) e GOWORK=off (ignora go.work
+# acima do repositório).
 #
 # Saída: `caminho: mensagem` em stdout e, no fim, `total: N achado(s)`; a saída
-# do go test que falhou vai para stderr. Código 0 sem achado, 1 com achado,
-# 2 incompleto.
+# do go que falhou vai para stderr. Código 0 sem achado, 1 com achado,
+# 2 incompleto (inclusive `go list` que falha).
 set -euo pipefail
 set -E # o trap ERR vale também dentro de funções e substituições
 unset CDPATH
 export LC_ALL=C
-export GOTOOLCHAIN=local
+export GOTOOLCHAIN=local GOFLAGS='' GOENV=off GOWORK=off
 
 readonly PACKAGES=(internal/config internal/resolve internal/plan)
 readonly MIN_TENTHS=900 # 90,0% em décimos de ponto percentual
@@ -40,6 +47,15 @@ read -r -d '' PROFILE_AWK << 'AWK' || :
   }
 AWK
 readonly PROFILE_AWK
+
+# Lê a saída de `go tool cover -mode=set -var` e escreve a soma do NumStmt.
+read -r -d '' NUMSTMT_AWK << 'AWK' || :
+  /NumStmt:/ { on = 1; next }
+  on && /^[ \t]*},?[ \t]*$/ { on = 0 }
+  on && $1 ~ /^[0-9]+,$/ { n += $1 + 0 }
+  END { printf "%d\n", n }
+AWK
+readonly NUMSTMT_AWK
 
 list_tmp="" prof_tmp="" log_tmp=""
 # shellcheck disable=SC2329 # chamada pelo trap
@@ -87,33 +103,36 @@ finding() {
   count=$((count + 1))
 }
 
-# Verdadeiro quando a pasta $1 tem um .go do tipo $2: test (_test.go) ou src
-# (.go que não é teste).
-has_go() {
-  local f kind
-  for f in "$1"/*.go; do
-    [ -f "$f" ] || continue
-    case "$f" in
-      *_test.go) kind='test' ;;
-      *) kind='src' ;;
-    esac
-    if [ "$kind" = "$2" ]; then
-      return 0
+# Escreve em stdout o número de instruções dos .go de produção do pacote $1,
+# medido pelo instrumentador de cobertura do go.
+source_statements() {
+  local pkg="$1" file sum n=0 status=0
+  local -a files=()
+  mapfile -t files < <("$GO" list -f '{{range .GoFiles}}{{$.Dir}}/{{.}}{{"\n"}}{{end}}' "$pkg" 2>/dev/null) || :
+  for file in "${files[@]}"; do
+    [ -n "$file" ] || continue
+    sum="$("$GO" tool cover -mode=set -var=DevstackCover "$file" 2>/dev/null | awk "$NUMSTMT_AWK")" || status=$?
+    if [ "$status" -ne 0 ] || [ -z "$sum" ]; then
+      fail_closed "go tool cover falhou em $file"
     fi
+    n=$((n + sum))
   done
-  return 1
+  if [ "${#files[@]}" -eq 0 ]; then
+    fail_closed "go list não listou os arquivos de $pkg"
+  fi
+  printf '%d\n' "$n"
 }
 
-# Mede a cobertura do pacote da pasta $1 (relativa à raiz).
+# Mede a cobertura do pacote $1 (caminho de importação), impresso como $2;
+# $3 é o número de arquivos de teste.
 check_package() {
-  local dir="$1" label status=0 sums total covered tenths
-  label="${dir//[[:cntrl:]]/?}"
-  if ! has_go "$dir" test; then
+  local pkg="$1" label="$2" tests="$3" status=0 sums total covered tenths
+  if [ "$tests" -eq 0 ]; then
     finding "$label: sem teste, cobertura 0,0% (mínimo 90,0%)"
     return 0
   fi
   : > "$prof_tmp"
-  "$GO" test -coverprofile="$prof_tmp" "./$dir" > "$log_tmp" 2>&1 || status=$?
+  "$GO" test -coverprofile="$prof_tmp" "$pkg" > "$log_tmp" 2>&1 || status=$?
   if [ "$status" -ne 0 ]; then
     cat "$log_tmp" >&2
     finding "$label: go test falhou (código $status)"
@@ -122,6 +141,10 @@ check_package() {
   sums="$(awk "$PROFILE_AWK" < "$prof_tmp")" || fail_closed "não foi possível ler o perfil de cobertura de $label"
   read -r total covered <<< "$sums"
   if [ "$total" -eq 0 ]; then
+    total="$(source_statements "$pkg")"
+    if [ "$total" -gt 0 ]; then
+      finding "$label: perfil sem blocos (o teste não chamou m.Run?), cobertura 0,0% (mínimo 90,0%)"
+    fi
     return 0
   fi
   if [ $((covered * 1000)) -lt $((total * MIN_TENTHS)) ]; then
@@ -130,19 +153,38 @@ check_package() {
   fi
 }
 
-# Lista em $list_tmp as pastas de pacote sob $1, em ordem.
+# Grava em $list_tmp um pacote por linha de ./$1/...: caminho de importação,
+# pasta, número de .go de produção e de teste, separados por tab.
 list_packages() {
   local status=0
-  { find "$1" \( -name testdata -o -name '_*' -o -name '.*' \) -prune -o -type d -print0 \
-    | sort -z; } > "$list_tmp" 2>/dev/null || status=$?
+  "$GO" list -e -f '{{.ImportPath}}{{"\t"}}{{.Dir}}{{"\t"}}{{len .GoFiles}}{{"\t"}}{{len .TestGoFiles}}{{"\t"}}{{len .XTestGoFiles}}' \
+    "./$1/..." > "$list_tmp" 2> "$log_tmp" || status=$?
   if [ "$status" -ne 0 ]; then
-    fail_closed "find falhou (código $status) em $1"
+    cat "$log_tmp" >&2
+    fail_closed "go list falhou (código $status) em $1"
+  fi
+}
+
+# Mede os pacotes da pasta $1 da lista, a partir da raiz $2.
+check_root() {
+  local root_dir="$1" root="$2" pkg dir src test xtest label found=0
+  list_packages "$root_dir"
+  while IFS=$'\t' read -r pkg dir src test xtest; do
+    [ -n "$pkg" ] && [ "$src" -gt 0 ] || continue
+    found=1
+    label="$pkg"
+    case "$dir" in
+      "$root"/*) label="${dir#"$root"/}" ;;
+    esac
+    check_package "$pkg" "${label//[[:cntrl:]]/?}" $((test + xtest))
+  done < "$list_tmp"
+  if [ "$found" -eq 0 ]; then
+    printf '%s: sem pacote Go\n' "$root_dir"
   fi
 }
 
 main() {
-  local root pkg dir status found
-  local -a dirs=()
+  local root pkg status
 
   if [ "$#" -ne 0 ]; then
     fail_closed "uso: check-coverage.sh (sem argumentos)"
@@ -167,18 +209,7 @@ main() {
       printf '%s: ainda não existe\n' "$pkg"
       continue
     fi
-    list_packages "$pkg"
-    mapfile -d '' -t dirs < "$list_tmp"
-    found=0
-    for dir in "${dirs[@]}"; do
-      if has_go "$dir" src; then
-        found=1
-        check_package "$dir"
-      fi
-    done
-    if [ "$found" -eq 0 ]; then
-      printf '%s: sem pacote Go\n' "$pkg"
-    fi
+    check_root "$pkg" "$root"
   done
 
   printf 'total: %d achado(s)\n' "$count"

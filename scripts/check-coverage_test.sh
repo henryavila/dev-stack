@@ -206,14 +206,16 @@ case_ignora_go_do_path() {
 }
 
 # Bloco repetido no perfil conta uma vez, coberto se alguma vez foi. O go de
-# .tools/bin é trocado por um que só copia um perfil pronto.
+# .tools/bin é trocado por um que, no `go test`, só copia um perfil pronto; o
+# resto vai para o go real.
 case_perfil_repetido() {
   new_repo sem-go
   write_pkg internal/config 1 1
   mkdir -p "$REPO/.tools/bin"
   printf '%s\n' 'mode: set' 'x/a.go:1.1,2.1 8 1' 'x/a.go:3.1,4.1 1 0' \
     'x/a.go:3.1,4.1 1 0' 'x/a.go:5.1,6.1 1 0' 'x/a.go:5.1,6.1 1 1' > "$REPO/perfil.txt"
-  printf '%s\n' '#!/usr/bin/env bash' 'for a in "$@"; do' \
+  printf '%s\n' '#!/usr/bin/env bash' "[ \"\$1\" = test ] || exec '$REAL_TOOLS/bin/go' \"\$@\"" \
+    'for a in "$@"; do' \
     "  case \"\$a\" in -coverprofile=*) cp '$REPO/perfil.txt' \"\${a#-coverprofile=}\" ;; esac" \
     'done' > "$REPO/.tools/bin/go"
   chmod +x "$REPO/.tools/bin/go"
