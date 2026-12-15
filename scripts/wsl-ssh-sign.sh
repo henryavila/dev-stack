@@ -8,8 +8,11 @@
 # find-principals, check-novalidate, -l...) vai sem mudança ao ssh-keygen do
 # Linux, para o `git verify-commit` funcionar no WSL e na CI.
 #
+# Antes de cada assinatura, confere a versão pelo banner do ssh.exe e o
+# SHA-256 do ssh-keygen.exe contra os valores fixados (ADR 0018, D05-13).
+#
 # Saída: o código do ssh-keygen; 2 quando nada foi assinado por erro de uso,
-# de ambiente ou de versão do OpenSSH do Windows.
+# de ambiente, de versão do OpenSSH do Windows ou de hash do ssh-keygen.exe.
 #
 # Roda só da cópia que scripts/wsl-ssh-sign-install.sh instala fora do clone:
 # dentro de um repositório git, o script pode ser o de uma branch de PR.
@@ -25,6 +28,7 @@ versions="${self%/*}/wsl-ssh-sign.versions"
 openssh_version=""
 openssh_banner=""
 openssh_dir=""
+openssh_keygen_sha256=""
 openssh_linux=""
 work=""
 
@@ -86,11 +90,16 @@ load_versions() {
       openssh_version) openssh_version=$value ;;
       openssh_banner) openssh_banner=$value ;;
       openssh_dir) openssh_dir=$value ;;
+      openssh_keygen_sha256) openssh_keygen_sha256=$value ;;
     esac
   done <"$versions"
-  if [[ -z "$openssh_version" || -z "$openssh_banner" || -z "$openssh_dir" ]]; then
-    die "declaração incompleta em $versions: openssh_version, openssh_banner e openssh_dir são obrigatórios"
+  if [[ -z "$openssh_version" || -z "$openssh_banner" || -z "$openssh_dir" || -z "$openssh_keygen_sha256" ]]; then
+    die "declaração incompleta em $versions: openssh_version, openssh_banner, openssh_dir e openssh_keygen_sha256 são obrigatórios"
   fi
+  if [[ ! "$openssh_keygen_sha256" =~ ^[0-9a-fA-F]{64}$ ]]; then
+    die "openssh_keygen_sha256 não preenchido em $versions (\"$openssh_keygen_sha256\" não é um SHA-256): grave o hash do ssh-keygen.exe da versão fixada (docs/signing.md); nada foi assinado"
+  fi
+  openssh_keygen_sha256=${openssh_keygen_sha256,,}
 }
 
 version_error() { # <encontrada>
@@ -113,6 +122,21 @@ check_openssh() {
   found="${found%$'\r'}"
   found="${found%%, *}"
   [[ "$found" == "$openssh_banner" ]] || version_error "${found:-saída vazia de ssh.exe -V}"
+  check_keygen_hash
+}
+
+# Confere o SHA-256 do ssh-keygen.exe que vai assinar: um ssh-keygen.exe
+# trocado na pasta, com o mesmo banner no ssh.exe, não assina.
+check_keygen_hash() {
+  local exe="$openssh_linux/ssh-keygen.exe" sum
+  sum="$(sha256sum 2>/dev/null <"$exe")" || sum=""
+  sum="${sum%% *}"
+  if [[ ! "$sum" =~ ^[0-9a-f]{64}$ ]]; then
+    die "não consegui calcular o SHA-256 de $exe; nada foi assinado"
+  fi
+  if [[ "$sum" != "$openssh_keygen_sha256" ]]; then
+    die "ssh-keygen.exe em $openssh_dir: SHA-256 esperado $openssh_keygen_sha256, encontrado $sum; nada foi assinado"
+  fi
 }
 
 # Imprime o %TEMP% do Windows como caminho do Linux.

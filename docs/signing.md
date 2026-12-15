@@ -2,7 +2,7 @@
 
 O operador aprova um PR empurrando um commit vazio assinado no topo da branch. O verificador da `main` roda `git verify-commit` nesse commit contra o `.github/allowed_signers`. A chave é FIDO2 (`ed25519-sk`), está num token USB que só o Windows enxerga e exige toque. No WSL, o git assina pelo `wsl-ssh-sign.sh`, que entrega o conteúdo ao `ssh-keygen.exe` do OpenSSH do Windows.
 
-A versão do OpenSSH do Windows é fixada em `scripts/wsl-ssh-sign.versions`. O script recusa assinar (código 2) com outra versão ou sem ela, e diz qual esperava e qual achou.
+A versão do OpenSSH do Windows é fixada em `scripts/wsl-ssh-sign.versions`, com o SHA-256 do `ssh-keygen.exe` que ela instala. O script recusa assinar (código 2) com outra versão ou sem ela, e diz qual esperava e qual achou. Antes de cada assinatura ele também calcula o SHA-256 do `ssh-keygen.exe` da pasta fixada e recusa (código 2) se o hash é outro, se não consegue calculá-lo ou se o `.versions` não o traz preenchido.
 
 **Nada do PR roda no host do operador.** O programa de assinatura, o `.versions` e o `allowed_signers` que o git usa ficam numa cópia instalada fora do clone, tirada da `main` conferida. Nunca aponte `gpg.ssh.program` nem `gpg.ssh.allowedSignersFile` para o clone: lá, trocar de branch troca o código que assina, que tem interop com o Windows e acesso ao token, e troca as chaves que o `verify-commit` aceita. O script recusa rodar (código 2) de dentro de um repositório git.
 
@@ -19,6 +19,14 @@ msiexec /i $msi
 ```
 
 Se o hash não bate, apague o arquivo e não instale. O OpenSSH que vem com o Windows (`C:\Windows\System32\OpenSSH`) não é o fixado e o script não o usa.
+
+Depois de instalar o MSI conferido, tire o SHA-256 do `ssh-keygen.exe` instalado, ainda no PowerShell:
+
+```powershell
+(Get-FileHash "C:\Program Files\OpenSSH\ssh-keygen.exe" -Algorithm SHA256).Hash.ToLower()
+```
+
+Esse valor vai em `openssh_keygen_sha256` no `.versions`. O arquivo versionado traz um marcador no lugar do hash, e enquanto ele não é trocado pelo valor o script sai 2 sem assinar. O primeiro valor entra no commit do bootstrap (seção 3). Trocar a versão do OpenSSH troca também esse valor, no mesmo commit, que é caminho de governança e pede aprovação assinada.
 
 ## 2. Gerar a chave no token
 
@@ -54,21 +62,22 @@ rm -rf "$t"
 
 O `verify-commit` tem de sair 0 e citar o `<principal>`. Se ele recusar, pare e leve o caso ao ADR 0018 antes de gravar o arquivo.
 
-1. Num clone com a `main` atualizada em checkout e a árvore limpa, grave o arquivo com a chave principal e a de reserva (formato no fim deste doc) e faça o commit, ainda sem assinar:
+1. Num clone com a `main` atualizada em checkout e a árvore limpa, grave o arquivo com a chave principal e a de reserva (formato no fim deste doc), troque o marcador de `openssh_keygen_sha256` em `scripts/wsl-ssh-sign.versions` pelo hash da seção 1 e faça o commit, ainda sem assinar:
 
    ```bash
    git fetch origin
    git status            # nada a commitar, na main igual à origin/main
-   git add .github/allowed_signers
-   git commit -m "chore(governance): allowed_signers do operador"
+   git add .github/allowed_signers scripts/wsl-ssh-sign.versions
+   git commit -m "chore(governance): allowed_signers do operador e hash do ssh-keygen.exe"
    ```
 
-2. Confira o commit local, que é o que o instalador vai copiar: o pai tem de ser a `origin/main`, o commit só pode trazer o `allowed_signers`, e os três arquivos instalados têm de ser os que você revisou.
+2. Confira o commit local, que é o que o instalador vai copiar: o pai tem de ser a `origin/main`, o commit só pode trazer o `allowed_signers` e a linha `openssh_keygen_sha256` do `.versions`, com o hash que você tirou, e os três arquivos instalados têm de ser os que você revisou.
 
    ```bash
    sha=$(git rev-parse HEAD)
    git log --oneline origin/main.."$sha"     # um commit só
-   git show --stat "$sha"                    # só .github/allowed_signers
+   git show --stat "$sha"                    # só .github/allowed_signers e scripts/wsl-ssh-sign.versions
+   git show "$sha" -- scripts/wsl-ssh-sign.versions   # só a linha openssh_keygen_sha256
    git show "$sha":.github/allowed_signers
    git log -p "$sha" -- scripts/wsl-ssh-sign.sh scripts/wsl-ssh-sign.versions scripts/wsl-ssh-sign-install.sh
    ```
@@ -107,7 +116,7 @@ git config --global user.signingkey /mnt/c/Users/<usuario-windows>/.ssh/id_ed255
 
 O instalador roda da `main` (por `git show`, não da árvore de trabalho), lê os três arquivos do ref (`--ref`, padrão `origin/main`) pelo banco de objetos do git e os copia para `~/.local/share/devstack-dev/signing/` (`--dest` muda a pasta, que precisa ficar fora de qualquer repositório). A troca é atômica e a instalação anterior é apagada. Sem `--apply-git-config`, ele só imprime os `git config --global` de `gpg.format`, `gpg.ssh.program` e `gpg.ssh.allowedSignersFile`.
 
-Reinstale só depois de conferir na `main` uma mudança num desses arquivos, como uma chave nova no `allowed_signers` ou outra versão do OpenSSH.
+Reinstale só depois de conferir na `main` uma mudança num desses arquivos, como uma chave nova no `allowed_signers` ou outra versão do OpenSSH. O hash do `ssh-keygen.exe` é conferido contra o `.versions` da cópia instalada: um valor novo na `main` só vale depois de reinstalar.
 
 `commit.gpgsign true` assina todo commit e pede toque em cada um. Para assinar só a aprovação, deixe `commit.gpgsign false`. Com `user.signingkey` em forma `key::...`, o git passa `-U` e a chave precisa estar no `ssh-agent` do Windows; o caminho do arquivo (a privada ou o `.pub`) é o recomendado.
 

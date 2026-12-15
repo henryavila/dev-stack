@@ -25,14 +25,15 @@ Este ADR registra o que está na `main`: `scripts/wsl-ssh-sign.sh`, `scripts/wsl
 | `openssh_sha256` | `788d8643464a01eb63640a2fd746f9ed23d106b5a901a35f88dc8cd40e446ac9` |
 | `openssh_banner` | `OpenSSH_for_Windows_10.4p1 Win32-OpenSSH-GitHub` |
 | `openssh_dir` | `C:\Program Files\OpenSSH` |
+| `openssh_keygen_sha256` | marcador até o operador gravar o SHA-256 do `ssh-keygen.exe` instalado (D05-13) |
 
 O operador confere o SHA-256 do MSI antes de instalar (`docs/signing.md`). O script confere a versão pelo banner: o primeiro campo de `ssh.exe -V` da pasta fixada tem de ser igual a `openssh_banner`. O OpenSSH que vem com o Windows (`System32\OpenSSH`) não é usado.
-- **Hash do `ssh-keygen.exe` instalado** (decidido pelo operador em 2026-12-15, D05-13). O `.versions` guarda também o SHA-256 do `ssh-keygen.exe` da pasta fixada, e o script o confere a cada assinatura, antes de chamá-lo; com hash diferente, não assina e sai 2, como na versão errada. Fecha um `ssh-keygen.exe` trocado na pasta com o mesmo banner. Custa uma linha no `.versions` e um hash por assinatura. **Ainda não implementado:** hoje só o banner do `ssh.exe` é conferido, e o hash do MSI só à mão, antes da instalação.
+- **Hash do `ssh-keygen.exe` instalado** (decidido pelo operador em 2026-12-15, D05-13). O `.versions` guarda também o SHA-256 do `ssh-keygen.exe` da pasta fixada, e o script o confere a cada assinatura, antes de chamá-lo; com hash diferente, não assina e sai 2, como na versão errada. Fecha um `ssh-keygen.exe` trocado na pasta com o mesmo banner. Custa uma linha no `.versions` e um hash por assinatura. **Implementado:** a chave é `openssh_keygen_sha256`, obrigatória no `.versions`. Depois de conferir a pasta e o banner, o script calcula o SHA-256 do `ssh-keygen.exe` com o `sha256sum` do Linux e o compara ao fixado, sem diferença de maiúsculas; com hash diferente, com valor que não é um SHA-256 (o marcador versionado, até o operador preencher) ou sem conseguir calculá-lo, sai 2 sem chamar o `ssh-keygen.exe` e diz o que esperava e o que achou. A conferência usa o `.versions` da cópia instalada, que o instalador já copia do ref. O valor vem do binário instalado do MSI conferido, pelo `Get-FileHash` do `docs/signing.md` (seção 1), e entra no commit do bootstrap (seção 3). **Não provado:** o hash do `ssh-keygen.exe` real, que é do operador; e o intervalo entre o hash e a chamada, em que um administrador do Windows ainda poderia trocar o arquivo.
 - **Trocar a versão basta o `.versions`** (decidido pelo operador em 2026-12-15, D05-14). A decisão deste ADR é usar o OpenSSH do Windows fixado e conferido; o número mora no `.versions`, que é caminho de governança e só muda com aprovação assinada. Trocar a versão não pede ADR novo. A tabela acima vale como registro da data.
 
 **`wsl-ssh-sign.sh` é o `gpg.ssh.program`.**
 - Só `-Y sign` vai ao Windows. Qualquer outra chamada (`verify`, `find-principals`, `check-novalidate`, `-l`) vai sem mudança ao `ssh-keygen` do Linux: o `git verify-commit` funciona no WSL sem o Windows. Na CI o script não entra: o verificador fixa `gpg.ssh.program=ssh-keygen` (ADR 0017).
-- Para assinar: lê o `.versions`, confere a pasta e o banner, lê o `%TEMP%` do Windows por `cmd.exe`, cria nele uma pasta própria (`devstack-ssh-sign.XXXXXX`), copia a chave (e o par dela) e o conteúdo que o git entrega, converte os caminhos com `wslpath -w`, chama `ssh-keygen.exe -Y sign` e devolve o `.sig` ao lado do arquivo (sem os CR do Windows), ou no stdout quando o conteúdo veio do stdin. A pasta temporária é apagada no fim, com ou sem falha.
+- Para assinar: lê o `.versions`, confere a pasta, o banner e o hash do `ssh-keygen.exe`, lê o `%TEMP%` do Windows por `cmd.exe`, cria nele uma pasta própria (`devstack-ssh-sign.XXXXXX`), copia a chave (e o par dela) e o conteúdo que o git entrega, converte os caminhos com `wslpath -w`, chama `ssh-keygen.exe -Y sign` e devolve o `.sig` ao lado do arquivo (sem os CR do Windows), ou no stdout quando o conteúdo veio do stdin. A pasta temporária é apagada no fim, com ou sem falha.
 - Sai com o código do `ssh-keygen.exe`, ou 2 quando nada foi assinado por erro de uso, de ambiente ou de versão (diz qual esperava e qual achou).
 - Com `user.signingkey` em forma `key::...`, o git passa `-U` e a chave precisa estar no `ssh-agent` do Windows; o caminho do arquivo é o recomendado.
 - Recusa rodar (2) se a pasta dele, ou uma acima, tem `.git`: dentro do clone, trocar de branch trocaria o código que assina, que tem interop com o Windows e acesso ao token.
@@ -45,10 +46,10 @@ O operador confere o SHA-256 do MSI antes de instalar (`docs/signing.md`). O scr
 
 ## Como é verificado
 
-- `scripts/wsl-ssh-sign_test.sh`: assinatura por arquivo (caminho com espaço) e por stdin, `-f <chave>.pub`, `-U`, recusa dentro de repositório git, código do `ssh-keygen.exe` repassado e `%TEMP%` limpo, `.sig` ausente, versão errada, OpenSSH ausente, `.versions` incompleto ou com código (não executa), `verify` e `find-principals` repassados, e `git commit -S` pelo script seguido de `git verify-commit` saindo 0.
+- `scripts/wsl-ssh-sign_test.sh`: assinatura por arquivo (caminho com espaço) e por stdin, `-f <chave>.pub`, `-U`, recusa dentro de repositório git, código do `ssh-keygen.exe` repassado e `%TEMP%` limpo, `.sig` ausente, versão errada, OpenSSH ausente, `.versions` incompleto ou com código (não executa), hash do `ssh-keygen.exe` certo (também em maiúsculas), errado, não preenchido (o `.versions` versionado), ausente do `.versions` ou impossível de calcular, `ssh-keygen.exe` ausente, `verify` e `find-principals` repassados, e `git commit -S` pelo script seguido de `git verify-commit` saindo 0.
 - `scripts/wsl-ssh-sign-install_test.sh`: ref inexistente, instalação do ref e não da árvore, modos, troca do link, destino dentro de repositório ou pasta real, link adulterado, e aprovação de branch de PR (por checkout e por `commit-tree -S`) sem rodar script, hook nem chave do PR.
-- Os falsos do Windows (`wslpath`, `cmd.exe`, `ssh.exe`, `ssh-keygen.exe`) ficam em `scripts/wsl-ssh-sign_testlib.sh`; o `PATH` dos casos não tem `/mnt`. O gate roda as duas suítes (ADR 0014).
-- O aceite real do D03 (um commit assinado a partir do WSL passa no `verify-commit` do verificador e um não assinado é recusado) é assistido pelo operador, com o token.
+- Os falsos do Windows (`wslpath`, `cmd.exe`, `ssh.exe`, `ssh-keygen.exe`) ficam em `scripts/wsl-ssh-sign_testlib.sh`, que grava no `.versions` dos casos o hash do `ssh-keygen.exe` falso; o `PATH` dos casos não tem `/mnt`. O gate roda as duas suítes (ADR 0014).
+- O aceite real do D03 (um commit assinado a partir do WSL passa no `verify-commit` do verificador e um não assinado é recusado) é assistido pelo operador, com o token, depois de gravar o hash do `ssh-keygen.exe` (D05-13) e reinstalar.
 
 ## Consequências
 
@@ -72,4 +73,4 @@ O operador confere o SHA-256 do MSI antes de instalar (`docs/signing.md`). O scr
 
 ## Em aberto
 
-Nenhum item. Os quatro que havia (D05-13, 14, 92 e 93) foram decididos pelo operador em 2026-12-15 e estão na Decisão; o D05-13 diz "Ainda não implementado", e o D05-93 pede ao operador uma conferência antes do uso. O aceite deste ADR é do operador.
+Nenhum item. Os quatro que havia (D05-13, 14, 92 e 93) foram decididos pelo operador em 2026-12-15 e estão na Decisão; o D05-13 está implementado e espera o operador gravar o hash do `ssh-keygen.exe`, e o D05-93 pede ao operador uma conferência antes do uso. O aceite deste ADR é do operador.

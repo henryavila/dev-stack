@@ -23,7 +23,9 @@ make_clone() { # <dir> <linha do allowed_signers>
   git init -q --bare -b main "$dir/origin.git" || return 1
   git init -q -b main "$work" || return 1
   mkdir -p "$work/scripts" "$work/.github"
-  cp "$SIGN" "$VERSIONS" "$INSTALL" "$work/scripts/"
+  cp "$SIGN" "$INSTALL" "$work/scripts/"
+  # O .versions com o hash do ssh-keygen.exe falso (pin_keygen do setup_fakes).
+  cp "$dir/versions.pinned" "$work/scripts/wsl-ssh-sign.versions"
   printf '%s\n' "$2" >"$work/.github/allowed_signers"
   git -C "$work" add -A && git -C "$work" commit -q -m main || return 1
   git -C "$work" push -q "$dir/origin.git" main 2>/dev/null || return 1

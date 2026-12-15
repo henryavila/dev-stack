@@ -17,3 +17,10 @@ openssh_banner="OpenSSH_for_Windows_10.4p1 Win32-OpenSSH-GitHub"
 
 # Pasta onde o MSI instala, em caminho do Windows.
 openssh_dir="C:\Program Files\OpenSSH"
+
+# SHA-256 do ssh-keygen.exe que o MSI acima instala em openssh_dir, conferido
+# antes de cada assinatura (ADR 0018, D05-13). O operador o calcula no Windows
+# depois de instalar o MSI conferido (docs/signing.md, seção 1). Enquanto o
+# valor não for um SHA-256, o script sai 2 sem assinar. Trocar a versão do
+# OpenSSH troca também este valor.
+openssh_keygen_sha256="preencher-com-o-sha256-do-ssh-keygen.exe"

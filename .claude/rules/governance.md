@@ -23,7 +23,7 @@ Vale ao mexer nos workflows, no verificador de governança, no programa de assin
 | Não desligue controle (job, `if:`, `continue-on-error`, hook, passo do gate, `//nolint`, `shellcheck disable`, exclusão de lint) sem ADR novo | [0017](../../docs/adr/0017-governanca-protegida.md) |
 | YAML que o verificador não lê falha fechado; não afrouxe essa recusa | [0017](../../docs/adr/0017-governanca-protegida.md) |
 | PR de fork é recusado | [0017](../../docs/adr/0017-governanca-protegida.md) |
-| Assine só pelo `ssh-keygen.exe` do OpenSSH fixado no `.versions`, com chave `ed25519-sk` e toque | [0018](../../docs/adr/0018-assinatura-de-commit-no-wsl.md) |
+| Assine só pelo `ssh-keygen.exe` do OpenSSH fixado no `.versions`, conferido pelo banner e pelo SHA-256 antes de cada assinatura, com chave `ed25519-sk` e toque | [0018](../../docs/adr/0018-assinatura-de-commit-no-wsl.md) |
 | O programa de assinatura roda da cópia instalada fora do clone, nunca do clone | [0018](../../docs/adr/0018-assinatura-de-commit-no-wsl.md) |
 | Troque a versão do OpenSSH só pelo `.versions`, sem ADR novo; a troca é caminho de governança e pede aprovação assinada | [0018](../../docs/adr/0018-assinatura-de-commit-no-wsl.md) |
 | O principal do `allowed_signers` (e o `-C` da chave) é um identificador que pode ser público, nunca e-mail da organização | [0018](../../docs/adr/0018-assinatura-de-commit-no-wsl.md) |
