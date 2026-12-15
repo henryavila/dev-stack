@@ -16,7 +16,9 @@
 #     que é o que gera os blocos do perfil; sem instrução nenhuma, passa.
 #
 # A cobertura é a fração de instruções cobertas do perfil, comparada em
-# inteiros (sem arredondar para cima). O go é sempre o de <raiz>/.tools/bin/go
+# inteiros (sem arredondar para cima). Perfil sem a linha `mode:` ou com linha
+# fora do formato `arquivo:l.c,l.c instruções contagem` é incompleto (saída
+# 2); o nome do arquivo pode ter espaço. O go é sempre o de <raiz>/.tools/bin/go
 # e o ambiente do go é fixo: GOTOOLCHAIN=local (não troca de versão sozinho),
 # GOFLAGS vazio, GOENV=off (ignora `go env -w`) e GOWORK=off (ignora go.work
 # acima do repositório).
@@ -34,13 +36,19 @@ readonly PACKAGES=(internal/config internal/resolve internal/plan)
 readonly MIN_TENTHS=900 # 90,0% em décimos de ponto percentual
 
 # Lê um perfil de cobertura e escreve "<instruções> <cobertas>". Um bloco que
-# aparece mais de uma vez conta uma vez, coberto se alguma vez foi.
+# aparece mais de uma vez conta uma vez, coberto se alguma vez foi. Cada linha
+# é lida pela direita (o nome do arquivo pode ter espaço); a primeira tem de
+# ser `mode:` e qualquer outra fora do formato escreve só X.
 read -r -d '' PROFILE_AWK << 'AWK' || :
-  NR > 1 && NF == 3 {
-    stmts[$1] = $2
-    if ($3 > 0) hit[$1] = 1
+  NR == 1 { if ($0 !~ /^mode: [a-z]+$/) bad = 1; next }
+  $0 !~ /^.+:[0-9]+\.[0-9]+,[0-9]+\.[0-9]+ [0-9]+ [0-9]+$/ { bad = 1; next }
+  {
+    k = substr($0, 1, length($0) - length($NF) - length($(NF - 1)) - 2)
+    stmts[k] = $(NF - 1)
+    if ($NF > 0) hit[k] = 1
   }
   END {
+    if (bad || NR == 0) { print "X"; exit }
     total = 0; covered = 0
     for (k in stmts) { total += stmts[k]; if (k in hit) covered += stmts[k] }
     printf "%d %d\n", total, covered
@@ -139,6 +147,9 @@ check_package() {
     return 0
   fi
   sums="$(awk "$PROFILE_AWK" < "$prof_tmp")" || fail_closed "não foi possível ler o perfil de cobertura de $label"
+  if [ "$sums" = X ]; then
+    fail_closed "perfil de cobertura de $label fora do formato esperado"
+  fi
   read -r total covered <<< "$sums"
   if [ "$total" -eq 0 ]; then
     total="$(source_statements "$pkg")"
