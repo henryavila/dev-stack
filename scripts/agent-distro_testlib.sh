@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Apoio comum às suítes de scripts/agent-distro/*.sh (carregado por source).
-# Nada chama o WSL: wsl.exe, gh, sudo, useradd, usermod, chown e apt-get são
+# Nada chama o WSL nem o GitHub: wsl.exe, gh, sudo, useradd, usermod, chown e apt-get são
 # falsos, e as raízes de sistema de arquivos são temporárias.
 # shellcheck disable=SC2034 # as variáveis são lidas pelas suítes que carregam este arquivo
 
@@ -87,13 +87,13 @@ has_line() { # <arquivo> <regex>
 
 # Raiz limpa: montagens Linux, o WSLInterop global ligado (como em toda distro
 # do WSL 2: não é achado), o socket do init em /run/WSL, o resolv.conf em
-# /mnt/wsl e um disco sem leitura. O gh e o sudo falsos ficam em
-# <raiz>/usr/bin e leem o comportamento de $FAKE/gh-http e $FAKE/sudo-rc,
-# porque o verify roda com o ambiente limpo (env -i).
+# /mnt/wsl, um disco sem leitura e o wsl.conf que o setup.sh escreve, com
+# appendWindowsPath=false. O sudo falso fica em <raiz>/usr/bin e lê o código
+# de $FAKE/sudo-rc, porque o verify roda com o ambiente limpo (env -i).
 make_fake_root() {
   new_tmp FAKE
   ROOT="$FAKE/root"
-  mkdir -p "$FAKE/bin" "$ROOT/usr/bin" "$ROOT/proc/sys/fs/binfmt_misc" "$ROOT/proc/net" \
+  mkdir -p "$FAKE/bin" "$ROOT/usr/bin" "$ROOT/etc" "$ROOT/proc/sys/fs/binfmt_misc" "$ROOT/proc/net" \
     "$ROOT/mnt/wsl" "$ROOT/run/WSL" "$ROOT/dev" "$ROOT/sys/class/net/eth0"
   cat > "$ROOT/proc/mounts" <<'EOF'
 /dev/sdd / ext4 rw,relatime,discard,errors=remount-ro,data=ordered 0 0
@@ -106,18 +106,9 @@ EOF
   printf 'nameserver 10.0.0.1\n' > "$ROOT/mnt/wsl/resolv.conf"
   : > "$ROOT/dev/sda"
   chmod 0000 "$ROOT/dev/sda"
-  printf '403\n' > "$FAKE/gh-http"
   printf '1\n' > "$FAKE/sudo-rc"
-  # Um GH_TOKEN no ambiente troca o token medido por um fraco (403).
-  cat > "$ROOT/usr/bin/gh" <<'EOF'
-#!/bin/sh
-http="$(cat "${0%/usr/bin/gh}/../gh-http")"
-[ -z "${GH_TOKEN:-}" ] || http=403
-[ "$http" = none ] && exit 1
-printf 'HTTP/2.0 %s X\r\n\r\n{}\n' "$http"
-[ "$http" = 200 ]
-EOF
-  chmod +x "$ROOT/usr/bin/gh"
+  printf '[interop]\nenabled=false\nappendWindowsPath=false\n\n[user]\ndefault=agent\n' \
+    > "$ROOT/etc/wsl.conf"
 }
 
 # Liga o sudo falso, que sai com o código de $FAKE/sudo-rc.

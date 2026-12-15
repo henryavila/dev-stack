@@ -9,10 +9,15 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source-path=SCRIPTDIR source=agent-distro_testlib.sh
 source "$SCRIPT_DIR/agent-distro_testlib.sh"
 
+# O verify não mede o token (docs/agent-distro.md): nenhum gh é chamado.
 case_limpo() {
   make_fake_root
+  printf '#!/bin/sh\necho chamado >> %q\n' "$FAKE/gh.log" > "$ROOT/usr/bin/gh"
+  cp "$ROOT/usr/bin/gh" "$FAKE/bin/gh"
+  chmod +x "$ROOT/usr/bin/gh" "$FAKE/bin/gh"
   expect 0 "AVISO: rede compartilhada" run_verify || return 1
-  [[ "$OUT" != *FALHA* ]] && [[ "$OUT" == *"AVISO: verify.sh rodando da cópia de root"* ]]
+  [[ "$OUT" != *FALHA* ]] && [[ "$OUT" == *"AVISO: verify.sh rodando da cópia de root"* ]] &&
+    [[ "$OUT" != *token* ]] && [ ! -e "$FAKE/gh.log" ]
 }
 
 case_exe_no_path() {
@@ -110,6 +115,10 @@ case_mnt_wsl() {
   expect 1 "FALHA: /mnt/wsl" run_verify || return 1
   make_fake_root
   chmod 0000 "$ROOT/mnt/wsl"
+  expect 2 "não verificado: /mnt/wsl" run_verify || return 1
+  # Só x, sem r: atravessa, mas não lista o que há dentro.
+  make_fake_root
+  chmod 0111 "$ROOT/mnt/wsl"
   expect 2 "não verificado: /mnt/wsl" run_verify
 }
 
@@ -141,27 +150,34 @@ case_sudo() {
   expect 1 "FALHA: usuário não vira root" run_verify
 }
 
-# O gh da raiz responde com o código HTTP de $FAKE/gh-http.
-gh_answers() { # <http> <código> <texto>
-  printf '%s\n' "$1" > "$FAKE/gh-http"
-  expect "$2" "$3" run_verify
+# O wsl.conf como o WSL o lê: seção e chave sem caixa, # comenta, o padrão
+# é true e vale a última linha.
+conf_says() { # <código> <conteúdo do wsl.conf>
+  make_fake_root
+  printf '%b' "$2" > "$ROOT/etc/wsl.conf"
+  expect "$1" "PATH do Windows fora do PATH" run_verify
 }
 
-case_gh() {
+case_append_path() {
+  conf_says 0 '[interop]\nappendWindowsPath=false\n' || return 1
+  conf_says 0 '[Interop]\n  AppendWindowsPath = FALSE  # sem PATH do Windows\n' || return 1
+  conf_says 0 '[interop]\nappendWindowsPath=0\n' || return 1
+  conf_says 1 '[interop]\nappendWindowsPath=true\n' || return 1
+  conf_says 1 '[interop]\nenabled=false\n' || return 1
+  conf_says 1 '[automount]\nappendWindowsPath=false\n' || return 1
+  conf_says 1 '[interop]\n# appendWindowsPath=false\n' || return 1
+  conf_says 1 '[interop]\nappendWindowsPath=false\nappendWindowsPath=true\n' || return 1
   make_fake_root
-  gh_answers 200 1 "FALHA: token do gh" || return 1
-  gh_answers 403 0 "ok: token do gh" || return 1
-  gh_answers 404 0 "ok: token do gh" || return 1
-  gh_answers none 2 "não verificado: token do gh" || return 1
-  gh_answers 500 2 "não verificado: token do gh" || return 1
-  # Um gh só no PATH não conta: o verify procura nos diretórios fixos da raiz.
-  mv "$ROOT/usr/bin/gh" "$FAKE/bin/gh"
-  gh_answers 200 2 "gh ausente"
+  rm "$ROOT/etc/wsl.conf"
+  expect 1 "FALHA: PATH do Windows fora do PATH" run_verify || return 1
+  make_fake_root
+  chmod 0000 "$ROOT/etc/wsl.conf"
+  expect 2 "não verificado: PATH do Windows fora do PATH" run_verify
 }
 
 case_falha_vence() {
   make_fake_root
-  rm -f "$ROOT/usr/bin/gh"
+  chmod 0000 "$ROOT/run/WSL"
   mkdir -p "$ROOT/mnt/c"
   expect 1 "não verificado" run_verify
 }
@@ -180,17 +196,17 @@ EOF
   [[ "$OUT" == *"loopback: 22,5432"$'\n'* ]]
 }
 
-case_limpo; report "verify: raiz limpa (WSLInterop global ligado) sai 0" $?
+case_limpo; report "verify: raiz limpa (WSLInterop global ligado) sai 0 sem chamar o gh" $?
 case_exe_no_path; report "verify: wsl.exe ou cmd.exe no PATH sai 1" $?
 case_mnt_c; report "verify: /mnt/c diretório, arquivo ou link sai 1" $?
 case_montagens; report "verify: drvfs por 9p, drvfs, virtiofs e letra de unidade saem 1" $?
 case_mounts_ilegivel; report "verify: /proc/mounts ilegível sai 2, ou 1 com /mnt/c" $?
 case_interop; report "verify: WSL_INTEROP ou socket de sessão sai 1; só o do init sai 0" $?
 case_wslg_gpu; report "verify: WSLg, lock do wayland ou 9p de drivers sai 1; X11 ilegível sai 2" $?
-case_mnt_wsl; report "verify: diretório atravessável em /mnt/wsl sai 1; /mnt/wsl ilegível sai 2" $?
+case_mnt_wsl; report "verify: diretório atravessável em /mnt/wsl sai 1; /mnt/wsl ilegível ou só-x sai 2" $?
 case_discos; report "verify: disco legível sai 1; /dev ilegível sai 2" $?
 case_sudo; report "verify: sudo sem senha sai 1" $?
-case_gh; report "verify: token 200 sai 1, 403/404 sai 0, sem resposta sai 2, gh fora da raiz não conta" $?
+case_append_path; report "verify: appendWindowsPath diferente de false no wsl.conf sai 1; ilegível sai 2" $?
 case_falha_vence; report "verify: FALHA vence não verificado" $?
 case_rede; report "verify: AVISO lista portas do loopback e o modo espelhado" $?
 

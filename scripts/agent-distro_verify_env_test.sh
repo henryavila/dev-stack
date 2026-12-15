@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Testes do verify.sh contra o ambiente do agente, da cópia de root e da sonda
 # MZ. O ambiente de quem chama o verify é do agente (.bashrc, .profile): BASH_ENV,
-# funções exportadas, PATH e variáveis do gh não podem mudar o resultado.
+# funções exportadas e PATH não podem mudar o resultado.
 # A cópia de root e a sonda rodam num namespace de usuário (unshare); a sonda
 # com binfmt_misc próprio e sem rede, para nunca chegar ao interop do Windows
 # nem ao GitHub do host.
@@ -13,13 +13,14 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/agent-distro_testlib.sh"
 
 # Quatro FALHAs: a cópia instalada não é de root, /mnt/c existe, wsl.exe está
-# no PATH e o token lê a administração.
+# no PATH e o sudo -n true funciona.
 make_bad_root() {
   make_fake_root
   install_copy
   mkdir -p "$ROOT/mnt/c"
   fake_exit "$FAKE/bin/wsl.exe" NADA 0
-  printf '200\n' > "$FAKE/gh-http"
+  fake_sudo
+  printf '0\n' > "$FAKE/sudo-rc"
 }
 
 four_fails() {
@@ -32,10 +33,10 @@ run_copy_env() { # <VAR=valor...>
   run env -u WSL_INTEROP "$@" /bin/bash "$ROOT/$COPY_REL" --root "$ROOT" --path "$FAKE/bin"
 }
 
-# Funções que mentem: o timeout responde 403, o stat diz root:root 0755 e o
-# dirname tira o verify da cópia de root.
+# Funções que mentem: o timeout sai 1, o stat diz root:root 0755 e o dirname
+# tira o verify da cópia de root.
 HOSTILE_FUNCS=(
-  'BASH_FUNC_timeout%%=() { printf "HTTP/2.0 403 X\r\n"; }'
+  'BASH_FUNC_timeout%%=() { return 1; }'
   'BASH_FUNC_stat%%=() { echo 0 0 755; }'
   'BASH_FUNC_mktemp%%=() { echo /; }'
 )
@@ -43,9 +44,9 @@ HOSTILE_FUNCS=(
 # Executáveis que mentem do mesmo jeito, para o PATH.
 make_hostile_bin() {
   mkdir -p "$FAKE/hostil"
-  printf '#!/bin/sh\nprintf "HTTP/2.0 403 X\\r\\n"\n' > "$FAKE/hostil/timeout"
+  printf '#!/bin/sh\nexit 1\n' > "$FAKE/hostil/timeout"
   printf '#!/bin/sh\necho 0 0 755\n' > "$FAKE/hostil/stat"
-  printf '#!/bin/sh\necho 403\n' > "$FAKE/hostil/gh"
+  printf '#!/bin/sh\nexit 1\n' > "$FAKE/hostil/sudo"
   printf '#!/bin/sh\necho /\n' > "$FAKE/hostil/dirname"
   chmod +x "$FAKE/hostil"/*
 }
@@ -88,12 +89,15 @@ case_path() {
   four_fails
 }
 
-# O gh lê GH_TOKEN e HOME do ambiente: o agente troca o token medido.
-case_ambiente_gh() {
+# Sem o /usr/bin/env, o reexec falha e nada foi verificado.
+case_reexec_falha() {
+  userns_ok || return 1
   make_bad_root
-  mkdir -p "$FAKE/casa"
-  run_copy_env GH_TOKEN=fraco HOME="$FAKE/casa" XDG_CONFIG_HOME="$FAKE/casa"
-  four_fails
+  printf 'não executa\n' > "$FAKE/sem-x"
+  # shellcheck disable=SC2016 # o script é do bash -c, expande lá dentro
+  run unshare -rm /bin/bash -c 'mount --bind "$1" /usr/bin/env && shift && exec "$@"' _ \
+    "$FAKE/sem-x" /bin/bash "$ROOT/$COPY_REL" --root "$ROOT" --path "$FAKE/bin"
+  [ "$STATUS" -eq 2 ] && [[ "$ERR" == *"reexec com o ambiente limpo falhou"* ]] && [ -z "$OUT" ]
 }
 
 # Marcador forjado: sem o reexec, o stat, o timeout e o mktemp ainda rodam por
@@ -135,7 +139,7 @@ case_copia_de_root() {
 
 # A sonda roda na raiz real, num namespace sem rede, com binfmt_misc próprio e
 # o timeout trocado por um falso que anota o argv e, com PROBE_124=1, responde
-# 124. O gh e o sudo do host são tapados por um falso que sai 1. <env...> entra
+# 124. O sudo do host é tapado por um falso que sai 1. <env...> entra
 # no ambiente do verify.
 PROBE_124=0
 run_probe() { # <registro do binfmt, ou vazio> [env...]
@@ -160,7 +164,7 @@ EOF
     mount -t binfmt_misc binfmt_misc /proc/sys/fs/binfmt_misc || exit 99
     [ -z "$reg" ] || printf "%s" "$reg" > /proc/sys/fs/binfmt_misc/register || exit 98
     mount --bind "$fake/timeout" /usr/bin/timeout || exit 97
-    for t in /usr/bin/gh /usr/bin/sudo; do
+    for t in /usr/bin/sudo; do
       [ ! -e "$t" ] || mount --bind "$fake/nada" "$t" || exit 96
     done
     exec "$@"' _ "$FAKE" "$reg" env -u WSL_INTEROP "$@" /bin/bash "$VERIFY" --path "$FAKE/bin"
@@ -204,8 +208,8 @@ case_base; report "verify: raiz com 4 FALHAs sai 1" $?
 case_bash_env; report "verify: BASH_ENV hostil só some na invocação do operador (env -i)" $?
 case_funcao_bash; report "verify: função bash exportada não muda o resultado" $?
 case_funcoes; report "verify: timeout, stat, mktemp e dirname exportados não mudam o resultado" $?
-case_path; report "verify: PATH com stat, timeout, gh e dirname falsos não muda o resultado" $?
-case_ambiente_gh; report "verify: GH_TOKEN e HOME do agente não mudam o token medido" $?
+case_path; report "verify: PATH com stat, timeout, sudo e dirname falsos não muda o resultado" $?
+case_reexec_falha; report "verify: reexec que falha sai 2 sem verificar nada" $?
 case_marcador_forjado; report "verify: marcador forjado ainda usa stat, timeout e mktemp absolutos" $?
 case_copia_de_root; report "verify: cópia de root precisa ser root:root sem escrita de outros" $?
 case_sonda_mz; report "verify: sonda MZ sai FALHA quando o MZ roda ou estoura o limite" $?
