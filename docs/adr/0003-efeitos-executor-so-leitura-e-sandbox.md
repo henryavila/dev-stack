@@ -2,13 +2,13 @@
 
 - **Status:** Proposto (2026-12-15)
 - **Substitui:** nenhum
-- **Origem:** escopo v2 (seções: Modelo; Regras de código, "Efeito declarado"; "`check` e prod só leitura (ADR 3)"; Execução do `install`, `remove` e `ensure`; Infraestrutura de e2e, Container Linux; Provas A11 e A18; M0, D04 e D05; decisões do operador: n.º 8 e 19)
+- **Origem:** escopo v2 (seções: Modelo; Regras de código, "Efeito declarado"; "`check` e prod só leitura (ADR 3)"; Execução do `install`, `remove` e `ensure`; Infraestrutura de e2e, Container Linux; Provas A11 e A18; M0, D04 e D05; decisões do operador: n.º 3 e 8)
 
 ## Contexto
 
 O devstack segue o ciclo desejado → observado → plano → aplicar. Duas coisas podem dar errado nesse ciclo:
 
-- **Aplicar sem saber o que a ação faz.** No mesh, o `--fix` rodava o "install" de um módulo para consertar um serviço que estava só parado, e esse install recriaria os bancos (AP-6).
+- **Aplicar sem saber o que a ação faz.** No motor antigo (`machine/` do App-A), o `--fix` rodava o "install" de um módulo para consertar um serviço que estava só parado, e esse install recriaria os bancos e os usuários do MySQL (AP-6).
 - **Um "só leitura" que só vale no papel.** Na revisão do escopo, o `ReadOnlyExecutor` filtrava apenas o `Apply`. `Observe`, a porta `Exec`, os hooks e o `doctor` do projeto continuavam livres para mudar o host. O `check` roda em máquina de desenvolvimento e o preflight roda em servidor de produção (decisão 8): nos dois, mudar o host é inaceitável.
 
 ## Decisão
@@ -25,7 +25,7 @@ O devstack segue o ciclo desejado → observado → plano → aplicar. Duas cois
    | `rewrite` | muda um recurso que já existe | `ALTER USER` quando a senha do banco diverge |
    | `destructive` | remove recurso ou dado | remoção do que o devstack criou |
 
-2. `Apply` só é chamado pelo executor. O executor recebe o conjunto de efeitos que o comando permite e recusa a ação com efeito fora dele.
+2. `Apply` só é chamado pelo executor. O executor recebe o conjunto de efeitos que o comando permite e recusa a ação com efeito fora dele. O escopo fixa o conjunto só para o `doctor --fix` (item 3) e para o `check` (itens 5 e 6); os outros comandos estão em "Em aberto" 7.
 3. `doctor --fix` só aplica `start`. Nunca aplica `create`, `rewrite` nem `destructive`. Ampliar esse conjunto exige ADR novo.
 4. Ação `destructive` nunca roda sozinha numa retomada de `install` (ADR 0010).
 
@@ -66,7 +66,7 @@ O devstack segue o ciclo desejado → observado → plano → aplicar. Duas cois
 - O `check` pode rodar em qualquer hora e em prod sem medo, e não precisa da trava global (ADR 0010).
 - Cada provider paga o custo de declarar os comandos de observação e de classificar cada ação.
 - O `check` de um projeto depende do `bwrap` no host. Onde o AppArmor ou o namespace de usuário o bloqueiam, o item sai 2 e a CI falha: é melhor falhar fechado do que rodar código do projeto sem sandbox.
-- O `doctor --fix` fica estreito de propósito. Consertos que pedem `create` (por exemplo, a quarentena do hot file do Vite, guardada em "Depois") exigem ADR que amplie o conjunto.
+- O `doctor --fix` fica estreito de propósito. Qualquer conserto que peça outro efeito além de `start` exige ADR que amplie o conjunto. Um exemplo previsto é a quarentena do hot file do Vite, guardada em "Depois"; o escopo não diz o efeito dela.
 
 ## Alternativas descartadas
 
@@ -84,3 +84,15 @@ O devstack segue o ciclo desejado → observado → plano → aplicar. Duas cois
 4. **`Observe` com portas só leitura também no `install`.** O escopo exige isso no `check` e em prod. Recomendação: a interface de provider entrega ao `Observe` só portas de leitura em todos os comandos. Custo: nenhum além do D06. Risco de não fazer: um `Observe` que escreve passa no `install` e só quebra no `check`.
 5. **Como garantir que toda `Action` tem `Effect`.** Opções: (a) o valor zero de `Effect` é inválido e o executor recusa a ação com ele; (b) construtor obrigatório de `Action`. Recomendação: (a), com teste no D06. Risco de (b): uma `Action` montada como literal escapa.
 6. **Cartão do lint de AP-5.** O escopo põe o lint no D01, que fechou sem ele porque ainda não havia Go. Recomendação: entra com o D06, junto do tipo `Effect`.
+7. **Efeitos permitidos por comando.** O escopo só fixa o `doctor --fix` e o `check`. Recomendação:
+
+   | Comando | Efeitos permitidos | Observação |
+   |---|---|---|
+   | `check` (inclusive `--profile=prod`) | `read` | fixado pelo escopo; `ReadOnlyExecutor` |
+   | `doctor --fix` | `read`, `start` | fixado pelo escopo |
+   | `install` | `read`, `create`, `start`, `rewrite` | `destructive` só com o plano mostrado e confirmação; nunca na retomada (ADR 0010) |
+   | `ensure` | `read`, `create`, `start` | sobe o serviço pedido; não reescreve nem remove |
+   | `step run` | `read` e os efeitos que o step declara | o step precisa declarar o efeito; sem declaração, recusa |
+   | `remove` | `read`, `destructive` | só com `--apply`; dados e recursos "adotados" só com flag e confirmação por item |
+
+   Custo: o `step` passa a declarar efeito no TOML, o que muda o ADR 0007. Risco de não fixar: cada caso de uso escolhe o seu conjunto e o `install` pode remover sem plano.
