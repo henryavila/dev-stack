@@ -5,6 +5,15 @@
 # distro para o /etc/wsl.conf valer e rodar o verify.sh como o usuário dos
 # agentes. Sai com o código do verify.sh.
 #
+# Com --refresh (D05-91), numa distro que já existe, só recopia como root o
+# verify.sh, o verify-sondas.sh e o vsock-probe.sh, lidos de um ref conferido
+# (--ref, padrão refs/remotes/origin/main) pelo banco de objetos do git e
+# nunca da árvore de trabalho, e roda o verify.sh do mesmo jeito. O ref é um
+# nome completo ou um SHA completo do formato do repositório: um nome curto
+# como origin/main, ou um SHA curto, o git resolve antes por uma tag que o
+# agente pode publicar (refs/tags/origin/main). Não roda o setup.sh, não
+# recria nem apaga a distro: o clone e o token do agente ficam.
+#
 # A imagem vem de "wsl.exe --install <imagem> --name <nome> --no-launch": o WSL
 # baixa o tar do manifesto oficial de distribuições e confere o SHA-256 que o
 # manifesto publica, sem URL nem hash para manter aqui.
@@ -21,6 +30,11 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 NAME="devstack-agent"
 AGENT_USER="agent"
 DRY_RUN=0
+MODE=create
+REF="refs/remotes/origin/main"
+REF_SET=0
+STAGE=""
+REFRESH_FILES=(verify.sh verify-sondas.sh vsock-probe.sh)
 
 # shellcheck disable=SC2329 # chamada pelo trap ERR
 on_err() {
@@ -30,10 +44,12 @@ on_err() {
   exit 2
 }
 trap on_err ERR
+trap '[ -z "$STAGE" ] || rm -rf -- "$STAGE"' EXIT
 
 usage() {
   cat <<'EOF'
 uso: create.sh [--name <distro>] [--user <nome>] [--dry-run]
+       create.sh --refresh [--ref <ref>] [--name <distro>] [--user <nome>] [--dry-run]
 
 Cria a distro WSL dos agentes com Ubuntu 26.04, sem interop nem automount do
 Windows, e roda o teste negativo (verify.sh) dentro dela.
@@ -41,6 +57,12 @@ Windows, e roda o teste negativo (verify.sh) dentro dela.
   --name <distro>  nome da distro (padrão: devstack-agent)
   --user <nome>    usuário dos agentes (padrão: agent)
   --dry-run        imprime os comandos sem rodar nenhum
+  --refresh        numa distro que já existe, só recopia como root o verify.sh,
+                   o verify-sondas.sh e o vsock-probe.sh de <ref> e roda o
+                   verify.sh; não roda o setup.sh nem recria a distro
+  --ref <ref>      de onde o --refresh lê os três arquivos, pelo git, no clone
+                   do diretório atual: nome completo (refs/...) ou SHA completo
+                   (padrão: refs/remotes/origin/main)
 EOF
 }
 
@@ -72,6 +94,16 @@ parse_args() {
         DRY_RUN=1
         shift
         ;;
+      --refresh)
+        MODE=refresh
+        shift
+        ;;
+      --ref)
+        [ "$#" -ge 2 ] && [ -n "$2" ] || usage_error "--ref pede um valor"
+        REF="$2"
+        REF_SET=1
+        shift 2
+        ;;
       -h | --help)
         usage
         exit 0
@@ -83,6 +115,9 @@ parse_args() {
   if [[ ! "$AGENT_USER" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || [ "$AGENT_USER" = "root" ]; then
     usage_error "nome de usuário inválido: $AGENT_USER"
   fi
+  [ "$REF_SET" -eq 0 ] || [ "$MODE" = refresh ] || usage_error "--ref só vale com --refresh"
+  [[ "$REF" == refs/* || "$REF" =~ ^[0-9a-f]+$ ]] ||
+    usage_error "o ref precisa ser um nome completo (refs/...) ou um SHA completo: $REF"
 }
 
 # Roda (ou, no --dry-run, imprime) um comando. $1 é o arquivo do stdin ou "-".
@@ -104,28 +139,67 @@ run() {
   fi
 }
 
-# Recusa quando a distro já existe. O wsl.exe pode devolver UTF-16 e CRLF.
-refuse_existing() {
+# Verdadeiro quando a distro existe. O wsl.exe pode devolver UTF-16 e CRLF.
+distro_exists() {
   local list status=0 line
   list="$(wsl.exe --list --quiet 2> /dev/null | tr -d '\000\r')" || status=$?
   [ "$status" -eq 0 ] || die "wsl.exe --list falhou (código $status); nada foi feito"
   while IFS= read -r line; do
     line="${line#"${line%%[![:space:]]*}"}"
     line="${line%"${line##*[![:space:]]}"}"
-    if [ "${line,,}" = "${NAME,,}" ]; then
-      die "a distro $NAME já existe; nada foi feito (para recriar, remova-a antes com wsl.exe --unregister $NAME, que apaga tudo nela)"
-    fi
+    [ "${line,,}" != "${NAME,,}" ] || return 0
   done <<< "$list"
+  return 1
+}
+
+refuse_existing() {
+  if distro_exists; then
+    die "a distro $NAME já existe; nada foi feito (para recriar, remova-a antes com wsl.exe --unregister $NAME, que apaga tudo nela; para só atualizar a cópia de root, use --refresh)"
+  fi
+}
+
+check_wsl() {
+  if [ "$DRY_RUN" -eq 0 ] && ! command -v wsl.exe > /dev/null 2>&1; then
+    die "wsl.exe não está no PATH; rode na distro de trabalho, com interop ligado"
+  fi
 }
 
 check_inputs() {
   local f
-  for f in setup.sh verify.sh verify-sondas.sh vsock-probe.sh; do
+  for f in setup.sh "${REFRESH_FILES[@]}"; do
     [ -r "$SCRIPT_DIR/$f" ] || die "$SCRIPT_DIR/$f não encontrado; nada foi feito"
   done
-  if [ "$DRY_RUN" -eq 0 ] && ! command -v wsl.exe > /dev/null 2>&1; then
-    die "wsl.exe não está no PATH; rode na distro de trabalho, com interop ligado"
+  check_wsl
+}
+
+# Lê os três arquivos do commit de $REF pelo banco de objetos do git, nunca da
+# árvore de trabalho, para uma pasta temporária (apagada na saída).
+# O nome completo é lido pelo show-ref --verify, que não tenta outros prefixos;
+# o SHA tem de ter o tamanho do formato do repositório (40 no sha1, 64 no
+# sha256), senão o git o resolve como nome de ref; objetos de troca (git
+# replace) não valem, como no pre-push.
+stage_from_ref() {
+  local obj="$REF" sha f hexlen
+  export GIT_NO_REPLACE_OBJECTS=1
+  command -v git > /dev/null 2>&1 || die "git não está no PATH, e o --refresh lê o ref pelo git; nada foi feito"
+  git rev-parse --git-dir > /dev/null 2>&1 || die "rode de dentro do clone da devstack; nada foi feito"
+  case "$(git rev-parse --show-object-format 2> /dev/null)" in
+    sha1) hexlen=40 ;;
+    sha256) hexlen=64 ;;
+    *) die "formato de objeto do repositório desconhecido; nada foi feito" ;;
+  esac
+  if [[ "$REF" == refs/* ]]; then
+    obj="$(git show-ref --verify --hash "$REF" 2> /dev/null)" || die "ref não encontrado: $REF; nada foi feito"
+  elif [ "${#REF}" -ne "$hexlen" ]; then
+    die "o ref precisa ser um nome completo (refs/...) ou um SHA completo ($hexlen dígitos): $REF; nada foi feito"
   fi
+  sha="$(git rev-parse --verify --quiet "$obj^{commit}")" || die "ref não encontrado: $REF; nada foi feito"
+  STAGE="$(mktemp -d)"
+  for f in "${REFRESH_FILES[@]}"; do
+    git cat-file blob "$sha:scripts/agent-distro/$f" > "$STAGE/$f" 2> /dev/null ||
+      die "scripts/agent-distro/$f ausente em $REF ($sha); nada foi feito"
+  done
+  printf 'recopiando de %s (%s)\n' "$REF" "$sha"
 }
 
 install_distro() {
@@ -133,12 +207,13 @@ install_distro() {
     die "wsl.exe --install falhou; confira wsl.exe --list --online e a versão do WSL"
 }
 
-copy_scripts() {
-  local f
+copy_scripts() { # <pasta de origem> <arquivo...>
+  local src="$1" f
+  shift
   run - wsl.exe -d "$NAME" -u root --exec mkdir -p "$INSTALL_DIR" ||
     die "não foi possível criar $INSTALL_DIR na distro $NAME"
-  for f in setup.sh verify.sh verify-sondas.sh vsock-probe.sh; do
-    run "$SCRIPT_DIR/$f" wsl.exe -d "$NAME" -u root --exec dd "of=$INSTALL_DIR/$f" status=none ||
+  for f in "$@"; do
+    run "$src/$f" wsl.exe -d "$NAME" -u root --exec dd "of=$INSTALL_DIR/$f" status=none ||
       die "não foi possível copiar $f para a distro $NAME"
   done
 }
@@ -170,15 +245,29 @@ run_verify() {
   return "$status"
 }
 
+# D05-91: atualiza a cópia de root de uma distro existente e roda o verify.sh.
+refresh() {
+  local status=0
+  check_wsl
+  stage_from_ref
+  if [ "$DRY_RUN" -eq 0 ] && ! distro_exists; then
+    die "a distro $NAME não existe; nada foi feito (para criá-la, rode o create.sh sem --refresh)"
+  fi
+  copy_scripts "$STAGE" "${REFRESH_FILES[@]}"
+  run_verify || status=$?
+  exit "$status"
+}
+
 main() {
   local status=0
   parse_args "$@"
+  [ "$MODE" = create ] || refresh
   check_inputs
   if [ "$DRY_RUN" -eq 0 ]; then
     refuse_existing
   fi
   install_distro
-  copy_scripts
+  copy_scripts "$SCRIPT_DIR" setup.sh "${REFRESH_FILES[@]}"
   run_setup
   run - wsl.exe --terminate "$NAME" || die "wsl.exe --terminate $NAME falhou"
   run_verify || status=$?

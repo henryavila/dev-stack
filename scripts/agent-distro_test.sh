@@ -1,69 +1,13 @@
 #!/usr/bin/env bash
 # Testes de comportamento de scripts/agent-distro/create.sh e setup.sh.
-# O verify.sh tem a suíte própria em agent-distro_verify_test.sh.
+# O --refresh do create.sh tem a suíte própria em agent-distro_refresh_test.sh
+# e o verify.sh, em agent-distro_verify_test.sh.
 set -uo pipefail
 unset CDPATH
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source-path=SCRIPTDIR source=agent-distro_testlib.sh
 source "$SCRIPT_DIR/agent-distro_testlib.sh"
-
-# Invocação limpa do verify (regex): env -i, PATH fixo, bash sem rc.
-CLEAN_RUN='/usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin /bin/bash --noprofile --norc /usr/local/lib/devstack-agent/verify\.sh'
-
-# wsl.exe falso: uma linha de log por chamada; --list em UTF-16LE com CRLF (pior
-# caso); guarda o que chega por dd; cada etapa sai com o código pedido.
-make_fake_wsl() {
-  new_tmp FAKE
-  LOG="$FAKE/wsl.log"
-  mkdir -p "$FAKE/bin" "$FAKE/store"
-  : > "$LOG"
-  cat > "$FAKE/bin/wsl.exe" <<'EOF'
-#!/usr/bin/env bash
-printf '%s\n' "$*" >> "$FAKE_WSL_LOG"
-case " $* " in
-  *" --list "*)
-    printf '%s\n' "${FAKE_WSL_LIST:-}" | sed 's/$/\r/' | iconv -f UTF-8 -t UTF-16LE
-    exit "${FAKE_LIST_RC:-0}"
-    ;;
-  *" --install "*) exit "${FAKE_INSTALL_RC:-0}" ;;
-  *" dd of="*)
-    for a in "$@"; do
-      case "$a" in of=*) cat > "$FAKE_WSL_STORE/${a##*/}" ;; esac
-    done
-    exit 0
-    ;;
-  *"/setup.sh "*) exit "${FAKE_SETUP_RC:-0}" ;;
-  *"/verify.sh "*) exit "${FAKE_VERIFY_RC:-0}" ;;
-esac
-exit 0
-EOF
-  chmod +x "$FAKE/bin/wsl.exe"
-}
-
-run_create() {
-  local -a envs=()
-  while [ "$#" -gt 0 ] && [[ "$1" == *=* ]]; do
-    envs+=("$1")
-    shift
-  done
-  run env PATH="$FAKE/bin:$SYS_PATH" FAKE_WSL_LOG="$LOG" FAKE_WSL_STORE="$FAKE/store" \
-    "${envs[@]}" bash "$CREATE" "$@"
-}
-
-# Número da primeira linha do log que casa com a regex, ou 0. Confere só o
-# contrato: o subcomando, a distro e o usuário de cada etapa.
-log_line() {
-  local n=0 line
-  while IFS= read -r line; do
-    n=$((n + 1))
-    if [[ "$line" =~ $1 ]]; then
-      printf '%d' "$n"
-      return 0
-    fi
-  done < "$LOG"
-  printf '0'
-}
 
 case_create_existente() {
   make_fake_wsl
