@@ -42,7 +42,8 @@ done < <(compgen -e | grep -E '^(TOOLS|[[:alnum:]_]+_(version|file|url|sha256))$
 # A declaração inteira é validada antes de qualquer efeito: uma linha
 # inválida no fim do arquivo não deixa pasta criada nem download feito (ADR
 # 0014, D05-20). Saem 2, sem efeito nenhum:
-#   - antes do source, linha que não é comentário, vazia ou atribuição simples
+#   - antes do source, linha que não é comentário, vazia (só espaço e tab;
+#     \r, \f e \v não são branco) ou atribuição simples
 #     de TOOLS ou de <ferramenta>_(version|file|url|sha256), com o valor entre
 #     aspas duplas sem $, crase, \ nem aspas (o source só atribui);
 #   - depois, TOOLS vazio, nome de ferramenta fora de [A-Za-z][A-Za-z0-9_-]*,
@@ -52,11 +53,12 @@ done < <(compgen -e | grep -E '^(TOOLS|[[:alnum:]_]+_(version|file|url|sha256))$
 incomplete() { echo "tools.sh: declaração incompleta: $1 em $versions" >&2; exit 2; }
 invalid() { echo "tools.sh: declaração inválida: $1 em $versions" >&2; exit 2; }
 [[ -r "$versions" ]] || invalid "arquivo ilegível"
+blank_re=$'^[ \t]*(#.*)?$'
 line_re='^(TOOLS|[A-Za-z_][A-Za-z0-9_]*_(version|file|url|sha256))="[^"$`\\]*"$'
 lineno=0
 while IFS= read -r line || [[ -n "$line" ]]; do
   lineno=$((lineno + 1))
-  [[ "$line" =~ ^[[:space:]]*(#.*)?$ || "$line" =~ $line_re ]] ||
+  [[ "$line" =~ $blank_re || "$line" =~ $line_re ]] ||
     invalid "linha $lineno não é atribuição simples"
 done < "$versions"
 

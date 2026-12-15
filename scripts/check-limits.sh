@@ -17,7 +17,7 @@
 # scripts/hooks/ e todo arquivo sem uma dessas extensões que o shell_shebang
 # de scripts/shell/shebang.sh (a mesma função do gate.sh) reconhece como
 # shell são medidos como .sh; um arquivo sem extensão medida que não pode
-# ser lido sai 2.
+# ser lido, ou cujo shebang não dá para classificar, sai 2.
 #
 # Gerado: .go cuja primeira linha que não é vazia nem //go:build casa com
 # ^// Code generated .* DO NOT EDIT\.$. Fica fora dos limites de linhas e do
@@ -279,7 +279,7 @@ list_files() {
             status=0
             shell_shebang "$path" || status=$?
             if [ "$status" -eq 2 ]; then
-              fail_closed "não foi possível ler ${path//[[:cntrl:]]/?} para reconhecer o shebang"
+              fail_closed "não foi possível classificar o shebang de ${path//[[:cntrl:]]/?} (arquivo ilegível ou opção do env desconhecida)"
             fi
             [ "$status" -eq 0 ] || continue
             kind='sh'

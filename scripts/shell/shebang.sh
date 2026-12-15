@@ -5,28 +5,30 @@
 # ponto de entrada (ADR 0021).
 #
 # shell_shebang <arquivo>: 0 se a primeira linha é shebang de shell, 1 se não
-# é (ou se o arquivo é symlink ou não existe) e 2 se o arquivo não pode ser
-# lido (quem chama sai 2: nada garante o que ele é).
+# é (ou se o arquivo é symlink ou não existe) e 2 quando não dá para saber:
+# arquivo que não pode ser lido ou env com opção desconhecida. Quem chama
+# sai 2 (incompleto).
 #
 # Regras (ADR 0015):
 #   - a primeira linha é lida até 8.192 bytes, sem BOM UTF-8 no começo, sem
 #     CR no fim e sem bytes nulos; ela começa com `#!`;
 #   - o comando é a primeira palavra depois do `#!`, com qualquer caminho;
-#     sendo `env`, as opções (`-S`, `-Sbash`, `--split-string=`, `-i`, `-0`,
-#     `-u NOME`, `-C pasta` e as formas longas) e as atribuições `VAR=valor`
-#     são puladas até o comando;
-#   - comando sh, bash, dash ou ksh (os shells do shellcheck) é shell; zsh,
-#     fish, csh e tcsh não são (o shellcheck não os lê);
-#   - o que não dá para classificar com segurança (outra opção do env, env
-#     sem comando, outro nome com "sh", como ksh93 ou mksh) é shell se tem
-#     "sh": falha para o lado mais estrito.
+#     sendo `env`, as opções do env do GNU coreutils e as atribuições
+#     `VAR=valor` são puladas até o comando; opção que esta função não
+#     conhece dá 2;
+#   - shell é só um nome da lista fechada SHELL_SHEBANG_NAMES, os shells que
+#     o shellcheck fixado lê (o --help lista sh, bash, dash, ksh e busybox;
+#     ksh88, ksh93, oksh e bats ele também aceita sem aviso), ou `busybox sh`;
+#     qualquer outro interpretador (pwsh, zsh, xonsh, python3...) não é.
+
+SHELL_SHEBANG_NAMES=(sh bash dash ksh ksh88 ksh93 oksh bats)
 
 shell_shebang() { # <arquivo>
-  local first="" rest cmd i=0
+  local first="" rest cmd name i=0
   local -a w=()
   [[ -f "$1" && ! -L "$1" ]] || return 1
   [[ -r "$1" ]] || return 2
-  IFS= read -r first < <(head -c 8192 -- "$1" 2>/dev/null) || :
+  IFS= read -r first < <(head -c 8192 -- "$1" 2>/dev/null | LC_ALL=C tr -d '\000') || :
   first="${first#$'\xef\xbb\xbf'}"
   first="${first%$'\r'}"
   [[ "$first" == '#!'* ]] || return 1
@@ -39,14 +41,16 @@ shell_shebang() { # <arquivo>
     cmd=""
     while [[ $i -lt ${#w[@]} ]]; do
       case "${w[i]}" in
-        -S | --split-string | -i | -0 | -v | - | -- | --ignore-environment | --null | --debug)
+        -S | --split-string | -i | --ignore-environment | -0 | --null | -v | --debug | \
+          --list-signal-handling | --default-signal | --default-signal=* | --ignore-signal | \
+          --ignore-signal=* | --block-signal | --block-signal=* | - | --)
           i=$((i + 1))
           ;;
         -u | -C | --unset | --chdir) i=$((i + 2)) ;;
         -S?*) w[i]="${w[i]#-S}" ;;
         --split-string=?*) w[i]="${w[i]#--split-string=}" ;;
-        -u?* | -C?* | --unset=* | --chdir=*) i=$((i + 1)) ;;
-        -*) break ;;
+        -u?* | -C?* | --unset=?* | --chdir=?*) i=$((i + 1)) ;;
+        -*) return 2 ;;
         *=*) i=$((i + 1)) ;;
         *)
           cmd="${w[i]##*/}"
@@ -54,12 +58,14 @@ shell_shebang() { # <arquivo>
           ;;
       esac
     done
-    [[ -n "$cmd" ]] || { [[ "$rest" == *sh* ]]; return; }
+    [[ -n "$cmd" ]] || return 1
   fi
-  case "$cmd" in
-    sh | bash | dash | ksh) return 0 ;;
-    zsh | fish | csh | tcsh) return 1 ;;
-    *sh*) return 0 ;;
-  esac
+  if [[ "$cmd" == busybox ]]; then
+    [[ "${w[i + 1]:-}" == sh ]]
+    return
+  fi
+  for name in "${SHELL_SHEBANG_NAMES[@]}"; do
+    [[ "$cmd" != "$name" ]] || return 0
+  done
   return 1
 }

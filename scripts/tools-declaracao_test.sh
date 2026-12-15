@@ -101,7 +101,7 @@ case_declaracao_valida() { # <dir>
   local dir=$1 rc=0
   logging_curl "$dir"
   {
-    printf '# comentário\n\n  # recuado\nTOOLS="shellcheck shfmt"\n'
+    printf '# comentário\n\n  # recuado\n\t# com tab\n \t \nTOOLS="shellcheck shfmt"\n'
     tool_lines shellcheck
     tool_lines shfmt url=file:///tmp/fixture/
   } >"$dir/versions"
@@ -134,13 +134,15 @@ case_formato_antes_de_efeito() { # <dir>
 
 # F2: o arquivo é lido por source; antes dele, toda linha que não é
 # comentário nem vazia tem de ser atribuição simples de uma chave do esquema.
-# Uma linha de comando não roda.
+# Uma linha de comando não roda. R3: \r, \f e \v não são branco (o bash
+# rodaria a linha como comando e sairia 127).
 case_linha_antes_do_source() { # <dir>
   local dir=$1 line
   local -a lines=('TOOLS = "shellcheck"' 'shfmt_version' "touch $dir/marca"
     "shfmt_url=\"\$(touch $dir/marca)/\"" "shfmt_url=\"\`touch $dir/marca\`/\""
     'shfmt_file="a\\b"' 'shfmt_file=a' "shfmt_file='a'" 'export shfmt_file="a"'
-    'PATH="/x"' 'shfmt_version="1" ; touch x' ' shfmt_version="1"')
+    'PATH="/x"' 'shfmt_version="1" ; touch x' ' shfmt_version="1"'
+    $'\r' $'\f' $'\v' $' \r' $'\r# comentário' 'TOOLS="shellcheck"'$'\r')
   logging_curl "$dir"
   for line in "${lines[@]}" "touch $dir/marca#sem-fim"; do
     {

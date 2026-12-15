@@ -245,6 +245,9 @@ case_shebang_sem_extensao() {
   want+="scripts/hooks/pre-x: 401 linhas (limite 400)"$'\n'
   { printf '#!/usr/bin/env python3\n'; body 400; } > "$REPO/py"
   { printf '#!/bin/zsh\n'; body 400; } > "$REPO/z"
+  { printf '#!/usr/bin/env pwsh\n'; body 400; } > "$REPO/p"
+  { printf '#!/usr/bin/env xonsh\n'; body 400; } > "$REPO/x"
+  { printf '#!/usr/bin/ssh-agent bash\n'; body 400; } > "$REPO/a"
   { printf '# sem shebang\n'; body 400; } > "$REPO/LEIA"
   { printf '\n#!/bin/bash\n'; body 400; } > "$REPO/depois"
   run_check
@@ -263,7 +266,7 @@ case_shebang_funcao_e_hook() {
 }
 
 # F5: arquivo sem extensão medida que não pode ser lido sai 2, como o .sh
-# ilegível; nada é dado como medido.
+# ilegível; nada é dado como medido. R1: env com opção desconhecida também.
 case_ilegivel() {
   local f
   for f in ferramenta a.sh; do
@@ -276,6 +279,11 @@ case_ilegivel() {
     chmod 644 "$REPO/$f"
     [ "$STATUS" -eq 2 ] && [ -z "$OUT" ] || { echo "  $f: código $STATUS"; return 1; }
   done
+  new_repo
+  printf '#!/usr/bin/env --nova-opcao bash\n:\n' > "$REPO/ferramenta"
+  git -C "$REPO" add -A
+  run_check
+  [ "$STATUS" -eq 2 ] && [ -z "$OUT" ] || { echo "  env desconhecido: código $STATUS"; return 1; }
 }
 
 # O reconhecimento é a biblioteca comum com o gate.sh: nenhum dos dois tem
@@ -313,7 +321,7 @@ case_shebang_sh; report "shebang de sh é lido como bash" $?
 case_extensao_sem_caixa; report "extensão .sh sem caixa" $?
 case_shebang_sem_extensao; report "shell sem .sh, pelo shebang, e scripts/hooks/ têm teto de 400" $?
 case_shebang_funcao_e_hook; report "shell sem .sh: função de 60 e hook de 150" $?
-case_ilegivel; report "shell sem .sh ou .sh ilegível sai 2" $?
+case_ilegivel; report "shell sem .sh ou .sh ilegível, ou env desconhecido, sai 2" $?
 case_biblioteca_comum; report "shebang pela biblioteca comum com o gate.sh; sem ela sai 2" $?
 
 if [ "$FAILED" -ne 0 ]; then

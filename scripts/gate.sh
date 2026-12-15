@@ -106,8 +106,9 @@ check_step() { # <verificador>
 }
 
 # Lê uma vez os arquivos rastreados e separa shell, testes e Go. O shell sem
-# .sh vem do shell_shebang (scripts/shell/shebang.sh); arquivo que não pode
-# ser lido deixa o shellcheck incompleto (2).
+# .sh vem do shell_shebang (scripts/shell/shebang.sh), depois da extensão
+# (PowerShell nunca vai ao shellcheck); arquivo ilegível ou shebang que não
+# dá para classificar deixa o shellcheck incompleto (2).
 load_tracked() {
   local list f status
   local -a all=()
@@ -124,13 +125,14 @@ load_tracked() {
     case "$f" in
       *.sh | scripts/hooks/*) sh_files+=("$f") ;;
       *.go) [[ "/$f" == */testdata/* ]] || go_files+=("$f") ;;
+      *.[pP][sS]1 | *.[pP][sS][mM]1 | *.[pP][sS][dD]1) ;; # PowerShell pela extensão, como no check-limits
       *)
         status=0
         shell_shebang "$f" || status=$?
         if [[ "$status" -eq 0 ]]; then
           sh_files+=("$f")
         elif [[ "$status" -eq 2 ]]; then
-          err "não foi possível ler $f para reconhecer o shebang"
+          err "não foi possível classificar o shebang de $f (arquivo ilegível ou opção do env desconhecida)"
           shebang_status=2
         fi
         ;;
