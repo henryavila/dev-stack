@@ -17,8 +17,8 @@
 # decisões 25 e 26):
 #   R1 fork: head.repo diferente de base.repo no evento. Sem --event, não roda.
 #   R2 caminho de governança (GOV_PATHS, GOV_NAMES) no diff: o commit head
-#      tem de passar no git verify-commit contra o .github/allowed_signers
-#      lido do commit base.
+#      tem de ter assinatura SSH (PGP e X.509 não valem) e passar no git
+#      verify-commit contra o .github/allowed_signers lido do commit base.
 #   R3 desligar controle sem ADR novo no mesmo PR (com ADR, segue para o R2).
 #   R4 job homônimo de um check dos verificadores fora do governance.yml.
 #   R5 estrutura nova (domain, raiz de host/provider, go.mod, pacote de topo)
@@ -44,7 +44,7 @@
 # matrix ou workflow reutilizável com nome calculado (R4).
 #
 # Segurança: todo git passa por git_ro, com hooks e fsmonitor desligados,
-# programa ssh fixo e atributos lidos da árvore vazia (o .gitattributes do PR
+# programa ssh fixo, gpg e x509 em false, e atributos lidos da árvore vazia (o .gitattributes do PR
 # não vale); diff sempre como texto, sem driver externo e sem textconv, e
 # leitura de blob por cat-file (sem filtros).
 set -euo pipefail
@@ -106,7 +106,8 @@ show() {
 git_ro() {
   git -C "$REPO" --no-pager ${EMPTY_TREE:+"--attr-source=$EMPTY_TREE"} \
     -c core.attributesFile=/dev/null -c core.hooksPath=/dev/null \
-    -c core.fsmonitor=false -c core.pager=cat -c gpg.ssh.program=ssh-keygen "$@"
+    -c core.fsmonitor=false -c core.pager=cat -c gpg.ssh.program=ssh-keygen \
+    -c gpg.program=false -c gpg.openpgp.program=false -c gpg.x509.program=false "$@"
 }
 
 # Diff com patch de um arquivo, sempre como texto, sem driver externo e sem
@@ -268,10 +269,26 @@ rule_signature() {
   git_ro cat-file blob "$BASE:.github/allowed_signers" > "$signers" ||
     incomplete "não foi possível ler o .github/allowed_signers do base"
   command -v ssh-keygen > /dev/null 2>&1 || incomplete "ssh-keygen ausente"
-  if ! git_ro -c gpg.format=ssh -c gpg.ssh.allowedSignersFile="$signers" \
+  if ! ssh_signed "$HEAD" || ! git_ro -c gpg.format=ssh -c gpg.ssh.allowedSignersFile="$signers" \
     -c gpg.minTrustLevel=fully verify-commit "$HEAD" > /dev/null 2>&1; then
     refuse assinatura "o PR muda caminho de governança ($(show "$first")) e o head ${HEAD:0:12} não tem assinatura válida de uma chave do .github/allowed_signers do base"
   fi
+}
+
+# Todo cabeçalho gpgsig do commit tem de ser uma assinatura SSH: com PGP ou
+# X.509 o verify-commit nem roda (e o git_ro fixa os programas deles em false).
+# Linhas de continuação (" ...") pertencem ao cabeçalho anterior.
+ssh_signed() {
+  local line found=1
+  git_ro cat-file commit "$1" > "$TMP_DIR/commit" || incomplete "git cat-file falhou no head"
+  while IFS= read -r line; do
+    [ -n "$line" ] || break
+    case "$line" in
+      'gpgsig -----BEGIN SSH SIGNATURE-----' | 'gpgsig-sha256 -----BEGIN SSH SIGNATURE-----') found=0 ;;
+      gpgsig*) return 1 ;;
+    esac
+  done < "$TMP_DIR/commit"
+  return "$found"
 }
 
 # R4: nenhum workflow fora do governance.yml menciona o nome de um check dos
