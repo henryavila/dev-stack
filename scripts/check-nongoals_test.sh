@@ -10,12 +10,16 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source-path=SCRIPTDIR source=nongoals/test-helpers.sh
 source "$SCRIPT_DIR/nongoals/test-helpers.sh"
 
+# Sem go.mod, o Go não é exigido (não há .tools aqui) e nada compila; o
+# .go rastreado é lido assim mesmo, como fora do build.
 case_sem_go() {
   new_repo
   printf 'nada\n' | put README.md
+  run_check
+  expect_clean || return 1
   printf 'package x\n\nimport _ "github.com/docker/docker"\n' | put solto/x.go
   run_check
-  expect_clean
+  expect_hits "$(hit solto/x.go:3 NG-container fora github.com/docker/docker)"
 }
 
 case_go_ausente() {
@@ -32,11 +36,11 @@ case_framework_internal() {
   expect_hits "$(hit internal/app/x.go:3 NG-framework word laravel)"
 }
 
-case_framework_fora_do_nucleo() {
+# O nome de framework não conta em _test.go nem em testdata/.
+case_framework_isento() {
   new_module
-  printf 'package x\n\n// laravel\nfunc F() {}\n' | put packs/laravel/x.go
-  printf 'package main\n\n// laravel\nfunc main() {}\n' | put cmd/devstack/main.go
   printf 'package x\n\nvar s = "wordpress"\n' | put internal/config/testdata/x.go
+  printf 'package x\n\n// laravel\n' | put testdata/x.go
   printf 'package x\n\n// laravel\nvar s = "Artisan horizon WordPress"\n' | put internal/app/x_test.go
   run_check
   expect_clean
@@ -174,10 +178,10 @@ case_repositorio_real() {
   [ "$STATUS" -eq 0 ]
 }
 
-case_sem_go; report "sem go.mod: nada compila, Go não é exigido" $?
+case_sem_go; report "sem go.mod: Go não é exigido, .go é lido" $?
 case_go_ausente; report "go.mod sem .tools/bin/go sai 2" $?
 case_framework_internal; report "framework em internal/ falha" $?
-case_framework_fora_do_nucleo; report "framework em packs/, cmd/, testdata/ solto e _test.go passa" $?
+case_framework_isento; report "framework em testdata/ e _test.go passa" $?
 case_import_bloco_e_linha; report "import em bloco e em linha única" $?
 case_import_alias; report "import com alias, _, . e crase" $?
 case_import_em_teste; report "import em _test.go conta" $?

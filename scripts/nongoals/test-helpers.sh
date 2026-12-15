@@ -1,5 +1,6 @@
-# Funções comuns de scripts/check-nongoals_test.sh e
-# scripts/check-nongoals_evasion_test.sh. Só os testes carregam este
+# Funções comuns de scripts/check-nongoals_test.sh,
+# scripts/check-nongoals_evasion_test.sh e
+# scripts/check-nongoals_structure_test.sh. Só os testes carregam este
 # arquivo (por source); não é hook nem código de produção.
 # Quem carrega define SCRIPT_DIR antes.
 # shellcheck shell=bash
@@ -69,13 +70,19 @@ goal() {
   esac
 }
 
-# Linha de achado: <onde> <regra> <tipo> <valor>; tipo: import, require,
-# replace, literal ou word. <onde> é "caminho:linha" ou só "caminho".
+# Linha de achado: <onde> <regra> <tipo> <valor> [<string>]; tipo: import,
+# require, replace, tool, fora (import fora do build), literal (com a
+# string inteira quando ela não é só o nome) ou word. <onde> é
+# "caminho:linha" ou só "caminho".
 hit() {
   local what
   case "$3" in
-    literal) what="literal \"$4\" em código que não é teste" ;;
-    word) what="nome de framework \"$4\" em internal/" ;;
+    literal)
+      what="literal \"$4\""
+      [ -z "${5:-}" ] || what+=" em \"$5\""
+      ;;
+    word) what="nome de framework \"$4\"" ;;
+    fora) what="import \"$4\" fora do build" ;;
     *) what="$3 \"$4\"" ;;
   esac
   printf '%s: [%s] %s: não-objetivo "%s" (docs/SPEC.md)' "$1" "$2" "$what" "$(goal "$2")"
