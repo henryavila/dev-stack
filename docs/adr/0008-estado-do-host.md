@@ -6,7 +6,7 @@
 
 ## Contexto
 
-O uninstall do mesh não funciona e dá muito erro: o motor não sabia o que ele mesmo tinha criado, e removia por palpite. No mesh, o menu e o auto-update gravavam o mesmo `config.env`, que o zsh lia com `set -u`; todo login quebrou (AP-14). O motor antigo também gravava estado dentro do projeto (`storage/dev-stack/run.mode`).
+O uninstall do mesh não funciona e dá muito erro. No mesh, o menu e o auto-update gravavam o mesmo `config.env`, que o zsh lia com `set -u`; todo login quebrou (AP-14). O motor antigo também gravava estado dentro do projeto (`storage/dev-stack/run.mode`).
 
 Uma operação que morre no meio precisa deixar rastro suficiente para a próxima convergir sem destruir nada, e um recurso que já existia antes do devstack (criado por outro instalador) não pode ser tratado como criado por ele.
 
@@ -69,7 +69,7 @@ A trava global e a retomada pelo journal são do ADR 0010.
 
 - **Estado dentro do projeto:** some com `git clean`, se mistura com worktrees e é o que o motor antigo fazia.
 - **Cada provider com o seu arquivo de estado:** volta aos dois escritores do AP-14.
-- **Remover pelo observado, sem proveniência:** remove o que outro instalador criou; é o uninstall do mesh.
+- **Remover pelo observado, sem proveniência:** remove o que outro instalador criou.
 - **Comando `adopt` explícito:** descartado pelo operador; a adoção genérica no `install` cobre qualquer instalador.
 - **Remoto git como identidade:** a app-a e a app-b dividem o remoto.
 
@@ -79,4 +79,4 @@ A trava global e a retomada pelo journal são do ADR 0010.
 2. **Caminho do estado em `XDG_STATE_HOME`.** Recomendação: o `cmd` lê `XDG_STATE_HOME` (padrão `~/.local/state`) e passa a raiz ao `state` pelo construtor; a leitura de ambiente fica em `cmd` (AP-2). Custo baixo. Risco de ignorar: estado fora do lugar que o usuário configurou.
 3. **Dois registros com o mesmo `project.id`** em pastas diferentes (que não são worktrees do mesmo repositório). Recomendação: o `project add` recusa. Custo: um clone extra do mesmo projeto precisa de outro id.
 4. **Retenção do journal.** Recomendação: guardar as entradas da última operação completa e das incompletas; decidir no D12.
-5. **Cartão do lint do AP-14.** O escopo o põe no D01, mas o gate atual não tem lint de Go além do `golangci-lint` padrão. Recomendação: entregar no D06, que cria o `state`, para o lint ter código onde provar a fixture negativa.
+5. **Cartão do lint do AP-14.** O escopo o põe no D01, mas o gate atual não o tem: o `.golangci.yml` liga `depguard`, `dupl`, `funlen` e `nolintlint`, e nenhum deles recusa escrita no caminho do estado. Recomendação: entregar no D06, que cria o `state`, para o lint ter código onde provar a fixture negativa.

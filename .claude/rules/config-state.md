@@ -3,13 +3,16 @@ paths:
   - "internal/config/**"
   - "internal/resolve/**"
   - "internal/state/**"
+  - "internal/plan/**"
+  - "internal/provider/**"
+  - "internal/app/**"
   - "catalog/**"
   - "packs/**"
 ---
 
 # Config, resolução e estado do host
 
-Vale ao mexer na leitura do `devstack.toml`, do catálogo e dos packs, na resolução do estado desejado ou no estado do host.
+Vale ao mexer na leitura do `devstack.toml`, do catálogo e dos packs, na resolução e no plano, ou em código (providers, casos de uso) que lê ou pede mudança no estado do host.
 
 | Decisão | ADR |
 |---|---|
