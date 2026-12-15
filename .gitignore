@@ -7,6 +7,6 @@
 # Build e teste
 /bin/
 /dist/
-/.tools/
+/.tools
 *.test
 coverage.out
