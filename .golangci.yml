@@ -90,10 +90,12 @@ linters:
             - github.com/henryavila/dev-stack/internal/plan/
             - github.com/henryavila/dev-stack/internal/testkit$
             - github.com/henryavila/dev-stack/internal/testkit/
+        # Interfaces de host: a raiz e todo subpacote que não seja real.
         host:
           list-mode: lax
           files:
-            - "**/internal/host/*.go"
+            - "**/internal/host/**"
+            - "!**/internal/host/real/**"
             - "!$test"
           deny: *module
           allow:
@@ -102,12 +104,18 @@ linters:
         host-test:
           list-mode: lax
           files:
-            - "**/internal/host/*_test.go"
-          deny: *module
+            - "**/internal/host/**_test.go"
+            - "!**/internal/host/real/**"
+          deny:
+            - pkg: github.com/henryavila/dev-stack
+              desc: fora da tabela de dependência entre pacotes
+            - pkg: github.com/henryavila/dev-stack/internal/host/real
+              desc: fora da tabela de dependência entre pacotes
           allow:
             - github.com/henryavila/dev-stack/internal/domain$
             - github.com/henryavila/dev-stack/internal/domain/
             - github.com/henryavila/dev-stack/internal/host$
+            - github.com/henryavila/dev-stack/internal/host/
             - github.com/henryavila/dev-stack/internal/testkit$
             - github.com/henryavila/dev-stack/internal/testkit/
         host-real:
@@ -204,6 +212,8 @@ linters:
             - github.com/henryavila/dev-stack/internal/platform/
             - github.com/henryavila/dev-stack/internal/testkit$
             - github.com/henryavila/dev-stack/internal/testkit/
+        # A tabela não cita domain na linha de app; permitir é leitura dela
+        # (os casos de uso usam os tipos de domain) e vai para o ADR do D05.
         app:
           list-mode: lax
           files:
@@ -282,12 +292,15 @@ linters:
             - github.com/henryavila/dev-stack/internal/provider$
             - github.com/henryavila/dev-stack/internal/testkit$
             - github.com/henryavila/dev-stack/internal/testkit/
-        # host/real é importado só por cmd (e pelos próprios testes).
+        # host/real é importado só por <módulo>/cmd/... (e pelos próprios
+        # testes). O depguard casa caminho absoluto e não ancora na raiz do
+        # módulo; por isso a regra nega em todo internal/, e o passo
+        # "pacotes permitidos" do gate recusa pacote fora de internal/ e de
+        # cmd/devstack (scripts/gate-packages.txt).
         host-real-importers:
           list-mode: lax
           files:
-            - "$all"
-            - "!**/cmd/**"
+            - "**/internal/**"
             - "!**/internal/host/real/**"
           deny:
             - pkg: github.com/henryavila/dev-stack/internal/host/real
@@ -305,3 +318,8 @@ linters:
   exclusions:
     # Só o cabeçalho canônico "// Code generated ... DO NOT EDIT." exclui.
     generated: strict
+
+issues:
+  # Sem teto: todo achado aparece, inclusive os repetidos.
+  max-issues-per-linter: 0
+  max-same-issues: 0
