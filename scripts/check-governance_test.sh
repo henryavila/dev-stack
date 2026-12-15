@@ -50,6 +50,27 @@ case_scripts_sem_assinatura() {
   expect 1 assinatura
 }
 
+# F07: instruções de agente, config de MCP, de shellcheck e de atributos são
+# governança em qualquer pasta; um nome parecido não é.
+case_governanca_em_qualquer_pasta() {
+  local p
+  for p in CLAUDE.md internal/CLAUDE.md AGENTS.md cmd/devstack/AGENTS.md \
+    CLAUDE.local.md internal/app/CLAUDE.local.md .mcp.json .shellcheckrc \
+    tools/.shellcheckrc .gitattributes internal/.gitattributes; do
+    new_fixture
+    w "$p" 'conteúdo novo'
+    pr_commit
+    run_gov
+    expect 1 assinatura || { OUT="$p: $OUT"; return 1; }
+  done
+  new_fixture
+  w internal/app/NOTCLAUDE.md 'nota'
+  w docs/mcp.json '{}'
+  pr_commit
+  run_gov
+  expect 0
+}
+
 case_assinado_pela_intrusa() {
   new_fixture
   w scripts/util.sh '#!/usr/bin/env bash' 'echo util 2'
@@ -334,6 +355,7 @@ case_sem_governanca; report "PR sem caminho de governança é aceito" $?
 case_fork; report "R1 PR de fork é recusado" $?
 case_scripts_assinado; report "R2 scripts/ com head assinado pela chave do base" $?
 case_scripts_sem_assinatura; report "R2 scripts/ sem assinatura" $?
+case_governanca_em_qualquer_pasta; report "F07 CLAUDE/AGENTS/.mcp.json/.shellcheckrc/.gitattributes em qualquer pasta" $?
 case_assinado_pela_intrusa; report "R2 assinado pela chave intrusa" $?
 case_intrusa_no_allowed_signers_do_pr; report "R2 allowed_signers lido do base" $?
 case_commit_depois_da_aprovacao; report "R2 commit novo depois do assinado" $?
