@@ -1,12 +1,13 @@
 ---
 paths:
   - "internal/ui/**"
+  - "internal/app/**"
   - "cmd/**"
 ---
 
 # Saída da CLI e códigos de saída
 
-Vale ao mudar a saída texto, o `--json` ou o código de saída de um comando.
+Vale ao mudar a saída texto, o `--json` ou o cálculo do código de saída de um comando.
 
 | Decisão | ADR |
 |---|---|
