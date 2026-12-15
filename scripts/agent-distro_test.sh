@@ -1,15 +1,13 @@
 #!/usr/bin/env bash
-# Testes de comportamento de scripts/agent-distro/{create,setup,verify}.sh.
-# Nada fala com o WSL de verdade: wsl.exe, gh, sudo, useradd, usermod e
-# apt-get são falsos, e as raízes de sistema de arquivos são temporárias.
+# Testes de comportamento de scripts/agent-distro/*.sh. Nada chama o WSL: wsl.exe,
+# gh, sudo, useradd, usermod e apt-get são falsos, e as raízes são temporárias.
 set -uo pipefail
 unset CDPATH
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-DISTRO_DIR="$SCRIPT_DIR/agent-distro"
-CREATE="$DISTRO_DIR/create.sh"
-SETUP="$DISTRO_DIR/setup.sh"
-VERIFY="$DISTRO_DIR/verify.sh"
+CREATE="$SCRIPT_DIR/agent-distro/create.sh"
+SETUP="$SCRIPT_DIR/agent-distro/setup.sh"
+VERIFY="$SCRIPT_DIR/agent-distro/verify.sh"
 # PATH do sistema sem nada do Windows: só os falsos entram antes dele.
 SYS_PATH="/usr/bin:/bin"
 
@@ -19,9 +17,7 @@ FAKE="" LOG="" ROOT=""
 
 # shellcheck disable=SC2329
 cleanup() {
-  if [ ${#TMPDIRS[@]} -gt 0 ]; then
-    rm -rf "${TMPDIRS[@]}"
-  fi
+  [ ${#TMPDIRS[@]} -eq 0 ] || rm -rf "${TMPDIRS[@]}"
 }
 trap cleanup EXIT
 
@@ -52,9 +48,8 @@ report() {
   fi
 }
 
-# wsl.exe falso: registra cada chamada numa linha do log, responde ao --list
-# em UTF-16LE com CRLF (pior caso), guarda o que chega por dd e devolve os
-# códigos pedidos para o setup e o verify.
+# wsl.exe falso: uma linha de log por chamada; --list em UTF-16LE com CRLF (pior
+# caso); guarda o que chega por dd; setup e verify saem com o código pedido.
 make_fake_wsl() {
   new_tmp FAKE
   LOG="$FAKE/wsl.log"
@@ -111,7 +106,7 @@ case_create_existente() {
   make_fake_wsl
   run_create FAKE_WSL_LIST=$'Ubuntu\nDevstack-Agent'
   [ "$STATUS" -eq 2 ] || return 1
-  [[ "$ERR" == *"já existe"* ]] || return 1
+  [[ "$ERR" == *"já existe"* ]] && [[ "$ERR" != *"null byte"* ]] || return 1
   [ "$(wc -l < "$LOG")" -eq 1 ] && [ "$(log_line '--list')" -eq 1 ]
 }
 
@@ -195,7 +190,11 @@ mkdir -p "$root/home/$user"
 EOF
   chmod +x "$FAKE/bin/useradd"
   fake_exit "$FAKE/bin/usermod" FAKE_USERMOD_RC 0
-  fake_exit "$FAKE/bin/apt-get" FAKE_APT_RC 0
+  cat > "$FAKE/bin/apt-get" <<'EOF'
+#!/bin/sh
+[ "$1" != "${FAKE_APT_FAIL:-}" ] || exit 100
+EOF
+  chmod +x "$FAKE/bin/apt-get"
 }
 
 run_setup() {
@@ -235,16 +234,13 @@ case_setup_wsl_conf() {
 }
 
 case_setup_idempotente() {
-  local first
   make_fake_setup
   run_setup
   [ "$STATUS" -eq 0 ] || return 1
-  new_tmp first
-  first="$first/wsl.conf"
-  cp "$ROOT/etc/wsl.conf" "$first"
+  cp "$ROOT/etc/wsl.conf" "$FAKE/first.conf"
   run_setup
   [ "$STATUS" -eq 0 ] || return 1
-  cmp -s "$first" "$ROOT/etc/wsl.conf" || return 1
+  cmp -s "$FAKE/first.conf" "$ROOT/etc/wsl.conf" || return 1
   [ "$(grep -c '^agent:' "$ROOT/etc/passwd")" -eq 1 ]
 }
 
@@ -256,9 +252,12 @@ case_setup_usuario() {
 }
 
 case_setup_apt_falha() {
-  make_fake_setup
-  run_setup FAKE_APT_RC=100
-  [ "$STATUS" -eq 2 ]
+  local sub
+  for sub in update install; do
+    make_fake_setup
+    run_setup FAKE_APT_FAIL="$sub"
+    [ "$STATUS" -eq 2 ] || return 1
+  done
 }
 
 # Raiz falsa limpa: só montagens Linux e o 9p de drivers que toda distro tem.
@@ -297,15 +296,16 @@ case_verify_mnt_c() {
   [ "$STATUS" -eq 1 ] && [[ "$OUT" == *"FALHA: nenhuma unidade do Windows"* ]]
 }
 
+# Cada regra sozinha: 9p que serve o drvfs, tipo drvfs e letra de unidade.
 case_verify_montagem_drvfs() {
-  make_fake_root
-  printf '%s\n' 'C:\134 /mnt/x 9p rw,noatime,aname=drvfs;path=C:\;uid=1000 0 0' >> "$ROOT/proc/mounts"
-  run_verify
-  [ "$STATUS" -eq 1 ] || return 1
-  make_fake_root
-  printf '%s\n' 'D: /dados drvfs rw 0 0' >> "$ROOT/proc/mounts"
-  run_verify
-  [ "$STATUS" -eq 1 ]
+  local line
+  for line in 'none /mnt/x 9p rw,noatime,aname=drvfs;path=C:\;uid=1000 0 0' \
+    'dados /dados drvfs rw 0 0' 'C:\134 /mnt/y virtiofs rw 0 0'; do
+    make_fake_root
+    printf '%s\n' "$line" >> "$ROOT/proc/mounts"
+    run_verify
+    [ "$STATUS" -eq 1 ] || return 1
+  done
 }
 
 case_verify_interop() {
