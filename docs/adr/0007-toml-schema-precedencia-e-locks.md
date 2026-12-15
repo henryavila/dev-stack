@@ -1,0 +1,100 @@
+# 0007. TOML, schema gerado, precedência de fontes, perfis de projeto e locks
+
+- **Status:** Proposto (2026-12-15)
+- **Substitui:** nenhum
+- **Origem:** escopo v2 (seções: O arquivo do projeto; Arquitetura, Regras de código; Decisões por padrão; decisões do operador: n.º 1, 9 e 11)
+
+## Contexto
+
+O motor antigo descrevia cada módulo com um `module.env` próprio, numa pasta por módulo, e o plano v1 propunha um `project.env` plano com essas pastas. Esse formato não expressa listas de itens com estrutura (sites, workers, itens do cofre, steps) sem convenção de nome de chave: a app-a sozinha tinha 16 pastas de segredo, site e step. O mesh mantinha um parser de YAML próprio, que sai (decisão 14).
+
+Os projetos já declaram versões em arquivos que outras ferramentas leem (`composer.json`, `package.json`, `.nvmrc`, `.tool-versions`, `mise.toml`). Repetir a versão no arquivo da devstack cria uma segunda fonte que diverge. E uma versão como `node@lts` muda com o tempo: sem lock, duas máquinas instalam versões diferentes do mesmo pedido.
+
+## Decisão
+
+**Um arquivo por projeto** (decisão 9): `.devstack/devstack.toml`, com `schema = 1` no topo. Chaves e identificadores em inglês; mensagens em português (decisão 1).
+
+**Seções** do `devstack.toml`:
+
+| Seção | Conteúdo |
+|---|---|
+| `project` | `id` e a faixa de versões do devstack que o projeto aceita |
+| `php` | versão, extensões, pisos de extensão e `binary_env` (variável que aponta o PHP do servidor; só para perfis de projeto que só checam) |
+| `runtimes` | o que o mise instala quando não sai das fontes |
+| `apt` | pacotes |
+| `services` | faixa de versão (`min`, `max` opcional), start, `needed_when`, banco e usuário a partir de chaves do `.env`, env que o serviço escreve |
+| `sites` | domínio, aliases, root, template e `https` |
+| `workers` | `cmd`, `needs`, porta com chave de env, `singleton = "host"` e isolamento por worktree |
+| `vault` | repositório e itens |
+| `steps` | `check` + `run` ou `script`, com `after` |
+| `doctor` | comando do projeto que emite schema 1, `read_only` e `scratch` |
+| `profiles.<nome>` | perfil de projeto |
+
+Os campos de `sites`, `workers` e `vault` acima são os que o escopo já fixa. O resto do formato dessas três seções fica com os ADRs de site (M1), cofre (M2) e worker (M3).
+
+**Schema.** O JSON Schema do `devstack.toml` é gerado das structs Go de `internal/config`. Ninguém o escreve à mão. A CI falha se o schema versionado divergir do gerado.
+
+**Catálogo e packs.** `catalog/` e `packs/` são dados em TOML, sem Go. Só `internal/config` os lê.
+
+**Fontes e precedência.** O devstack lê as fontes que existem e o TOML declara só o resto.
+1. TOML > `mise.toml` e `.tool-versions` > `composer.json`, `package.json` e `.nvmrc`.
+2. Valor explícito no TOML vence. O `validate` avisa quando ele diverge de uma fonte.
+3. Sem valor no TOML, duas fontes cujas faixas não se cruzam são erro do `validate`, que cita as duas.
+4. Fonte com faixa (`"php": "^8.3"`): vale a maior versão suportada pela Sury dentro dela, salvo `php.version` no TOML. Se mais de uma versão cabe, o `validate` sugere fixar no TOML.
+
+**Seleção por pasta.** Quando a versão vem de fonte que o mise não lê, o devstack escreve um bloco gerenciado no `mise.local.toml` do projeto, sem tocar no resto do arquivo, e exige que o `mise.local.toml` esteja no `.gitignore`.
+
+**Perfis de projeto.** O texto diz "perfil de projeto" (`profiles.<nome>`) ou "perfil pessoal" (`profile.toml`), nunca só "perfil".
+- `inherit = true` (padrão): listas e mapas se fundem por chave com a base, e o perfil pode desligar seções inteiras.
+- `inherit = false`: vale só o que o perfil declara, mais o `project`.
+- `prod` é sempre `inherit = false`. Declara só o que o servidor precisa (apt, ferramentas, PHP pelo `binary_env`, faixa dos serviços, pisos de extensão) e só checa.
+
+**Contrato de leitura e escrita no projeto.**
+- **Lê:** o TOML, o lock, `.devstack/steps/*` e as fontes que o TOML nomeia, inclusive o `.env` para `needed_when` e as referências `env:`.
+- **Escreve no projeto só:** os destinos do cofre; as saídas dos steps; as chaves de `.env` que o TOML declara; o bloco gerenciado do `mise.local.toml`; as ACLs da raiz do site. Estado nunca fica no projeto ([0008](0008-estado-do-host.md)).
+
+**Locks.** Todos seguem o mesmo princípio: o que foi resolvido fica gravado, e atualizar é um comando explícito.
+
+| Lock | Onde | Conteúdo |
+|---|---|---|
+| `devstack.lock` | `.devstack/devstack.lock`, versionado no projeto | versão do devstack e SHA-256 do binário de cada plataforma; `schema`; versões resolvidas dos runtimes (o lock do mise) |
+| `profile.lock` | repositório do perfil pessoal | versões resolvidas dos runtimes do perfil pessoal, no mesmo formato da seção de runtimes do `devstack.lock` (ex.: `mise use -g node@lts`) |
+| lock do host | estado do host | versão escolhida de cada serviço único por máquina ([0008](0008-estado-do-host.md)) |
+
+**Perfil pessoal.** O `profile.toml` seleciona ferramentas, arquivos e o cofre pessoal. Ele, o `profile.lock` e o provider `file` (modos `overwrite`, `once` e `managed_block`, templates por SO, `files capture`; decisão 11) chegam no M5, com o ADR de `files` aberto naquele marco.
+
+## Como é verificado
+
+- **Pureza do `config`:** o `depguard` do `.golangci.yml` (regra `pure`) já recusa import de `config` fora de `domain`.
+- **Cobertura ≥ 90% em `config` e `resolve`:** o `scripts/check-coverage.sh` já mede `internal/config`, `internal/resolve` e `internal/plan` (ADR 0015).
+- **Precedência, faixa e perfis:** testes de tabela e golden no `config` e no `resolve` ([0012](0012-estrategia-de-testes.md)), no D12.
+- **Schema gerado:** o passo da CI que compara o schema versionado com o gerado ainda não existe; nasce no D12 com o `config`.
+- **Seleção por pasta e faixa da Sury:** a prova A3 (M3).
+- **Mudança de formato:** mudar o `devstack.toml`, o `profile.toml` ou um lock exige atualizar este ADR e a regra `config-state` no mesmo commit (`keeping-rules-current`, item 2).
+
+## Consequências
+
+- O projeto declara pouco: o que já está no `composer.json` ou no `mise.toml` não se repete.
+- O schema dá autocompletar no editor e erro com caminho no `validate`.
+- O `config` precisa de leitores para cinco formatos de fonte, e cada divergência entre fontes vira mensagem do `validate`.
+- O devstack escreve um arquivo do projeto (`mise.local.toml`), limitado a um bloco gerenciado e fora do git.
+- Três locks com o mesmo princípio e donos diferentes: o projeto, o perfil pessoal e o `state`.
+
+## Alternativas descartadas
+
+- **`project.env` com pastas de módulo:** não expressa listas de itens com estrutura sem convenção de nome; a app-a precisaria de cerca de 20 pastas.
+- **YAML com parser próprio:** o parser próprio do mesh sai (decisão 14); TOML é o formato do mise, que já é dependência.
+- **Compilar o TOML para a árvore de `module.env` do motor bash:** mantinha as 34 mil linhas de bash; o núcleo é reescrito em Go (decisão 6).
+- **Vários arquivos por projeto:** a decisão 9 fixa um arquivo único.
+- **Versão só no TOML, sem ler as fontes:** duplica o que o `composer.json` e o `mise.toml` já dizem, e as cópias divergem.
+- **Schema escrito à mão:** diverge das structs; a regra de fonte única pede gerar.
+
+## Em aberto
+
+1. **Nome da chave da faixa do devstack em `project`.** Recomendação: `project.devstack` (ex.: `">=0.3,<0.4"`), como no exemplo do relatório de consumidores. Custo baixo; o risco é só de nome.
+2. **Faixa × lock entre projetos.** Com vários projetos registrados que pedem faixas diferentes, qual binário vale na máquina de desenvolvimento? Opções: (a) o binário instalado precisa caber na faixa de todos, e o `validate` acusa quem não cabe; (b) o lock de cada projeto manda. Recomendação: (a) em desenvolvimento e versão exata do lock em prod (o `preflight/fetch.sh`, que chega no D15, baixa a versão fixada). Custo de (a): um projeto atrasado segura a atualização dos outros. Risco de (b): dois binários no mesmo host disputando o mesmo estado.
+3. **Schema desconhecido e chave desconhecida.** O escopo não diz o que o devstack faz com `schema = 2` ou com uma chave que ele não conhece. Recomendação: os dois são erro do `validate`, que diz o caminho da chave. Custo: projeto com chave nova não roda num devstack velho. Risco de só avisar: erro de digitação silencioso.
+4. **Como o perfil de projeto desliga uma seção** com `inherit = true` (ex.: `workers = false`?). Recomendação: decidir no D12, com teste de tabela; a forma escolhida entra no schema gerado.
+5. **`profiles.prod` com `inherit = true` explícito.** Recomendação: erro do `validate`, em vez de trocar o valor em silêncio.
+6. **O `devstack.lock` fora da lista de escrita.** O escopo lista o que o devstack escreve no projeto e não inclui o `.devstack/devstack.lock`, que o comando explícito de atualização grava. É lacuna do escopo. Recomendação: incluir o lock na lista, escrito só por esse comando, nunca por `install` ou `check`. Custo: nenhum. Risco de não incluir: o comando de atualização viola o contrato que este ADR declara.
+7. **Nome do comando que atualiza os locks.** O escopo só diz que é explícito. Recomendação: decidir no D12; o comando entra no help gerado da CLI ([0011](0011-cli-publica-como-api.md)).

@@ -1,0 +1,82 @@
+# 0008. Estado do host: registry, journal, proveniência, origem, lock do host e dono único
+
+- **Status:** Proposto (2026-12-15)
+- **Substitui:** nenhum
+- **Origem:** escopo v2 (seções: Arquitetura, Regras de código; Execução do `install`, `remove` e `ensure`; O arquivo do projeto, serviços únicos; Remoção; Decisões por padrão)
+
+## Contexto
+
+O uninstall do mesh não funciona e dá muito erro. No mesh, o menu e o auto-update gravavam o mesmo `config.env`, que o zsh lia com `set -u`; todo login quebrou (AP-14). O motor antigo também gravava estado dentro do projeto (`storage/dev-stack/run.mode`).
+
+Uma operação que morre no meio precisa deixar rastro suficiente para a próxima convergir sem destruir nada, e um recurso que já existia antes do devstack (criado por outro instalador) não pode ser tratado como criado por ele.
+
+## Decisão
+
+**Lugar.** Todo o estado do host fica em `~/.local/state/devstack`. Nada de estado dentro do projeto.
+
+**Dono único.** Só o pacote `internal/state` escreve nesse diretório, com escrita atômica. Os outros pacotes leem e pedem mudanças pela API dele. `state` importa só `domain` e as interfaces de `host`.
+
+**O que o `state` guarda:**
+
+| Item | Conteúdo |
+|---|---|
+| Registry | projetos registrados por `devstack project add <pasta>`: a pasta e o `project.id` |
+| Journal | cada ação, registrada antes e depois de aplicar |
+| Proveniência | por recurso: a origem e o hash do que o devstack escreveu |
+| Lock do host | a versão escolhida de cada serviço que só existe uma vez por máquina |
+
+**Identidade do projeto** = pasta registrada + `project.id`. O remoto git não identifica (a app-a e a app-b dividem o mesmo remoto). Worktrees são checkouts do mesmo projeto; cada uma vira uma instância de worker, com o isolamento que o ADR de worker (M3) fecha.
+
+**Origem.** Vocabulário tipado com dois valores, "criado" e "adotado", definido uma vez em `domain` (AP-5):
+- só uma ação `create` com "antes" e sem "depois" no journal vale como "criado";
+- qualquer outra ação interrompida (`start`, `rewrite`) mantém a origem que o recurso já tinha;
+- recurso que já estava como o desejado, sem entrada no journal, ganha "adotado". É a adoção genérica: o `install` a faz, sem comando próprio, para qualquer instalador anterior.
+
+**Lock do host.** Para um serviço único por máquina, o `resolve` calcula a interseção das faixas de todos os pedidos:
+- versão instalada dentro da interseção: usa a instalada;
+- nenhuma instalada: instala a maior versão disponível na interseção e a grava no lock do host;
+- sem interseção: o `install` para e explica quem pediu o quê;
+- nunca migra dados entre versões maiores sozinho.
+
+**Remoção.** O `state` guarda o que estas regras precisam:
+1. Só sai o que o próprio devstack criou, com origem e hash registrados.
+2. Nada sai sem plano: `remove` mostra o plano e aplicar exige `--apply`.
+3. Contagem de referências: item pedido por outro projeto registrado ou pelo perfil pessoal não sai.
+4. Pacotes apt, dados e recursos "adotados" nunca saem por padrão: exigem flag própria e confirmação por item.
+5. Arquivo só sai se o hash bater; editado à mão, o devstack avisa e mantém.
+6. Todo provider com `Apply` de criação tem a remoção testada no contrato ou declara que não remove ([0012](0012-estrategia-de-testes.md)).
+7. Remover é idempotente e continua depois de uma falha, com um relatório único no fim.
+
+A trava global e a retomada pelo journal são do ADR 0010.
+
+## Como é verificado
+
+- **Imports do `state`:** o `depguard` (regras `state` e `state-test` do `.golangci.yml`) já existe.
+- **Dono único (AP-14):** o lint que recusa escrita em `~/.local/state/devstack` fora de `state` ainda não existe. O escopo o põe no D01, e o gate da `main` não o tem (ver Em aberto).
+- **Origem e retomada:** testes de unidade sobre um journal de fixture, no D12; a prova A18 (M1) mata o processo entre aplicar e gravar.
+- **Remoção:** o harness de contrato do `testkit` (D06) recusa provider sem remoção testada nem declaração; as provas A8 (M4), A8b (M5) e A14 (M4, adoção).
+- **Lock do host:** a prova A13, itens 4 e 5 (M3).
+
+## Consequências
+
+- `remove` fica seguro por construção: sem registro de origem, nada sai.
+- A migração do `machine/` não precisa de comando de adoção; o `install` adota o que já está igual.
+- Todo provider paga o custo de declarar hash e origem do que escreve.
+- O `state` é ponto único de escrita: precisa de API estável para quem lê, e mudar o formato dele exige migração.
+- Recurso adotado fica no host depois de um `remove` sem flag. É o limite aceito.
+
+## Alternativas descartadas
+
+- **Estado dentro do projeto:** some com `git clean`, se mistura com worktrees e é o que o motor antigo fazia.
+- **Cada provider com o seu arquivo de estado:** volta aos dois escritores do AP-14.
+- **Remover pelo observado, sem proveniência:** remove o que outro instalador criou.
+- **Comando `adopt` explícito:** descartado pelo operador; a adoção genérica no `install` cobre qualquer instalador.
+- **Remoto git como identidade:** a app-a e a app-b dividem o remoto.
+
+## Em aberto
+
+1. **Formato e versão dos arquivos de estado.** Recomendação: JSON, um arquivo por item da tabela, cada um com campo `schema` e migração feita só pelo `state`. Custo: escrever a migração quando o formato mudar. Risco de não versionar: um binário novo lê estado velho errado.
+2. **Caminho do estado em `XDG_STATE_HOME`.** Recomendação: o `cmd` lê `XDG_STATE_HOME` (padrão `~/.local/state`) e passa a raiz ao `state` pelo construtor; a leitura de ambiente fica em `cmd` (AP-2). Custo baixo. Risco de ignorar: estado fora do lugar que o usuário configurou.
+3. **Dois registros com o mesmo `project.id`** em pastas diferentes (que não são worktrees do mesmo repositório). Recomendação: o `project add` recusa. Custo: um clone extra do mesmo projeto precisa de outro id.
+4. **Retenção do journal.** Recomendação: guardar as entradas da última operação completa e das incompletas; decidir no D12.
+5. **Cartão do lint do AP-14.** O escopo o põe no D01, mas o gate atual não o tem: o `.golangci.yml` liga `depguard`, `dupl`, `funlen` e `nolintlint`, e nenhum deles recusa escrita no caminho do estado. Recomendação: entregar no D06, que cria o `state`, para o lint ter código onde provar a fixture negativa.
