@@ -81,6 +81,27 @@ EOF
     "$(hit a/a.go:7 NG-fleet literal ssh 'a ssh')"
 }
 
+# Runtimes, construtores e clusters locais de container contam como
+# literal, pelo basename; vizinhos com o nome dentro de outra palavra, não.
+case_literal_container_mais() {
+  new_module
+  put a/a.go <<'EOF'
+package a
+
+var a = []string{"runc", "/usr/bin/buildah", "ctr images ls", "minikube.exe"}
+var b = []string{"kind create cluster", "k3s", "k3d"}
+var c = []string{"kindle", "ctrl", "crun", "runcx", "kinder", "k3sup", "k3", "buildah2"}
+EOF
+  run_check
+  expect_hits "$(hit a/a.go:3 NG-container literal runc)" \
+    "$(hit a/a.go:3 NG-container literal buildah /usr/bin/buildah)" \
+    "$(hit a/a.go:3 NG-container literal ctr 'ctr images ls')" \
+    "$(hit a/a.go:3 NG-container literal minikube minikube.exe)" \
+    "$(hit a/a.go:4 NG-container literal kind 'kind create cluster')" \
+    "$(hit a/a.go:4 NG-container literal k3s)" \
+    "$(hit a/a.go:4 NG-container literal k3d)"
+}
+
 # O preâmbulo cgo é código C dentro de comentário: num arquivo cgo, o
 # comentário é lido como código. //go:generate é um comando, lido como
 # string.
@@ -183,6 +204,7 @@ EOF
 case_literal; report "F04/F06 literal, basename e declaração indentada" $?
 case_literal_vizinhos; report "literal em comentário ou vizinho passa" $?
 case_literal_palavras; report "F04 palavra, basename, .exe, .sock e escape" $?
+case_literal_container_mais; report "runc, buildah, ctr, minikube, kind, k3s e k3d contam" $?
 case_cgo_e_generate; report "preâmbulo cgo e go:generate são lidos" $?
 case_string_sem_fim; report "string sem fim é lida" $?
 case_import_sem_barra; report "import sem barra não isenta literal" $?
