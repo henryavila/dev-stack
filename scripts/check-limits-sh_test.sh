@@ -89,12 +89,16 @@ case_corpo() {
   expect 1 "f.sh:1: função nome com 61 linhas no corpo (limite 60)"$'\n'"total: 1 achado(s)"
 }
 
-# A { na linha seguinte não conta como corpo.
+# A { na linha seguinte conta como corpo: o corpo vai da linha seguinte à
+# definição até a anterior à } final.
 case_chave_na_outra_linha() {
   new_repo
+  { printf 'nome()\n{\n'; body 59; printf '}\n'; } > "$REPO/f.sh"
+  run_check
+  expect 0 "total: 0 achado(s)" || return 1
   { printf 'nome()\n{\n'; body 60; printf '}\n'; } > "$REPO/f.sh"
   run_check
-  expect 0 "total: 0 achado(s)"
+  expect 1 "f.sh:1: função nome com 61 linhas no corpo (limite 60)"$'\n'"total: 1 achado(s)"
 }
 
 # F02: nome fora de [A-Za-z0-9_] e definição no meio da linha são medidos.
@@ -184,7 +188,7 @@ case_json_inesperado() {
   local key
   new_repo sem-tools
   write_func f.sh 'a() {' 61
-  for key in Pos End Name Body; do
+  for key in Pos End Name; do
     fake_shfmt "\"\$SHFMT_REAL\" \"\$@\" | sed 's/^\\t\\t\\t\\t\"$key\": {/\\t\\t\\t\\t\"Outro\": {/'"
     run_check
     [ "$STATUS" -eq 2 ] && [ -z "$OUT" ] && [[ "$ERR" == *"saída inesperada do shfmt"* ]] ||
@@ -209,7 +213,7 @@ case_shebang_sh() {
 case_corpo 'nome() {'; report "corpo 60/61 em nome() {" $?
 case_corpo 'function nome {'; report "corpo 60/61 em function nome {" $?
 case_corpo 'function nome() {'; report "corpo 60/61 em function nome() {" $?
-case_chave_na_outra_linha; report "{ na linha seguinte não conta" $?
+case_chave_na_outra_linha; report "{ na linha seguinte conta como corpo" $?
 case_f02; report "F02 nome fora do padrão e definição no meio da linha" $?
 case_f03; report "F03 chaves fechadas na linha da definição" $?
 case_f05; report "F05 } em heredoc, string e grupo interno" $?
