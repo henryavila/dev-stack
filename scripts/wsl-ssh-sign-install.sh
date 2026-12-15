@@ -119,10 +119,19 @@ print_config() {
 
 # Imprime o commit do ref sem a busca por nome curto do git: um nome completo
 # é lido pelo show-ref exato (sem ele, refs/remotes/x cairia numa tag
-# refs/tags/refs/remotes/x), e um SHA completo vale como objeto.
+# refs/tags/refs/remotes/x), e um SHA completo, no tamanho do formato do
+# repositório, vale como objeto.
 resolve_ref() {
-  local oid
-  if [[ "$ref" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]]; then
+  local oid fmt len
+  # O SHA tem o tamanho do formato do repositório: num repositório sha1, 64
+  # hexadecimais não são objeto, e o git os leria como nome de ref (uma tag).
+  fmt="$(git rev-parse --show-object-format 2>/dev/null)" || fmt=""
+  case "$fmt" in
+    sha1) len=40 ;;
+    sha256) len=64 ;;
+    *) die "não consegui ler o formato de objeto do repositório: ${fmt:-vazio}" ;;
+  esac
+  if [[ "$ref" =~ ^[0-9a-f]+$ && ${#ref} -eq $len ]]; then
     oid=$ref
   elif [[ "$ref" == refs/* ]]; then
     oid="$(git show-ref --verify --hash "$ref" 2>/dev/null)" || die "ref não encontrado: $ref"

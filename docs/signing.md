@@ -109,6 +109,7 @@ No clone da devstack, confira o que a `main` traz e instale a partir dela:
 
 ```bash
 git fetch origin
+git show-ref --verify refs/remotes/origin/main   # sai com erro se o ref remoto não existe: pare
 git log -p refs/remotes/origin/main -- scripts/wsl-ssh-sign.sh scripts/wsl-ssh-sign.versions scripts/wsl-ssh-sign-install.sh .github/allowed_signers
 bash <(git show refs/remotes/origin/main:scripts/wsl-ssh-sign-install.sh) --apply-git-config
 git config --global user.signingkey /mnt/c/Users/<usuario-windows>/.ssh/id_ed25519_sk
@@ -116,7 +117,7 @@ git config --global user.signingkey /mnt/c/Users/<usuario-windows>/.ssh/id_ed255
 
 O instalador roda da `main` (por `git show`, não da árvore de trabalho), lê os três arquivos do ref (`--ref`, padrão `refs/remotes/origin/main`) pelo banco de objetos do git e os copia para `~/.local/share/devstack-dev/signing/` (`--dest` muda a pasta, que precisa ficar fora de qualquer repositório). A troca é atômica e a instalação anterior é apagada. Sem `--apply-git-config`, ele só imprime os `git config --global` de `gpg.format`, `gpg.ssh.program` e `gpg.ssh.allowedSignersFile`.
 
-**Use sempre o nome completo do ref.** Quem tem push no remoto pode empurrar uma tag chamada `origin/main` para um commit dele, e o `git fetch origin` a traz. O git resolve o nome curto `origin/main` pela tag antes de `refs/remotes/`, e o único sinal é um `warning: refname 'origin/main' is ambiguous`: o `git show origin/main:...` rodaria o instalador dele, junto da chave de assinatura. Por isso os comandos deste doc usam `refs/remotes/origin/...`, e o instalador aceita no `--ref` só um nome completo (`refs/...`) que existe exatamente assim, ou um SHA completo; um nome curto sai 2. Se algum comando do git mostrar `refname ... is ambiguous`, pare e confira as tags (`git show-ref --tags`).
+**Use sempre o nome completo do ref.** Quem tem push no remoto pode empurrar uma tag chamada `origin/main` para um commit dele, e o `git fetch origin` a traz. O git resolve o nome curto `origin/main` pela tag antes de `refs/remotes/`, e o único sinal é um `warning: refname 'origin/main' is ambiguous`: o `git show origin/main:...` rodaria o instalador dele, junto da chave de assinatura. Por isso os comandos deste doc usam `refs/remotes/origin/...`, e o instalador aceita no `--ref` só um nome completo (`refs/...`) que existe exatamente assim, ou um SHA completo; um nome curto sai 2. Se algum comando do git mostrar `refname ... is ambiguous`, pare e confira as tags (`git show-ref --tags`). O `git show-ref --verify` antes dos outros comandos confere que o ref remoto existe exatamente com esse nome: sem ele, o git cairia numa tag `refs/tags/refs/remotes/origin/main`. Se ele falhar, pare e não rode o instalador.
 
 Reinstale só depois de conferir na `main` uma mudança num desses arquivos, como uma chave nova no `allowed_signers` ou outra versão do OpenSSH. O hash do `ssh-keygen.exe` é conferido contra o `.versions` da cópia instalada: um valor novo na `main` só vale depois de reinstalar.
 
@@ -130,13 +131,14 @@ Aprove a partir de um clone com a `main` em checkout e a árvore limpa (`git sta
 
 ```bash
 git fetch origin
+git show-ref --verify refs/remotes/origin/main refs/remotes/origin/<branch-do-pr>   # erro: pare
 git diff refs/remotes/origin/main...refs/remotes/origin/<branch-do-pr>
 aprov=$(git commit-tree -S "refs/remotes/origin/<branch-do-pr>^{tree}" -p refs/remotes/origin/<branch-do-pr> -m "aprova: <titulo do PR>")
 git verify-commit "$aprov"
 git push origin "$aprov:refs/heads/<branch-do-pr>"
 ```
 
-Os nomes completos evitam a tag ambígua da seção 4. O commit de aprovação tem a mesma árvore do topo revisado. Se alguém empurrou na branch depois do `fetch`, o push é recusado: revise de novo. Qualquer commit empurrado depois da aprovação a invalida.
+Os nomes completos evitam a tag ambígua da seção 4, e o `git show-ref --verify` confere que os dois refs remotos existem; se ele falhar, pare e não aprove. O commit de aprovação tem a mesma árvore do topo revisado. Se alguém empurrou na branch depois do `fetch`, o push é recusado: revise de novo. Qualquer commit empurrado depois da aprovação a invalida.
 
 Com os hooks do gate instalados (`core.hooksPath=scripts/hooks`), o `git push` da aprovação roda o `pre-push` da árvore de trabalho. O fluxo é seguro porque a árvore está na `main` limpa: por isso nunca aprove de um clone com a branch do PR, ou qualquer outra, em checkout.
 

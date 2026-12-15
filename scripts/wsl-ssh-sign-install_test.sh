@@ -84,9 +84,10 @@ case_nao_le_arvore() { # <dir>
 # Quem tem push empurra uma tag origin/main para um commit dele, e o fetch do
 # operador a traz: o git resolveria o nome curto pela tag. O padrão é o nome
 # completo, um nome curto no --ref é recusado, um nome completo só vale se
-# existe exatamente assim, e um SHA completo (o bootstrap) continua aceito.
+# existe exatamente assim, um SHA só no tamanho do formato do repositório, e
+# um SHA completo (o bootstrap) continua aceito.
 case_tag_ambigua() { # <dir>
-  local dir=$1 dest="$1/home/$DEST_REL" clone="$1/clone" main_sha f
+  local dir=$1 dest="$1/home/$DEST_REL" clone="$1/clone" main_sha f hex64
   setup_fakes "$dir"
   make_clone "$dir" "op@example.invalid ssh-ed25519 AAAA" || return 1
   git -C "$dir/work" switch -q -c pr || return 1
@@ -110,6 +111,11 @@ case_tag_ambigua() { # <dir>
   run_install "$dir" --ref refs/remotes/origin/fantasma
   expect_status "$dir" 2 || return 1
   run_install "$dir" --ref "${main_sha:0:12}"
+  expect_status "$dir" 2 || return 1
+  # Num repositório sha1, 64 hexadecimais seriam o nome de uma tag.
+  hex64="$(printf 'a%.0s' {1..64})"
+  git -C "$clone" tag "$hex64" refs/remotes/origin/pr || return 1
+  run_install "$dir" --ref "$hex64"
   expect_status "$dir" 2 || return 1
   cmp -s <(git -C "$clone" show "$main_sha:.github/allowed_signers") "$dest/allowed_signers" ||
     { echo "uma recusa mexeu na instalação"; return 1; }
