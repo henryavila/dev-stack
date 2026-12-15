@@ -64,8 +64,18 @@ jobs:
           path: pr
           persist-credentials: false
           fetch-depth: 0
+      # Cada commit de base..head (árvore e mensagem) e o nome da branch do
+      # head (ADR 0016). O nome sai do arquivo do evento direto para o stdin
+      # do check-terms: não passa pelo env do passo, que o log mostra, nem
+      # pelo argv.
       - name: Verificar termos proibidos
         working-directory: pr
+        shell: bash
         env:
           FORBIDDEN_TERMS: ${{ secrets.FORBIDDEN_TERMS }}
-        run: bash ../verifier/scripts/check-terms.sh
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: >-
+          { printf 'range %s %s\nref ' "$BASE_SHA" "$HEAD_SHA";
+          jq -er .pull_request.head.ref "$GITHUB_EVENT_PATH"; }
+          | bash ../verifier/scripts/check-terms.sh --objects
