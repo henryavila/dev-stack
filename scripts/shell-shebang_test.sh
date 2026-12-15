@@ -54,7 +54,8 @@ expect_code 0 "#!$LONGO/bash\\n" "shebang com mais de 64 bytes (F3)"
 expect_code 0 "#!/usr/bin/env -S VAR=$LONGO bash\\n" "env com mais de 64 bytes"
 expect_code 0 '#!/usr/bin/env\tbash\n' "tab entre as palavras"
 # Lista fechada: os nomes que o shellcheck fixado lê e o busybox sh (R4).
-for n in ksh88 ksh93 oksh bats; do
+# R7: ash (lido como dash, com o SC2187). R8: versão e .exe no nome.
+for n in ksh88 ksh93 oksh bats ash bash5 bash-5.2 ksh2020 sh.exe bash5.exe dash-0.5 oksh7; do
   expect_code 0 "#!/usr/bin/$n\\n" "$n"
 done
 expect_code 0 '#!/bin/busybox sh\n' "busybox sh"
@@ -81,7 +82,10 @@ expect_code 1 '#!/usr/bin/elvish\n' "elvish"
 expect_code 1 '#!/usr/bin/ssh-agent bash\n' "ssh-agent (R1)"
 expect_code 1 '#!/usr/bin/env --default-signal python3 -Wshell\n' "env --default-signal python3 -Wshell (R1)"
 expect_code 1 '#!/bin/mksh\n' "mksh (fora da lista)"
-expect_code 1 '#!/bin/ash\n' "ash (o shellcheck avisa que não lê)"
+expect_code 1 '#!/bin/ash5x\n' "versão seguida de outra coisa"
+expect_code 1 '#!/bin/zsh5\n' "zsh com versão"
+expect_code 1 '#!/bin/bash.exe5\n' ".exe antes da versão"
+expect_code 1 '#!/bin/sh-\n' "hífen sem versão"
 expect_code 1 '#!/bin/busybox ash\n' "busybox ash"
 expect_code 1 '#!/bin/busybox\n' "busybox sem sh"
 expect_code 1 '#!/usr/bin/bashful\n' "nome que só começa por bash"

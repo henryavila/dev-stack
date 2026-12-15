@@ -16,15 +16,18 @@
 #     sendo `env`, as opções do env do GNU coreutils e as atribuições
 #     `VAR=valor` são puladas até o comando; opção que esta função não
 #     conhece dá 2;
-#   - shell é só um nome da lista fechada SHELL_SHEBANG_NAMES, os shells que
+#   - shell é um nome da lista fechada SHELL_SHEBANG_NAMES, os shells que
 #     o shellcheck fixado lê (o --help lista sh, bash, dash, ksh e busybox;
-#     ksh88, ksh93, oksh e bats ele também aceita sem aviso), ou `busybox sh`;
-#     qualquer outro interpretador (pwsh, zsh, xonsh, python3...) não é.
+#     oksh e bats ele aceita sem aviso, e ash ele lê como dash, com o aviso
+#     SC2187), seguido ou não de versão (`-`opcional e [0-9][0-9.-]*, como
+#     bash5, bash-5.2, ksh93, ksh2020) e/ou de `.exe` (sh.exe), ou
+#     `busybox sh`; qualquer outro interpretador (pwsh, zsh, xonsh,
+#     python3...) não é.
 
-SHELL_SHEBANG_NAMES=(sh bash dash ksh ksh88 ksh93 oksh bats)
+SHELL_SHEBANG_NAMES=(sh bash dash ash ksh oksh bats)
 
 shell_shebang() { # <arquivo>
-  local first="" rest cmd name i=0
+  local first="" rest cmd base name i=0
   local -a w=()
   [[ -f "$1" && ! -L "$1" ]] || return 1
   [[ -r "$1" ]] || return 2
@@ -64,8 +67,9 @@ shell_shebang() { # <arquivo>
     [[ "${w[i + 1]:-}" == sh ]]
     return
   fi
+  base="${cmd%.exe}"
   for name in "${SHELL_SHEBANG_NAMES[@]}"; do
-    [[ "$cmd" != "$name" ]] || return 0
+    [[ "$base" != "$name" && ! "$base" =~ ^$name-?[0-9][0-9.-]*$ ]] || return 0
   done
   return 1
 }
