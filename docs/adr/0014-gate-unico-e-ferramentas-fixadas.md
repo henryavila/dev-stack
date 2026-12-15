@@ -40,7 +40,8 @@ Este ADR registra, depois do fato, o gate que já está na `main`.
 | shellcheck | 0.12.0 | lint de shell |
 | shfmt | 3.15.0 | parser de `.sh` do `check-limits` (não formata nada) |
 
-O `scripts/tools.sh` baixa para `.tools/` (fora do git) e confere o SHA-256 de cada arquivo antes de extrair, inclusive o que já estava no cache. Hash diferente apaga o arquivo e sai 1. Host que não é Linux x86_64 e arquivo de versões ausente saem 2 antes de qualquer efeito. Declaração incompleta também sai 2, mas depois de criar pastas: sem `TOOLS`, o destino já foi criado; sem uma chave de uma ferramenta, o destino, o `cache/` e o `bin/` já existem, e as ferramentas anteriores da lista já foram baixadas e instaladas (melhoria em "Em aberto"). Variáveis do ambiente com os mesmos nomes das chaves são apagadas antes de ler o arquivo. As actions da CI são fixadas por SHA de commit.
+O `scripts/tools.sh` baixa para `.tools/` (fora do git) e confere o SHA-256 de cada arquivo antes de extrair, inclusive o que já estava no cache. Hash diferente apaga o arquivo e sai 1. Host que não é Linux x86_64 e arquivo de versões ausente saem 2 antes de qualquer efeito. Declaração incompleta também sai 2, mas depois de criar pastas: sem `TOOLS`, o destino já foi criado; sem uma chave de uma ferramenta, o destino, o `cache/` e o `bin/` já existem, e as ferramentas anteriores da lista já foram baixadas e instaladas. Variáveis do ambiente com os mesmos nomes das chaves são apagadas antes de ler o arquivo. As actions da CI são fixadas por SHA de commit.
+- **Validar a declaração antes de qualquer efeito** (decidido pelo operador em 2026-12-15, D05-20): o `tools.sh` valida a declaração inteira (`TOOLS` e as quatro chaves de cada ferramenta) logo depois de ler o arquivo, antes de criar pasta ou baixar. **Ainda não implementado:** até o cartão da próxima leva de código, com um caso no `tools_test.sh`, vale o comportamento descrito acima.
 
 **Lint de Go.** `.golangci.yml` no formato v2: o conjunto `standard` mais `depguard`, `dupl` (limiar 150), `funlen` (ADR 0015) e `nolintlint` com `require-specific` e `require-explanation`. Todo `//nolint` nomeia o linter e diz o motivo; a exigência de ADR para cada um fica com o verificador de governança (ADR 0017). Só o cabeçalho canônico de gerado exclui um arquivo (`generated: strict`). Sem teto de achados (`max-issues-per-linter: 0`, `max-same-issues: 0`). As regras do `depguard` e a lista de pacotes permitidos seguem a tabela de dependência do ADR 0002; um pacote novo muda `scripts/gate-packages.txt` no mesmo commit do ADR que o cria.
 
@@ -87,6 +88,7 @@ O passo não recebe segredo e não muda o `runs-on` nem o `permissions: contents
 - **Ferramentas do `PATH` do sistema.** A versão muda com a máquina e com o tempo; o resultado deixa de ser reproduzível.
 - **Parar no primeiro passo vermelho.** Esconde os outros achados e obriga a rodar o gate várias vezes.
 - **Cada lint do D01 chegar com o primeiro código que ele vigia** (D05-27): menos trabalho agora, mas o código nasceria fora da regra e o lint chegaria com dívida.
+- **Descobrir a declaração incompleta só ao chegar à ferramenta** (D05-20): o erro sai 2 do mesmo jeito, mas depois de um download inútil e de pastas criadas à toa.
 - **`check-terms` no job `gate` da CI.** O job roda código do PR; dar a ele o segredo da lista permitiria a um PR vazá-la.
 
 ## Em aberto
@@ -94,6 +96,3 @@ O passo não recebe segredo e não muda o `runs-on` nem o `permissions: contents
 1. **Imagem do runner sem versão.** O job `gate` usa `runs-on: ubuntu-latest`, que muda sozinha; os jobs do `governance.yml` fixam `ubuntu-24.04`. O git, o bash, o awk e o compilador C do gate vêm dessa imagem, e também a restrição de user namespace que o `ci-userns.sh` libera (D05-82).
    - Opção A, fixar `ubuntu-24.04` no `ci.yml` (recomendada): custo de uma linha; o risco é a imagem envelhecer e a troca virar PR explícito.
    - Opção B, manter `ubuntu-latest`: sem custo agora; o risco é a CI mudar de resultado sem commit.
-2. **Declaração incompleta descoberta tarde.** O `tools.sh` só nota a chave que falta quando chega à ferramenta dela.
-   - Opção A, validar a declaração inteira (`TOOLS` e as quatro chaves de cada ferramenta) logo depois de ler o arquivo, antes de criar qualquer pasta ou baixar qualquer coisa (recomendada): poucas linhas e um caso de teste.
-   - Opção B, manter: o erro sai 2 do mesmo jeito; o custo é um download inútil e pastas criadas à toa.

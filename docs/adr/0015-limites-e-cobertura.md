@@ -34,8 +34,12 @@ Este ADR registra, depois do fato, como `scripts/check-limits.sh`, `scripts/limi
   - O golangci-lint, com `generated: strict`, segue a convenção do Go (`ast.IsGenerated`): o cabeçalho vale em qualquer comentário antes da linha `package`. O arquivo gerado fica fora de todos os linters, inclusive do `funlen`.
   - Consequência: um `.go` com licença, linha vazia e depois o cabeçalho de gerado é medido pelo `check-limits` (arquivo e núcleo), mas o `funlen` não o vê, e uma função de 61 linhas nele passa. A brecha está em "Em aberto".
   - Nenhuma outra exclusão existe.
-- **`.awk`:** não é medido. Os programas awk do gate (`scripts/limits/measure.awk`, `scripts/nongoals/scan.awk` e os de `scripts/governance/`) ficam fora dos limites. É um limite aceito; a decisão está em "Em aberto".
-- Arquivo sem uma das extensões acima, inclusive script com shebang e sem extensão (`scripts/hooks/*`).
+- **`.awk`:** hoje não é medido. Os programas awk do gate (`scripts/limits/measure.awk`, `scripts/nongoals/scan.awk` e os de `scripts/governance/`) ficam fora dos limites.
+- Arquivo sem uma das extensões acima, inclusive script com shebang e sem extensão (`scripts/hooks/*`). Hoje o `scripts/hooks/pre-push` (123 linhas) passa pelo shellcheck, mas não pelos limites.
+
+**Fechar as duas brechas:**
+- **`.awk` com teto de arquivo** (decidido pelo operador em 2026-12-15, D05-21): o `check-limits.sh` mede o tamanho do `.awk` rastreado (≤ 400 linhas), sem medir função, que pediria um parser de awk. O maior hoje é o `scan.awk`, com 255. **Ainda não implementado:** entra, com um caso de teste, na próxima leva de código.
+- **Shell sem `.sh` medido pelo shebang** (decidido pelo operador em 2026-12-15, D05-22): o `check-limits.sh` mede também o arquivo rastreado com shebang de `sh`, `bash`, `dash` ou `ksh`, o mesmo critério do shellcheck do gate. Em `catalog/` e `packs/`, o hook usa `.sh` minúsculo ([ADR 0005](0005-hooks-como-processo.md)). **Ainda não implementado:** entra, com um caso de teste, na próxima leva de código; até lá o `pre-push` fica sem teto.
 
 **Cobertura** (`check-coverage.sh`):
 - Lista fixa: `internal/config`, `internal/resolve` e `internal/plan`. Mudar a lista exige ADR.
@@ -67,21 +71,16 @@ Este ADR registra, depois do fato, como `scripts/check-limits.sh`, `scripts/limi
 - **Contar a função da definição à `}`, inclusive as duas.** Diverge do `funlen`; as três linguagens contariam diferente.
 - **Parser de PowerShell de verdade.** Exige `pwsh` no gate. A tokenização com recusa do que não entende cobre o uso previsto (`windows/install-wsl.ps1`).
 - **Cobertura do módulo inteiro.** Diluiria os pacotes puros com o código de IO, que o contrato de provider e o e2e cobrem.
+- **Deixar os `.awk` fora, ou medir também a função deles** (D05-21): fora, o awk do gate cresce sem teto; a função pediria um parser de awk, com o risco das formas não reconhecidas do PowerShell.
+- **Medir shell só pela extensão** (D05-22): segue a letra da decisão 19, mas um hook sem extensão cresce sem teto.
 - **Contar funções `.sh` por regex.** Errava em heredoc, string e definição no meio da linha; o shfmt resolve pelo parser.
 
 ## Em aberto
 
-1. **Medir os `.awk`.** Hoje `scripts/nongoals/scan.awk` tem 255 linhas e `scripts/limits/measure.awk`, 126.
-   - Opção A, medir só o tamanho do arquivo (≤ 400) para `.awk` (recomendada): custa uma extensão a mais no `check-limits.sh`; não mede função.
-   - Opção B, medir arquivo e função: pede um parser de awk ou uma tokenização nova, com o mesmo risco das formas não reconhecidas do PowerShell.
-   - Opção C, manter fora: sem custo; o risco é um programa awk crescer sem teto dentro do próprio gate.
-2. **Script com shebang e sem extensão.** `scripts/hooks/pre-push` (111 linhas) passa pelo shellcheck, mas não pelos limites.
-   - Opção A, medir pelo mesmo critério do shellcheck do gate (shebang de `sh`, `bash`, `dash` ou `ksh`) (recomendada): fecha a brecha com a classificação que o gate já tem.
-   - Opção B, manter só por extensão: segue a letra da decisão 19 (".sh"); o risco é um hook crescer sem teto.
-3. **Cabeçalho de gerado forjado.** Hoje a recusa depende do ADR 0017.
+1. **Cabeçalho de gerado forjado.** Hoje a recusa depende do ADR 0017.
    - Opção A, aceitar o limite como está (recomendada até existir código gerado): sem custo.
    - Opção B, exigir que todo gerado venha de um `//go:generate` rastreado: mais forte; custa um verificador novo.
-4. **As duas regras de gerado divergem.** O golangci aceita o cabeçalho em qualquer comentário antes do `package`; o `check-limits`, só na primeira linha útil. Uma função longa escapa do `funlen` num arquivo que o `check-limits` mede.
+2. **As duas regras de gerado divergem.** O golangci aceita o cabeçalho em qualquer comentário antes do `package`; o `check-limits`, só na primeira linha útil. Uma função longa escapa do `funlen` num arquivo que o `check-limits` mede.
    - Opção A, o `check-limits` acusa como achado o `.go` com o cabeçalho de gerado fora da primeira linha útil (recomendada): fecha a brecha sem mudar o golangci; custa um caso no `measure.awk` e um teste; um gerado legítimo com licença antes teria de pôr o cabeçalho na primeira linha.
    - Opção B, o `check-limits` adota a regra do Go: as duas regras ficam iguais, mas o arquivo com licença antes do cabeçalho também sai do limite de linhas; a brecha passa a depender só do ADR 0017.
    - Opção C, medir funções Go também no `check-limits`, sem depender do golangci: mais forte; pede um parser de Go no verificador.

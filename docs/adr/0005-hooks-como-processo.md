@@ -34,6 +34,7 @@ O núcleo em Go resolve isso dentro do núcleo. O risco que sobra é o catálogo
 9. **TTY preservado:** o motor nunca roda atrás de `| tee` (AP-13).
 10. **Escrita:** no projeto, o hook escreve só as saídas do seu step. No host, nunca escreve em `~/.local/state/devstack`, que tem o pacote `state` como dono único (AP-14).
 11. **Forma do `step` no TOML:** `check` + `run` ou `script`, com `after`. `run` é um comando; `script` é um arquivo do projeto (por exemplo, `.devstack/steps/*.sh`).
+12. **Extensão do hook** (decidido pelo operador em 2026-12-15, D05-22). O `check-limits` e o shellcheck do `gate.sh` escolhem os arquivos de jeitos diferentes: um hook sem extensão, com shebang, escapa do teto de 150 linhas, e um `catalog/x.SH` sem shebang escapa do shellcheck. Todo hook de `catalog/` e `packs/` usa a extensão `.sh`, em minúsculas, conferida pelo `check-limits` quando o primeiro hook entrar; fora do catálogo, o shell sem extensão passa a ser medido pelo shebang ([ADR 0015](0015-limites-e-cobertura.md)). **Ainda não implementado:** não há hook em `catalog/` nem em `packs/` ainda.
 
 ## Como é verificado
 
@@ -52,12 +53,13 @@ O núcleo em Go resolve isso dentro do núcleo. O risco que sobra é o catálogo
 - Cada hook paga o custo de um processo e de montar a entrada, e precisa emitir JSON válido.
 - O teto de 150 linhas empurra lógica grande para um driver em Go, que tem teste de contrato.
 - **Limite aceito:** os verificadores do gate só veem este repositório. Os hooks de projeto (`.devstack/steps/` da app-a, por exemplo) não passam pelo `check-limits` nem pelo shellcheck daqui; ficam com a CI do próprio projeto.
-- **Limite dos verificadores:** o teto de 150 e o shellcheck escolhem os arquivos de jeitos diferentes, e um hook sem extensão ou com `.SH` escapa de um deles (ver "Em aberto" 5).
+- **Limite dos verificadores:** o teto de 150 e o shellcheck escolhem os arquivos de jeitos diferentes, e um hook sem extensão ou com `.SH` escapa de um deles até a regra da extensão (Decisão 12, D05-22) entrar no `check-limits`.
 
 ## Alternativas descartadas
 
 - **Hook carregado por `source`.** É o AP-1: herda estado e vazou senha.
 - **Hook como regra, com drivers como exceção.** Repete o mesh: o catálogo vira bash sem teste de contrato.
+- **Alinhar os dois verificadores em vez de exigir `.sh` no hook** (D05-22): fecharia os dois buracos com duas regras, e um nome só fecha com uma.
 - **Plugin em Go carregado em tempo de execução.** Quebra o binário estático (decisão 6) e põe código de terceiros no processo do motor.
 
 ## Em aberto
@@ -66,9 +68,4 @@ O núcleo em Go resolve isso dentro do núcleo. O risco que sobra é o catálogo
 2. **Sudo no `run` e no `script`.** O escopo só fixa o `check` sem sudo. Opções: (a) nenhum hook chama sudo; o que precisa de privilégio vira driver, pelas regras de sudoers e polkit que o devstack instala; (b) o `run` pode chamar sudo. Recomendação: (a). Custo: alguns steps viram driver em Go. Risco de (b): o hook vira um caminho de elevação sem efeito declarado (ADR 0003).
 3. **Código fora de 0, 1 e 2, morte por sinal e timeout.** Recomendação: o devstack trata os três como 2, "não verificado". O precedente cobre só parte disso: o `scripts/gate.sh` transforma em 2 todo código de passo fora de 0 e 1, e a morte por sinal chega a ele como 128+n, então cai nessa regra; o `gate.sh` não tem timeout. O timeout do hook vem da porta `Exec` (ADR 0010). Risco de tratar como 1: um hook que quebrou parece um achado real do projeto.
 4. **Saída que não é schema 1 válido.** Recomendação: o item sai 2 e a mensagem cita o hook; a saída bruta não é repetida, porque pode conter segredo.
-5. **Extensão do hook e os dois verificadores.** O `check-limits` e o shellcheck do `gate.sh` escolhem os arquivos de jeitos diferentes, e cada um deixa escapar um caso:
-   - hook sem extensão, com shebang: passa pelo shellcheck, mas não pelo teto de 150 linhas, que só olha `.sh`;
-   - `catalog/x.SH`: leva o teto (o `check-limits` aceita `.sh` em qualquer caixa), mas escapa do shellcheck quando não tem shebang, porque o `gate.sh` casa `*.sh` com diferença de caixa e, fora disso, só pega o arquivo pelo shebang.
-
-   Opções: (a) exigir a extensão `.sh`, em minúsculas, em todo hook de `catalog/` e `packs/`; (b) alinhar os dois verificadores (teto também para arquivos com shebang, shellcheck também para `.SH`). Recomendação: (a), conferida pelo `check-limits` quando o primeiro hook entrar, porque um nome só fecha os dois buracos. Custo: uma regra a mais no verificador.
-6. **Hook de catálogo em PowerShell.** O escopo fala só de hook bash. Recomendação: não permitir até haver consumidor; a parte Windows fica no adaptador `wsl` (ADR 0009).
+5. **Hook de catálogo em PowerShell.** O escopo fala só de hook bash. Recomendação: não permitir até haver consumidor; a parte Windows fica no adaptador `wsl` (ADR 0009).

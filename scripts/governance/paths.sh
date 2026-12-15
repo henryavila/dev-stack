@@ -50,8 +50,10 @@ new_top_package() {
 
 # Estrutura que muda o que o go vê: módulo ou workspace (go.mod, go.work em
 # qualquer pasta) ou um .go novo fora de internal/ e cmd/, ou numa pasta que o
-# go ignora (_x, .x, também no nome do arquivo). testdata/ não conta: o build
-# e o lint não olham.
+# go ignora (_x, .x, também no nome do arquivo). testdata/ não conta aqui: o
+# go só a vê quando alguém a importa, e aí ela vira pacote do grafo, que o
+# passo "pacotes permitidos" do gate acusa por não estar em
+# scripts/gate-packages.txt (ADR 0002, D05-28).
 structure_kind() { # <caminho> <status>
   local p="$1"
   case "${p##*/}" in
