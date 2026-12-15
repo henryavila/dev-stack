@@ -123,6 +123,12 @@ case_discos() {
   expect 1 "FALHA: discos das distros ilegíveis: sdb legível" run_verify || return 1
   make_fake_root
   chmod 0000 "$ROOT/dev"
+  expect 2 "não verificado: discos das distros" run_verify || return 1
+  # Só leitura, sem x: lista os nomes, mas não abre nem confere nenhum.
+  make_fake_root
+  : > "$ROOT/dev/sdb"
+  chmod 0660 "$ROOT/dev/sdb"
+  chmod 0444 "$ROOT/dev"
   expect 2 "não verificado: discos das distros" run_verify
 }
 
