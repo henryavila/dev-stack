@@ -69,7 +69,7 @@ Um diretório que existe e não pode ser listado nem atravessado por inteiro (se
 Notas sobre os itens:
 - **O `WSL_INTEROP` some na invocação do passo 3,** porque o `env -i` limpa o ambiente. Ali, as provas do canal são os sockets de sessão e a sonda MZ. O `/init` acha o socket subindo pela árvore de processos, mesmo sem a variável.
 - **O binfmt `WSLInterop` não é conferido.** O registro é global no kernel da VM: o init o grava para todas as distros, e o `[interop] enabled=false` não o tira. O que o interop desligado muda é a falta do canal: sem `WSL_INTEROP`, sem socket de sessão. Sem canal, o `/init` desiste do arquivo MZ em até 10 s. A sonda MZ só prova que nada rodou com sucesso: um MZ inválido também falha com o interop ligado. Quem prova o desligamento são o ambiente e os sockets.
-- **O `appendWindowsPath` é lido como o WSL o lê:** seção e chave sem diferença de caixa, `#` comenta o resto da linha e, com a chave repetida, vale a última.
+- **O `appendWindowsPath` é lido como o WSL o lê:** seção e chave sem diferença de caixa, `#` comenta o resto da linha e, com a chave repetida, vale a primeira linha, mesmo com valor inválido, que deixa o padrão `true`. Um valor com espaço no meio conta como inválido.
 
 ## Token do agente (conferência do operador, fora da distro)
 

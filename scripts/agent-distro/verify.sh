@@ -148,28 +148,28 @@ check_windows_exes() {
   done
 }
 
-# [interop] appendWindowsPath do /etc/wsl.conf, lido como o WSL lê: seção e
-# chave sem caixa, # comenta, vale a última linha e o padrão é true
-# (WslDistributionConfig.h). Só false ou 0 desligam.
+# [interop] appendWindowsPath do /etc/wsl.conf como o WSL lê: seção e chave
+# sem caixa, # comenta, padrão true e vale a primeira linha da chave, mesmo
+# inválida (WslDistributionConfig.h). Só false ou 0 (com ou sem aspas) desligam.
 check_windows_path() {
-  local label="PATH do Windows fora do PATH" conf line section="" append="true"
-  local re_section='^[[:space:]]*\[([^]]*)\][[:space:]]*$'
-  local re_key='^[[:space:]]*([^=[:space:]]+)[[:space:]]*=[[:space:]]*"?([^"[:space:]]*)"?[[:space:]]*$'
+  local label="PATH do Windows fora do PATH" conf line section="" append=""
+  local re_section='^[[:space:]]*\[([^]]*)\][[:space:]]*$' re_quoted='^"([^"]*)"$'
+  local re_key='^[[:space:]]*([^=[:space:]]+)[[:space:]]*=[[:space:]]*(.*[^[:space:]])?[[:space:]]*$'
   conf="$(rooted /etc/wsl.conf)"
   [ ! -e "$conf" ] || [ -r "$conf" ] || { report nv "$label" "/etc/wsl.conf ilegível"; return 0; }
-  if [ -r "$conf" ]; then
-    while IFS= read -r line || [ -n "$line" ]; do
-      line="${line%%#*}"
-      if [[ "$line" =~ $re_section ]]; then
-        section="${BASH_REMATCH[1],,}"
-      elif [[ "$line" =~ $re_key ]] && [ "$section.${BASH_REMATCH[1],,}" = "interop.appendwindowspath" ]; then
-        append="${BASH_REMATCH[2],,}"
-      fi
-    done < "$conf"
-  fi
-  case "$append" in
-    false | 0) report ok "$label" ;;
-    *) report falha "$label" "[interop] appendWindowsPath=$append no /etc/wsl.conf (o padrão é true)" ;;
+  [ -e "$conf" ] || conf=/dev/null
+  while [ -z "$append" ] && { IFS= read -r line || [ -n "$line" ]; }; do
+    line="${line%%#*}"
+    if [[ "$line" =~ $re_section ]]; then
+      section="${BASH_REMATCH[1],,}"
+    elif [[ "$line" =~ $re_key ]] && [ "$section.${BASH_REMATCH[1],,}" = "interop.appendwindowspath" ]; then
+      append="=${BASH_REMATCH[2],,}"
+      [[ ! "${append#=}" =~ $re_quoted ]] || append="=${BASH_REMATCH[1]}"
+    fi
+  done < "$conf"
+  case "${append:==true}" in
+    =false | =0) report ok "$label" ;;
+    *) report falha "$label" "[interop] appendWindowsPath${append} no /etc/wsl.conf (o padrão é true)" ;;
   esac
 }
 
