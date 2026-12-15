@@ -291,18 +291,21 @@ ssh_signed() {
   return "$found"
 }
 
-# R4: nenhum workflow fora do governance.yml menciona o nome de um check dos
-# verificadores (id, name: ou qualquer outro lugar do arquivo).
+# R4: nenhum workflow fora do governance.yml tem job com o id de um check dos
+# verificadores, nem chave name: cujo valor contenha esse nome (sem caixa).
+# Comentário e comando que citam o nome não contam.
 rule_homonym() {
-  local files f c text
+  local files f c ids names
   files="$(workflows_at "$MERGED")"
   while IFS= read -r f; do
     is_workflow "$f" || continue
     [ "$f" != "$VERIFIER_WORKFLOW" ] || continue
-    text="$(blob_of "$MERGED" "$f")"
-    text="${text,,}"
+    ids="$(job_ids "$MERGED" "$f")"
+    ids=$'\n'"${ids,,}"$'\n'
+    names="$(blob_of "$MERGED" "$f" | awk -v q="'" -f "$GOV_DIR/name-values.awk")"
+    names="${names,,}"
     for c in "${VERIFIER_CHECKS[@]}"; do
-      if [[ "$text" == *"$c"* ]]; then
+      if [[ "$ids" == *$'\n'"$c"$'\n'* || "$names" == *"$c"* ]]; then
         refuse job-homonimo "$(show "$f") usa o nome reservado '$c' de um check dos verificadores"
       fi
     done
