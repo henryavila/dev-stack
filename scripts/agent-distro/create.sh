@@ -120,7 +120,7 @@ refuse_existing() {
 
 check_inputs() {
   local f
-  for f in setup.sh verify.sh; do
+  for f in setup.sh verify.sh vsock-probe.sh; do
     [ -r "$SCRIPT_DIR/$f" ] || die "$SCRIPT_DIR/$f não encontrado; nada foi feito"
   done
   if [ "$DRY_RUN" -eq 0 ] && ! command -v wsl.exe > /dev/null 2>&1; then
@@ -137,7 +137,7 @@ copy_scripts() {
   local f
   run - wsl.exe -d "$NAME" -u root --exec mkdir -p "$INSTALL_DIR" ||
     die "não foi possível criar $INSTALL_DIR na distro $NAME"
-  for f in setup.sh verify.sh; do
+  for f in setup.sh verify.sh vsock-probe.sh; do
     run "$SCRIPT_DIR/$f" wsl.exe -d "$NAME" -u root --exec dd "of=$INSTALL_DIR/$f" status=none ||
       die "não foi possível copiar $f para a distro $NAME"
   done

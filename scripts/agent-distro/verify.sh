@@ -6,11 +6,8 @@
 # Saída por item: "ok", "FALHA", "não verificado" ou "AVISO" (informativo).
 # Códigos: 0 tudo ok; 1 algum item em FALHA; 2 nenhuma FALHA, mas algum item
 # não verificado, ou erro de uso ("nada foi verificado"). AVISO não muda o código.
-# O ambiente do usuário dos agentes é do agente (.bashrc, .profile). Rode
-# sempre da distro do operador, sem shell de login (docs/agent-distro.md):
-#   wsl.exe -d devstack-agent -u agent --exec /usr/bin/env -i \
-#     PATH=/usr/sbin:/usr/bin:/sbin:/bin /bin/bash --noprofile --norc \
-#     /usr/local/lib/devstack-agent/verify.sh
+# O ambiente do usuário dos agentes é do agente (.bashrc, .profile). Rode sempre
+# da distro do operador, pela invocação sem shell de login do docs/agent-distro.md.
 # O BASH_ENV roda antes da primeira linha deste script, e uma função exportada
 # com nome de builtin (exec, [) pega o script antes do reexec abaixo: só essa
 # invocação protege contra eles. O reexec é a segunda defesa: tira as funções
@@ -33,10 +30,8 @@ unset CDPATH
 export LC_ALL=C.UTF-8
 
 INSTALL_DIR="/usr/local/lib/devstack-agent"
-STAT=/usr/bin/stat
-TIMEOUT=/usr/bin/timeout
-MKTEMP=/usr/bin/mktemp
-CHMOD=/usr/bin/chmod
+STAT=/usr/bin/stat TIMEOUT=/usr/bin/timeout
+MKTEMP=/usr/bin/mktemp CHMOD=/usr/bin/chmod
 
 # shellcheck disable=SC2329 # chamada pelo trap ERR
 on_err() {
@@ -65,9 +60,8 @@ usage_error() {
 
 ROOT="/"
 SEARCH_PATH="${DEVSTACK_VERIFY_PATH:-}"
-FAILS=0
-UNVERIFIED=0
-MOUNTS_OK=0
+SELF_DIR="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+FAILS=0 UNVERIFIED=0 MOUNTS_OK=0
 MOUNT_LINES=()
 
 # Resultado de um item: <ok|falha|nv|aviso> <descrição> [detalhe]
@@ -225,10 +219,7 @@ check_interop_channel() {
 # canal, o /init desiste em até 10 s (ACCEPT_TIMEOUT do binfmt.cpp) e sai 1.
 check_exec_probe() {
   local label="arquivo MZ não executa" dir status=0
-  if [ "$ROOT" != "/" ]; then
-    report aviso "$label" "a sonda só roda na raiz real, não com --root"
-    return 0
-  fi
+  [ "$ROOT" = "/" ] || { report aviso "$label" "a sonda só roda na raiz real, não com --root"; return 0; }
   if ! dir="$("$MKTEMP" -d /tmp/devstack-mz.XXXXXX 2> /dev/null)"; then
     report nv "$label" "mktemp falhou"
     return 0
@@ -243,6 +234,16 @@ check_exec_probe() {
     124) report falha "$label" "o arquivo MZ ficou rodando até o timeout" ;;
     *) report ok "$label" ;;
   esac
+}
+
+# Sonda do vsock até o 9P do Windows (D05-16): o vsock-probe.sh, ao lado deste,
+# diz as portas e as fontes. Ele sai 0 (ok), 1 (FALHA) ou outro (não verificado).
+check_vsock_probe() {
+  local label="9P do Windows fora do alcance pelo vsock" out status=0 kinds=(ok falha)
+  [ "$ROOT" = "/" ] || { report aviso "$label" "a sonda só roda na raiz real, não com --root"; return 0; }
+  out="$(/usr/bin/env -i "PATH=$SAFE_PATH" /bin/bash --noprofile --norc "$SELF_DIR/vsock-probe.sh" 2>&1)" ||
+    status=$?
+  report "${kinds[status]:-nv}" "$label" "${out:-vsock-probe.sh saiu $status}"
 }
 
 # WSLg dá o clipboard do Windows por wayland/X11 em /mnt/wslg; a GPU monta o
@@ -302,10 +303,7 @@ check_disks() {
 # Root na distro monta o C: e o disco de outra distro.
 check_sudo() {
   local label="usuário não vira root sem senha" sudo_bin status=0 found=""
-  if ! sudo_bin="$(find_tool sudo)"; then
-    report ok "$label"
-    return 0
-  fi
+  sudo_bin="$(find_tool sudo)" || { report ok "$label"; return 0; }
   "$sudo_bin" -n true < /dev/null > /dev/null 2>&1 || status=$?
   [ "$status" -ne 0 ] || found="sudo -n true funcionou"
   verdict "$label" "$found"
@@ -322,15 +320,16 @@ root_only() { # <caminho>
 # A cópia de /usr/local/lib/devstack-agent não pode ser reescrita pelo agente;
 # a do clone pode, e o resultado dela não prova nada.
 check_self() {
-  local label="verify.sh rodando da cópia de root" self_dir inst found=""
-  self_dir="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  local label="verify.sh rodando da cópia de root" inst found="" f
   inst="$(rooted "$INSTALL_DIR")"
-  if [ ! -d "$inst" ] || [ "$self_dir" != "$(cd -P "$inst" && pwd)" ]; then
-    report aviso "$label" "rodando de $self_dir; o resultado só vale da cópia em $INSTALL_DIR"
+  if [ ! -d "$inst" ] || [ "$SELF_DIR" != "$(cd -P "$inst" && pwd)" ]; then
+    report aviso "$label" "rodando de $SELF_DIR; o resultado só vale da cópia em $INSTALL_DIR"
     return 0
   fi
-  root_only "$inst" || add found "$INSTALL_DIR não é root:root sem escrita de outros"
-  root_only "$inst/verify.sh" || add found "verify.sh não é root:root sem escrita de outros"
+  # Sem o vsock-probe.sh, a sonda do vsock é que sai não verificado.
+  for f in "" /verify.sh /vsock-probe.sh; do
+    [ ! -e "$inst$f" ] || root_only "$inst$f" || add found "$INSTALL_DIR$f não é root:root sem escrita de outros"
+  done
   verdict "$label" "$found"
 }
 
@@ -383,6 +382,7 @@ main() {
   check_windows_mounts
   check_interop_channel
   check_exec_probe
+  check_vsock_probe
   check_wslg_gpu
   check_mnt_wsl
   check_disks

@@ -130,24 +130,27 @@ case_copia_de_root() {
   chmod 0755 "$ROOT/${COPY_REL%/*}"
   chmod 0757 "$ROOT/$COPY_REL"
   expect 1 "FALHA: verify.sh rodando da cópia de root" run_ns -r || return 1
-  # verify.sh como link para uma cópia de root:root 0755.
   chmod 0755 "$ROOT/$COPY_REL"
+  # A sonda do vsock ao lado também precisa ser de root sem escrita de outros.
+  chmod 0757 "$ROOT/${COPY_REL%/*}/vsock-probe.sh"
+  expect 1 "FALHA: verify.sh rodando da cópia de root" run_ns -r || return 1
+  chmod 0755 "$ROOT/${COPY_REL%/*}/vsock-probe.sh"
+  expect 0 "ok: verify.sh rodando da cópia de root" run_ns -r || return 1
+  # verify.sh como link para uma cópia de root:root 0755.
   mv "$ROOT/$COPY_REL" "$FAKE/verify-real.sh"
   ln -s "$FAKE/verify-real.sh" "$ROOT/$COPY_REL"
   expect 1 "FALHA: verify.sh rodando da cópia de root" run_ns -r
 }
 
-# A sonda roda na raiz real, num namespace sem rede, com binfmt_misc próprio e
-# o timeout trocado por um falso que anota o argv e, com PROBE_124=1, responde
-# 124. O sudo do host é tapado por um falso que sai 1. <env...> entra
-# no ambiente do verify.
+# A sonda roda selada (run_sealed), com o timeout trocado por um falso que
+# anota o argv e, com PROBE_124=1, responde 124. <env...> entra no ambiente do
+# verify.
 PROBE_124=0
 run_probe() { # <registro do binfmt, ou vazio> [env...]
   local reg="$1"
   shift
   make_fake_root
   [ "$PROBE_124" -eq 0 ] || : > "$FAKE/timeout-124"
-  printf '#!/bin/sh\nexit 1\n' > "$FAKE/nada"
   # O falso fica montado sobre /usr/bin/timeout: o $0 dele não diz onde está.
   printf '#!/bin/sh\nfake=%q\n' "$FAKE" > "$FAKE/timeout"
   cat >> "$FAKE/timeout" <<'EOF'
@@ -156,18 +159,8 @@ printf '%s\n' "$*" >> "$fake/timeout.log"
 shift
 exec "$@"
 EOF
-  chmod +x "$FAKE/nada" "$FAKE/timeout"
-  # shellcheck disable=SC2016 # o script é do bash -c, expande lá dentro
-  run unshare -rmn bash -c '
-    fake="$1" reg="$2"
-    shift 2
-    mount -t binfmt_misc binfmt_misc /proc/sys/fs/binfmt_misc || exit 99
-    [ -z "$reg" ] || printf "%s" "$reg" > /proc/sys/fs/binfmt_misc/register || exit 98
-    mount --bind "$fake/timeout" /usr/bin/timeout || exit 97
-    for t in /usr/bin/sudo; do
-      [ ! -e "$t" ] || mount --bind "$fake/nada" "$t" || exit 96
-    done
-    exec "$@"' _ "$FAKE" "$reg" env -u WSL_INTEROP "$@" /bin/bash "$VERIFY" --path "$FAKE/bin"
+  chmod +x "$FAKE/timeout"
+  run_sealed "$VERIFY" "$reg" "$@"
 }
 
 probe_says() { # <texto>
@@ -211,7 +204,7 @@ case_funcoes; report "verify: timeout, stat, mktemp e dirname exportados não mu
 case_path; report "verify: PATH com stat, timeout, sudo e dirname falsos não muda o resultado" $?
 case_reexec_falha; report "verify: reexec que falha sai 2 sem verificar nada" $?
 case_marcador_forjado; report "verify: marcador forjado ainda usa stat, timeout e mktemp absolutos" $?
-case_copia_de_root; report "verify: cópia de root precisa ser root:root sem escrita de outros" $?
+case_copia_de_root; report "verify: cópia de root (verify e sonda do vsock) precisa ser root:root sem escrita de outros" $?
 case_sonda_mz; report "verify: sonda MZ sai FALHA quando o MZ roda ou estoura o limite" $?
 case_sonda_ambiente; report "verify: sonda MZ com marcador forjado e funções hostis ainda sai FALHA" $?
 

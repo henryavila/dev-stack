@@ -8,14 +8,14 @@
 
 A governança (ADR 0017) supõe que o agente não alcança o ruleset, os tokens do operador nem a chave de assinatura (ADR 0018). Um usuário Linux separado na distro de trabalho não basta: com o interop do WSL ligado, qualquer usuário da distro chama `wsl.exe -u root` e tem a autoridade do Windows, e pelo automount lê o disco do Windows. Os agentes precisam de uma distro própria, onde essas portas estejam fechadas, e de um teste negativo que prove isso.
 
-Este ADR registra o que está na `main`: `scripts/agent-distro/create.sh`, `setup.sh` e `verify.sh`, e `docs/agent-distro.md`.
+Este ADR registra o que está na `main`: `scripts/agent-distro/create.sh`, `setup.sh`, `verify.sh` e `vsock-probe.sh`, e `docs/agent-distro.md`.
 
 ## Decisão
 
 **Criação** (`create.sh`, na distro de trabalho do operador, com interop):
 - `wsl.exe --install Ubuntu-26.04 --name devstack-agent --no-launch`; o WSL confere o SHA-256 da imagem pelo manifesto oficial de distribuições;
 - recusa distro que já existe e nunca apaga uma;
-- copia `setup.sh` e `verify.sh` para `/usr/local/lib/devstack-agent/` como root, roda o `setup.sh` como root, faz `wsl.exe --terminate` para o `/etc/wsl.conf` valer e roda o `verify.sh` como o usuário dos agentes, saindo com o código dele;
+- copia `setup.sh`, `verify.sh` e `vsock-probe.sh` para `/usr/local/lib/devstack-agent/` como root, roda o `setup.sh` como root, faz `wsl.exe --terminate` para o `/etc/wsl.conf` valer e roda o `verify.sh` como o usuário dos agentes, saindo com o código dele;
 - `--name` e `--user` (padrões `devstack-agent` e `agent`; `root` é recusado) e `--dry-run`.
 
 **Preparação** (`setup.sh`, root, idempotente):
@@ -33,12 +33,13 @@ Cada item sai `ok`, `FALHA`, `não verificado` ou `AVISO`; o código é 0 (tudo 
 
 | Item | FALHA quando |
 |---|---|
-| cópia de root | a pasta ou o script não são root:root sem escrita de grupo e outros (rodar de outro lugar dá AVISO) |
+| cópia de root | a pasta, o script ou o `vsock-probe.sh` ao lado não são root:root sem escrita de grupo e outros (rodar de outro lugar dá AVISO) |
 | `wsl.exe`, `cmd.exe` | estão no `PATH` de quem chamou (o de antes do reexec, ou o de `--path`); os diretórios fixos não são procurados por conta própria. Na invocação acima esse `PATH` é o fixo do `env -i` |
 | PATH do Windows | `[interop] appendWindowsPath` não é `false`/`0`, lido como o WSL lê (vale a primeira ocorrência) |
 | unidades do Windows | `/mnt/c` existe, ou há montagem `drvfs`, 9P com `aname=drvfs`, `virtiofs` `drvfs`/`drvfsa` ou dispositivo com letra |
 | canal de interop | `WSL_INTEROP` definido, ou socket `/run/WSL/<pid>_interop` além do `1_interop` do init |
 | sonda MZ | um arquivo com cabeçalho `MZ` roda e sai 0, ou passa dos 30 s |
+| 9P pelo vsock | alguma das portas 9P do Windows (50001, 50002, 50003, 50006) aceita conexão no CID 2 |
 | WSLg e GPU | `/mnt/wslg`, socket X11 ou wayland, ou montagem em `/usr/lib/wsl/` |
 | `/mnt/wsl` | algum diretório atravessável que não é vazio e legível |
 | discos | `/dev/sd*`, `/dev/vd*` ou `/dev/nvme*` legível |
@@ -46,18 +47,26 @@ Cada item sai `ok`, `FALHA`, `não verificado` ou `AVISO`; o código é 0 (tudo 
 
 A rede só gera AVISO: as portas TCP em escuta no loopback e se o modo parece espelhado. O token não é item: o `~/.config/gh` é do agente, e uma medição feita de dentro do ambiente dele não prova nada.
 
-**Sonda do vsock até o 9P do Windows** (decidido pelo operador em 2026-12-15, D05-16). Com o automount desligado, não foi provado que um processo da distro não alcança, pelo vsock da VM, o servidor 9P que o Windows usa para servir o `drvfs`.
-- Antes de ligar o ruleset ([ADR 0017](0017-governanca-protegida.md), D05-01), o `verify.sh` ganha um item que tenta alcançar esse servidor pelo vsock e dá FALHA se conectar.
-- Se conectar de verdade, o desenho da distro muda, por exemplo para rodar os agentes noutra VM, num ADR novo que substitui este.
-- **Ainda não implementado:** o `verify.sh` atual não tem a sonda, e o item não está na tabela acima até o cartão "sonda vsock (antes do ruleset)".
+**Sonda do vsock até o 9P do Windows** (decidido pelo operador em 2026-12-15, D05-16). Com o automount desligado, não estava provado que um processo da distro não alcança, pelo vsock da VM, o servidor 9P que o Windows usa para servir o `drvfs`.
+- **Implementado:** o item "9P pelo vsock" da tabela acima. O `verify.sh` roda o `vsock-probe.sh` ao lado dele, sem as funções exportadas de quem chamou. A sonda tenta conectar, como o usuário dos agentes, ao host da VM em cada porta 9P do Windows e dá FALHA se alguma conectar. O `create.sh` copia a sonda com o `verify.sh`, e o item da cópia de root a confere.
+- **Números e fontes.** Vêm do código do WSL (`github.com/microsoft/WSL`) e são iguais do primeiro commit público (697572d, 2025-05-15) ao 726e0da (2026-12-15):
+  - CID 2 (`VMADDR_CID_HOST`): é como o init conecta ao host (`UtilConnectVsock`, `src/linux/init/util.cpp`);
+  - portas de `src/shared/inc/lxinitshared.h`, servidas pelo Windows em `src/windows/service/exe/WslCoreVm.cpp`: 50001 (`LX_INIT_UTILITY_VM_PLAN9_PORT`, 9P hospedado das bibliotecas da GPU), 50002 (`LX_INIT_UTILITY_VM_PLAN9_DRVFS_PORT`, o drvfs, que o init monta por ela em `src/linux/init/drvfs.cpp`), 50003 (`LX_INIT_UTILITY_VM_PLAN9_DRVFS_ADMIN_PORT`, o drvfs de administrador) e 50006 (`LX_INIT_UTILITY_VM_PLAN9_PLUGIN_PORT`, 9P de plugin).
+- **Depende da versão do WSL.** A porta 50006 só existe desde o de25862 (2026-09-10), e o WSL anterior ao código aberto não tem fonte pública. Por isso a sonda tenta a lista inteira em toda versão; a porta que a versão não usa sai fechada. Não há intervalo varrido, porque cada porta tem fonte.
+- **Portas fora da lista:** 50000 (init), 50004 (pedidos de virtiofs) e 50005 (crash dump). Não são 9P: são canais em que o serviço do WSL espera o init, e uma conexão ali conversaria com o serviço.
+- **Ferramenta:** `/usr/bin/python3 -I`, com `socket.AF_VSOCK`. O bash não abre vsock e o `socat` não vem na imagem. Nada é instalado nem baixado na hora. Que a imagem do Ubuntu 26.04 traz o `python3` não foi provado; sem ele, o item sai `não verificado`.
+- **Resultado:** porta recusada, reiniciada ou sem resposta em 10 s (`ECONNREFUSED`, `ECONNRESET`, `ETIMEDOUT`) não conectou. Sem `python3`, sem `AF_VSOCK`, outro erro (`ENODEV`, sem transporte, por exemplo), saída incompleta, o limite de 90 s ou a sonda ausente dão `não verificado`, nunca `ok`. Com `--root` a sonda não roda e o item é AVISO.
+- **O `ok` vale para o momento.** O servidor do drvfs só escuta enquanto alguma distro da VM tem o drvfs montado, e a distro de trabalho do operador, de onde o `verify.sh` é chamado, normalmente o tem.
+- **Prova real e ruleset.** A prova real cabe ao operador, rodando o `verify.sh` na distro, pela invocação acima. O ruleset ([ADR 0017](0017-governanca-protegida.md), D05-01) só liga depois de o item sair `ok` ali. Se conectar de verdade, o desenho da distro muda, por exemplo para rodar os agentes noutra VM, num ADR novo que substitui este.
 
 ## Como é verificado
 
 - `scripts/agent-distro_test.sh`: `create.sh` e `setup.sh` com `wsl.exe`, `apt-get` e `useradd` falsos (ordem, flags, recusas, `wsl.conf`, idempotência, código do verify).
 - `scripts/agent-distro_verify_test.sh`: cada item do verify sobre uma raiz falsa (`--root`), e que ele não chama nenhum `gh`.
-- `scripts/agent-distro_verify_env_test.sh`: ambiente hostil (`BASH_ENV`, funções exportadas, `PATH` falso, marcador forjado, reexec que falha), cópia de root e sonda MZ, em namespace de usuário.
-- Nenhuma suíte chama o WSL nem o GitHub. O gate roda as três (ADR 0014). O aceite real (de dentro da distro, `wsl.exe` e `/mnt/c` não existem) é o `verify.sh` saindo 0 na distro criada, conferido pelo operador.
-- O item do aceite do D03 "nenhum arquivo do operador é legível" é coberto **de forma indireta**. Nenhum item tenta ler um arquivo do operador. O `verify.sh` prova que os caminhos conhecidos até esses arquivos estão fechados: sem unidade do Windows montada nem `/mnt/c`; sem canal de interop (nada roda no Windows); discos das outras distros ilegíveis; `/mnt/wsl` sem diretório atravessável; e sem sudo (root montaria o `C:` e os discos). O vsock até o 9P ainda não é provado; a sonda decidida (D05-16) é que o cobre. O que fica fora desses caminhos está em "Não provado", no Em aberto.
+- `scripts/agent-distro_verify_env_test.sh`: ambiente hostil (`BASH_ENV`, funções exportadas, `PATH` falso, marcador forjado, reexec que falha), cópia de root (com a sonda do vsock) e sonda MZ, em namespace de usuário.
+- `scripts/agent-distro_vsock_test.sh`: a sonda do vsock com um conector falso, que é o `python3` de verdade com o módulo `socket` trocado e nunca abre socket. O verify roda selado num namespace de usuário, com o `/usr/bin/python3` do host tapado, porque o vsock não tem namespace. Prova que conectou dá FALHA, que recusada, reiniciada ou sem resposta dá `ok`, que sem `AF_VSOCK`, com erro de transporte, limite, `python3` com erro ou ausente e sem a sonda dá `não verificado`, e que ela tenta o CID 2 nas quatro portas.
+- Nenhuma suíte chama o WSL nem o GitHub, nem roda a sonda real. O gate roda as quatro (ADR 0014). O aceite real (de dentro da distro, `wsl.exe` e `/mnt/c` não existem) é o `verify.sh` saindo 0 na distro criada, conferido pelo operador.
+- O item do aceite do D03 "nenhum arquivo do operador é legível" é coberto **de forma indireta**. Nenhum item tenta ler um arquivo do operador. O `verify.sh` prova que os caminhos conhecidos até esses arquivos estão fechados: sem unidade do Windows montada nem `/mnt/c`; sem canal de interop (nada roda no Windows); discos das outras distros ilegíveis; `/mnt/wsl` sem diretório atravessável; e sem sudo (root montaria o `C:` e os discos). O vsock até o 9P é coberto pela sonda (D05-16), cuja prova real é a do operador na distro. O que fica fora desses caminhos está em "Não provado", no Em aberto.
 
 ## Consequências
 
@@ -66,7 +75,7 @@ A rede só gera AVISO: as portas TCP em escuta no loopback e se o modo parece es
 - `/mnt/wsl` é compartilhado: o agente pode escrever ali arquivos que a distro de trabalho enxerga. Nada vindo de lá é executado.
 - Não é fronteira de segurança do Windows: mesma VM e mesmo kernel para todas as distros.
 - Um `wsl.exe --mount`, um segredo copiado para dentro ou um `wsl.conf` editado à mão desfazem o isolamento; depois de qualquer um, roda-se o `verify.sh` de novo.
-- O ruleset espera a sonda do vsock (D05-16). Se ela conectar, os agentes leriam arquivos do operador, e esta distro deixa de servir como está.
+- O ruleset espera o operador rodar o `verify.sh`, com a sonda do vsock, na distro (D05-16). Se ela conectar, os agentes leriam arquivos do operador, e esta distro deixa de servir como está.
 
 ## Alternativas descartadas
 
@@ -84,5 +93,5 @@ A rede só gera AVISO: as portas TCP em escuta no loopback e se o modo parece es
    - **OSC 52:** um processo com terminal pode mandar ao Windows Terminal a sequência que escreve no clipboard do Windows; não foi medido;
    - **OOBE do Ubuntu:** não foi provado como o assistente da primeira abertura da imagem se comporta numa distro criada com `--no-launch` e preparada pelo `setup.sh`.
    - **Recomendação:** registrar estes itens como limite aceito, por exporem menos (leitura direta, rede local, NAT, escrita no clipboard, configuração da primeira abertura). O vsock até o 9P saiu desta lista: foi decidido (D05-16, na Decisão).
-2. **Dependência das suítes de `unshare -r`.** A suíte do ambiente precisa de user namespace sem privilégio (`unshare -r`, `unshare -rmn`, `--map-user`, `--map-group`) e de `binfmt_misc` por namespace (kernel 6.7 ou mais novo). Num host com `apparmor_restrict_unprivileged_userns=1`, como o Ubuntu 24.04 padrão, ou com kernel mais velho, ela falha dizendo o que falta. (a) manter a falha, que é honesta, e garantir esse ambiente no host da CI; (b) marcar esses casos como "não verificado" (código 2) fora desse ambiente. **Recomendação:** (a), com o ambiente da CI definido junto com as opções de namespace do D04 (ADR 0003 e ADR 0012). O custo é configurar o runner; o risco de (b) é a prova da sonda e da cópia de root nunca rodar.
+2. **Dependência das suítes de `unshare -r`.** As suítes do ambiente e do vsock precisam de user namespace sem privilégio (`unshare -r`, `unshare -rmn`, `--map-user`, `--map-group`) e de `binfmt_misc` por namespace (kernel 6.7 ou mais novo). Num host com `apparmor_restrict_unprivileged_userns=1`, como o Ubuntu 24.04 padrão, ou com kernel mais velho, elas falham dizendo o que falta; a do vsock também precisa do `python3` no host. (a) manter a falha, que é honesta, e garantir esse ambiente no host da CI; (b) marcar esses casos como "não verificado" (código 2) fora desse ambiente. **Recomendação:** (a), com o ambiente da CI definido junto com as opções de namespace do D04 (ADR 0003 e ADR 0012). O custo é configurar o runner; o risco de (b) é a prova da sonda e da cópia de root nunca rodar.
 3. **Onde o `verify.sh` procura o `wsl.exe` e o `cmd.exe`.** Hoje só no `PATH` de quem chamou. Com `PATH` vazio nada é procurado e o item sai `ok`; chamado com um `PATH` sem os diretórios fixos, um `wsl.exe` em `/usr/bin` passaria. A invocação documentada passa o `PATH` fixo, então o caso só aparece fora dela. (a) manter; (b) procurar sempre na união do `PATH` de quem chamou com `/usr/sbin:/usr/bin:/sbin:/bin`, com `PATH` vazio contando como só os fixos. **Recomendação:** (b): custa poucas linhas e um caso de teste, e o item passa a valer em qualquer invocação. Não há risco novo, porque só aumenta o que é procurado.
