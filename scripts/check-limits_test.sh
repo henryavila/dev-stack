@@ -325,6 +325,19 @@ case_falha_de_escrita() {
   [ "$STATUS" -eq 2 ]
 }
 
+# O programa awk fica em scripts/limits/measure.awk; sem ele, nada é medido.
+case_sem_awk() {
+  local d
+  d="$(mktemp -d)"
+  TMPDIRS+=("$d")
+  cp "$CHECK" "$d/"
+  new_repo
+  write_lines a.go 401
+  git -C "$REPO" add -A
+  run_check_in "$REPO" bash "$d/check-limits.sh"
+  [ "$STATUS" -eq 2 ] && [ -z "$OUT" ]
+}
+
 case_tamanho go; report "arquivo .go de 400 passa e de 401 falha" $?
 case_tamanho sh; report "arquivo .sh de 400 passa e de 401 falha" $?
 case_tamanho ps1; report "arquivo .ps1 de 400 passa e de 401 falha" $?
@@ -348,6 +361,7 @@ case_subpasta; report "roda de subpasta" $?
 case_fora_de_repo; report "fora de repositório sai 2" $?
 case_argumento; report "argumento sai 2" $?
 case_falha_de_escrita; report "falha de escrita sai 2" $?
+case_sem_awk; report "sem scripts/limits/measure.awk sai 2" $?
 
 if [ "$FAILED" -ne 0 ]; then
   exit 1
