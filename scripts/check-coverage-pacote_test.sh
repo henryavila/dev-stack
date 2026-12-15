@@ -99,7 +99,7 @@ case_espaco_no_nome() {
 }
 
 # F01: linha do perfil fora do formato (sem a contagem, com texto no lugar
-# do número, vazia) sai 2; a linha mode: sozinha não. O go de .tools/bin é
+# do número, vazia), perfil sem a linha mode: e perfil vazio saem 2. O go de .tools/bin é
 # trocado por um que, no `go test`, só copia o perfil pronto.
 case_linha_fora_do_formato() {
   local linha
@@ -121,6 +121,9 @@ case_linha_fora_do_formato() {
   printf '%s\n' 'modo: set' 'x/b.go:1.1,2.1 1 1' > "$REPO/perfil.txt"
   run_check
   [ "$STATUS" -eq 2 ] || { echo "  sem mode: código $STATUS"; return 1; }
+  : > "$REPO/perfil.txt"
+  run_check
+  [ "$STATUS" -eq 2 ] && [[ "$ERR" == *"perfil"* ]] || { echo "  perfil vazio: código $STATUS"; return 1; }
   printf '%s\n' 'mode: set' 'x/b c.go:1.1,2.1 1 1' > "$REPO/perfil.txt"
   run_check
   expect 0 "$REST"$'\n'"total: 0 achado(s)"
@@ -135,6 +138,18 @@ case_cgo() {
   write_test internal/config/c_test.go config
   run_check
   expect 1 "internal/config: cobertura 50,0% (mínimo 90,0%)"$'\n'"$REST"$'\n'"total: 1 achado(s)"
+}
+
+# F03: no pacote só com cgo, TestMain sem m.Run deixa o perfil sem blocos; as
+# instruções do arquivo cgo contam, e isso é 0%.
+case_cgo_testmain() {
+  new_repo
+  mkdir -p "$REPO/internal/config"
+  printf 'package config\n\n// static int um(void) { return 1; }\nimport "C"\n\nfunc F0() int { return int(C.um()) }\n' \
+    > "$REPO/internal/config/c.go"
+  printf 'package config\n\nimport "testing"\n\nfunc TestMain(m *testing.M) {}\n' > "$REPO/internal/config/c_test.go"
+  run_check
+  expect 1 "internal/config: perfil sem blocos (o teste não chamou m.Run?), cobertura 0,0% (mínimo 90,0%)"$'\n'"$REST"$'\n'"total: 1 achado(s)"
 }
 
 # F03: pacote cujos .go o build exclui no linux (só _windows.go, ou só
@@ -163,6 +178,7 @@ case_excluido_no_linux() {
 case_espaco_no_nome; report "F01 .go com espaço no nome entra na conta" $?
 case_linha_fora_do_formato; report "F01 linha do perfil fora do formato sai 2" $?
 case_cgo; report "F03 pacote só com cgo é medido" $?
+case_cgo_testmain; report "F03 instruções do cgo contam com TestMain sem m.Run" $?
 case_excluido_no_linux; report "F03 pacote que o build exclui no linux é achado" $?
 
 if [ "$FAILED" -ne 0 ]; then
