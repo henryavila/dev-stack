@@ -11,14 +11,7 @@ export GIT_COMMITTER_NAME=fixture GIT_COMMITTER_EMAIL=fixture@example.invalid
 TMPDIRS=()
 REPO="" BASE="" HEAD="" OUT="" ERR="" STATUS=0 FAILED=0
 
-# shellcheck disable=SC2329 # chamada pelo trap EXIT
-cleanup() {
-  local d
-  for d in "${TMPDIRS[@]}"; do
-    rm -rf "$d"
-  done
-}
-trap cleanup EXIT
+trap 'rm -rf "${TMPDIRS[@]}"' EXIT
 
 new_tmp() {
   local d

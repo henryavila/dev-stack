@@ -329,6 +329,24 @@ case_evento_invalido() {
   expect 2
 }
 
+# Falha que não é motivo de recusa (aqui, o awk quebrado) sai 2, sem
+# deixar temporário para trás.
+case_falha_inesperada() {
+  local bin td
+  new_fixture
+  w scripts/util.sh '#!/usr/bin/env bash' 'echo util 2'
+  pr_commit
+  sign operador
+  bin="$(new_tmp)"
+  td="$(new_tmp)"
+  printf '#!/bin/sh\nexit 3\n' > "$bin/awk"
+  chmod +x "$bin/awk"
+  run_raw env PATH="$bin:$PATH" TMPDIR="$td" bash "$CHECK" --repo "$REPO" \
+    --base "$BASE" --head "$HEAD"
+  expect 2 || return 1
+  [ -z "$(ls -A "$td")" ]
+}
+
 case_sem_governanca; report "PR sem caminho de governança é aceito" $?
 case_fork; report "R1 PR de fork é recusado" $?
 case_scripts_assinado; report "R2 scripts/ com head assinado pela chave do base" $?
@@ -356,6 +374,7 @@ case_conteudo_hostil; report "conteúdo do PR nunca é executado" $?
 case_argumentos_ausentes; report "argumentos ausentes saem 2" $?
 case_sha_inexistente; report "SHA inexistente ou inválido sai 2" $?
 case_evento_invalido; report "evento inválido ou jq ausente sai 2" $?
+case_falha_inesperada; report "falha inesperada sai 2 e limpa o temporário" $?
 
 if [ "$FAILED" -ne 0 ]; then
   exit 1

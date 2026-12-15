@@ -64,20 +64,12 @@ REPO="" BASE="" HEAD="" EVENT="" TMP_DIR=""
 REASONS=()
 RAW_STATUS=() RAW_PATH=() RAW_OLDMODE=() RAW_NEWMODE=()
 
-# shellcheck disable=SC2329 # chamada pelo trap EXIT
-cleanup() {
-  [ -z "$TMP_DIR" ] || rm -rf "$TMP_DIR"
-}
-trap cleanup EXIT
-
-# shellcheck disable=SC2329 # chamada pelo trap ERR
-on_err() {
-  local s=$?
-  trap - ERR
-  printf 'erro: falha inesperada (código %d); nada foi verificado\n' "$s" >&2 || :
-  exit 2
-}
-trap on_err ERR
+# Os traps ficam em linha: o shellcheck não vê função chamada só por trap.
+trap '[ -z "$TMP_DIR" ] || rm -rf "$TMP_DIR"' EXIT
+# Qualquer falha que não seja um motivo de recusa termina em 2.
+trap 's=$?; trap - ERR
+printf "erro: falha inesperada (código %d); nada foi verificado\n" "$s" >&2 || :
+exit 2' ERR
 
 incomplete() {
   printf 'erro: %s; nada foi verificado\n' "$1" >&2
