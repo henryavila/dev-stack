@@ -51,8 +51,8 @@ O `scripts/tools.sh` baixa para `.tools/` (fora do git) e confere o SHA-256 de c
 - **Ainda não implementado:** nenhum deles está hoje no `.golangci.yml` nem em `scripts/`.
 
 **O que a CI pede do runner** (decidido pelo operador em 2026-12-15, D05-82, no [ADR 0019](0019-distro-dos-agentes.md)). Os testes de `scripts/` incluem a suíte do ambiente da distro dos agentes, que precisa de user namespace sem privilégio e de `binfmt_misc` por namespace. A imagem do runner traz `kernel.apparmor_restrict_unprivileged_userns=1`, que barra os dois, e o gate da CI dava 1 em quatro casos dessa suíte. Antes do gate, o passo `bash scripts/ci-userns.sh`:
-- grava `kernel.apparmor_restrict_unprivileged_userns=0` com `sudo -n sysctl -w`, se a chave existe e não está em 0; chave ausente ou gravação recusada só avisam;
-- prova com as mesmas sondas do `userns_ok` de `scripts/agent-distro_testlib.sh`: `unshare -rm true`, `binfmt_misc` montado num namespace (`unshare -rmn`) e `unshare --map-user=4242 --map-group=0 true`;
+- grava `kernel.apparmor_restrict_unprivileged_userns=0` com `sudo -n sysctl -w`, se a chave existe e não está em 0, e relê o valor; `sysctl` ausente, chave ausente, gravação recusada ou sem efeito só avisam;
+- prova com as duas sondas do `userns_ok` de `scripts/agent-distro_testlib.sh` (`binfmt_misc` montado num namespace, com `unshare -rmn`, e `unshare --map-user=4242 --map-group=0 true`) mais o `unshare -rm` do caso do reexec da suíte (`unshare -rm true`);
 - sai 1, dizendo qual sonda falhou e o erro dela, se alguma falhar; o job para antes do gate.
 
 O passo não recebe segredo e não muda o `runs-on` nem o `permissions: contents: read`. O gate não libera nada sozinho: num host local com a mesma restrição, a suíte falha até o operador liberar.
@@ -65,7 +65,9 @@ O passo não recebe segredo e não muda o `runs-on` nem o `permissions: contents
 - `scripts/gate-go_test.sh`: `funlen`, `nolintlint`, `dupl`, `depguard`, gerado, `GOFLAGS`, `GOENV` e `go.work` do chamador ignorados, os três GOOS, `.go` fora do build, `go.mod` e `.golangci.yml` ausentes, `go list` que falha, sem teto de achados.
 - `scripts/tools_test.sh` (hash errado, cache adulterado, plataforma, declaração incompleta, link quebrado) e `scripts/hooks_test.sh` (os hooks chamam o gate sem argumento e sem `GIT_DIR` nem `GIT_INDEX_FILE`).
 - Os lints do D01 que faltam ainda não têm verificador; cada um chega com fixture negativa no cartão de lints com o D06 (D05-27).
-- `scripts/ci-userns_test.sh`: o `ci-userns.sh` com `sudo`, `sysctl` e `unshare` falsos no `PATH` (chave em 1, em 0 e ausente; gravação recusada; cada sonda que falha; argumento) e com o `unshare` real. Lê o `ci.yml` como texto, sem parser YAML: job é chave de dois espaços sob `jobs:` e passo é um `run:` de uma linha. Confere que o passo do `ci-userns.sh` está no job `gate`, antes do `gate.sh --ci`, e recusa as mutações (passo removido, depois do gate, em outro job, em `run: |`). Passo em fluxo ou em bloco não é lido e o caso falha fechado. Que o `sysctl` grava de verdade e que as sondas passam no runner só a CI prova.
+- `scripts/ci-userns_test.sh`: o `ci-userns.sh` com `sudo`, `sysctl` e `unshare` falsos no `PATH` (chave em 1, em 0 e ausente; `sysctl` ausente; gravação recusada ou sem efeito na releitura; cada sonda que falha; argumento) e com o `unshare` real.
+- `scripts/ci-userns-step_test.sh`: lê o `ci.yml` como texto, sem parser YAML. Job é chave de dois espaços sob `jobs:`; passo é item `- ` sob o `steps:` do job, com as chaves da linha do item e as da indentação logo abaixo; o comando é um `run:` de uma linha. Confere que o passo do `ci-userns.sh` está no job `gate`, antes do `gate.sh --ci`, só com as chaves `run` e `name`, e recusa as mutações: passo removido, depois do gate, em outro job antes do `gate`, com `if:`, `continue-on-error:` ou `working-directory:`, e `run:` sob o `with:` de outra action. Passo em fluxo ou `run: |` não é lido, e o caso falha fechado.
+- Que o `sysctl` grava de verdade no runner e que as sondas passam lá, só a CI prova.
 - O verificador de governança (ADR 0017) recusa PR que tire uma linha de comando do `gate.sh`, apague um hook ou um job, ou acrescente exclusão ao `.golangci.yml` sem ADR novo.
 
 ## Consequências

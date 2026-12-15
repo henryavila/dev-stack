@@ -7,11 +7,13 @@
 # binfmt_misc por namespace. O Ubuntu do runner traz
 # kernel.apparmor_restrict_unprivileged_userns=1, que barra os dois.
 #
-#   1. Se a chave existe e não está em 0, grava 0 com "sudo -n sysctl -w".
-#      Chave ausente ou gravação recusada só avisam: as sondas decidem.
-#   2. Sondas, a mesma condição do userns_ok de agent-distro_testlib.sh:
-#      unshare -rm true; binfmt_misc montado num namespace sem rede;
-#      unshare --map-user=4242 --map-group=0 true. Todas rodam.
+#   1. Se a chave existe e não está em 0, grava 0 com "sudo -n sysctl -w" e
+#      relê o valor. sysctl ausente, chave ausente, gravação recusada ou sem
+#      efeito só avisam: as sondas decidem.
+#   2. Sondas: as duas do userns_ok de agent-distro_testlib.sh (binfmt_misc
+#      montado num namespace sem rede; unshare --map-user=4242
+#      --map-group=0 true) mais o unshare -rm do caso do reexec da suíte
+#      (unshare -rm true). Todas rodam.
 #
 # Saída: 0 com as três sondas passando; 1 se alguma falhou; 2 com argumento.
 # sudo, sysctl e unshare vêm do PATH; os testes põem falsos na frente dele.
@@ -23,9 +25,13 @@ WROTE_FAILED=0
 say() { printf 'ci-userns: %s\n' "$*"; }
 warn() { printf 'ci-userns: %s\n' "$*" >&2; }
 
-# Grava 0 na chave quando ela existe e não está em 0.
+# Grava 0 na chave quando ela existe e não está em 0, e relê o valor.
 release_key() {
-  local value err
+  local value now err
+  if ! command -v sysctl > /dev/null 2>&1; then
+    warn "sysctl ausente no PATH; nada a gravar, as sondas decidem"
+    return 0
+  fi
   if ! value="$(sysctl -n "$KEY" 2> /dev/null)"; then
     warn "$KEY ausente neste kernel; nada a gravar, as sondas decidem"
     return 0
@@ -34,12 +40,18 @@ release_key() {
     say "$KEY já está em 0"
     return 0
   fi
-  if err="$(sudo -n sysctl -w "$KEY=0" 2>&1 > /dev/null)"; then
-    say "$KEY: $value -> 0"
+  if ! err="$(sudo -n sysctl -w "$KEY=0" 2>&1 > /dev/null)"; then
+    WROTE_FAILED=1
+    warn "não gravou $KEY=0 (estava em $value): $err"
     return 0
   fi
-  WROTE_FAILED=1
-  warn "não gravou $KEY=0 (estava em $value): $err"
+  now="$(sysctl -n "$KEY" 2> /dev/null)" || now="ilegível"
+  if [[ "$now" != 0 ]]; then
+    WROTE_FAILED=1
+    warn "gravou $KEY=0, mas a releitura dá $now (estava em $value)"
+    return 0
+  fi
+  say "$KEY: $value -> $now (relido)"
 }
 
 # Roda uma sonda; em falha, diz qual foi e o erro dela. 0 se passou.
