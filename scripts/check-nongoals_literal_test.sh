@@ -127,6 +127,33 @@ EOF
     "$(hit g/g.go:3 NG-container literal nerdctl 'sh -c "nerdctl build ."')"
 }
 
+# NG-gui: pacote de toolkit (gtk, qt, webkit, sem caixa) no #cgo
+# pkg-config de um arquivo cgo, com ou sem build constraint na diretiva e
+# depois de flag; num .go fora do build, também. Outro pacote, LDFLAGS e
+# o comentário de um .go compilado que não é cgo não contam.
+case_cgo_pkg_config() {
+  new_module
+  put a/c.go <<'EOF'
+package a
+
+// #cgo pkg-config: openssl gtk+-3.0
+// #cgo linux pkg-config: --static Qt5Widgets
+/*
+#cgo darwin,amd64 pkg-config: webkit2gtk-4.1 zlib
+#cgo LDFLAGS: -lgtk-3
+#cgo pkg-config: libgtop-2.0 sqtx gdk-pixbuf-2.0 xgtk
+*/
+import "C"
+EOF
+  printf 'package b\n\n// #cgo pkg-config: gtk4\nfunc F() {}\n' | put b/b.go
+  printf 'package x\n\n// #cgo pkg-config: webkitgtk-6.0\nimport "C"\n' | put _x/x.go
+  run_check
+  expect_hits "$(hit _x/x.go:3 NG-gui pkgfora webkitgtk-6.0)" \
+    "$(hit a/c.go:3 NG-gui pkg-config gtk+-3.0)" \
+    "$(hit a/c.go:4 NG-gui pkg-config Qt5Widgets)" \
+    "$(hit a/c.go:6 NG-gui pkg-config webkit2gtk-4.1)"
+}
+
 # Go inválido fora do build: string sem fim na linha e string crua sem
 # fim no arquivo são lidas assim mesmo.
 case_string_sem_fim() {
@@ -206,6 +233,7 @@ case_literal_vizinhos; report "literal em comentário ou vizinho passa" $?
 case_literal_palavras; report "F04 palavra, basename, .exe, .sock e escape" $?
 case_literal_container_mais; report "runc, buildah, ctr, minikube, kind, k3s e k3d contam" $?
 case_cgo_e_generate; report "preâmbulo cgo e go:generate são lidos" $?
+case_cgo_pkg_config; report "toolkit de GUI no #cgo pkg-config conta" $?
 case_string_sem_fim; report "string sem fim é lida" $?
 case_import_sem_barra; report "import sem barra não isenta literal" $?
 case_literal_em_teste; report "F09 literal conta em _test.go" $?

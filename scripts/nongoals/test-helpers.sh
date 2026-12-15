@@ -72,7 +72,8 @@ goal() {
 }
 
 # Linha de achado: <onde> <regra> <tipo> <valor> [<string>]; tipo: import,
-# require, replace, tool, fora (import fora do build), literal (com a
+# require, replace, tool, fora (import fora do build), pkg-config,
+# pkgfora (pkg-config fora do build), literal (com a
 # string inteira quando ela não é só o nome), word ou path (framework no
 # caminho). <onde> é
 # "caminho:linha" ou só "caminho".
@@ -86,6 +87,7 @@ hit() {
     word) what="nome de framework \"$4\"" ;;
     path) what="nome de framework \"$4\" no caminho" ;;
     fora) what="import \"$4\" fora do build" ;;
+    pkgfora) what="pkg-config \"$4\" fora do build" ;;
     *) what="$3 \"$4\"" ;;
   esac
   printf '%s: [%s] %s: não-objetivo "%s" (docs/SPEC.md)' "$1" "$2" "$what" "$(goal "$2")"
