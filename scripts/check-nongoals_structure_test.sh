@@ -73,6 +73,40 @@ case_gowork_do_ambiente() {
   expect_hits "$(hit a/a.go:3 NG-container import github.com/moby/moby/client)"
 }
 
+# replace local para pasta que não é módulo rastreado: no checkout de quem
+# compila, o Go lê código que o índice não tem.
+case_replace_fora() {
+  new_module
+  put go.mod <<'EOF'
+module example.test/x
+
+go 1.27
+
+replace github.com/foo/a => ../fora
+replace github.com/foo/b => /opt/b
+replace github.com/foo/c => ./nao-rastreado
+replace github.com/foo/d => ./local
+EOF
+  printf 'module github.com/foo/d\n\ngo 1.27\n' | put local/go.mod
+  run_check
+  expect_hits 'go.mod: replace local "../fora" não aponta para módulo rastreado (exige ADR)' \
+    'go.mod: replace local "/opt/b" não aponta para módulo rastreado (exige ADR)' \
+    'go.mod: replace local "./nao-rastreado" não aponta para módulo rastreado (exige ADR)'
+}
+
+# Symlink rastreado que sai da árvore: o alvo não está no índice.
+case_symlink_fora() {
+  new_module
+  printf 'package a\n' | put _a/ok.txt
+  ln -s /dev/null "$REPO/_a/x.go"
+  ln -s ../../fora "$REPO/ext"
+  ln -s ok.txt "$REPO/_a/dentro.go"
+  git -C "$REPO" add _a/x.go ext _a/dentro.go
+  run_check
+  expect_hits '_a/x.go: symlink para fora do repositório não é suportado (exige ADR)' \
+    'ext: symlink para fora do repositório não é suportado (exige ADR)'
+}
+
 case_submodulo() {
   new_module
   git -C "$REPO" update-index --add --cacheinfo 160000,1111111111111111111111111111111111111111,lib/sub
@@ -136,6 +170,8 @@ case_vendor; report "F01 vendor/ rastreado é achado" $?
 case_gowork_use; report "F02 go.work com use de testdata/" $?
 case_gowork_replace; report "F02 go.work com replace e go.work.sum" $?
 case_gowork_do_ambiente; report "GOWORK do ambiente não muda a leitura" $?
+case_replace_fora; report "replace local fora do índice é achado" $?
+case_symlink_fora; report "symlink para fora do repositório é achado" $?
 case_submodulo; report "submódulo é achado" $?
 case_controle_no_caminho; report "F06 controle no caminho de .go sai 2" $?
 case_leitura_falha; report ".go ilegível sai 2" $?

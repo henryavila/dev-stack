@@ -1,5 +1,6 @@
 # Funções comuns de scripts/check-nongoals_test.sh,
-# scripts/check-nongoals_evasion_test.sh e
+# scripts/check-nongoals_evasion_test.sh,
+# scripts/check-nongoals_literal_test.sh e
 # scripts/check-nongoals_structure_test.sh. Só os testes carregam este
 # arquivo (por source); não é hook nem código de produção.
 # Quem carrega define SCRIPT_DIR antes.
@@ -72,7 +73,8 @@ goal() {
 
 # Linha de achado: <onde> <regra> <tipo> <valor> [<string>]; tipo: import,
 # require, replace, tool, fora (import fora do build), literal (com a
-# string inteira quando ela não é só o nome) ou word. <onde> é
+# string inteira quando ela não é só o nome), word ou path (framework no
+# caminho). <onde> é
 # "caminho:linha" ou só "caminho".
 hit() {
   local what
@@ -82,6 +84,7 @@ hit() {
       [ -z "${5:-}" ] || what+=" em \"$5\""
       ;;
     word) what="nome de framework \"$4\"" ;;
+    path) what="nome de framework \"$4\" no caminho" ;;
     fora) what="import \"$4\" fora do build" ;;
     *) what="$3 \"$4\"" ;;
   esac

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Testes de comportamento de scripts/check-nongoals.sh: formas de escapar
 # do sinal (imports raros, testdata compilado, symlink, build constraints,
-# literais, estados do leitor, go.mod e fronteira de palavra). Mesmo
-# esquema de scripts/check-nongoals_test.sh.
+# go.mod e fronteira de palavra). Mesmo esquema de
+# scripts/check-nongoals_test.sh.
 set -uo pipefail
 unset CDPATH
 
@@ -35,13 +35,15 @@ EOF
 }
 
 # F05: o nome de framework conta em todo .go fora de testdata/ e de
-# _test.go, não só em internal/.
+# _test.go, não só em internal/, também no caminho do arquivo.
 case_framework_todo_modulo() {
   new_module
-  printf 'package main\n\n// laravel\nfunc main() {}\n' | put cmd/devstack/laravel.go
+  printf 'package main\n\nfunc main() {}\n' | put cmd/devstack/laravel.go
   printf 'package fw\n\nfunc isWordpress() bool { return true }\n' | put pkg/fw/fw.go
+  printf 'package x\n' | put testdata/artisan/x.go
+  printf 'package fw\n' | put pkg/fw/horizon_test.go
   run_check
-  expect_hits "$(hit cmd/devstack/laravel.go:3 NG-framework word laravel)" \
+  expect_hits "$(hit cmd/devstack/laravel.go NG-framework path laravel)" \
     "$(hit pkg/fw/fw.go:3 NG-framework word wordpress)"
 }
 
@@ -113,127 +115,6 @@ case_build_constraint() {
     "$(hit d/gen.go:5 NG-container literal podman)"
 }
 
-# F04 e F06: literal em qualquer lugar fora de comentário, inclusive com
-# declaração indentada e por caminho absoluto.
-case_literal() {
-  new_module
-  put internal/app/x.go <<'EOF'
-package x
-
-	func f() { run("docker", "ssh") }
-func g() { run(`scp`, "rsync", "/usr/bin/docker", "mosh") }
-func run(s ...string) {}
-EOF
-  run_check
-  expect_hits "$(hit internal/app/x.go:3 NG-container literal docker)" \
-    "$(hit internal/app/x.go:3 NG-fleet literal ssh)" \
-    "$(hit internal/app/x.go:4 NG-fleet literal scp)" \
-    "$(hit internal/app/x.go:4 NG-fleet literal rsync)" \
-    "$(hit internal/app/x.go:4 NG-container literal docker /usr/bin/docker)" \
-    "$(hit internal/app/x.go:4 NG-fleet literal mosh)"
-}
-
-case_literal_vizinhos() {
-  new_module
-  put internal/app/x.go <<'EOF'
-package x
-
-// run("docker") só em comentário
-/* run("podman")
-   run("kubectl") */ func h() { run(/* "nerdctl" */ "x") }
-func f() { run("sshd", "dockerd", "/usr/sbin/sshd", "Docker") } // "podman"
-func g() { run("dockerfile-lint", "mydocker", "docker-composer", "sshfs.sh") }
-func run(s ...string) {}
-EOF
-  run_check
-  expect_clean
-}
-
-# F04: cada palavra da string conta (espaço ou pontuação de shell), pelo
-# basename e sem .exe; .sock de container conta em qualquer lugar; escape
-# é decodificado antes.
-case_literal_palavras() {
-  new_module
-  put a/a.go <<'EOF'
-package a
-
-var a = []string{"docker compose up -d", "sh -c 'docker ps'", "docker.exe", "ssh.exe"}
-var b = []string{"./bin/docker", "C:\\tools\\podman.EXE", "--runtime=nerdctl"}
-var c = []string{"lxc", "lxd", "incus", "limactl", "colima"}
-var d = []string{"/var/run/docker.sock", "unix:///run/containerd/containerd.sock"}
-var e = []string{"\x64ocker", "\u0070odman", "\144ocker", "\U0000006Bubectl", "a\tssh"}
-EOF
-  run_check
-  expect_hits "$(hit a/a.go:3 NG-container literal docker 'docker compose up -d')" \
-    "$(hit a/a.go:3 NG-container literal docker "sh -c 'docker ps'")" \
-    "$(hit a/a.go:3 NG-container literal docker docker.exe)" \
-    "$(hit a/a.go:3 NG-fleet literal ssh ssh.exe)" \
-    "$(hit a/a.go:4 NG-container literal docker ./bin/docker)" \
-    "$(hit a/a.go:4 NG-container literal podman 'C:\tools\podman.EXE')" \
-    "$(hit a/a.go:4 NG-container literal nerdctl --runtime=nerdctl)" \
-    "$(hit a/a.go:5 NG-container literal lxc)" \
-    "$(hit a/a.go:5 NG-container literal lxd)" \
-    "$(hit a/a.go:5 NG-container literal incus)" \
-    "$(hit a/a.go:5 NG-container literal limactl)" \
-    "$(hit a/a.go:5 NG-container literal colima)" \
-    "$(hit a/a.go:6 NG-container literal docker.sock /var/run/docker.sock)" \
-    "$(hit a/a.go:6 NG-container literal containerd.sock unix:///run/containerd/containerd.sock)" \
-    "$(hit a/a.go:7 NG-container literal docker)" \
-    "$(hit a/a.go:7 NG-container literal podman)" \
-    "$(hit a/a.go:7 NG-container literal kubectl)" \
-    "$(hit a/a.go:7 NG-fleet literal ssh 'a ssh')"
-}
-
-# F09: literal conta também em _test.go; o nome de framework, não.
-case_literal_em_teste() {
-  new_module
-  printf 'package x\n\n// laravel\nvar s = "docker"\n' | put internal/app/x_test.go
-  run_check
-  expect_hits "$(hit internal/app/x_test.go:4 NG-container literal docker)"
-}
-
-# F07: código fora do build (pasta _x ou .x, build tag própria, testdata/
-# solto) é lido: import vira achado "fora do build", literal e framework
-# contam; string crua de várias linhas também.
-case_fora_do_build() {
-  new_module
-  printf 'package x\n\nimport _ "fyne.io/fyne"\n\nvar s = "docker"\n' | put _x/x.go
-  printf 'package y\n\n// artisan\nvar s = "podman"\n' | put .y/y.go
-  printf '//go:build mytag\n\npackage p\n\nimport _ "github.com/moby/moby"\n' | put p/t.go
-  put p/p.go <<'EOF'
-package p
-
-var s = `
-set -e
-kubectl apply
-`
-EOF
-  run_check
-  expect_hits "$(hit .y/y.go:3 NG-framework word artisan)" \
-    "$(hit .y/y.go:4 NG-container literal podman)" \
-    "$(hit _x/x.go:3 NG-gui fora fyne.io/fyne)" \
-    "$(hit _x/x.go:5 NG-container literal docker)" \
-    "$(hit p/p.go:3 NG-container literal kubectl '?set -e?kubectl apply?')" \
-    "$(hit p/t.go:5 NG-container fora github.com/moby/moby)"
-}
-
-# F07: estados do leitor (rune, escape, string crua) não escondem literal.
-case_estados_do_leitor() {
-  new_module
-  put s/s.go <<'EOF'
-package s
-
-func a() { c := '"'; run("docker", string(c)) }
-func b() { run("a\"b", "podman") }
-func c() { p := `/*`; run(p, "kubectl") }
-func run(s ...string) {}
-EOF
-  run_check
-  expect_hits "$(hit s/s.go:3 NG-container literal docker)" \
-    "$(hit s/s.go:4 NG-container literal podman)" \
-    "$(hit s/s.go:5 NG-container literal kubectl)"
-}
-
 # F05: require entre aspas, replace nos dois lados; replace local e
 # exclude não são sinal.
 case_gomod() {
@@ -252,6 +133,7 @@ replace fyne.io/fyne/v2 v2.0.0 => github.com/webview/webview v0.1.0
 replace github.com/foo/bar => ./local
 exclude github.com/containerd/containerd v1.0.0
 EOF
+  printf 'module github.com/foo/bar\n\ngo 1.27\n' | put local/go.mod
   run_check
   expect_hits "$(hit go.mod:5 NG-container require github.com/docker/docker)" \
     "$(hit go.mod:8 NG-container require github.com/moby/moby)" \
@@ -325,16 +207,22 @@ case_import_com_escape() {
 }
 
 # Pasta rastreada como symlink: o Go compila o pacote pelo caminho do
-# link, que não tem arquivo no índice; o achado sai na pasta, sem linha.
+# link, que não tem arquivo no índice; o achado sai na pasta, sem linha,
+# em ordem de pasta (o go list põe kb antes de ka, que o importa).
 case_import_sem_linha() {
   new_module
-  printf 'package a\n\nimport _ "example.test/x/k"\n' | put a/a.go
-  printf 'package kk\n\nimport _ "github.com/docker/docker/client"\n' | put testdata/kk/k.go
-  ln -s testdata/kk "$REPO/k"
-  git -C "$REPO" add k
+  printf 'package x\n\nimport _ "example.test/x/ka"\n' | put x/x.go
+  printf 'package a\n\nimport _ "example.test/x/kb"\nimport _ "github.com/docker/docker/client"\n' |
+    put testdata/a/a.go
+  printf 'package b\n\nimport _ "github.com/moby/moby/client"\n' | put testdata/b/b.go
+  ln -s testdata/a "$REPO/ka"
+  ln -s testdata/b "$REPO/kb"
+  git -C "$REPO" add ka kb
   run_check
-  expect_hits "$(hit testdata/kk/k.go:3 NG-container fora github.com/docker/docker/client)" \
-    "$(hit k NG-container import github.com/docker/docker/client)"
+  expect_hits "$(hit testdata/a/a.go:4 NG-container fora github.com/docker/docker/client)" \
+    "$(hit testdata/b/b.go:3 NG-container fora github.com/moby/moby/client)" \
+    "$(hit ka NG-container import github.com/docker/docker/client)" \
+    "$(hit kb NG-container import github.com/moby/moby/client)"
 }
 
 case_framework_palavra; report "framework como palavra, camelCase e sigla (F08)" $?
@@ -344,12 +232,6 @@ case_testdata_compilado; report "F01 testdata compilado" $?
 case_symlink; report "F02 symlink" $?
 case_goarch; report "F03 arquivo de outra arquitetura" $?
 case_build_constraint; report "arquivo de outro GOOS ou ignorado" $?
-case_literal; report "F04/F06 literal, basename e declaração indentada" $?
-case_literal_vizinhos; report "literal em comentário ou vizinho passa" $?
-case_literal_palavras; report "F04 palavra, basename, .exe, .sock e escape" $?
-case_literal_em_teste; report "F09 literal conta em _test.go" $?
-case_fora_do_build; report "F07 código fora do build é lido" $?
-case_estados_do_leitor; report "F07 rune, escape e string crua" $?
 case_gomod; report "F05 require e replace do go.mod" $?
 case_gomod_ignore_e_tool; report "F07 ignore e tool do go.mod" $?
 case_testdata_solto; report "módulo de testdata/ solto é lido fora do build" $?
