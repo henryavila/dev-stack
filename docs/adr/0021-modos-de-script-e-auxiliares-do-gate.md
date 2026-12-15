@@ -12,7 +12,7 @@ Este ADR registra, depois do fato, a convenção que `scripts/modes_test.sh` con
 
 ## Decisão
 
-**Modos no índice** (só em `scripts/`, fora das subpastas):
+**Modos no índice** (em `scripts/` e em `scripts/hooks/`; as outras subpastas ficam fora):
 
 | Arquivo | Modo | Por quê |
 |---|---|---|
@@ -47,8 +47,8 @@ Nessas pastas, os `.sh`, `.awk`, `.txt` e `.tsv` estão em 100644. Os arquivos d
 ## Consequências
 
 - Hook ou script de entrada sem bit de execução para o gate antes do commit.
-- Uma biblioteca nova de teste segue o nome `*_testlib.sh`, ou mora na subpasta do verificador.
-- O auxiliar não é medido nem testado como ponto de entrada; a cobertura dele vem dos testes do verificador que o usa.
+- Uma biblioteca nova de teste na raiz de `scripts/` segue o nome `*_testlib.sh`, para o `modes_test.sh` exigir 100644. O nome das bibliotecas de teste nas subpastas ainda está em aberto (item 3).
+- O auxiliar não é testado como ponto de entrada; a cobertura dele vem dos testes do verificador que o usa.
 
 ## Alternativas descartadas
 
