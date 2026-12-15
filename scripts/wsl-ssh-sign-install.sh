@@ -2,19 +2,24 @@
 # Instala o programa de assinatura do WSL fora do clone (docs/signing.md).
 #
 # Copia wsl-ssh-sign.sh, wsl-ssh-sign.versions e .github/allowed_signers de um
-# ref conferido (padrão origin/main), lidos do banco de objetos do git e nunca
-# da árvore de trabalho, para uma pasta do operador fora de qualquer
-# repositório. Assim, trocar para a branch de um PR não troca o código que
-# assina nem a lista de chaves que o `git verify-commit` local aceita.
+# ref conferido (padrão refs/remotes/origin/main), lidos do banco de objetos
+# do git e nunca da árvore de trabalho, para uma pasta do operador fora de
+# qualquer repositório. Assim, trocar para a branch de um PR não troca o
+# código que assina nem a lista de chaves que o `git verify-commit` local
+# aceita.
 #
 # A pasta é um link para uma instalação completa, trocado de uma vez; a
 # anterior é apagada. Imprime a config do git; só a grava (--global) com
 # --apply-git-config. Saída: 0 instalado; 2 erro de uso, de ref ou de destino.
+#
+# O --ref é um nome completo (refs/...) que existe exatamente assim, ou um SHA
+# completo. Um nome curto como origin/main é ambíguo: uma tag origin/main,
+# empurrada por quem tem push e trazida pelo fetch, vence o refs/remotes/.
 set -euo pipefail
 unset CDPATH
 
 prog="wsl-ssh-sign-install"
-ref="origin/main"
+ref="refs/remotes/origin/main"
 dest=""
 apply=0
 # <caminho no ref>:<nome instalado>:<modo>
@@ -112,11 +117,26 @@ print_config() {
   done
 }
 
+# Imprime o commit do ref sem a busca por nome curto do git: um nome completo
+# é lido pelo show-ref exato (sem ele, refs/remotes/x cairia numa tag
+# refs/tags/refs/remotes/x), e um SHA completo vale como objeto.
+resolve_ref() {
+  local oid
+  if [[ "$ref" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]]; then
+    oid=$ref
+  elif [[ "$ref" == refs/* ]]; then
+    oid="$(git show-ref --verify --hash "$ref" 2>/dev/null)" || die "ref não encontrado: $ref"
+  else
+    die "--ref precisa ser um nome completo (refs/...) ou um SHA completo, nunca um nome curto, que pode ser ambíguo (uma tag origin/main, por exemplo): $ref"
+  fi
+  git rev-parse --verify --quiet "$oid^{commit}" || die "ref não encontrado: $ref"
+}
+
 main() {
   local sha spec path parent
   parse_args "$@"
   git rev-parse --git-dir >/dev/null 2>&1 || die "rode de dentro do clone da devstack"
-  sha="$(git rev-parse --verify --quiet "$ref^{commit}")" || die "ref não encontrado: $ref"
+  sha="$(resolve_ref)" || exit 2
   for spec in "${files[@]}"; do
     path=${spec%%:*}
     git cat-file -e "$sha:$path" 2>/dev/null || die "$path ausente em $ref ($sha)"

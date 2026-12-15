@@ -53,7 +53,7 @@ case_ref_inexistente() { # <dir>
   local dir=$1
   setup_fakes "$dir"
   make_clone "$dir" "op@example.invalid ssh-ed25519 AAAA" || return 1
-  run_install "$dir" --ref origin/nao-existe
+  run_install "$dir" --ref refs/remotes/origin/nao-existe
   expect_status "$dir" 2 || return 1
   [[ ! -e "$dir/home/.local/share/devstack-dev" ]] || { echo "criou algo no destino"; return 1; }
 }
@@ -70,7 +70,7 @@ case_nao_le_arvore() { # <dir>
   run_install "$dir"
   expect_status "$dir" 0 || return 1
   for f in scripts/wsl-ssh-sign.sh scripts/wsl-ssh-sign.versions .github/allowed_signers; do
-    cmp -s <(git -C "$dir/clone" show "origin/main:$f") "$dest/${f##*/}" ||
+    cmp -s <(git -C "$dir/clone" show "refs/remotes/origin/main:$f") "$dest/${f##*/}" ||
       { echo "$f instalado não é o de origin/main"; return 1; }
   done
   [[ "$(stat -c %a "$dest/wsl-ssh-sign.sh")" == 755 ]] || { echo "script sem 0755"; return 1; }
@@ -79,6 +79,43 @@ case_nao_le_arvore() { # <dir>
   [[ ! -s "$GIT_CONFIG_GLOBAL" ]] || { echo "mudou a config global sem --apply-git-config"; return 1; }
   [[ "$(cat "$dir/out")" == *"gpg.ssh.program $dest/wsl-ssh-sign.sh"* ]] ||
     { echo "não imprimiu a config"; cat "$dir/out"; return 1; }
+}
+
+# Quem tem push empurra uma tag origin/main para um commit dele, e o fetch do
+# operador a traz: o git resolveria o nome curto pela tag. O padrão é o nome
+# completo, um nome curto no --ref é recusado, um nome completo só vale se
+# existe exatamente assim, e um SHA completo (o bootstrap) continua aceito.
+case_tag_ambigua() { # <dir>
+  local dir=$1 dest="$1/home/$DEST_REL" clone="$1/clone" main_sha f
+  setup_fakes "$dir"
+  make_clone "$dir" "op@example.invalid ssh-ed25519 AAAA" || return 1
+  git -C "$dir/work" switch -q -c pr || return 1
+  printf 'touch "%s/PR-CODE-RAN"\n' "$dir" >>"$dir/work/scripts/wsl-ssh-sign.sh"
+  printf 'agente@example.invalid ssh-ed25519 BBBB\n' >"$dir/work/.github/allowed_signers"
+  git -C "$dir/work" commit -q -am agente && git -C "$dir/work" tag origin/main &&
+    git -C "$dir/work" push -q "$dir/origin.git" pr refs/tags/origin/main 2>/dev/null &&
+    git -C "$clone" fetch -q origin 2>/dev/null || return 1
+  git -C "$clone" show-ref --verify --quiet refs/tags/origin/main || { echo "o fetch não trouxe a tag"; return 1; }
+  main_sha="$(git -C "$clone" show-ref --verify --hash refs/remotes/origin/main)" || return 1
+  run_install "$dir"
+  expect_status "$dir" 0 || return 1
+  for f in scripts/wsl-ssh-sign.sh .github/allowed_signers; do
+    cmp -s <(git -C "$clone" show "$main_sha:$f") "$dest/${f##*/}" || { echo "$f instalado é o da tag"; return 1; }
+  done
+  [[ "$(cat "$dest/SOURCE")" == *"commit=$main_sha"* ]] || { echo "SOURCE não é a main"; return 1; }
+  run_install "$dir" --ref origin/main
+  expect_status "$dir" 2 || return 1
+  [[ "$(cat "$dir/err")" == *"nome curto"* ]] || { cat "$dir/err"; return 1; }
+  git -C "$clone" tag refs/remotes/origin/fantasma refs/remotes/origin/pr || return 1
+  run_install "$dir" --ref refs/remotes/origin/fantasma
+  expect_status "$dir" 2 || return 1
+  run_install "$dir" --ref "${main_sha:0:12}"
+  expect_status "$dir" 2 || return 1
+  cmp -s <(git -C "$clone" show "$main_sha:.github/allowed_signers") "$dest/allowed_signers" ||
+    { echo "uma recusa mexeu na instalação"; return 1; }
+  run_install "$dir" --ref "$main_sha"
+  expect_status "$dir" 0 || return 1
+  [[ "$(cat "$dest/SOURCE")" == *"commit=$main_sha"* ]] || { echo "SHA completo não instalou"; return 1; }
 }
 
 # Reinstalar troca a instalação inteira pelo link e apaga a anterior.
@@ -121,7 +158,7 @@ case_pr_nao_roda() { # <dir>
   (
     export PATH="$dir/fakebin:$SAFE_PATH"
     cd "$clone" || exit 1
-    bash <(git show origin/main:scripts/wsl-ssh-sign-install.sh) --apply-git-config >/dev/null || exit 1
+    bash <(git show refs/remotes/origin/main:scripts/wsl-ssh-sign-install.sh) --apply-git-config >/dev/null || exit 1
     git config --global user.signingkey "$dir/home/chave"
     git switch -q -c pr
     printf '#!/usr/bin/env bash\ntouch "%s/PR-CODE-RAN"\nexec ssh-keygen "$@"\n' "$dir" >scripts/wsl-ssh-sign.sh
@@ -194,10 +231,10 @@ case_aprova_sem_checkout() { # <dir>
     export PATH="$dir/fakebin:$SAFE_PATH"
     cd "$dir/clone" || exit 1
     git config core.hooksPath .githooks
-    bash <(git show origin/main:scripts/wsl-ssh-sign-install.sh) --apply-git-config >/dev/null || exit 1
+    bash <(git show refs/remotes/origin/main:scripts/wsl-ssh-sign-install.sh) --apply-git-config >/dev/null || exit 1
     git config --global user.signingkey "$dir/home/chave"
     git fetch -q origin || exit 1
-    aprov="$(git commit-tree -S "origin/pr^{tree}" -p origin/pr -m "aprova: pr")" || exit 1
+    aprov="$(git commit-tree -S "refs/remotes/origin/pr^{tree}" -p refs/remotes/origin/pr -m "aprova: pr")" || exit 1
     git verify-commit "$aprov" 2>/dev/null || exit 1
     git push -q origin "$aprov:refs/heads/pr" 2>/dev/null || exit 1
     printf '%s' "$aprov"
@@ -213,6 +250,9 @@ report "ref inexistente sai 2 sem criar nada" $?
 tmp="$(mktemp -d)"
 ( trap 'rm -rf "$tmp"' EXIT; case_nao_le_arvore "$tmp" )
 report "instala do ref, não da árvore de trabalho, com modos 0755/0644" $?
+tmp="$(mktemp -d)"
+( trap 'rm -rf "$tmp"' EXIT; case_tag_ambigua "$tmp" )
+report "tag origin/main não muda o que instala; nome curto ou inexato sai 2; SHA completo instala" $?
 tmp="$(mktemp -d)"
 ( trap 'rm -rf "$tmp"' EXIT; case_reinstala "$tmp" )
 report "reinstalar troca o link e apaga a instalação anterior" $?

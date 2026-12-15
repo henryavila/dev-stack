@@ -126,10 +126,11 @@ check_openssh() {
 }
 
 # Confere o SHA-256 do ssh-keygen.exe que vai assinar: um ssh-keygen.exe
-# trocado na pasta, com o mesmo banner no ssh.exe, não assina.
+# trocado na pasta, com o mesmo banner no ssh.exe, não assina. O sha256sum vai
+# por caminho absoluto: um falso antes no PATH imprimiria o hash fixado.
 check_keygen_hash() {
   local exe="$openssh_linux/ssh-keygen.exe" sum
-  sum="$(sha256sum 2>/dev/null <"$exe")" || sum=""
+  sum="$(/usr/bin/sha256sum 2>/dev/null <"$exe")" || sum=""
   sum="${sum%% *}"
   if [[ ! "$sum" =~ ^[0-9a-f]{64}$ ]]; then
     die "não consegui calcular o SHA-256 de $exe; nada foi assinado"

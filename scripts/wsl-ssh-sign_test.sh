@@ -235,12 +235,26 @@ case_keygen_ausente() { # <dir>
   refused_by_hash "$1" "encontrada nenhum ssh-keygen.exe"
 }
 
-# sha256sum que falha: sem hash calculado, não assina.
+# ssh-keygen.exe que passa no -x mas não se lê (uma pasta, que nem o root lê
+# como arquivo): sem hash calculado, não assina.
 case_hash_incalculavel() { # <dir>
+  local exe="$1/c/Program Files/OpenSSH/ssh-keygen.exe"
   setup_fakes "$1"
-  printf '#!/usr/bin/env bash\nexit 1\n' >"$1/fakebin/sha256sum"
-  chmod +x "$1/fakebin/sha256sum"
+  rm -f "$exe" && mkdir "$exe" || return 1
   refused_by_hash "$1" "não consegui calcular o SHA-256"
+}
+
+# Um sha256sum falso antes no PATH, que imprime o hash fixado, não faz um
+# ssh-keygen.exe trocado assinar: o script não procura o sha256sum no PATH.
+case_sha256sum_falso_no_path() { # <dir>
+  local dir=$1 exe="$1/c/Program Files/OpenSSH/ssh-keygen.exe" pinned sum
+  setup_fakes "$dir"
+  pinned="$(sha256sum <"$exe")" && pinned=${pinned%% *}
+  printf '#!/usr/bin/env bash\ncat >/dev/null\nprintf "%%s  -\\n" %s\n' "$pinned" >"$dir/fakebin/sha256sum"
+  chmod +x "$dir/fakebin/sha256sum"
+  printf '# trocado\n' >>"$exe"
+  sum="$(sha256sum <"$exe")" && sum=${sum%% *}
+  refused_by_hash "$dir" "encontrado $sum; nada foi assinado"
 }
 
 # Tudo que não é -Y sign vai ao ssh-keygen do Linux com o mesmo argv e stdin.
@@ -338,6 +352,9 @@ report "ssh-keygen.exe ausente, com ssh.exe presente, sai 2 e não assina" $?
 tmp="$(mktemp -d)"
 ( trap 'rm -rf "$tmp"' EXIT; case_hash_incalculavel "$tmp" )
 report "SHA-256 impossível de calcular sai 2 e não assina" $?
+tmp="$(mktemp -d)"
+( trap 'rm -rf "$tmp"' EXIT; case_sha256sum_falso_no_path "$tmp" )
+report "sha256sum falso no PATH não faz um ssh-keygen.exe trocado assinar" $?
 tmp="$(mktemp -d)"
 ( trap 'rm -rf "$tmp"' EXIT; case_repassa_ao_linux "$tmp" )
 report "verify e find-principals vão ao ssh-keygen do Linux sem mudança" $?
