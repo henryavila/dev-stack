@@ -9,8 +9,9 @@
 #      por `go mod edit -json`: require e replace contam como import. Um
 #      replace local leva o módulo apontado para a análise também.
 #   3. `go list -e -deps -test` em cada módulo, para GOOS linux, darwin e
-#      windows, diz os imports e os arquivos que o Go de fato compila:
-#      resolve symlink, pacote em testdata/ importado e build constraints.
+#      windows com GOARCH amd64 e arm64, diz os imports e os arquivos que o
+#      Go de fato compila: resolve symlink, pacote em testdata/ importado e
+#      build constraints.
 #   4. scripts/nongoals/scan.awk lê esses arquivos (veja o cabeçalho dele).
 # O Go vem de <raiz>/.tools/bin/go, sem rede (GOPROXY=off, -mod=readonly).
 # Sem go.mod rastreado não há código Go compilado, e o Go não é exigido.
@@ -68,10 +69,12 @@ fail_closed() {
   exit 2
 }
 
-# Roda o Go fixado sem rede, sem config do usuário e sem workspace.
+# Roda o Go fixado sem rede, sem config do usuário e sem workspace. O cgo
+# fica ligado: o cross-compile o desliga por padrão, e o arquivo cgo de
+# outro GOOS sairia da lista do que compila.
 go_run() {
   env GOENV=off GOFLAGS=-mod=readonly GOPROXY=off GOSUMDB=off GOWORK=off \
-    GOTOOLCHAIN=local "$GO" "$@"
+    GOTOOLCHAIN=local CGO_ENABLED=1 "$GO" "$@"
 }
 
 # Estrutura que o verificador não analisa vira achado, sem regra: sai 1 e
@@ -188,15 +191,18 @@ add_locals() {
   done < "$work/locals"
 }
 
+# Um go list por alvo: GOOS linux, darwin e windows, GOARCH amd64 e arm64.
 list_module() {
-  local m="$1" goos status
+  local m="$1" goos goarch status
   for goos in linux darwin windows; do
-    status=0
-    (cd "$tree/$m" && GOOS="$goos" go_run list -e -deps -test -f "$TPL" ./...) \
-      >> "$work/raw" 2> "$work/err" || status=$?
-    if [ "$status" -ne 0 ]; then
-      fail_closed "go list falhou no módulo ${m//[[:cntrl:]]/?} (GOOS=$goos): $(head -c 400 "$work/err")"
-    fi
+    for goarch in amd64 arm64; do
+      status=0
+      (cd "$tree/$m" && GOOS="$goos" GOARCH="$goarch" go_run list -e -deps -test -f "$TPL" ./...) \
+        >> "$work/raw" 2> "$work/err" || status=$?
+      if [ "$status" -ne 0 ]; then
+        fail_closed "go list falhou no módulo ${m//[[:cntrl:]]/?} ($goos/$goarch): $(head -c 400 "$work/err")"
+      fi
+    done
   done
 }
 
