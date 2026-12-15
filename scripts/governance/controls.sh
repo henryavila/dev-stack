@@ -7,7 +7,8 @@
 #   - job some: chave do primeiro nível sob "jobs:" de um workflow do base que
 #     falta no mesmo arquivo do merge (arquivo apagado ou renomeado conta);
 #   - linha nova ou alterada com "if:" em qualquer workflow (job ou passo), e
-#     linha nova "continue-on-error: true" (também com aspas ou ${{ }});
+#     linha nova "continue-on-error: true" (também com aspas ou ${{ }}), em
+#     bloco ou em fluxo ("- {run: x, if: false}");
 #   - arquivo apagado em scripts/hooks/, ou hook que perde o bit de execução;
 #   - linha de comando (não vazia, não comentário) que sai do scripts/gate.sh
 #     e não volta idêntica no mesmo diff (editar uma linha conta como remover);
@@ -19,13 +20,14 @@
 #     //lint:ignore; diretiva shellcheck com disable= (linha só de
 #     comentário) em shell, reconhecido como o gate reconhece (file_kind);
 #     "disable=" no .shellcheckrc.
-# Não pega: continuação de um "if: >-" de várias linhas, passo apagado de
-# dentro de um job, "on:" ou paths-ignore que impedem o workflow de rodar,
-# "exit 0" novo no gate.sh, mudança nos scripts que o gate.sh chama, limites
-# afrouxados no .golangci, config de lint em outro formato (.toml/.json),
-# build tag que nunca é ligada além de "ignore", .go em testdata/ (o go
-# build e o lint não olham essa pasta), job criado por matrix ou workflow
-# reutilizável com nome calculado (R4).
+# Não pega: continuação de um "if: >-" de várias linhas, .SkipNow passado
+# como valor (f := t.SkipNow; f()), passo apagado de dentro de um job, "on:"
+# ou paths-ignore que impedem o workflow de rodar, "exit 0" novo no gate.sh,
+# mudança nos scripts que o gate.sh chama, limites afrouxados no .golangci,
+# config de lint em outro formato (.toml/.json), build tag que nunca é
+# ligada além de "ignore", .go em testdata/ (o go build e o lint não olham
+# essa pasta), job criado por matrix ou workflow reutilizável com nome
+# calculado (R4).
 
 job_ids() {
   blob_of "$1" "$2" | awk -v q="'" -f "$GOV_DIR/job-ids.awk"
