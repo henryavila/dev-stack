@@ -111,7 +111,7 @@ case_adr_que_nao_libera() {
 
 # Rodada 2, F02 e F05: o R3 reconhece shell como o gate (extensão .sh, .bash
 # ou .ksh em qualquer caixa, scripts/hooks/ ou shebang sh/bash/dash/ksh,
-# direto ou por env [-S]); zsh e python ficam fora.
+# direto ou por env [-S]); zsh, python, shx, bashdb e link ficam fora.
 case_shell_como_o_gate() {
   local spec p first
   for spec in 'tools/u.bash|' 'tools/z.Bash|' 'tools/x.ksh|' 'tools/y.SH|' \
@@ -128,7 +128,11 @@ case_shell_como_o_gate() {
   new_fixture
   w tools/z '#!/usr/bin/env zsh' '# shellcheck disable=SC2086' 'echo ok'
   w tools/p '#!/usr/bin/env python3' '# shellcheck disable=SC2086'
+  w tools/q '#!/bin/shx' '# shellcheck disable=SC2086'
+  w tools/r '#!/usr/bin/env bashdb' '# shellcheck disable=SC2086'
   w tools/notas.txt 'texto' '# shellcheck disable=SC2086'
+  # Link não é arquivo do gate, nem com alvo que parece um script.
+  ln -s $'#!/bin/sh\n# shellcheck disable=SC2086' "$REPO/tools/link"
   pr_commit
   run_gov
   expect 0

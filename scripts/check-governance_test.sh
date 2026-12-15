@@ -284,9 +284,11 @@ case_git_antigo() {
     run_raw env PATH="$bin:$PATH" bash "$CHECK" --repo "$REPO" --base "$BASE" --head "$HEAD"
     expect 2 && [[ "$ERR" == *"git 2.43"* ]] || { OUT="$v: $OUT"; return 1; }
   done
-  fake_git "$bin" "$real" 2.43.0
-  run_raw env PATH="$bin:$PATH" bash "$CHECK" --repo "$REPO" --base "$BASE" --head "$HEAD"
-  expect 0
+  for v in 2.43.0 3.0.0; do
+    fake_git "$bin" "$real" "$v"
+    run_raw env PATH="$bin:$PATH" bash "$CHECK" --repo "$REPO" --base "$BASE" --head "$HEAD"
+    expect 0 || { OUT="$v: $OUT"; return 1; }
+  done
 }
 
 # F04: a fixture e o verificador não deixam nada no TMPDIR, nem as chaves

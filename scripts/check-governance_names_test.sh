@@ -31,7 +31,8 @@ case_job_homonimo() {
 # F12: citar o nome num comentário ou num comando não é job homônimo.
 # Rodada 2, F10: só o name: do job vira check. O do workflow, o de passo
 # (também em sequência compacta) e o de uma chave dentro do job não contam;
-# o do job conta em qualquer indentação do corpo.
+# o do job conta em qualquer indentação do corpo, também diferente da do job
+# anterior.
 case_homonimo_so_name_de_job() {
   new_fixture
   w .github/workflows/outro.yml 'name: governance-verifier' 'on: pull_request' 'jobs:' \
@@ -43,7 +44,8 @@ case_homonimo_so_name_de_job() {
   run_gov
   expect 0 || return 1
   new_fixture
-  w .github/workflows/outro.yml 'on: pull_request' 'jobs:' '  outro:' \
+  w .github/workflows/outro.yml 'on: pull_request' 'jobs:' '  antes:' '    runs-on: ubuntu-latest' \
+    '    steps:' '      - run: "true"' '  outro:' \
     '      runs-on: ubuntu-latest' '      "name": "Terms-Verifier"  # x' '      steps:' '        - run: "true"'
   pr_commit
   sign operador
