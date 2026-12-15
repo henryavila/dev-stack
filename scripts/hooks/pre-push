@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Hook do git (core.hooksPath = scripts/hooks, por scripts/install-hooks.sh).
+# Só chama o gate: o mesmo comando que a CI roda.
+set -euo pipefail
+unset CDPATH
+
+root="$(git rev-parse --show-toplevel)"
+exec bash "$root/scripts/gate.sh"

@@ -38,4 +38,8 @@ As regras por caminho do código nascem junto com o ADR de cada uma: as transver
 
 ## Comandos
 
-Definidos no M0 (D01). Até lá, não há build nem testes.
+- `bash scripts/tools.sh`: instala em `.tools/` as ferramentas do gate, nas versões de `scripts/tools.versions`.
+- `bash scripts/gate.sh`: o gate inteiro (verificadores `check-*`, shellcheck, testes de `scripts/`, `go vet`, `go test`, `golangci-lint`); sai 0, 1 (achado) ou 2 (incompleto).
+- `bash scripts/install-hooks.sh`: aponta o `core.hooksPath` do clone para `scripts/hooks`.
+
+Os hooks (pre-commit e pre-push) chamam o mesmo `scripts/gate.sh`, sem passo próprio.
