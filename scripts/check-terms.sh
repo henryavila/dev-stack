@@ -29,6 +29,9 @@ on_err() {
   exit 2
 }
 trap on_err ERR
+# F19: com SIGPIPE ignorado, escrever num pipe sem leitor falha com EPIPE e
+# cai no trap ERR (2), em vez de matar o script com 141.
+trap '' PIPE
 
 fail_closed() {
   printf 'erro: %s; nada foi verificado\n' "$1" >&2
