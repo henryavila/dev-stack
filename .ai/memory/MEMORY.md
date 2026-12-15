@@ -3,7 +3,7 @@
 > Índice: uma linha-ponteiro por memória; o conteúdo fica nos arquivos-tópico. O harness corta em 200 linhas; manter abaixo de 120.
 
 ## Estado e localização
-- [Estado do projeto e próximo passo](devstack-status.md) — M0: leva 4 na main; D04 e ADRs 0023/0024 em curso; 70 decisões do D05, 36 em aberto
+- [Estado do projeto e próximo passo](devstack-status.md) — M0: leva 4 na main; D06 pausado na m0/d06 local (DOM e SEC integrados, LINT a revisar); D04 aguarda o operador
 - [Onde ficam planos, pesquisas e docs](devstack-plan-location.md) — `.ai/` é do agente, `docs/` é humano; escopo v2 é a fonte única
 
 ## Regras do operador

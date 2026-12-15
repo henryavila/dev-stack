@@ -17,5 +17,7 @@ Nas levas da devstack, a rota é **Só Claude**: executor Opus numa worktree pr�
 - A rota desta exceção já vem preenchida na tabela.
 - Os revisores têm contexto novo e seguem o roteiro de revisão do cartão.
 - Vale só para este repositório. Em outros, a regra global continua valendo.
+- Revisores em paralelo: cada um usa a sua pasta `mktemp -d`, guarda o caminho só numa variável de shell e apaga só por esse caminho. Em 2026-12-15, dois revisores do D06 gravaram o caminho num arquivo comum da scratchpad, e um apagou a pasta do outro.
+- Sentinela de teste versionado não usa os termos da suíte do `check-terms` (`T_A`..`T_E` em `scripts/check-terms_testlib.sh`, montados aos pedaços), nem com prefixo ou sufixo: o caso F11 procura cada um, literal, nos arquivos versionados e faz o gate sair 1. O `FORBIDDEN_TERMS` de execução pode usar o `T_C`; o arquivo versionado nunca o escreve inteiro.
 
 Ver [[feedback-push-end-of-batch]] e [[devstack-status]].
