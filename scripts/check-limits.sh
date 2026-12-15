@@ -9,7 +9,8 @@
 #   - núcleo com mais de 15.000 linhas de Go: .go sob internal/, sem _test.go,
 #     sem internal/testkit/ e sem gerado.
 #
-# PowerShell: .ps1, .psm1 e .psd1, em qualquer caixa.
+# Extensões: .go com caixa (o go só compila .go); .sh, .ps1, .psm1 e .psd1 em
+# qualquer caixa.
 #
 # Gerado: .go cuja primeira linha que não é vazia nem //go:build casa com
 # ^// Code generated .* DO NOT EDIT\.$. Fica fora dos limites de linhas e do
@@ -338,9 +339,9 @@ list_files() {
     esac
     case "$path" in
       *.go) kind='go' ;;
-      *.sh) kind='sh' ;;
       *)
         case "${path,,}" in
+          *.sh) kind='sh' ;;
           *.ps1 | *.psm1 | *.psd1) kind='ps1' ;;
           *) continue ;;
         esac
