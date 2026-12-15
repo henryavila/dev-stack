@@ -243,6 +243,16 @@ case_domain() { r5_estrutura internal/domain/novo.go; }
 case_pacote_de_topo_internal() { r5_estrutura internal/novo/novo.go; }
 case_pacote_de_topo_cmd() { r5_estrutura cmd/outro/main.go; }
 
+# F06: módulo ou workspace novo e .go fora de internal/ e cmd/ (raiz, outra
+# pasta de topo, pasta com _ ou . que o go ignora) são estrutura.
+case_estrutura_fora_do_lugar() {
+  local p
+  for p in go.work internal/app/go.mod internal/_impl/x.go internal/app/.gen/x.go \
+    novo.go pkg/novo/novo.go tools/gen/main.go; do
+    r5_estrutura "$p" || { OUT="$p: $OUT"; return 1; }
+  done
+}
+
 case_pacote_existente() {
   new_fixture
   w internal/app/extra.go 'package app'
@@ -403,6 +413,7 @@ case_homonimo_so_id_e_name; report "F12 R4 ignora o nome citado em comentário o
 case_domain; report "R5 internal/domain" $?
 case_pacote_de_topo_internal; report "R5 pacote de topo novo em internal/" $?
 case_pacote_de_topo_cmd; report "R5 pacote de topo novo em cmd/" $?
+case_estrutura_fora_do_lugar; report "F06 go.work, go.mod aninhado e .go fora de internal/ e cmd/" $?
 case_pacote_existente; report "R5 arquivo novo em pacote existente" $?
 case_assinatura_nao_ssh; report "F08 assinatura PGP ou X.509 não vale e nada do repo roda" $?
 case_conteudo_hostil; report "conteúdo do PR nunca é executado" $?
