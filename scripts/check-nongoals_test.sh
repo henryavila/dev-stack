@@ -134,6 +134,8 @@ import (
 	"github.com/docker/docker/client" // comentário
 	"github.com/dockerfoo/bar"
 )
+
+var s = "github.com/moby/moby"
 EOF
   run_check
   [ "$STATUS" -eq 1 ] || return 1
