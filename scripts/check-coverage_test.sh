@@ -221,6 +221,81 @@ case_perfil_repetido() {
   expect 0 $'internal/resolve: ainda não existe\ninternal/plan: ainda não existe\ntotal: 0 achado(s)'
 }
 
+# F01: TestMain que não chama m.Run deixa o perfil sem blocos; com
+# instruções no pacote, isso é 0%. Pacote sem instrução nenhuma passa.
+case_testmain() {
+  local body
+  for body in '' 'os.Exit(0)'; do
+    new_repo
+    write_pkg internal/config 10 10
+    printf 'package config\n\nimport (\n\t"os"\n\t"testing"\n)\n\nvar _ = os.Exit\n\nfunc TestMain(m *testing.M) {\n\t%s\n}\n' \
+      "$body" > "$REPO/internal/config/main_test.go"
+    run_check
+    expect 1 $'internal/config: perfil sem blocos (o teste não chamou m.Run?), cobertura 0,0% (mínimo 90,0%)\ninternal/resolve: ainda não existe\ninternal/plan: ainda não existe\ntotal: 1 achado(s)' || return 1
+  done
+  new_repo
+  mkdir -p "$REPO/internal/config"
+  printf 'package config\n\nconst X = 1\n\ntype T struct{ A int }\n' > "$REPO/internal/config/c.go"
+  printf 'package config\n\nimport "testing"\n\nfunc TestX(t *testing.T) {\n\tif X != 1 {\n\t\tt.Fatal("X")\n\t}\n}\n' > "$REPO/internal/config/c_test.go"
+  run_check
+  expect 0 $'internal/resolve: ainda não existe\ninternal/plan: ainda não existe\ntotal: 0 achado(s)'
+}
+
+# F06: GOFLAGS e GOENV do ambiente não mudam a medida (a tag esconderia o
+# arquivo sem teste).
+case_ambiente_go() {
+  local envfile
+  new_repo
+  write_pkg internal/config 10 10
+  printf '//go:build !semteste\n\npackage config\n\nfunc G0() int { return 0 }\nfunc G1() int { return 1 }\n' > "$REPO/internal/config/g.go"
+  envfile="$REPO/goenv"
+  printf 'GOFLAGS=-tags=semteste\n' > "$envfile"
+  local want=$'internal/config: cobertura 83,3% (mínimo 90,0%)\ninternal/resolve: ainda não existe\ninternal/plan: ainda não existe\ntotal: 1 achado(s)'
+  run_check_in "$REPO" env GOFLAGS=-tags=semteste bash "$CHECK"
+  expect 1 "$want" || return 1
+  run_check_in "$REPO" env -u GOFLAGS GOENV="$envfile" bash "$CHECK"
+  expect 1 "$want"
+}
+
+# F07: go.work num diretório acima não muda o resultado.
+case_go_work() {
+  local base
+  base="$(mktemp -d)"
+  TMPDIRS+=("$base")
+  printf 'go 1.22\n\nuse ./outro\n' > "$base/go.work"
+  mkdir -p "$base/outro"
+  printf 'module example.test/outro\n\ngo 1.22\n' > "$base/outro/go.mod"
+  REPO="$base/repo"
+  mkdir -p "$REPO"
+  git -C "$REPO" init -q
+  printf 'module example.test/fixture\n\ngo 1.22\n' > "$REPO/go.mod"
+  ln -s "$REAL_TOOLS" "$REPO/.tools"
+  write_pkg internal/config 10 8
+  run_check
+  expect 1 $'internal/config: cobertura 80,0% (mínimo 90,0%)\ninternal/resolve: ainda não existe\ninternal/plan: ainda não existe\ntotal: 1 achado(s)'
+}
+
+# F08: internal/config como symlink rastreado é medido, como o go compila.
+case_symlink() {
+  new_repo
+  write_pkg src/config 10 8
+  mkdir -p "$REPO/internal"
+  ln -s ../src/config "$REPO/internal/config"
+  git -C "$REPO" add -A
+  run_check
+  expect 1 $'internal/config: cobertura 80,0% (mínimo 90,0%)\ninternal/resolve: ainda não existe\ninternal/plan: ainda não existe\ntotal: 1 achado(s)'
+}
+
+# F11: o go não troca de versão sozinho (GOTOOLCHAIN=local), nem com auto
+# no ambiente; GOPROXY=off evita rede se a fixação sumir.
+case_gotoolchain() {
+  new_repo
+  printf 'module example.test/fixture\n\ngo 1.99\n' > "$REPO/go.mod"
+  write_pkg internal/config 10 10
+  run_check_in "$REPO" env GOTOOLCHAIN=auto GOPROXY=off bash "$CHECK"
+  [ "$STATUS" -eq 2 ] && [[ "$ERR" == *"GOTOOLCHAIN=local"* ]]
+}
+
 case_subpasta() {
   new_repo
   write_pkg internal/config 10 8
@@ -262,6 +337,11 @@ case_sem_go; report ".tools/bin/go ausente sai 2" $?
 case_ignora_go_do_path; report "ignora go do PATH" $?
 case_perfil_repetido; report "bloco repetido no perfil conta uma vez" $?
 case_subpasta; report "roda de subpasta" $?
+case_testmain; report "F01 TestMain sem m.Run conta 0%" $?
+case_ambiente_go; report "F06 GOFLAGS e GOENV não mudam a medida" $?
+case_go_work; report "F07 go.work acima é ignorado" $?
+case_symlink; report "F08 pasta da lista como symlink" $?
+case_gotoolchain; report "F11 GOTOOLCHAIN=local" $?
 case_fora_de_repo; report "fora de repositório sai 2" $?
 case_argumento; report "argumento sai 2" $?
 case_falha_de_escrita; report "falha de escrita sai 2" $?
