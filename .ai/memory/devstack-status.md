@@ -5,20 +5,17 @@ metadata:
   type: project
 ---
 
-**Estado em 2026-12-15:** M0 em andamento; levas 4 e 5 em curso; decisões do D06 tomadas.
-- **Levas 1, 2 e 3 na `main`**, com a CI verde: gate, verificadores, governança, distro `devstack-agent`, assinatura SSH no WSL, sonda do vsock (D05-16), termos em cada commit do PR (D05-04/05), `.ai/memory/` na governança (D05-06), pacote exato (D05-28) e user namespace liberado no runner (D05-82).
-- **Leva 4 (L4A–L4D) em curso:** o código dos itens decididos do ruleset (seção "Próxima leva de código" do plano do D05).
-- **Leva 5 (D04) em curso:** o experimento do container e do `bwrap`. O resultado decide D05-80 e 81 e o runtime do container (N16).
-- **ADRs:** 0001–0021 **Propostos**, 0022 Aceito; índice em `docs/adr/README.md`. Sem item em aberto e à espera do aceite do operador: 0001, 0002, 0014, 0015, 0016, 0017, 0018, 0019 e 0021.
-- **Decisões do D05:** 70 decididas em 2026-12-15, 36 em aberto, em `.ai/plans/2026-12-15-d05-decisoes-em-aberto.md`. As do D06 (D05-29 a 43, 49, 50, 51, 61, 65 a 68, 73 e os pontos novos D05-96 a 106) estão nos ADRs, com "Ainda não implementado (D06)" onde pedem código.
-- **Processo do D06** (seção do plano): ADR 0023 antes dos cartões, PR único a partir da `m0/d06`, fechamento pelo gate e pelo check `gate` no SHA (o hello do D07 reabre o D06), posse de linhas nos ADRs.
+**Estado em 2026-12-15:** M0 em andamento; leva 4 na `main`; D04 e ADRs do D06 em curso.
+- **Levas 1 a 4 na `main`**: gate, verificadores, governança (R3 por passo do `gate.sh`, workflows e lista do `shellcheck disable`; R4 com `gate` reservado), distro `devstack-agent` com o modo `--refresh` (D05-91), assinatura SSH no WSL com o hash do `ssh-keygen.exe` (D05-13), limites pelo shebang e de `.awk`, `tools.sh` validado antes de agir e CI em `ubuntu-26.04` (D05-19).
+- **Leva 5 (D04) em curso:** experimento do container e do `bwrap` na branch descartável `exp/d04-ci`. O `bwrap` passa nos runners (24.04 só depois do `ci-userns`); o container ainda está em medição. Faltam os passos ✋2/✋3 do operador (distro descartável). O resultado decide D05-80 e 81 e o runtime do container (N16).
+- **ADRs:** 0001–0021 **Propostos**, 0022 Aceito; índice em `docs/adr/README.md`. Os ADRs 0023 (assinaturas Go do D06) e 0024 (analisador do gate) estão em revisão, fora da `main`: entram como primeiro commit da `m0/d06`.
+- **Decisões do D05:** 70 decididas, 36 em aberto, em `.ai/plans/2026-12-15-d05-decisoes-em-aberto.md`. As do D06 estão nos ADRs, com "Ainda não implementado (D06)" onde pedem código.
 - **Rota:** "Só Claude" (executor e revisor Opus, revisor de contexto novo), decidida pelo operador em 2026-12-15.
-- **Pendente do operador:** lista de termos fora do repo; prova real da sonda do vsock; `.github/allowed_signers` e ruleset (D05-01).
+- **Pendente do operador:** lista de termos fora do repo; `create.sh --refresh` na distro e prova real da sonda do vsock; hash do `ssh-keygen.exe` no `.versions`; `.github/allowed_signers` e ruleset (D05-01); itens em aberto do 0023/0024.
 
 **Próximo:**
-1. ADR 0023 (assinaturas Go do D06, com a interface do `state`) e ADR 0024 (analisador do gate, `golang.org/x/tools/go/analysis`), com o aceite do operador.
-2. Ondas do D06 na `m0/d06`, com o cartão de lints; PR único para a `main`.
-3. Fechar a leva 4 e o D04; depois, os textos do D04 nos ADRs 0003, 0012 e 0019 e o D07 e o D08.
-4. Prova real da sonda do vsock pelo operador, com o modo do D05-91; passo a passo do ruleset (D05-01) e o ruleset ligado. Daí em diante as levas fecham por PR, com a aprovação assinada.
+1. Aceite do operador nos itens em aberto do 0023 e do 0024; depois, ondas do D06 na `m0/d06` e PR único para a `main`.
+2. Fechar o D04 e levar o resultado aos ADRs 0003, 0012 e 0019; depois o D07 e o D08.
+3. Prova real da sonda do vsock; passo a passo do ruleset (D05-01) e o ruleset ligado. Daí em diante as levas fecham por PR, com a aprovação assinada.
 
 Este arquivo é reescrito a cada mudança de fase e tem no máximo 30 linhas ([[antipatterns]]).
