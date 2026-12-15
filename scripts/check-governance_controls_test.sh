@@ -87,6 +87,31 @@ case_adr_que_nao_libera() {
   done
 }
 
+# Rodada 2, F02 e F05: o R3 reconhece shell como o gate (extensão .sh, .bash
+# ou .ksh em qualquer caixa, scripts/hooks/ ou shebang sh/bash/dash/ksh,
+# direto ou por env [-S]); zsh e python ficam fora.
+case_shell_como_o_gate() {
+  local spec p first
+  for spec in 'tools/u.bash|' 'tools/z.Bash|' 'tools/x.ksh|' 'tools/y.SH|' \
+    'tools/run|#!/usr/bin/env bash' 'tools/w|#!/usr/bin/env -S bash -e' \
+    'tools/v|#!/bin/sh' 'tools/d|#! /usr/bin/dash' 'scripts/hooks/novo|'; do
+    p="${spec%%|*}" first="${spec#*|}"
+    new_fixture
+    w "$p" "$first" '# shellcheck disable=SC2086' 'echo ok'
+    pr_commit
+    sign operador
+    run_gov
+    expect 1 controle-desligado || { OUT="$p: $OUT"; return 1; }
+  done
+  new_fixture
+  w tools/z '#!/usr/bin/env zsh' '# shellcheck disable=SC2086' 'echo ok'
+  w tools/p '#!/usr/bin/env python3' '# shellcheck disable=SC2086'
+  w tools/notas.txt 'texto' '# shellcheck disable=SC2086'
+  pr_commit
+  run_gov
+  expect 0
+}
+
 # F09: renomear o hook para fora de scripts/hooks/ é apagá-lo; o diff não
 # pode juntar os dois lados numa renomeação.
 case_hook_renomeado() {
@@ -222,6 +247,7 @@ case_gate_perde_passo; report "R3 passo removido do gate.sh" $?
 case_shellcheck_disable; report "R3 shellcheck disable novo" $?
 case_exclusao_golangci; report "R3 exclusão nova no .golangci.yml" $?
 
+case_shell_como_o_gate; report "shell pela extensão em qualquer caixa, hooks ou shebang, como o gate" $?
 case_hook_renomeado; report "F09 hook renomeado para fora conta como apagado" $?
 case_shellcheckrc_e_golangci; report "F09 disable= no .shellcheckrc e .golangci.yml apagado" $?
 case_atributos_nao_cegam; report "F01 atributos e NUL não escondem linha nova" $?
