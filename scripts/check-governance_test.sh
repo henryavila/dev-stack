@@ -267,6 +267,31 @@ case_conteudo_hostil() {
   [ ! -e "$mark" ]
 }
 
+# F08: head com assinatura PGP ou X.509 e gpg.program/gpg.x509.program
+# hostis no config do repositório: nada roda e só assinatura SSH vale.
+case_assinatura_nao_ssh() {
+  local mark evil tree kind c
+  for kind in 'PGP SIGNATURE' 'SIGNED MESSAGE'; do
+    new_fixture
+    mark="$(new_tmp)/marcador"
+    evil="$(dirname "$mark")/evil-gpg"
+    printf '#!/bin/sh\ntouch "%s"\nexit 0\n' "$mark" > "$evil"
+    chmod +x "$evil"
+    w scripts/util.sh '#!/usr/bin/env bash' 'echo util 2'
+    pr_commit
+    tree="$(g rev-parse "$HEAD^{tree}")"
+    c="$(printf 'tree %s\nparent %s\nauthor a <a@example.invalid> 1 +0000\ncommitter a <a@example.invalid> 1 +0000\ngpgsig -----BEGIN %s-----\n \n iQ==\n -----END %s-----\n\nfalso\n' \
+      "$tree" "$HEAD" "$kind" "$kind" | g hash-object -t commit -w --stdin)"
+    HEAD="$c"
+    g config gpg.program "$evil"
+    g config gpg.openpgp.program "$evil"
+    g config gpg.x509.program "$evil"
+    run_gov
+    expect 1 assinatura || return 1
+    [ ! -e "$mark" ] || { OUT="$kind: o programa do repositório rodou"; return 1; }
+  done
+}
+
 # --- Incompleto (2) -----------------------------------------------------
 
 case_argumentos_ausentes() {
@@ -365,6 +390,7 @@ case_domain; report "R5 internal/domain" $?
 case_pacote_de_topo_internal; report "R5 pacote de topo novo em internal/" $?
 case_pacote_de_topo_cmd; report "R5 pacote de topo novo em cmd/" $?
 case_pacote_existente; report "R5 arquivo novo em pacote existente" $?
+case_assinatura_nao_ssh; report "F08 assinatura PGP ou X.509 não vale e nada do repo roda" $?
 case_conteudo_hostil; report "conteúdo do PR nunca é executado" $?
 case_argumentos_ausentes; report "argumentos ausentes saem 2" $?
 case_sha_inexistente; report "SHA inexistente ou inválido sai 2" $?
