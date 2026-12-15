@@ -185,7 +185,7 @@ case_sem_ancestral_comum() {
   w README.md 'outro'
   pr_commit
   run_gov
-  expect 2
+  expect 2 && [[ "$ERR" == *"base e head não têm ancestral comum"* ]]
 }
 
 # --- R4: job homônimo ---------------------------------------------------

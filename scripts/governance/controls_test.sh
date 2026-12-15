@@ -87,6 +87,35 @@ case_adr_que_nao_libera() {
   done
 }
 
+# F09: renomear o hook para fora de scripts/hooks/ é apagá-lo; o diff não
+# pode juntar os dois lados numa renomeação.
+case_hook_renomeado() {
+  new_fixture
+  mkdir -p "$REPO/tools"
+  git -C "$REPO" mv scripts/hooks/pre-push tools/pre-push
+  pr_commit
+  sign operador
+  run_gov
+  expect 1 controle-desligado && [[ "$OUT" == *"o hook scripts/hooks/pre-push foi apagado"* ]]
+}
+
+# F09: "disable=" no .shellcheckrc e a config de lint apagada.
+case_shellcheckrc_e_golangci() {
+  new_fixture
+  w tools/.shellcheckrc 'disable=SC2086'
+  pr_commit
+  sign operador
+  run_gov
+  expect 1 controle-desligado || return 1
+  new_fixture
+  git -C "$REPO" rm -q .golangci.yml
+  pr_commit
+  sign operador
+  run_gov
+  expect 1 controle-desligado || return 1
+  [[ "$OUT" == *"a config de lint .golangci.yml foi apagada"* ]]
+}
+
 # F01: atributo do próprio PR (-diff, binary) ou um NUL não deixam o R3 cego.
 case_atributos_nao_cegam() {
   new_fixture
@@ -193,6 +222,8 @@ case_gate_perde_passo; report "R3 passo removido do gate.sh" $?
 case_shellcheck_disable; report "R3 shellcheck disable novo" $?
 case_exclusao_golangci; report "R3 exclusão nova no .golangci.yml" $?
 
+case_hook_renomeado; report "F09 hook renomeado para fora conta como apagado" $?
+case_shellcheckrc_e_golangci; report "F09 disable= no .shellcheckrc e .golangci.yml apagado" $?
 case_atributos_nao_cegam; report "F01 atributos e NUL não escondem linha nova" $?
 
 finish
