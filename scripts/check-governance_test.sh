@@ -88,6 +88,59 @@ case_base_sem_allowed_signers() {
   expect 1 allowed-signers-ausente assinatura
 }
 
+# --- O que de fato entra na main (F02, F03) ------------------------------
+
+g() { git -C "$REPO" "$@"; }
+
+# F02: com duas merge-bases, base...head não é o que entra. A main recebeu
+# outro PR (P) e depois o do operador (OP, que muda o gate); o atacante
+# mescla P e OP desfazendo o gate, e o diff base...head não mostra nada.
+case_criss_cross() {
+  local b0 p
+  new_fixture
+  g switch -q main
+  b0="$(g rev-parse HEAD)"
+  g switch -q -c op
+  w scripts/gate.sh '#!/usr/bin/env bash' 'set -euo pipefail' 'go test ./...' \
+    'golangci-lint run' 'shellcheck scripts/*.sh'
+  pr_commit
+  g switch -q -c other "$b0"
+  w docs/notes.md 'nota'
+  pr_commit
+  g switch -q main
+  g merge -q --no-ff --no-edit other
+  p="$(g rev-parse HEAD)"
+  g merge -q --no-ff --no-edit op
+  BASE="$(g rev-parse HEAD)"
+  g switch -q -c atk "$p"
+  g merge -q --no-ff --no-commit op > /dev/null 2>&1
+  g checkout "$p" -- scripts/gate.sh
+  g commit -q --no-edit -m "merge op"
+  w README.md '# fixture' 'inocente'
+  pr_commit
+  run_gov
+  expect 1 merge-base-multipla
+}
+
+# F03: a main renomeou tools/lint.sh para scripts/lint.sh; o PR, feito antes,
+# edita tools/lint.sh. O merge leva a edição para scripts/ (governança).
+case_renomeacao_na_base() {
+  local mb
+  new_fixture
+  g switch -q main
+  w tools/lint.sh '#!/usr/bin/env bash' 'set -euo pipefail' 'shellcheck -x scripts/*.sh' 'exit 0'
+  pr_commit
+  mb="$HEAD"
+  g mv tools/lint.sh scripts/lint.sh
+  pr_commit
+  BASE="$HEAD"
+  g switch -q -c atk "$mb"
+  w tools/lint.sh '#!/usr/bin/env bash' 'set -euo pipefail' 'true' 'exit 0'
+  pr_commit
+  run_gov
+  expect 1 assinatura
+}
+
 # --- R4: job homônimo ---------------------------------------------------
 
 case_job_homonimo() {
@@ -270,5 +323,8 @@ case_sha_inexistente; report "SHA inexistente ou inválido sai 2" $?
 case_evento_invalido; report "evento inválido ou jq ausente sai 2" $?
 case_falha_inesperada; report "falha inesperada sai 2 e limpa o temporário" $?
 case_temporarios_limpos; report "F04 fixture e verificador não deixam temporário" $?
+
+case_criss_cross; report "F02 criss-cross (duas merge-bases) é recusado" $?
+case_renomeacao_na_base; report "F03 edição levada a scripts/ por renomeação da base" $?
 
 finish
