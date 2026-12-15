@@ -10,25 +10,46 @@
 #     linha nova "continue-on-error: true" (também com aspas ou ${{ }}), em
 #     bloco ou em fluxo ("- {run: x, if: false}");
 #   - arquivo apagado em scripts/hooks/, ou hook que perde o bit de execução;
-#   - linha de comando (não vazia, não comentário) que sai do scripts/gate.sh
-#     e não volta idêntica no mesmo diff (editar uma linha conta como remover);
+#   - passo que some do scripts/gate.sh: nome dado ao run_step no base que
+#     falta no merge (governance/gate-steps.awk; renomear conta, editar o
+#     comando ou o corpo de um passo não); gate.sh que o awk não lê é
+#     recusado como gate-nao-suportado;
 #   - .golangci.* apagado; linha nova sob uma chave exclusions, exclude*,
 #     disable* ou skip* do .golangci.yml/.yaml;
 #   - linha nova da tabela governance/disabling-lines.tsv, em qualquer pasta:
+#     em workflow, "if:", "shell:" e "defaults:" novos ou alterados e
+#     "continue-on-error: true" novo;
 #     em .go, //nolint, cabeçalho de código gerado, //go:build ignore,
 #     .Skip/.SkipNow/.Skipf sem "#<n>" ou URL de issue na linha, #nosec e
 #     //lint:ignore; diretiva shellcheck com disable= (linha só de
-#     comentário) em shell, reconhecido como o gate reconhece (file_kind);
-#     "disable=" no .shellcheckrc.
+#     comentário) em shell, reconhecido como o gate reconhece (file_kind),
+#     salvo "# shellcheck disable=<código> # <motivo>" com um código só, da
+#     lista governance/shellcheck-allowed.txt; "disable=" no .shellcheckrc;
+#   - em workflow, linha nova com BASH_ENV ou ENV (com caixa, palavra
+#     inteira), só como texto: o bash lê esse arquivo antes de cada passo
+#     (D05-95);
+#   - em workflow, linha nova com TAB, ou com chave que a tabela não lê por
+#     texto: escape (\) em chave entre aspas duplas, tag (! ou !!), âncora
+#     (&) ou alias (*) antes da chave, chave explícita "? " ou merge "<<:";
+#     recusada como yaml-nao-suportado, nunca aceita sem ler.
 # Não pega: continuação de um "if: >-" de várias linhas, .SkipNow passado
 # como valor (f := t.SkipNow; f()), passo apagado de dentro de um job, "on:"
 # ou paths-ignore que impedem o workflow de rodar, "exit 0" novo no gate.sh,
+# no gate.sh, o que não tira o nome escrito de um passo (controle de fluxo
+# em volta do run_step, variável do laço reatribuída, eval, comando trocado,
+# código morto, run_step redefinido; fica com o R2),
 # mudança nos scripts que o gate.sh chama, limites afrouxados no .golangci,
 # config de lint em outro formato (.toml/.json), build tag que nunca é
 # ligada além de "ignore", .go em testdata/ que nenhum pacote importa (o go
 # build e o lint não olham essa pasta; importado, o passo "pacotes
-# permitidos" o acusa, ADR 0002), job criado por matrix ou workflow reutilizável com nome
-# calculado (R4).
+# permitidos" o acusa, ADR 0002), job criado por matrix ou workflow
+# reutilizável com nome calculado (R4), "run:" trocado no passo do gate da
+# CI, o conteúdo de um run: que monta o BASH_ENV por partes ou reescreve o
+# gate.sh num passo anterior, e env: calculado por expressão (fica com o R2).
+# Falsos positivos conhecidos, que falham fechado: linha de um "run: |" que
+# começa com "shell:", "defaults:", "if:", "! " ou "* "; que tem ", *" ou
+# "{!"; que traz \ dentro de "..." num item ("- "); que traz ENV num
+# comentário ou em --build-arg ENV=. O texto do script é lido como YAML.
 
 job_ids() {
   blob_of "$1" "$2" | awk -v q="'" -f "$GOV_DIR/job-ids.awk"
@@ -91,34 +112,107 @@ file_kind() { # <caminho> <modo novo>
 }
 
 # Linhas novas que casam a regex e não casam a "a menos que" (se houver).
+# Regex que o grep não compila (sai 2) deixa a tabela ilegível: sai 2.
 matching_lines() { # <linhas> <regex> [<a menos que>]
-  if [ -z "${3:-}" ]; then
-    printf '%s\n' "$1" | grep -a -E -i -e "$2"
-  else
-    printf '%s\n' "$1" | grep -a -E -i -e "$2" | grep -a -E -i -v -e "$3"
+  local out rc=0 kept=0
+  out="$(printf '%s\n' "$1" | grep -a -E -i -e "$2" 2> /dev/null)" || rc=$?
+  [ "$rc" -le 1 ] || incomplete "regex que o grep não lê: $(show "$2")"
+  [ -n "${3:-}" ] || return "$rc"
+  printf '%s\n' "$out" | grep -a -E -i -v -e "$3" > /dev/null 2>&1 || kept=$?
+  [ "$kept" -le 1 ] || incomplete "regex que o grep não lê: $(show "$3")"
+  [ "$rc" -eq 0 ] && [ "$kept" -eq 0 ]
+}
+
+# Começo de chave YAML numa linha: no começo (também depois de "- ") ou
+# depois de { (que não é de ${{) ou , de um mapa em fluxo.
+YAML_KEY_START="(^[ ]*(-[ ]+)?|(^|[^\${])\{[ ]*|,[ ]*)"
+YAML_KEY_TRICK_RE="$YAML_KEY_START"'("[^:]*\\|[!&*]|\?([ ]|$)|<<[ ]*:)'
+BASH_ENV_RE='(^|[^A-Za-z0-9_])(BASH_ENV|ENV)([^A-Za-z0-9_]|$)'
+
+# Linhas novas de workflow que a tabela não pega por texto (D05-95).
+check_workflow_lines() { # <caminho> <linhas>
+  if [[ "$2" == *$'\t'* ]]; then
+    refuse yaml-nao-suportado "$(show "$1") ganha TAB; o R3 não lê essa forma de YAML"
+  fi
+  if printf '%s\n' "$2" | grep -a -E -e "$YAML_KEY_TRICK_RE" > /dev/null; then
+    refuse yaml-nao-suportado "$(show "$1") ganha chave com escape, tag, âncora, alias, ? ou <<; o R3 não lê essa forma de YAML"
+  fi
+  if printf '%s\n' "$2" | grep -a -E -e "$BASH_ENV_RE" > /dev/null; then
+    refuse controle-desligado "$(show "$1") ganha BASH_ENV ou ENV (D05-95)"
   fi
 }
 
+# "a menos que" da diretiva shellcheck: "# shellcheck disable=<código> #
+# <motivo>", com um código só da lista governance/shellcheck-allowed.txt e
+# motivo não vazio. Lista vazia não livra nada; linha fora de "SC" e quatro
+# dígitos deixa a lista ilegível (sai 2).
+SHELLCHECK_ALLOWED_RE=""
+shellcheck_allowed_re() {
+  local line codes=""
+  [ -z "$SHELLCHECK_ALLOWED_RE" ] || return 0
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in '' | '#'*) continue ;; esac
+    [[ "$line" =~ ^SC[0-9]{4}$ ]] ||
+      incomplete "governance/shellcheck-allowed.txt tem linha que não é código: $(show "$line")"
+    codes+="${codes:+|}$line"
+  done < "$GOV_DIR/shellcheck-allowed.txt"
+  SHELLCHECK_ALLOWED_RE='^[[:space:]]*#[[:space:]]*shellcheck[[:space:]]+disable=('"${codes:-x^}"')[[:space:]]+#[[:space:]]*[^[:space:]]'
+}
+
 # Linha nova que desliga controle, pela tabela governance/disabling-lines.tsv.
+# O "a menos que" @shellcheck-allowed é a lista do D05-07 (ADR 0017).
 check_added_patterns() { # <caminho> <modo novo>
   local p="$1" kind lines k re what unless
   kind="$(file_kind "$p" "$2")"
   [ -n "$kind" ] || return 0
   lines="$(patch_of "$p" | awk -v want=+ -f "$GOV_DIR/patch-lines.awk")"
+  [ "$kind" != workflow ] || check_workflow_lines "$p" "$lines"
   while IFS=$'\t' read -r k re what unless; do
     [ "$k" = "$kind" ] || continue
+    if [ "$unless" = @shellcheck-allowed ]; then
+      shellcheck_allowed_re
+      unless="$SHELLCHECK_ALLOWED_RE"
+    fi
     if matching_lines "$lines" "$re" "$unless" > /dev/null; then
       refuse controle-desligado "$(show "$p") $what"
     fi
   done < "$GOV_DIR/disabling-lines.tsv"
 }
 
+# Passos (nome dado ao run_step) do scripts/gate.sh num commit, pelo
+# governance/gate-steps.awk; vazio se o arquivo não existe.
+gate_steps_at() { # <commit>
+  blob_of "$1" scripts/gate.sh | LC_ALL=C awk -f "$GOV_DIR/gate-steps.awk"
+}
+
+# D05-94: o passo cujo nome some do gate.sh é controle desligado. O R3 só vê
+# o nome escrito de cada passo; o resto fica com o R2 e a revisão do operador. Um
+# gate.sh que o awk não lê, na base ou no merge, é recusado.
 check_gate_steps() {
-  local gone
-  gone="$(awk -f "$GOV_DIR/gate-steps.awk" "$TMP_DIR/gate.add" "$TMP_DIR/gate.del")"
-  if [ -n "$gone" ]; then
-    refuse controle-desligado "scripts/gate.sh perde o passo '$(show "$gone")'"
-  fi
+  local before after line
+  local -A kept=()
+  before="$(gate_steps_at "$BASE")"
+  after="$(gate_steps_at "$MERGED")"
+  gate_unsupported base "$before"
+  gate_unsupported merge "$after"
+  while IFS= read -r line; do
+    [[ "$line" != 'n '* ]] || kept["${line#n }"]=1
+  done <<< "$after"
+  while IFS= read -r line; do
+    [[ "$line" == 'n '* ]] && [ -z "${kept["${line#n }"]:-}" ] || continue
+    kept["${line#n }"]=1
+    refuse controle-desligado "scripts/gate.sh perde o passo '$(show "${line#n }")'"
+  done <<< "$before"
+}
+
+# Primeira forma que o gate-steps.awk não lê, num lado da comparação.
+gate_unsupported() { # <lado> <saída do awk>
+  local line
+  while IFS= read -r line; do
+    [[ "$line" == 'u '* ]] || continue
+    refuse gate-nao-suportado "scripts/gate.sh ($1): $(show "${line#u }"); o R3 não lê essa forma de shell"
+    return 0
+  done <<< "$2"
 }
 
 check_golangci() {
@@ -148,11 +242,7 @@ rule_controls() {
     if [[ "$p" =~ $GOV_GOLANGCI_RE ]] && [ "$s" = D ]; then
       refuse controle-desligado "a config de lint $(show "$p") foi apagada"
     fi
-    if [ "$p" = scripts/gate.sh ]; then
-      patch_of "$p" | awk -v want=+ -f "$GOV_DIR/patch-lines.awk" > "$TMP_DIR/gate.add"
-      patch_of "$p" | awk -v want=- -f "$GOV_DIR/patch-lines.awk" > "$TMP_DIR/gate.del"
-      check_gate_steps
-    fi
+    [ "$p" != scripts/gate.sh ] || check_gate_steps
     if [[ "$p" =~ ^\.golangci\.ya?ml$ ]] && [ "$s" != D ]; then
       check_golangci "$p"
     fi
