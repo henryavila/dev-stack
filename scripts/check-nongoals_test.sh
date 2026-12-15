@@ -37,8 +37,9 @@ case_framework_internal() {
 }
 
 # wp (WP-CLI) é literal de NG-framework: casa a string que é wp ou que
-# tem a palavra wp (exec.Command("wp", ...)). Identificador, comentário,
-# caminho e vizinhos (wpa, WPA2, awp, wps, wp-cli.phar) não casam.
+# tem a palavra wp (exec.Command("wp", ...)), inclusive pelo basename
+# ("public/wp"). Identificador, comentário, o caminho do próprio .go e
+# vizinhos (wpa, WPA2, awp, wps, wp-cli.phar) não casam.
 case_framework_wp() {
   new_module
   put internal/app/x.go <<'EOF'
@@ -51,11 +52,13 @@ func f() { _ = exec.Command("wp", "core", "install") }
 var s = "sh -c 'wp plugin list'"
 func runWP() { wp := 1; _ = wp }
 var t = []string{"wpa", "wpa_supplicant", "WPA2", "awp", "wps", "wp-cli.phar"}
+var u = "public/wp"
 EOF
   printf 'package x\n' | put internal/wp/cli.go
   run_check
   expect_hits "$(hit internal/app/x.go:6 NG-framework literal wp)" \
-    "$(hit internal/app/x.go:7 NG-framework literal wp "sh -c 'wp plugin list'")"
+    "$(hit internal/app/x.go:7 NG-framework literal wp "sh -c 'wp plugin list'")" \
+    "$(hit internal/app/x.go:10 NG-framework literal wp public/wp)"
 }
 
 # O nome de framework não conta em _test.go nem em testdata/.

@@ -159,6 +159,42 @@ EOF
     "$(hit a/c.go:6 NG-gui pkg-config webkit2gtk-4.1)"
 }
 
+# As formas da diretiva que o Go aceita: aspas simples, espaço antes do :,
+# /* ... */ numa linha só e /*#cgo na linha que abre o comentário. Num
+# arquivo compilado o pacote vem do go list e o achado vai para a linha;
+# quando o texto não mostra o pacote (escape \+), vai para a pasta. A
+# diretiva de um GOOS que não é alvo não compila e não conta.
+case_cgo_pkg_config_formas() {
+  new_module
+  printf "package p\n\n// #cgo pkg-config: 'gtk+-3.0'\nimport \"C\"\n" | put p1/a.go
+  printf 'package p\n\n// #cgo pkg-config : Qt5Core\nimport "C"\n' | put p2/a.go
+  printf 'package p\n\n/* #cgo pkg-config: webkit2gtk-4.1 */\nimport "C"\n' | put p3/a.go
+  printf 'package p\n\n/*#cgo pkg-config: gtk4 zlib\n*/\nimport "C"\n' | put p4/a.go
+  printf 'package p\n\n// #cgo pkg-config: gtk\\+-2.0 --static\nimport "C"\n' | put p5/a.go
+  printf 'package p\n\n// #cgo freebsd pkg-config: gtk+-3.0\nimport "C"\n' | put p6/a.go
+  run_check
+  expect_hits "$(hit p1/a.go:3 NG-gui pkg-config gtk+-3.0)" \
+    "$(hit p2/a.go:3 NG-gui pkg-config Qt5Core)" \
+    "$(hit p3/a.go:3 NG-gui pkg-config webkit2gtk-4.1)" \
+    "$(hit p4/a.go:3 NG-gui pkg-config gtk4)" \
+    "$(hit p5 NG-gui pkg-config gtk+-2.0)"
+}
+
+# As mesmas formas num .go fora do build, lidas só pelo texto.
+case_cgo_pkg_config_formas_fora() {
+  new_module
+  printf "package p\n\n// #cgo pkg-config: 'gtk+-3.0'\nimport \"C\"\n" | put _x/p1/a.go
+  printf 'package p\n\n// #cgo pkg-config : Qt5Core\nimport "C"\n' | put _x/p2/a.go
+  printf 'package p\n\n/* #cgo pkg-config: webkit2gtk-4.1 */\nimport "C"\n' | put _x/p3/a.go
+  printf 'package p\n\n/*#cgo pkg-config: gtk4 zlib\n*/\nimport "C"\n' | put _x/p4/a.go
+  printf 'package p\n\n// #cgopkg-config: gtk4\n//  * #cgo pkg-config: gtk4\n' | put _x/p5/a.go
+  run_check
+  expect_hits "$(hit _x/p1/a.go:3 NG-gui pkgfora gtk+-3.0)" \
+    "$(hit _x/p2/a.go:3 NG-gui pkgfora Qt5Core)" \
+    "$(hit _x/p3/a.go:3 NG-gui pkgfora webkit2gtk-4.1)" \
+    "$(hit _x/p4/a.go:3 NG-gui pkgfora gtk4)"
+}
+
 # Go inválido fora do build: string sem fim na linha e string crua sem
 # fim no arquivo são lidas assim mesmo.
 case_string_sem_fim() {
@@ -239,6 +275,8 @@ case_literal_palavras; report "F04 palavra, basename, .exe, .sock e escape" $?
 case_literal_container_mais; report "runc, buildah, ctr, minikube, k3s e k3d contam; kind não" $?
 case_cgo_e_generate; report "preâmbulo cgo e go:generate são lidos" $?
 case_cgo_pkg_config; report "toolkit de GUI no #cgo pkg-config conta" $?
+case_cgo_pkg_config_formas; report "formas da diretiva pkg-config, pelo go list" $?
+case_cgo_pkg_config_formas_fora; report "formas da diretiva pkg-config fora do build" $?
 case_string_sem_fim; report "string sem fim é lida" $?
 case_import_sem_barra; report "import sem barra não isenta literal" $?
 case_literal_em_teste; report "F09 literal conta em _test.go" $?
