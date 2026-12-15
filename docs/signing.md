@@ -25,8 +25,10 @@ Se o hash não bate, apague o arquivo e não instale. O OpenSSH que vem com o Wi
 Ainda no PowerShell, com o token espetado:
 
 ```powershell
-& "C:\Program Files\OpenSSH\ssh-keygen.exe" -t ed25519-sk -O resident -O verify-required -C "<seu e-mail>" -f "$env:USERPROFILE\.ssh\id_ed25519_sk"
+& "C:\Program Files\OpenSSH\ssh-keygen.exe" -t ed25519-sk -O resident -O verify-required -C "<principal>" -f "$env:USERPROFILE\.ssh\id_ed25519_sk"
 ```
+
+O `<principal>` é o mesmo identificador da linha da chave no `.github/allowed_signers` (fim deste doc): o repositório é público, então use um que possa ser público, como um nome neutro ou o e-mail `noreply` do GitHub, nunca um e-mail da organização.
 
 `resident` guarda a chave no token: noutra máquina, `ssh-keygen.exe -K` a recupera. `verify-required` pede o PIN do token além do toque. O arquivo `id_ed25519_sk` é só um identificador e não funciona sem o token.
 
@@ -34,9 +36,63 @@ Gere também a chave de reserva, no segundo token (seção 6).
 
 ## 3. Primeiro `allowed_signers` na main
 
-O instalador da seção 4 exige o `.github/allowed_signers` no ref e sai 2 sem ele. Antes de instalar, e antes de ligar o ruleset, o operador grava na `main` um commit dele com o arquivo, já com a chave principal e a de reserva (formato no fim deste doc), e o empurra.
+O instalador da seção 4 exige o `.github/allowed_signers` no ref e sai 2 sem ele, e o padrão é `origin/main`. Antes de a `main` ter o arquivo, não há de onde instalar o programa de assinatura para assinar o commit que o grava. O primeiro commit sai deste bootstrap, feito uma vez, antes de ligar o ruleset.
 
-Esse primeiro commit não tem como ser conferido pelo verificador de aprovação assinada: ainda não existe `allowed_signers` na `main` contra o qual verificá-lo. A confiança nele vem só de ser o operador quem o grava, antes de o ruleset existir. Daí em diante, mudar o arquivo é mudar caminho de governança e exige aprovação assinada por uma chave que já está nele.
+**Antes de tudo**, confira que o `git verify-commit` aceita um principal diferente do e-mail do committer. Isso não foi provado (ADR 0018, D05-93). A conferência não precisa do token: usa uma chave descartável num repositório temporário, com o `ssh-keygen` do Linux. Troque `<principal>` pelo que vai no `allowed_signers`:
+
+```bash
+t=$(mktemp -d)
+ssh-keygen -q -t ed25519 -N '' -f "$t/chave"
+printf '%s namespaces="git" %s\n' '<principal>' "$(cut -d' ' -f1,2 "$t/chave.pub")" >"$t/allowed_signers"
+git init -q "$t/r"
+git -C "$t/r" -c core.hooksPath=/dev/null -c user.name=teste -c user.email=outro@example.invalid \
+  -c gpg.format=ssh -c gpg.ssh.program=ssh-keygen -c user.signingkey="$t/chave" \
+  commit -q --allow-empty -S -m teste
+git -C "$t/r" -c gpg.ssh.program=ssh-keygen -c gpg.ssh.allowedSignersFile="$t/allowed_signers" verify-commit HEAD
+rm -rf "$t"
+```
+
+O `verify-commit` tem de sair 0 e citar o `<principal>`. Se ele recusar, pare e leve o caso ao ADR 0018 antes de gravar o arquivo.
+
+1. Num clone com a `main` atualizada em checkout e a árvore limpa, grave o arquivo com a chave principal e a de reserva (formato no fim deste doc) e faça o commit, ainda sem assinar:
+
+   ```bash
+   git fetch origin
+   git status            # nada a commitar, na main igual à origin/main
+   git add .github/allowed_signers
+   git commit -m "chore(governance): allowed_signers do operador"
+   ```
+
+2. Confira o commit local, que é o que o instalador vai copiar: o pai tem de ser a `origin/main`, o commit só pode trazer o `allowed_signers`, e os três arquivos instalados têm de ser os que você revisou.
+
+   ```bash
+   sha=$(git rev-parse HEAD)
+   git log --oneline origin/main.."$sha"     # um commit só
+   git show --stat "$sha"                    # só .github/allowed_signers
+   git show "$sha":.github/allowed_signers
+   git log -p "$sha" -- scripts/wsl-ssh-sign.sh scripts/wsl-ssh-sign.versions scripts/wsl-ssh-sign-install.sh
+   ```
+
+3. Instale a partir desse commit, pelo `--ref`, e aponte a chave:
+
+   ```bash
+   bash <(git show "$sha":scripts/wsl-ssh-sign-install.sh) --ref "$sha" --apply-git-config
+   git config --global user.signingkey /mnt/c/Users/<usuario-windows>/.ssh/id_ed25519_sk
+   ```
+
+4. Assine o mesmo commit, confira a assinatura e empurre:
+
+   ```bash
+   git commit --amend --no-edit -S
+   git verify-commit HEAD
+   git push origin HEAD:main
+   ```
+
+   O `--amend` muda o SHA, mas não a árvore: o `allowed_signers` instalado é o mesmo do commit assinado.
+
+5. Reinstale a partir da `origin/main` (seção 4), para o arquivo `SOURCE` da instalação apontar para o commit que está no remoto.
+
+O `--ref` local instala o que está no clone: só a conferência do passo 2 garante que é o que você revisou. Esse primeiro commit também não tem como ser conferido pelo verificador de aprovação assinada: ainda não existe `allowed_signers` na `main` contra o qual verificá-lo. A confiança nele vem só de ser o operador quem o grava, antes de o ruleset existir. Daí em diante, mudar o arquivo é mudar caminho de governança e exige aprovação assinada por uma chave que já está nele.
 
 ## 4. Instalar o programa de assinatura no WSL
 
@@ -82,5 +138,7 @@ Gere uma segunda chave, do mesmo jeito, num segundo token. A pública dela entra
 É do operador. Só o operador o muda, num commit dele, e o verificador usa sempre a versão da `main`; a cópia local vem do instalador, também da `main`. Formato, uma chave por linha:
 
 ```text
-<e-mail> namespaces="git" sk-ssh-ed25519@openssh.com AAAA...
+<principal> namespaces="git" sk-ssh-ed25519@openssh.com AAAA...
 ```
+
+O `<principal>` é público, como todo o arquivo: um nome neutro ou o e-mail `noreply` do GitHub, nunca um e-mail da organização (ADR 0018, D05-93).

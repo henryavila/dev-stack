@@ -12,7 +12,7 @@ Este ADR registra, depois do fato, a convenção que `scripts/modes_test.sh` con
 
 ## Decisão
 
-**Modos no índice** (em `scripts/` e em `scripts/hooks/`; as outras subpastas ficam fora):
+**Modos no índice** (em `scripts/` e em `scripts/hooks/`; as outras subpastas ficam fora até o D05-23, abaixo):
 
 | Arquivo | Modo | Por quê |
 |---|---|---|
@@ -22,6 +22,13 @@ Este ADR registra, depois do fato, a convenção que `scripts/modes_test.sh` con
 | `scripts/*.sh` sem shebang | 100644 | não roda sozinho |
 
 O shebang é lido do blob do índice, como o modo: um script apagado da árvore e ainda no índice não trava o `commit -a`.
+
+**Subpastas com lista de entradas** (decidido pelo operador em 2026-12-15, D05-23). O `modes_test.sh` passa a conferir também as subpastas de `scripts/`, por uma lista de entradas:
+- em 100755, só os pontos de entrada da distro dos agentes ([ADR 0019](0019-distro-dos-agentes.md)): `scripts/agent-distro/create.sh`, `setup.sh`, `verify.sh` e `vsock-probe.sh`;
+- em 100644, todo o resto das subpastas, inclusive `scripts/agent-distro/verify-sondas.sh` (biblioteca do `verify.sh`), `scripts/terms/` e `scripts/gate/`;
+- `scripts/hooks/` segue a linha própria da tabela acima.
+
+Uma entrada nova numa subpasta muda a lista no mesmo commit. **Ainda não implementado:** hoje o `modes_test.sh` pula toda subpasta, inclusive `scripts/agent-distro/`; os modos do índice já seguem a lista, e a conferência entra na próxima leva de código.
 
 **Auxiliares do verificador.** O que mora numa subpasta de `scripts/` ligada a um verificador, ou ao próprio `gate.sh`, é dado ou biblioteca dele, nunca ponto de entrada:
 
@@ -65,9 +72,9 @@ Nessas pastas, os `.sh`, `.awk`, `.txt` e `.tsv` estão em 100644. Os arquivos d
 - **Renomear as bibliotecas de teste das subpastas para `*_testlib.sh`** (D05-25): um padrão só, ao custo de mexer nos `source` de oito testes, sem fechar brecha.
 - **Deixar o `check-governance.sh` sair 1 sem `governance/`** (D05-26): o PR é recusado de qualquer forma, mas a mensagem diz "recusado" quando nada foi verificado.
 - **Auxiliares na raiz de `scripts/`.** Misturaria pontos de entrada com dados e bibliotecas, e cada um pediria uma exceção na regra de modos.
+- **`scripts/agent-distro/*.sh` inteira em 100755** (D05-23, a recomendação original): reprovaria o `verify-sondas.sh`, biblioteca em 100644 que o `verify.sh` só carrega depois de conferir.
+- **Manter as subpastas fora da conferência** (D05-23): a regra das subpastas ficaria só neste ADR e na revisão, e um auxiliar poderia virar executável sem aviso.
 
 ## Em aberto
 
-1. **Subpastas fora da conferência de modos.** O `modes_test.sh` pula toda subpasta de `scripts/`, inclusive `scripts/agent-distro/`, que tem scripts de entrada em 100755 (ADR 0019). As bibliotecas de `scripts/governance/` têm shebang e estão em 100644, o oposto da regra da raiz.
-   - Opção A, estender a conferência: `scripts/agent-distro/*.sh` em 100755, todo o resto das subpastas em 100644 (recomendada): custa poucas linhas no teste; fecha a brecha de um auxiliar virar executável.
-   - Opção B, manter como está: sem custo; a regra das subpastas fica só neste ADR e na revisão.
+Nenhum item. O único que havia (D05-23, subpastas na conferência de modos) foi decidido pelo operador em 2026-12-15 e está na Decisão, com "Ainda não implementado". O aceite deste ADR é do operador.

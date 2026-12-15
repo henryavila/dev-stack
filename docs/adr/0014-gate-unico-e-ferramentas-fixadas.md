@@ -58,6 +58,8 @@ O `scripts/tools.sh` baixa para `.tools/` (fora do git) e confere o SHA-256 de c
 
 O passo não recebe segredo e não muda o `runs-on` nem o `permissions: contents: read`. O gate não libera nada sozinho: num host local com a mesma restrição, a suíte falha até o operador liberar.
 
+**Imagem do runner fixada** (decidido pelo operador em 2026-12-15, D05-19). O git, o bash, o awk e o compilador C do gate vêm da imagem do runner, e também a restrição de user namespace que o `ci-userns.sh` libera (D05-82). O job `gate` do `ci.yml` fixa `runs-on: ubuntu-26.04`, a imagem em que o `ubuntu-latest` já roda e em que a CI ficou verde em 2026-12-15. Os dois jobs do `governance.yml`, hoje em `ubuntu-24.04`, sobem para `ubuntu-26.04` junto, para os verificadores e o gate rodarem na mesma imagem. Trocar a imagem passa a ser um PR explícito, nos dois workflows ao mesmo tempo. **Ainda não implementado:** hoje o `ci.yml` usa `ubuntu-latest` e o `governance.yml`, `ubuntu-24.04`; a troca entra na próxima leva de código.
+
 **`--ci`.** Pula só o `check-terms`, que na CI roda no job `terms-verifier` pelo `pull_request_target`, com o verificador da `main` e o segredo da lista (ADR 0016). O job `gate` roda código do PR e não recebe segredo. `--ci` só é aceito com `GITHUB_ACTIONS=true`; fora disso o gate sai 2. Os hooks nunca passam `--ci`. Flag desconhecida sai 2.
 
 ## Como é verificado
@@ -70,7 +72,7 @@ O passo não recebe segredo e não muda o `runs-on` nem o `permissions: contents
 - `scripts/ci-userns_test.sh`: o `ci-userns.sh` com `sudo`, `sysctl` e `unshare` falsos no `PATH` (chave em 1, em 0 e ausente; `sysctl` ausente; gravação recusada ou sem efeito na releitura; cada sonda que falha; argumento) e com o `unshare` real.
 - `scripts/ci-userns-step_test.sh`: lê o `ci.yml` como texto, sem parser YAML. Job é chave de dois espaços sob `jobs:`; passo é item `- ` sob o `steps:` do job. A coluna das chaves é a do primeiro caractere depois do `- ` (em `-   run: x`, a do `r`): contam a chave da linha do item e as das linhas seguintes nessa coluna, e linha mais funda (sob `with:`, por exemplo) não é do passo. Chave é texto que casa com `^[A-Za-z0-9_-]+:`; linha do passo que não casa (`"if"` entre aspas, a merge key `<<: *x`, linha entre o `- ` e a coluna das chaves) conta como chave desconhecida. O comando é um `run:` de uma linha. Confere que o passo do `ci-userns.sh` está no job `gate`, antes do `gate.sh --ci`, só com as chaves `run` e `name`, e recusa as mutações: passo removido, depois do gate, em outro job antes do `gate`; com `if:`, `continue-on-error:` ou `working-directory:`, também entre aspas; com `<<:`; `-   run:` com `if:` na coluna das chaves; e `run:` sob o `with:` de outra action. Passo em fluxo ou `run: |` não é lido, e o caso falha fechado.
 - Que o `sysctl` grava de verdade no runner e que as sondas passam lá, só a CI prova.
-- O verificador de governança (ADR 0017) recusa PR que tire uma linha de comando do `gate.sh`, apague um hook ou um job, ou acrescente exclusão ao `.golangci.yml` sem ADR novo.
+- O verificador de governança (ADR 0017) recusa PR que tire uma linha de comando do `gate.sh`, apague um hook ou um job, ou acrescente exclusão ao `.golangci.yml` sem ADR novo. Pela decisão D05-94, ainda não implementada, a conferência do `gate.sh` passa a ser por passo: recusa o passo cujo nome some.
 
 ## Consequências
 
@@ -81,6 +83,7 @@ O passo não recebe segredo e não muda o `runs-on` nem o `permissions: contents
 - O gate roda todos os passos sempre: fica lento à medida que os testes de scripts crescem.
 - A CI depende de `sudo` sem senha no runner, que os runners hospedados do GitHub dão. Num runner sem ele, ou com outra restrição de user namespace, o passo do `ci-userns.sh` falha antes do gate e diz o motivo.
 - O cartão de lints é um cartão a mais no M0, mas o código Go do D06 nasce já sob os lints.
+- Com a imagem fixada (D05-19), a CI só muda de resultado por commit; em troca, a imagem envelhece até alguém trocá-la num PR.
 
 ## Alternativas descartadas
 
@@ -90,9 +93,10 @@ O passo não recebe segredo e não muda o `runs-on` nem o `permissions: contents
 - **Cada lint do D01 chegar com o primeiro código que ele vigia** (D05-27): menos trabalho agora, mas o código nasceria fora da regra e o lint chegaria com dívida.
 - **Descobrir a declaração incompleta só ao chegar à ferramenta** (D05-20): o erro sai 2 do mesmo jeito, mas depois de um download inútil e de pastas criadas à toa.
 - **`check-terms` no job `gate` da CI.** O job roda código do PR; dar a ele o segredo da lista permitiria a um PR vazá-la.
+- **Fixar `ubuntu-24.04` no `ci.yml`** (D05-19, a recomendação original): trocaria a imagem em que o gate já roda verde pela anterior, sem ganho.
+- **Manter `ubuntu-latest`** (D05-19): a CI mudaria de resultado sem commit.
+- **Fixar só o `ci.yml` e deixar o `governance.yml` na 24.04** (D05-19): o gate e os verificadores rodariam em imagens diferentes, com git e awk diferentes.
 
 ## Em aberto
 
-1. **Imagem do runner sem versão.** O job `gate` usa `runs-on: ubuntu-latest`, que muda sozinha; os jobs do `governance.yml` fixam `ubuntu-24.04`. O git, o bash, o awk e o compilador C do gate vêm dessa imagem, e também a restrição de user namespace que o `ci-userns.sh` libera (D05-82).
-   - Opção A, fixar `ubuntu-24.04` no `ci.yml` (recomendada): custo de uma linha; o risco é a imagem envelhecer e a troca virar PR explícito.
-   - Opção B, manter `ubuntu-latest`: sem custo agora; o risco é a CI mudar de resultado sem commit.
+Nenhum item. O único que havia (D05-19, imagem do runner) foi decidido pelo operador em 2026-12-15 e está na Decisão. O aceite deste ADR é do operador.

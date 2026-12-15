@@ -12,7 +12,8 @@ Este ADR registra o que está na `main`: `scripts/wsl-ssh-sign.sh`, `scripts/wsl
 
 ## Decisão
 
-**Chave.** `ed25519-sk` gerada no token pelo `ssh-keygen.exe` do OpenSSH fixado, com `-O resident -O verify-required`: toque e PIN do token. O arquivo `id_ed25519_sk` do Windows é só um identificador e não assina sem o token. O `.github/allowed_signers` tem uma segunda chave, de reserva, num segundo token guardado offline; com o principal perdido, o operador aprova com a reserva e troca a chave perdida. Formato de cada linha: `<e-mail> namespaces="git" sk-ssh-ed25519@openssh.com AAAA...`.
+**Chave.** `ed25519-sk` gerada no token pelo `ssh-keygen.exe` do OpenSSH fixado, com `-O resident -O verify-required`: toque e PIN do token. O arquivo `id_ed25519_sk` do Windows é só um identificador e não assina sem o token. O `.github/allowed_signers` tem uma segunda chave, de reserva, num segundo token guardado offline; com o principal perdido, o operador aprova com a reserva e troca a chave perdida. Formato de cada linha: `<principal> namespaces="git" sk-ssh-ed25519@openssh.com AAAA...`.
+- **O principal pode ser público** (decidido pelo operador em 2026-12-15, D05-93). O repositório é público, e o primeiro campo de cada linha do `allowed_signers` fica no histórico. O principal é um identificador que pode ser público (um nome neutro ou o e-mail `noreply` do GitHub), nunca um e-mail da organização; o mesmo vale para o `-C` da chave no `docs/signing.md`. **Não provado:** que o `git verify-commit` aceita um principal diferente do e-mail do committer. Antes de gravar o primeiro `allowed_signers`, o operador confere isso com um commit assinado; se não aceitar, o principal volta à decisão.
 
 **OpenSSH do Windows fixado** em `scripts/wsl-ssh-sign.versions`, só atribuições `nome="valor"`, lidas linha a linha e nunca por `source`. Os valores abaixo são os de 2026-12-15; a fonte é o arquivo:
 
@@ -26,6 +27,8 @@ Este ADR registra o que está na `main`: `scripts/wsl-ssh-sign.sh`, `scripts/wsl
 | `openssh_dir` | `C:\Program Files\OpenSSH` |
 
 O operador confere o SHA-256 do MSI antes de instalar (`docs/signing.md`). O script confere a versão pelo banner: o primeiro campo de `ssh.exe -V` da pasta fixada tem de ser igual a `openssh_banner`. O OpenSSH que vem com o Windows (`System32\OpenSSH`) não é usado.
+- **Hash do `ssh-keygen.exe` instalado** (decidido pelo operador em 2026-12-15, D05-13). O `.versions` guarda também o SHA-256 do `ssh-keygen.exe` da pasta fixada, e o script o confere a cada assinatura, antes de chamá-lo; com hash diferente, não assina e sai 2, como na versão errada. Fecha um `ssh-keygen.exe` trocado na pasta com o mesmo banner. Custa uma linha no `.versions` e um hash por assinatura. **Ainda não implementado:** hoje só o banner do `ssh.exe` é conferido, e o hash do MSI só à mão, antes da instalação.
+- **Trocar a versão basta o `.versions`** (decidido pelo operador em 2026-12-15, D05-14). A decisão deste ADR é usar o OpenSSH do Windows fixado e conferido; o número mora no `.versions`, que é caminho de governança e só muda com aprovação assinada. Trocar a versão não pede ADR novo. A tabela acima vale como registro da data.
 
 **`wsl-ssh-sign.sh` é o `gpg.ssh.program`.**
 - Só `-Y sign` vai ao Windows. Qualquer outra chamada (`verify`, `find-principals`, `check-novalidate`, `-l`) vai sem mudança ao `ssh-keygen` do Linux: o `git verify-commit` funciona no WSL sem o Windows. Na CI o script não entra: o verificador fixa `gpg.ssh.program=ssh-keygen` (ADR 0017).
@@ -35,6 +38,7 @@ O operador confere o SHA-256 do MSI antes de instalar (`docs/signing.md`). O scr
 - Recusa rodar (2) se a pasta dele, ou uma acima, tem `.git`: dentro do clone, trocar de branch trocaria o código que assina, que tem interop com o Windows e acesso ao token.
 
 **Instalação fora do clone.** `wsl-ssh-sign-install.sh` lê `scripts/wsl-ssh-sign.sh`, `scripts/wsl-ssh-sign.versions` e `.github/allowed_signers` do banco de objetos do git num ref (`--ref`, padrão `origin/main`), nunca da árvore de trabalho, e os grava em `~/.local/share/devstack-dev/signing/` (`--dest`, caminho absoluto fora de qualquer repositório), com modos 0755 e 0644 e um arquivo `SOURCE` com o ref e o commit. O destino é um link trocado de uma vez; a instalação anterior é apagada. Com `--apply-git-config`, grava `gpg.format ssh`, `gpg.ssh.program` e `gpg.ssh.allowedSignersFile` em `--global`; sem ele, só imprime os comandos. Sai 2 sem algum dos três arquivos no ref.
+- **Bootstrap do primeiro commit assinado** (decidido pelo operador em 2026-12-15, D05-92). Antes de a `main` ter o `.github/allowed_signers`, o padrão `origin/main` sai 2, e o operador não tem como instalar o programa para assinar o commit que grava o arquivo. O `docs/signing.md` (seção 3) descreve o caminho: o operador confere o commit local que traz o arquivo, instala com `--ref <sha local>`, assina esse commit com `git commit --amend -S`, confere com `git verify-commit` e depois reinstala da `origin/main`. O `--ref` local instala o que está no clone: só a conferência do operador garante que é o que ele revisou.
 
 **Fluxo de aprovação** (`docs/signing.md`): de um clone com a `main` limpa em checkout, sem fazer checkout da branch do PR, `git commit-tree -S "<branch>^{tree}" -p <branch>`, `git verify-commit` e `git push` do commit para a branch. A árvore é a do topo revisado, então o commit é vazio. Nenhum hook nem arquivo do PR roda.
 - **`commit-tree -S`, não `commit -S --allow-empty`** (decidido pelo operador em 2026-12-15, D05-15). O escopo descrevia a aprovação como `git commit -S --allow-empty` no topo da branch. Vale o código e o doc: o `commit-tree` dá o mesmo commit vazio sem checkout da branch do PR, então nenhum hook nem arquivo do PR roda. O escopo (`.ai/plans/2026-12-14-devstack-escopo.md`) passou a citar o `commit-tree`.
@@ -50,7 +54,8 @@ O operador confere o SHA-256 do MSI antes de instalar (`docs/signing.md`). O scr
 
 - O agente, sem interop (ADR 0019), não chega ao `ssh-keygen.exe` nem ao token. O operador assina com toque, um commit por vez.
 - O código que assina e a lista de chaves aceitas mudam só quando o operador reinstala a partir da `main` conferida.
-- Trocar a versão do OpenSSH passa por mudar o `.versions` na `main` (caminho de governança), instalar o MSI novo e reinstalar. Se isso pede também ADR novo está em aberto.
+- Trocar a versão do OpenSSH passa por mudar o `.versions` na `main` (caminho de governança), instalar o MSI novo e reinstalar, sem ADR novo (D05-14). A troca não tem revisão de desenho; a assinatura do operador a mitiga.
+- O primeiro commit assinado sai do bootstrap com `--ref` local (D05-92), e a confiança nele vem da conferência do operador, como a do primeiro `allowed_signers` (ADR 0017).
 - O conteúdo e o identificador da chave passam por uma pasta do `%TEMP%` do Windows durante a assinatura.
 
 ## Alternativas descartadas
@@ -60,10 +65,11 @@ O operador confere o SHA-256 do MSI antes de instalar (`docs/signing.md`). O scr
 - **Programa de assinatura apontado para o clone:** trocar de branch trocaria o código que assina.
 - **PGP ou X.509:** o verificador só aceita assinatura SSH (ADR 0017).
 - **Aprovar com `git commit -S --allow-empty`** (D05-15): pede checkout da branch do PR, e os hooks e arquivos dela rodariam no host do operador.
+- **Conferir só o banner e o hash do MSI** (D05-13): um `ssh-keygen.exe` trocado na pasta, com o mesmo banner, assinaria; o risco é baixo, porque a pasta fica em `Program Files` e trocá-la pede administrador, mas o custo de fechar é uma linha.
+- **ADR novo a cada troca de versão do OpenSSH** (D05-14): o desenho não muda com o número, e o `.versions` já pede aprovação assinada.
+- **E-mail da organização como principal** (D05-93): o endereço ficaria público no histórico do repositório.
+- **Deixar o bootstrap sem documentar** (D05-92): o operador não teria como assinar o commit que grava o primeiro `allowed_signers`.
 
 ## Em aberto
 
-1. **Hash do OpenSSH instalado.** O `openssh_sha256` é do MSI e só é conferido à mão, antes da instalação. O script confere o banner do `ssh.exe`, não o binário do `ssh-keygen.exe`. (a) manter; (b) guardar no `.versions` o SHA-256 do `ssh-keygen.exe` instalado e conferi-lo a cada assinatura. **Recomendação:** (b): custa uma linha a mais no `.versions` e um hash por assinatura, e fecha um `ssh-keygen.exe` trocado na pasta com o mesmo banner. O risco de (a) é baixo, porque a pasta fica em `Program Files` e trocá-la pede administrador.
-2. **Trocar a versão do OpenSSH pede ADR novo?** (a) não: a decisão deste ADR é usar o OpenSSH do Windows fixado e conferido pelo banner, e o número mora no `.versions`, que é caminho de governança e só muda com aprovação assinada; (b) sim: cada troca ganha um ADR que substitui este. **Recomendação:** (a). Custo: a tabela acima envelhece e vale só como registro da data. O risco é uma troca de versão sem revisão de desenho, o que a assinatura do operador mitiga.
-3. **Bootstrap do primeiro commit assinado** (D05-92). O instalador sai 2 sem o `.github/allowed_signers` no ref, e o padrão é `origin/main`. Antes de a `main` ter o arquivo, o operador não tem como instalar o programa de assinatura para assinar o commit que o grava. O caminho que fecha é instalar com `--ref <sha local>` do commit que traz o arquivo, conferido antes, e depois assiná-lo com `git commit --amend -S`. O `docs/signing.md` (seção 3) não descreve isso. **Recomendação:** documentar o bootstrap no `docs/signing.md`, com a conferência do commit local antes do `--ref`. Custo: só texto. Risco: o `--ref` local instala o que está no clone, e só a conferência do operador garante que é o que ele revisou.
-4. **O primeiro campo do `allowed_signers` é público** (D05-93). O repositório é público, e a linha de cada chave começa pelo principal; o formato acima diz `<e-mail>`. **Recomendação:** usar um principal que possa ser público (um nome neutro ou o e-mail `noreply` do GitHub), nunca um e-mail da organização, e trocar o `<e-mail>` do formato e do `-C` do `docs/signing.md` por esse principal. Custo: texto aqui e no `docs/signing.md`, e conferir que o `git verify-commit` aceita um principal diferente do e-mail do committer. Risco de não decidir: o endereço da primeira coluna fica público no histórico do repositório.
+Nenhum item. Os quatro que havia (D05-13, 14, 92 e 93) foram decididos pelo operador em 2026-12-15 e estão na Decisão; o D05-13 diz "Ainda não implementado", e o D05-93 pede ao operador uma conferência antes do uso. O aceite deste ADR é do operador.

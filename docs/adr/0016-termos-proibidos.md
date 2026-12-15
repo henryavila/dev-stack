@@ -72,6 +72,8 @@ Tag anotada de commit tem os cabeçalhos e a mensagem conferidos, e o commit del
 - **Termo fora da árvore** (decidido pelo operador em 2026-12-15, D05-05): o `pre-push` e o `terms-verifier` conferem também a mensagem de commit, a mensagem de tag anotada e o nome da ref, com a mesma saída sem termo. No PR, a ref é a branch do head; tag não há.
 - **Extensão pelo HARD GATE do repositório público** (nada da organização entra no repositório, `CLAUDE.md`), junto com a D05-05: os cabeçalhos do commit (autor e committer com nome e e-mail, `mergetag`, cabeçalho extra) e da tag (nome interno, `tagger`), a assinatura também (o `gpgsig` com as linhas de continuação e o bloco do fim da tag, porque um marcador falso esconderia texto livre) e, no PR, o título e a descrição, que chegam à `main` pela mensagem do merge commit. A extensão vem do HARD GATE de repositório público (ratificado pelo operador em 2026-12-15).
 
+**Push direto na `main`** (decidido pelo operador em 2026-12-15, D05-03). O `ci.yml` roda no `push` da `main` com `--ci`, que pula o `check-terms`, e o `governance.yml` só roda em PR: um push direto só passa pelo `pre-push` local. O ruleset da `main` exige PR, sem bypass, e o push direto deixa de existir. É um campo do ruleset, no passo a passo do D05-01 ([ADR 0017](0017-governanca-protegida.md)), sem código. Consequência: quando o ruleset ligar, as levas fecham por PR, com a aprovação assinada do operador, e não mais por push direto da `main`. **Ainda não feito:** o ruleset não está ligado, e até lá o push direto só passa pelo `pre-push`.
+
 ## Como é verificado
 
 - `scripts/check-terms_test.sh`: sem lista e lista vazia saem 2, a variável vence o arquivo, caixa diferente, binário, termo no nome, symlink, submódulo, locale, BOM e CR, `TMPDIR` inválido sai 2 e termina limpo, nenhum termo da suíte é literal em arquivo versionado, `git replace` não troca o blob lido.
@@ -90,7 +92,7 @@ Tag anotada de commit tem os cabeçalhos e a mensagem conferidos, e o commit del
   - no `pre-push` e no `terms-verifier`, os cabeçalhos de cada commit (autor, committer, `mergetag`, `gpgsig`, cabeçalho extra) e de cada tag anotada (nome interno, `tagger`), com a assinatura, também são conferidos; no PR, o título e a descrição também. Essa extensão vem do HARD GATE de repositório público (ratificado pelo operador em 2026-12-15).
 - Custo: o tempo do `--objects` cresce com o número de commits. Por commit, um `git ls-tree`, um `git log` e um `awk`; por caminho distinto, um `grep`; por blob distinto, um `git cat-file` e um `grep`. O `pre-push` de um push por URL e o de uma branch nova sem refs de rastreio varrem o histórico inteiro: os 297 commits deste repositório levam cerca de 10 s (antes do cache por caminho, cerca de 32 s). Um PR comum tem poucos commits. A assinatura também é conferida: o base64 não tem `-` nem acento, e um termo de 8 ou mais caracteres casa com ele por acaso com probabilidade desprezível; um termo curto (3 ou 4 letras) ou uma palavra da armadura (`ssh`, `begin`, `signature`) casa por acaso, e o mesmo vale para conteúdo em base64, como o `go.sum`. Se acontecer, o remédio é assinar de novo ou ajustar a lista. Um falso positivo numa mensagem se corrige com `commit --amend` ou `rebase`; num nome de ref, renomeando a branch; no título ou na descrição, editando o PR.
 - O que continua fora:
-  - push direto na `main` (D05-03, em aberto abaixo): não passa pelo `terms-verifier`;
+  - até o ruleset ligar, push direto na `main`: não passa pelo `terms-verifier` (D05-03, na Decisão);
   - uma tag ou um commit sem cabeçalho `encoding` gravado em outra codificação: o git não converte, e o texto é conferido como está;
   - o que o GitHub acrescenta à mensagem do merge commit além do título, da descrição e do nome da branch (o número do PR e o dono da branch).
 - Quem não tem a lista não consegue rodar o gate completo: o `check-terms` sai 2. É de propósito.
@@ -107,9 +109,8 @@ Tag anotada de commit tem os cabeçalhos e a mensagem conferidos, e o commit del
 - **Aceitar termo na mensagem de commit, na de tag ou no nome da ref** (D05-05): um nome real chegaria ao `git log` público.
 - **Conferir o objeto do commit cru (`git cat-file`).** Lê a mensagem sem converter o `encoding`: o termo acentuado de um commit em ISO-8859-1 passaria.
 - **Rótulo `mensagem:` como um caminho.** Um arquivo chamado `mensagem` daria a mesma linha.
+- **Job de termos no `push` da `main`, com o segredo** (D05-03): o código seria o da própria `main`, mas o job acusaria depois do fato, com o termo já público.
 
 ## Em aberto
 
-1. **Push direto na `main`.** O `ci.yml` roda no `push` da `main` com `--ci`, que pula o `check-terms`, e o `governance.yml` só roda em PR. Um push direto só passa pelo `pre-push` local.
-   - Opção A, o ruleset exige PR para a `main`, sem bypass (recomendada): sem código; depende da configuração fora do repositório, que só o operador muda.
-   - Opção B, um job de termos no `push` da `main`, com o segredo (o código é o da própria `main`): acusa depois do fato, quando o termo já está público.
+Nenhum item. O único que havia (D05-03, push direto na `main`) foi decidido pelo operador em 2026-12-15 e está na Decisão. O aceite deste ADR é do operador.

@@ -25,6 +25,8 @@ Vale ao mexer nos workflows, no verificador de governança, no programa de assin
 | PR de fork é recusado | [0017](../../docs/adr/0017-governanca-protegida.md) |
 | Assine só pelo `ssh-keygen.exe` do OpenSSH fixado no `.versions`, com chave `ed25519-sk` e toque | [0018](../../docs/adr/0018-assinatura-de-commit-no-wsl.md) |
 | O programa de assinatura roda da cópia instalada fora do clone, nunca do clone | [0018](../../docs/adr/0018-assinatura-de-commit-no-wsl.md) |
+| Troque a versão do OpenSSH só pelo `.versions`, sem ADR novo; a troca é caminho de governança e pede aprovação assinada | [0018](../../docs/adr/0018-assinatura-de-commit-no-wsl.md) |
+| O principal do `allowed_signers` (e o `-C` da chave) é um identificador que pode ser público, nunca e-mail da organização | [0018](../../docs/adr/0018-assinatura-de-commit-no-wsl.md) |
 | A distro dos agentes fica sem interop, automount, WSLg, GPU e sudo | [0019](../../docs/adr/0019-distro-dos-agentes.md) |
 | O token do agente não tem permissão de administração; o operador o confere fora da distro | [0019](../../docs/adr/0019-distro-dos-agentes.md) |
 | Rode o `verify.sh` pela cópia de root, com `env -i` e sem shell de login | [0019](../../docs/adr/0019-distro-dos-agentes.md) |

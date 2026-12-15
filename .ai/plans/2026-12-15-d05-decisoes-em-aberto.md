@@ -8,75 +8,83 @@ O ADR 0022 já foi aceito e não tem itens em aberto. Um item que aparece em mai
 
 Os 8 itens prioritários (D05-01, 04, 05, 06, 16, 27, 28 e 39) foram decididos pelo operador em 2026-12-15. Na mesma data, à tarde, ele decidiu o D05-82 e, em lote pela recomendação, os D05-08, 10, 11, 12, 15, 18, 20, 21, 22, 24, 25 e 26. Todos estão em "Decididos".
 
-Os próximos a decidir são os que sobram de "Antes de ligar o ruleset": D05-02, 03, 07, 09, 13, 14, 17, 19 e 23, mais os achados novos D05-90 a D05-95.
+À noite, ele decidiu pela recomendação os 15 de "Antes de ligar o ruleset": D05-02, 03, 07, 09, 13, 14, 17, 19 e 23 e os achados novos D05-90 a D05-95. Nos D05-19 e D05-23, a recomendação foi revista antes da pergunta: a imagem fixada é a `ubuntu-26.04`, não a `ubuntu-24.04` que o ADR recomendava, e as subpastas seguem uma lista de entradas, porque a regra antiga reprovaria o `verify-sondas.sh` da L3A. Nenhum item bloqueia mais o ruleset; os próximos a decidir são os de "Antes do D06".
 
 ## Decididos
 
 Em todos, o operador escolheu a recomendação. Cada decisão está registrada na seção "Decisão" do ADR, com a marca "(decidido pelo operador em 2026-12-15, D05-NN)". A coluna Implementação diz onde ela está:
-- **Implementado na leva 3:** D05-04 e 05 (cartão L3B), 06 (L3C), 16 (L3A) e 28 (L3D), na junção das L3A–L3D. A prova real da sonda do D05-16 continua com o operador, na distro.
-- **Implementação no cartão L3E:** D05-82, que ainda não está nessa junção.
-- **Só texto:** D05-08, 10, 11, 12, 15 e 25. O ADR e, quando era o caso, o escopo (`2026-12-14-devstack-escopo.md`) já dizem o decidido; não há código a fazer.
-- **Próxima leva de código:** D05-18, 20, 21, 22, 24 e 26 (seção abaixo). O ADR diz "Ainda não implementado", e o código atual continua com a brecha até lá.
+- **Implementado na leva 3:** D05-04 e 05 (cartão L3B), 06 (L3C), 16 (L3A), 28 (L3D) e 82 (L3E), na `main` com a CI verde. A prova real da sonda do D05-16 continua com o operador, na distro, e pede antes o modo do D05-91.
+- **Só texto:** D05-08, 09, 10, 11, 12, 14, 15, 17 e 25. O ADR e, quando era o caso, o escopo (`2026-12-14-devstack-escopo.md`) já dizem o decidido; não há código a fazer.
+- **Texto já escrito:** D05-92 e 93, no ADR 0018 e no `docs/signing.md`. O D05-93 pede ao operador uma conferência antes do primeiro `allowed_signers`.
+- **Campo do ruleset:** D05-02 e 03 entram no passo a passo do D05-01; o ADR já diz o decidido. Os comentários do D05-02 no `governance.yml` e no `check-governance.sh` mudam com o D05-19.
+- **Próxima leva de código:** D05-07, 13, 18, 19, 20, 21, 22, 23, 24, 26, 90, 91, 94 e 95 (seção abaixo). O ADR diz "Ainda não implementado", e o código atual continua com a brecha até lá.
 - **Outros cartões:** D05-01 (operador, depois da sonda), 27 (lints com o D06) e 39 (D06). O ADR de cada um diz o que ainda não foi feito.
 
 | # | ADR | Decisão do operador | Implementação |
 |---|---|---|---|
 | D05-01 | [0017](../../docs/adr/0017-governanca-protegida.md) | O orquestrador prepara um passo a passo para o operador: commit do `.github/allowed_signers` com a chave principal e a de reserva, e ruleset da `main` com os checks `governance-verifier`, `terms-verifier` e `gate` obrigatórios, só merge commit e origem dos checks fixada no app do GitHub Actions. Quem liga é o operador, só depois que a sonda do D05-16 passar. | operador, depois da sonda |
+| D05-02 | [0017](../../docs/adr/0017-governanca-protegida.md) | O ruleset exige branch atualizada antes do merge; a fila de merge fica descartada. No `merge_group`, o workflow vem do commit da fila, que inclui o PR, e o `governance.yml` não lê esse evento. | campo do ruleset no passo a passo do D05-01 (ADR 0017); os comentários do `governance.yml` e do `check-governance.sh` mudam com o D05-19 |
+| D05-03 | [0016](../../docs/adr/0016-termos-proibidos.md), [0017](../../docs/adr/0017-governanca-protegida.md) | O ruleset exige PR para a `main`, sem bypass. Quando ele ligar, as levas fecham por PR, com a aprovação assinada, e não mais por push direto. | campo do ruleset no passo a passo do D05-01 (ADRs 0016 e 0017) |
 | D05-04 | [0016](../../docs/adr/0016-termos-proibidos.md) | O `terms-verifier` confere a árvore de cada commit de `base..head` do PR, não só a do head. | implementado, cartão L3B (ADR 0016) |
 | D05-05 | [0016](../../docs/adr/0016-termos-proibidos.md) | O `pre-push` e o `terms-verifier` conferem também a mensagem de commit, a mensagem de tag anotada e o nome da ref, com a mesma saída sem termo. | implementado, cartão L3B (ADR 0016) |
 | D05-06 | [0017](../../docs/adr/0017-governanca-protegida.md) | A pasta `.ai/memory/` inteira vira caminho de governança. | implementado, cartão L3C (ADR 0017) |
+| D05-07 | [0017](../../docs/adr/0017-governanca-protegida.md) | Lista de `# shellcheck disable=` permitidos sem ADR, em `scripts/governance/`, com motivo na mesma linha, só com o `SC2329`. | próxima leva de código |
 | D05-08 | [0017](../../docs/adr/0017-governanca-protegida.md) | Os falsos positivos do R4 (`needs: [` em várias linhas e `name:` com `\` em aspas duplas) ficam aceitos; o autor reescreve a linha. | só texto (ADR 0017) |
+| D05-09 | [0017](../../docs/adr/0017-governanca-protegida.md) | Só a assinatura: o head de aprovação não precisa ser vazio. | só texto (ADR 0017) |
 | D05-10 | [0017](../../docs/adr/0017-governanca-protegida.md) | Vale o código: o R4 reserva os dois nomes de check, `governance-verifier` e `terms-verifier`; o escopo passa a dizer "os nomes". | só texto (ADR 0017 e escopo) |
 | D05-11 | [0017](../../docs/adr/0017-governanca-protegida.md) | Vale o código: `scripts/` inteira e os arquivos e pastas de agente em qualquer pasta são governança; o escopo passa a citá-los, com a `.ai/memory/` da D05-06. | só texto (ADR 0017 e escopo) |
 | D05-12 | [0017](../../docs/adr/0017-governanca-protegida.md) | Vale o código: o R5 pega `go.mod` e `go.work` em qualquer pasta e `.go` novo fora de `internal/` e `cmd/`; o escopo passa a citá-los. | só texto (ADR 0017 e escopo) |
+| D05-13 | [0018](../../docs/adr/0018-assinatura-de-commit-no-wsl.md) | Guardar no `.versions` e conferir a cada assinatura o SHA-256 do `ssh-keygen.exe` instalado. | próxima leva de código |
+| D05-14 | [0018](../../docs/adr/0018-assinatura-de-commit-no-wsl.md) | Trocar a versão do OpenSSH basta o `.versions`, sem ADR novo. | só texto (ADR 0018) |
 | D05-15 | [0018](../../docs/adr/0018-assinatura-de-commit-no-wsl.md) | Vale o código e o doc: a aprovação usa `git commit-tree -S`; o escopo passa a citá-lo no lugar de `commit -S --allow-empty`. | só texto (ADR 0018 e escopo) |
 | D05-16 | [0019](../../docs/adr/0019-distro-dos-agentes.md) | Antes do ruleset, uma sonda no `verify.sh` tenta alcançar o servidor 9P do Windows pelo vsock e falha se conectar. Se conectar de verdade, o desenho da distro muda (por exemplo, outra VM) num ADR novo. | implementado, cartão L3A (ADR 0019); prova real com o operador |
+| D05-17 | [0019](../../docs/adr/0019-distro-dos-agentes.md) | Os cinco itens não provados da distro (leitura direta, rede local, NAT, OSC 52 e primeira abertura do Ubuntu) ficam como limite aceito. | só texto (ADR 0019) |
 | D05-18 | [0019](../../docs/adr/0019-distro-dos-agentes.md) | O `verify.sh` procura o `wsl.exe` e o `cmd.exe` na união do `PATH` de quem chamou com os diretórios fixos do sistema; `PATH` vazio conta como só os fixos. | próxima leva de código |
+| D05-19 | [0014](../../docs/adr/0014-gate-unico-e-ferramentas-fixadas.md) | O `ci.yml` fixa `ubuntu-26.04`, e o `governance.yml` sobe para `ubuntu-26.04` junto, para os dois ficarem iguais. A CI ficou verde na 26.04 em 2026-12-15. | próxima leva de código |
 | D05-20 | [0014](../../docs/adr/0014-gate-unico-e-ferramentas-fixadas.md) | O `tools.sh` valida a declaração inteira logo depois de ler o arquivo, antes de criar pasta ou baixar. | próxima leva de código |
 | D05-21 | [0015](../../docs/adr/0015-limites-e-cobertura.md) | O `check-limits.sh` mede só o tamanho dos `.awk` do gate (≤ 400 linhas). | próxima leva de código |
 | D05-22 | [0005](../../docs/adr/0005-hooks-como-processo.md), [0015](../../docs/adr/0015-limites-e-cobertura.md) | 0015: o `check-limits.sh` mede o shell sem `.sh` pelo mesmo critério de shebang do shellcheck. 0005: em `catalog/` e `packs/`, o hook usa `.sh` minúsculo, conferido quando o primeiro hook entrar. | próxima leva de código (a parte do catálogo, com o primeiro hook) |
+| D05-23 | [0021](../../docs/adr/0021-modos-de-script-e-auxiliares-do-gate.md) | O `modes_test.sh` confere as subpastas com lista de entradas: `create`, `setup`, `verify` e `vsock-probe` em 100755; o resto das subpastas (inclusive `terms/` e `gate/`) em 100644. | próxima leva de código |
 | D05-24 | [0021](../../docs/adr/0021-modos-de-script-e-auxiliares-do-gate.md) | O gate recusa `*_test.sh` em subpasta de `scripts/`. | próxima leva de código |
 | D05-25 | [0021](../../docs/adr/0021-modos-de-script-e-auxiliares-do-gate.md) | Os dois nomes atuais das bibliotecas de teste das subpastas ficam aceitos. | só texto (ADR 0021) |
 | D05-26 | [0021](../../docs/adr/0021-modos-de-script-e-auxiliares-do-gate.md) | O `check-governance.sh` confere as bibliotecas antes do `source` e sai 2 sem elas. | próxima leva de código |
 | D05-27 | [0002](../../docs/adr/0002-dependencias-nucleo-e-teto-por-pacote.md), [0003](../../docs/adr/0003-efeitos-executor-so-leitura-e-sandbox.md), [0004](../../docs/adr/0004-tipo-secret.md), [0008](../../docs/adr/0008-estado-do-host.md), [0009](../../docs/adr/0009-contrato-de-plataforma.md), [0012](../../docs/adr/0012-estrategia-de-testes.md), [0014](../../docs/adr/0014-gate-unico-e-ferramentas-fixadas.md) | Os lints do D01 que faltam (AP-2, AP-5, AP-14, motor atrás de `tee`, plataforma, caminho absoluto, segredo, assert de texto, sem `eval`, sem `grep -q` em pipe, sem caminho de outro repositório) entram num cartão de gate próprio, com fixtures negativas, na mesma leva do D06. Plataforma e caminho absoluto ficam proibidos fora de `internal/platform/`. O segredo é vigiado por um analisador próprio, não pelo `forbidigo`. | cartão de lints com o D06 |
 | D05-28 | [0001](../../docs/adr/0001-modelo-de-recursos-e-providers.md), [0002](../../docs/adr/0002-dependencias-nucleo-e-teto-por-pacote.md) | A árvore de `internal/` fica fechada: cada linha do `scripts/gate-packages.txt` vira pacote exato, e a lista nomeia os dez providers, os três adaptadores e `ui/cli`. Subpacote novo pede ADR e uma linha na lista. | implementado, cartão L3D (ADRs 0001, 0002 e 0014) |
 | D05-39 | [0004](../../docs/adr/0004-tipo-secret.md) | O `Secret` implementa `fmt.Formatter` e `slog.LogValuer` com máscara fixa; `MarshalJSON` e `MarshalText` falham; o valor só sai por um método de nome único, que o analisador do D05-27 vigia. | D06 (Secret) |
-| D05-82 | [0019](../../docs/adr/0019-distro-dos-agentes.md) | Mantém a falha das suítes que pedem `unshare -r` e garante o ambiente no host da CI já, sem esperar o D04: o job `gate` libera o user namespace sem privilégio no runner (o sysctl do AppArmor) antes do gate. Sai de "Dependem do D04". | decidido pelo operador em 2026-12-15; implementação no cartão L3E (ADRs 0014 e 0019) |
+| D05-82 | [0019](../../docs/adr/0019-distro-dos-agentes.md) | Mantém a falha das suítes que pedem `unshare -r` e garante o ambiente no host da CI já, sem esperar o D04: o job `gate` libera o user namespace sem privilégio no runner (o sysctl do AppArmor) antes do gate. Sai de "Dependem do D04". | implementado, cartão L3E (ADRs 0014 e 0019) |
+| D05-90 | [0017](../../docs/adr/0017-governanca-protegida.md) | `gate` fica reservado no R4, aceito só no job `gate` do `ci.yml`. | próxima leva de código |
+| D05-91 | [0019](../../docs/adr/0019-distro-dos-agentes.md) | Um modo novo do `create.sh` recopia como root só o `verify.sh`, o `verify-sondas.sh` e o `vsock-probe.sh` numa distro existente e roda o `verify.sh`, com a descrição no `docs/agent-distro.md`. | próxima leva de código, antes da prova real da sonda |
+| D05-92 | [0018](../../docs/adr/0018-assinatura-de-commit-no-wsl.md) | Bootstrap do primeiro commit assinado no `docs/signing.md`: conferir o commit local, instalar com `--ref <sha local>` e assinar com `commit --amend -S`. | texto já escrito (`docs/signing.md`, seção 3, e ADR 0018) |
+| D05-93 | [0018](../../docs/adr/0018-assinatura-de-commit-no-wsl.md) | O principal do `allowed_signers` é um identificador que pode ser público, nunca e-mail da organização. Antes do uso, conferir que o `git verify-commit` aceita principal diferente do e-mail do committer (não provado). | texto já escrito (ADR 0018 e `docs/signing.md`); a conferência é do operador |
+| D05-94 | [0017](../../docs/adr/0017-governanca-protegida.md) | O R3 compara o `gate.sh` por passo: recusa o passo cujo nome some; a edição dentro de um passo fica com o R2 e a revisão. | próxima leva de código |
+| D05-95 | [0017](../../docs/adr/0017-governanca-protegida.md) | O R3 recusa linha nova ou alterada com `shell:` ou `defaults:` em workflow, sem ADR novo. | próxima leva de código |
 
 **Extensão ratificada.** A L3B estendeu o verificador de termos aos cabeçalhos do commit e da tag (autor, committer, e-mail, assinatura) e ao título e à descrição do PR, além do que o D05-05 pedia. O operador ratificou a extensão em 2026-12-15; o [ADR 0016](../../docs/adr/0016-termos-proibidos.md) já a registra assim.
 
 ## Próxima leva de código
 
-Os seis itens decididos com código a fazer formam um cartão futuro (ou mais de um, se o orquestrador dividir). Todos tocam `scripts/`, que é caminho de governança. Cada um chega com um caso de teste e tira o "Ainda não implementado" do ADR.
+Os catorze itens decididos com código a fazer formam a leva 4 (um cartão ou mais, se o orquestrador dividir). Todos tocam `scripts/` ou `.github/`, que são caminho de governança. Cada um que muda comportamento chega com um caso de teste, e todos tiram o "Ainda não implementado" do ADR. O D05-91 vem antes da prova real da sonda do vsock (D05-16).
 
 | # | O que muda | Onde |
 |---|---|---|
+| D05-07 | lista de códigos de `# shellcheck disable=` aceitos sem ADR, só com motivo na mesma linha, começando com o `SC2329` | arquivo de dados novo em `scripts/governance/` (100644, com linha na tabela de auxiliares do ADR 0021), `scripts/governance/controls.sh` e `scripts/check-governance_controls_test.sh` (ADR 0017) |
+| D05-13 | SHA-256 do `ssh-keygen.exe` no `.versions`, conferido antes de cada assinatura; hash diferente sai 2 sem assinar | `scripts/wsl-ssh-sign.versions`, `scripts/wsl-ssh-sign.sh`, `scripts/wsl-ssh-sign_test.sh` e `docs/signing.md` (ADR 0018) |
 | D05-18 | busca do `wsl.exe` e do `cmd.exe` na união do `PATH` com os fixos | `scripts/agent-distro/verify.sh` e a suíte do verify (ADR 0019) |
+| D05-19 | `runs-on: ubuntu-26.04` no job `gate` e nos dois jobs do `governance.yml`; junto, os comentários de cabeçalho do `governance.yml` e do `check-governance.sh` passam a dizer branch atualizada, sem fila de merge (D05-02) | `.github/workflows/ci.yml`, `.github/workflows/governance.yml` e `scripts/check-governance.sh` (ADRs 0014 e 0017) |
 | D05-20 | validação da declaração inteira antes de qualquer efeito | `scripts/tools.sh` e `scripts/tools_test.sh` (ADR 0014) |
 | D05-21 | teto de 400 linhas para `.awk` | `scripts/check-limits.sh` e a suíte dele (ADR 0015) |
 | D05-22 | teto para shell sem `.sh`, pelo shebang | `scripts/check-limits.sh` e a suíte dele (ADR 0015); a regra do `.sh` minúsculo no catálogo fica para o primeiro hook (ADR 0005) |
+| D05-23 | conferência das subpastas de `scripts/` com lista de entradas | `scripts/modes_test.sh` (ADR 0021) |
 | D05-24 | recusa de `*_test.sh` em subpasta | `scripts/gate.sh` e `scripts/gate_test.sh` (ADR 0021) |
-| D05-26 | biblioteca ausente sai 2 | `scripts/check-governance.sh` e a suíte dele (ADR 0021); cabe no mesmo cartão do 0017 que o D05-07, se ele for decidido antes |
+| D05-26 | biblioteca ausente sai 2 | `scripts/check-governance.sh` e a suíte dele (ADR 0021); cabe no mesmo cartão do 0017 que o D05-07 |
+| D05-90 | `gate` reservado no R4, aceito só no job `gate` do `ci.yml` | `scripts/check-governance.sh` (lista dos nomes reservados) e `scripts/check-governance_names_test.sh` (ADR 0017) |
+| D05-91 | modo do `create.sh` que, numa distro existente, recopia como root os três arquivos de um ref conferido e roda o `verify.sh` | `scripts/agent-distro/create.sh`, `scripts/agent-distro_test.sh` e `docs/agent-distro.md` (ADR 0019) |
+| D05-94 | R3 compara o `gate.sh` por passo (o nome dado ao `run_step`) | `scripts/governance/gate-steps.awk`, `scripts/governance/controls.sh` e `scripts/check-governance_controls_test.sh` (ADR 0017) |
+| D05-95 | R3 recusa `shell:` e `defaults:` novos ou alterados em workflow | `scripts/governance/disabling-lines.tsv`, a lista "Não pega" do `controls.sh` e `scripts/check-governance_controls_test.sh` (ADR 0017) |
 
 ## Antes de ligar o ruleset
 
-| # | ADR | Decisão | Recomendação | Custo e risco |
-|---|---|---|---|---|
-| D05-02 | [0017](../../docs/adr/0017-governanca-protegida.md) | Exigir branch atualizada ou usar fila de merge. | Branch atualizada. | A fila pede mudar `governance.yml` e `ci.yml` para escutar `merge_group`; sem isso os checks ficam pendentes. |
-| D05-03 | [0016](../../docs/adr/0016-termos-proibidos.md) | Como barrar termo num push direto na `main`, que pula o `check-terms` da CI. | O ruleset exige PR para a `main`, sem bypass. | Sem código, mas depende de configuração que só o operador muda; o job no push acusaria depois do termo ficar público. |
-| D05-07 | [0017](../../docs/adr/0017-governanca-protegida.md) | Como tratar `# shellcheck disable=` justificado, que hoje sempre pede ADR novo. | Lista de códigos permitidos em `scripts/governance/`, com motivo na mesma linha, começando só com `SC2329`. | Manter a lista; um código da lista pode esconder outra coisa. |
-| D05-09 | [0017](../../docs/adr/0017-governanca-protegida.md) | Exigir que o head de aprovação seja vazio (árvore igual à do pai). | Manter como está, com o fluxo de `commit-tree -S` do `docs/signing.md`. | Sem custo; o operador pode assinar sem querer um commit com conteúdo. |
-| D05-13 | [0018](../../docs/adr/0018-assinatura-de-commit-no-wsl.md) | Guardar e conferir o SHA-256 do `ssh-keygen.exe` instalado. | Guardar no `.versions` e conferir a cada assinatura. | Uma linha e um hash por assinatura; o risco de não fazer é baixo, pois trocar o binário pede administrador. |
-| D05-14 | [0018](../../docs/adr/0018-assinatura-de-commit-no-wsl.md) | Trocar a versão do OpenSSH pede ADR novo? | Não; basta mudar o `.versions`, que já pede aprovação assinada. | A tabela do ADR envelhece; uma troca de versão passa sem revisão de desenho. |
-| D05-17 | [0019](../../docs/adr/0019-distro-dos-agentes.md) | O que fazer com os outros itens não provados: leitura direta, rede local, NAT, OSC 52 e primeira abertura do Ubuntu. | Registrar como limite aceito, por exporem menos. | Sem custo agora; cada um fica como exposição conhecida e não medida. |
-| D05-19 | [0014](../../docs/adr/0014-gate-unico-e-ferramentas-fixadas.md) | Fixar a imagem do runner do job `gate`, hoje `ubuntu-latest`. | Fixar `ubuntu-24.04` no `ci.yml`. | Uma linha; sem isso, a CI muda de resultado sem commit. Fato novo: o `ubuntu-latest` já roda a `ubuntu-26.04`, e fixar a 24.04 troca a imagem do gate; nenhuma das duas libera o user namespace sozinha (D05-82). |
-| D05-23 | [0021](../../docs/adr/0021-modos-de-script-e-auxiliares-do-gate.md) | Estender a conferência de modos às subpastas de `scripts/`. | `scripts/agent-distro/*.sh` em 100755 e o resto das subpastas em 100644. | Poucas linhas no teste; sem isso, um auxiliar pode virar executável. A recomendação reprovaria o `agent-distro/verify-sondas.sh` da L3A, biblioteca em 100644; a alternativa é listar as entradas (`create`, `setup`, `verify`, `vsock-probe`) em 100755 e o resto em 100644. |
-| D05-90 | [0017](../../docs/adr/0017-governanca-protegida.md) | `gate` não é nome reservado no R4: só o R2 protege o terceiro check obrigatório do D05-01. | Reservar `gate` no R4, aceito só no job `gate` do `ci.yml`. | Uma entrada no R4 e um teste; sem isso, um job homônimo num workflow novo só é barrado se o operador o notar antes de assinar. |
-| D05-91 | [0019](../../docs/adr/0019-distro-dos-agentes.md) | Como atualizar a cópia de root do `verify.sh` (com o `verify-sondas.sh` e o `vsock-probe.sh`) numa distro que já existe, se o `create.sh` recusa distro existente. Precisa antes da prova real da sonda (D05-16). | Um modo do `create.sh` que só recopia os três arquivos como root e roda o `verify.sh`, descrito no `docs/agent-distro.md`. | Um modo novo e testes; recriar a distro apaga o clone e o token do agente, e a cópia à mão só é conferida em dono e modo. |
-| D05-92 | [0018](../../docs/adr/0018-assinatura-de-commit-no-wsl.md) | Bootstrap do primeiro commit assinado: o instalador sai 2 sem `.github/allowed_signers` em `origin/main`, e o `docs/signing.md` não diz como sair disso. | Documentar no `docs/signing.md`: conferir o commit local, instalar com `--ref <sha local>` e assinar com `git commit --amend -S`. | Só texto; o `--ref` local instala o que está no clone, e só a conferência do operador garante o conteúdo. |
-| D05-93 | [0018](../../docs/adr/0018-assinatura-de-commit-no-wsl.md) | O primeiro campo de cada linha do `allowed_signers` (o principal) fica público no repositório. | Um principal que possa ser público, nunca e-mail da organização; trocar o `<e-mail>` do formato no ADR e no `docs/signing.md`. | Texto e conferir que o `verify-commit` aceita principal diferente do e-mail do committer; sem decidir, o endereço vai para o histórico público. |
-| D05-94 | [0017](../../docs/adr/0017-governanca-protegida.md) | O R3 conta toda edição de linha de comando do `gate.sh` como controle removido. Como uma edição legítima do gate passa? | Comparar por passo: o R3 recusa o passo cujo nome some do `gate.sh`; a edição dentro de um passo fica com o R2 e a revisão. Outras opções: manter (ADR novo a cada edição) ou aceitar também ADR alterado. | Reescrever a parte do `gate.sh` no `controls.sh` e os testes; um `\|\| true` dentro de um passo só é pego na revisão antes de assinar. Hoje, edições como as da L3D pedem ADR novo. |
-| D05-95 | [0017](../../docs/adr/0017-governanca-protegida.md) | Um `defaults: run: shell: true {0}`, no topo ou no job do `ci.yml`, faz o `gate.sh --ci` não rodar, e a CI fica verde sem o gate. O R3 (`disabling-lines.tsv`) não pega, e a lista "Não pega" do `controls.sh` não cita; o buraco vem da primeira versão do 0017. O R3 deve recusar `defaults:` e `shell:` novos no `ci.yml`, ou o caso fica como limite documentado? | Recusar no R3 linha nova ou alterada com `shell:` ou `defaults:` em workflow, sem ADR novo. | Uma ou duas linhas no `disabling-lines.tsv` e testes; como limite, só a assinatura do R2 barra. |
+Nenhum item em aberto. Os 15 foram decididos pelo operador em 2026-12-15 e estão em "Decididos". Para ligar o ruleset faltam a leva 4 (seção acima), a prova real da sonda do vsock pelo operador, com o modo do D05-91, e o passo a passo do D05-01 para o operador, com os campos do D05-02 e do D05-03.
 
 ## Antes do D06 (esqueleto)
 
@@ -161,11 +169,11 @@ Os seis itens decididos com código a fazer formam um cartão futuro (ou mais de
 
 | Grupo | Itens |
 |---|---|
-| Antes de ligar o ruleset | 15 |
+| Antes de ligar o ruleset | 0 |
 | Antes do D06 (esqueleto) | 14 |
 | Antes do M1 | 36 |
 | Dependem do D04 | 2 |
 | Podem esperar o marco que usa (M2+) | 7 |
-| **Em aberto** | **74** |
-| Decididos (2026-12-15) | 21 |
+| **Em aberto** | **59** |
+| Decididos (2026-12-15) | 36 |
 | **Total** | **95** |
