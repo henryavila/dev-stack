@@ -55,9 +55,10 @@
 #     comentário, `$a#b` é) é achado "# colado em token": a tokenização não
 #     sabe qual dos dois e a chave seguinte poderia sumir da conta;
 #   - drive function: `$function:Nome = {` e `${function:Nome} = {` (a `{` na
-#     mesma linha) são função, medida como as outras; ler `$function:Nome`
-#     não define nada; outro uso de `function:` em código (atribuição sem
-#     `{`, `Set-Item function:Nome`) é "forma não reconhecida".
+#     mesma linha) são função, medida como as outras; ler o drive
+#     (`$function:Nome`, `Test-Path function:Nome`) não define nada; escrever
+#     de outro jeito (atribuição sem `{`, `+=`, `Set-Item` ou `New-Item`, ou
+#     os apelidos si e ni, com `function:`) é "forma não reconhecida".
 #   Limite conhecido: `function:` dentro de string (`Set-Item "function:X"`)
 #   não é visto.
 #

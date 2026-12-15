@@ -100,8 +100,9 @@ END {
         if (shut[i, p] - i - 1 > MAXF) printf "F\t%d\t%d\t%s\n", i, shut[i, p] - i - 1, name
       }
       # Drive function:. `$function:Nome = {` e `${function:Nome} = {` são
-      # função; ler `$function:Nome` não define nada; outra escrita
-      # (atribuição sem `{`, Set-Item function:Nome) é forma não reconhecida.
+      # função; ler o drive (`$function:Nome`, Test-Path function:Nome) não
+      # define nada; outra escrita (atribuição sem `{`, `+=`, Set-Item ou
+      # New-Item com function:) é forma não reconhecida.
       off = 0
       while (match(substr(low, off + 1), /function:/)) {
         p = off + RSTART; off = p + 8
@@ -109,7 +110,11 @@ END {
         r = substr(code[i], p + 9)
         if (p > 2 && substr(low, p - 2, 2) == "${" && match(r, /^[^}]+}/)) name = substr(r, 1, RLENGTH - 1)
         else if (p > 1 && substr(low, p - 1, 1) == "$" && match(r, "^" n)) name = substr(r, 1, RLENGTH)
-        else { printf "N\t%d\n", i; continue }
+        else {
+          # Sem `$`, só Set-Item ou New-Item (si, ni) escrevem no drive.
+          if (substr(low, 1, p - 1) ~ /(^|[;{}|&(])[ \t]*(set-item|new-item|si|ni)[ \t]/) printf "N\t%d\n", i
+          continue
+        }
         q = p + 9 + RLENGTH; r = substr(code[i], q)
         if (!match(r, /^[ \t]*[-+*\/%]?=/)) continue
         if (!match(r, /^[ \t]*=[ \t]*[{]/)) { printf "N\t%d\n", i; continue }
