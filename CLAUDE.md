@@ -42,4 +42,4 @@ As regras por caminho do código nascem junto com o ADR de cada uma: as transver
 - `bash scripts/gate.sh`: o gate inteiro (verificadores `check-*`, shellcheck, testes de `scripts/`, `go vet`, `go test`, `golangci-lint`); sai 0, 1 (achado) ou 2 (incompleto).
 - `bash scripts/install-hooks.sh`: aponta o `core.hooksPath` do clone para `scripts/hooks`.
 
-Os hooks (pre-commit e pre-push) chamam o mesmo `scripts/gate.sh`, sem passo próprio.
+Os hooks (pre-commit e pre-push) e a CI (`.github/workflows/ci.yml`) chamam o mesmo `scripts/gate.sh`, sem passo próprio.
