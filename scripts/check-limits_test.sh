@@ -190,9 +190,9 @@ case_ps1_strings() {
   {
     printf 'function Get-S {\n'
     # shellcheck disable=SC2016 # o $ é texto da fixture .ps1, não expansão
-    printf '%s\n' "  \$a = 'it''s }'" '  $b = "{ `" }"' '  # }' '  <# {' '}' '  #>' \
-      '  $h = @"' '}' '{' '"@' "  \$i = @'" '}' "'@"
-    awk 'BEGIN { for (i = 1; i <= 48; i++) print "  $x = " i }'
+    printf '%s\n' "  \$a = 'it''s }'" '  $b = "{ `" {"' '  # }' '  <# {' '}' '  #>' \
+      '  $h = @"' '}' 'a " b' '{' '"@' "  \$i = @'" '}' "it's" "'@"
+    awk 'BEGIN { for (i = 1; i <= 46; i++) print "  $x = " i }'
     printf '}\n'
   } > "$REPO/s.ps1"
   run_check
@@ -216,9 +216,9 @@ case_ps1_meio_da_linha() {
   add_func a.ps1 'function Get-A { 1 }; function Get-B {' 61
   # shellcheck disable=SC2016 # o $ é texto da fixture .ps1, não expansão
   add_func b.ps1 '$x = 1; function Get-C {' 61
-  printf 'function Conversão {\n  1\n}\n' > "$REPO/c.ps1"
+  printf 'function Conversão {\n  1\n}\nfunction 1a {\n  1\n}\n' > "$REPO/c.ps1"
   run_check
-  expect 1 "a.ps1:1: função Get-B com 61 linhas no corpo (limite 60)"$'\n'"b.ps1:1: função Get-C com 61 linhas no corpo (limite 60)"$'\n'"c.ps1:1: definição de função em forma não reconhecida"$'\n'"total: 3 achado(s)"
+  expect 1 "a.ps1:1: função Get-B com 61 linhas no corpo (limite 60)"$'\n'"b.ps1:1: função Get-C com 61 linhas no corpo (limite 60)"$'\n'"c.ps1:1: definição de função em forma não reconhecida"$'\n'"c.ps1:4: definição de função em forma não reconhecida"$'\n'"total: 4 achado(s)"
 }
 
 # Hook de 151 linhas em catalog/ ou packs/ falha; 150 passa; o mesmo
