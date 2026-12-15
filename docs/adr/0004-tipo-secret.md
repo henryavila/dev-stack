@@ -8,7 +8,7 @@
 
 O devstack manipula segredos o tempo todo: o `.env` inteiro do App-A vem do cofre (decisão 23), as senhas de banco são criadas e rotacionadas a partir dele (D31, A10), e o cofre do time e o pessoal são abertos pela identidade age de cada pessoa (decisões 4 e 5).
 
-No mesh, segredo era string. Os hooks eram carregados por `source` e herdavam o `set -x` de quem chamava, e uma senha vazou no trace (AP-1). Os helpers de senha e SQL foram escritos três vezes (mysql, postgres, redis), e o mesmo vazamento foi corrigido três vezes (AP-4). Disciplina não bastou: a garantia precisa vir do compilador.
+No motor antigo (`machine/` do App-A), segredo era string. Os hooks eram carregados por `source` e herdavam o `set -x` de quem chamava, e senhas vazaram no trace: foram 9 rodadas de revisão até um guarda de xtrace compartilhado (AP-1). Os helpers de senha e SQL foram escritos três vezes (mysql, postgres, redis), e o mesmo vazamento foi corrigido três vezes (AP-4). Disciplina não bastou: a garantia precisa vir do compilador.
 
 ## Decisão
 
@@ -45,7 +45,7 @@ No mesh, segredo era string. Os hooks eram carregados por `source` e herdavam o 
 
 ## Alternativas descartadas
 
-- **Segredo como `string` com cuidado nos logs.** É o que o mesh fazia, e vazou.
+- **Segredo como `string` com cuidado nos logs.** É o que o motor antigo fazia, e vazou.
 - **`String()` que devolve a máscara.** Com `String()`, o tipo vira texto em qualquer `+` ou `fmt` sem ninguém notar, e um `String()` trocado por engano devolve o valor. O escopo pede o tipo sem `String()`.
 - **Senha por argv com `ps` "protegido".** Depende da configuração do host (`hidepid`), que o devstack não controla.
 
