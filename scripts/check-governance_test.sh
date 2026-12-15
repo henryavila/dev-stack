@@ -141,6 +141,32 @@ case_renomeacao_na_base() {
   expect 1 assinatura
 }
 
+# Com conflito não há o que entra; o PR tem de ser atualizado sobre a base.
+case_conflito_com_a_base() {
+  local b0
+  new_fixture
+  g switch -q main
+  b0="$(g rev-parse HEAD)"
+  w README.md '# fixture' 'versão da main'
+  pr_commit
+  BASE="$HEAD"
+  g switch -q -c atk "$b0"
+  w README.md '# fixture' 'versão do PR'
+  pr_commit
+  run_gov
+  expect 1 conflito
+}
+
+# Sem ancestral comum não há merge a avaliar: incompleto.
+case_sem_ancestral_comum() {
+  new_fixture
+  g switch -q --orphan solto
+  w README.md 'outro'
+  pr_commit
+  run_gov
+  expect 2
+}
+
 # --- R4: job homônimo ---------------------------------------------------
 
 case_job_homonimo() {
@@ -326,5 +352,8 @@ case_temporarios_limpos; report "F04 fixture e verificador não deixam temporár
 
 case_criss_cross; report "F02 criss-cross (duas merge-bases) é recusado" $?
 case_renomeacao_na_base; report "F03 edição levada a scripts/ por renomeação da base" $?
+
+case_conflito_com_a_base; report "conflito com a base é recusado" $?
+case_sem_ancestral_comum; report "base e head sem ancestral comum saem 2" $?
 
 finish
