@@ -8,6 +8,11 @@
 # Não escreve nada no repositório.
 set -euo pipefail
 unset CDPATH
+# Dentro de um hook o git exporta GIT_DIR e GIT_INDEX_FILE (absolutos numa
+# worktree ligada). Repassados, os git dos testes de scripts/ agiriam sobre
+# este repositório em vez dos temporários deles.
+unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY \
+  GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_PREFIX GIT_NAMESPACE
 
 # Os verificadores ficam ao lado deste script: os testes copiam o gate.sh
 # para um repositório temporário com verificadores falsos.
