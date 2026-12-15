@@ -237,7 +237,7 @@ type Secret struct{ /* não exportado */ }
 
 func NewSecret(value []byte) Secret            // guarda uma cópia
 func (s Secret) Reveal() []byte                // o único caminho do valor (D05-97); devolve uma cópia
-func (s Secret) Format(f fmt.State, verb rune) // máscara fixa, em todo verbo e flag
+func (s Secret) Format(f fmt.State, verb rune) // máscara fixa, em todo verbo e flag que chega a ele; %T e %p o fmt resolve antes, sem o valor
 func (s Secret) LogValue() slog.Value          // a mesma máscara
 func (s Secret) MarshalJSON() ([]byte, error)  // sempre erro
 func (s Secret) MarshalText() ([]byte, error)  // sempre erro
