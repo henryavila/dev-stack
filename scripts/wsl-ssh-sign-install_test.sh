@@ -20,7 +20,7 @@ make_clone() { # <dir> <linha do allowed_signers>
   mkdir -p "$dir/home"
   export HOME="$dir/home" GIT_CONFIG_GLOBAL="$dir/home/.gitconfig"
   : >"$GIT_CONFIG_GLOBAL"
-  git init -q --bare "$dir/origin.git" || return 1
+  git init -q --bare -b main "$dir/origin.git" || return 1
   git init -q -b main "$work" || return 1
   mkdir -p "$work/scripts" "$work/.github"
   cp "$SIGN" "$VERSIONS" "$INSTALL" "$work/scripts/"
@@ -95,8 +95,8 @@ case_reinstala() { # <dir>
   [[ -L "$dest" && "$(readlink -f "$dest")" != "$first" ]] || { echo "o link não foi trocado"; return 1; }
   [[ ! -e "$first" ]] || { echo "a instalação anterior sobrou"; return 1; }
   cmp -s "$dest/allowed_signers" "$dir/work/.github/allowed_signers" || { echo "não atualizou"; return 1; }
-  left="$(find "${dest%/*}" -mindepth 1 -maxdepth 1 | wc -l)"
-  [[ "$left" -eq 1 ]] || { echo "sobraram $left entradas em ${dest%/*}"; return 1; }
+  left="$(find "${dest%/*}" -mindepth 1 -maxdepth 1 ! -path "$dest" ! -path "$(readlink -f "$dest")")"
+  [[ -z "$left" ]] || { echo "sobrou em ${dest%/*}: $left"; return 1; }
 }
 
 case_destino_em_repo() { # <dir>
