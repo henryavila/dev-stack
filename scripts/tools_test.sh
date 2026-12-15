@@ -268,13 +268,14 @@ esac
 EOF
   chmod +x "$fakebin/uname"
   write_versions "$dir/versions" shellcheck
-  : >"$dir/arquivo"
-  PATH="$fakebin:$PATH" "$tools_sh" --versions "$dir/versions" --dest "$dir/arquivo/x" \
+  # --dest num pai que ainda não existe e que o mkdir -p criaria sem erro: se
+  # o mkdir rodar antes da checagem de plataforma, o pai aparece no disco.
+  PATH="$fakebin:$PATH" "$tools_sh" --versions "$dir/versions" --dest "$dir/novo/x" \
     >"$dir/out" 2>"$dir/err" || rc=$?
   [[ $rc -eq 2 ]] || { echo "código $rc, esperado 2"; return 1; }
   grep -F "plataforma não suportada" "$dir/err" >/dev/null ||
     { echo "stderr não fala de plataforma"; cat "$dir/err"; return 1; }
-  [[ ! -e "$dir/arquivo/x" ]] || { echo "mkdir rodou antes da checagem"; return 1; }
+  [[ ! -e "$dir/novo" ]] || { echo "mkdir rodou antes da checagem"; return 1; }
 }
 
 case_link_quebrado() { # <dir>
