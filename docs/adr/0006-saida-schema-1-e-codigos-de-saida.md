@@ -57,7 +57,8 @@ Falta um código para "não deu para verificar". Sem ele, um `check` que não ro
 12. **`exit` a partir dos itens** (decidido pelo operador em 2026-12-15, D05-50): 2 se algum item é `unverified`; senão 1 se algum é `fail`; senão 0. `warn` e `skip` não mudam o código. É a mesma regra do `scripts/gate.sh`.
     - **Onde a regra mora** (decidido pelo operador em 2026-12-15, D05-105, regra do código de saída): em `domain`, como função pura; `ui/cli` e os casos de uso a chamam, e a UI continua sem regra (item 5).
     - **Lista vazia** (D05-105): uma lista de itens vazia sai 2, porque nada foi verificado.
-    - **Ainda não implementado (D06).**
+    - **Estado inválido** ([ADR 0023](0023-esqueleto-do-d06-assinaturas-go.md)): um item com estado fora da lista do item 11, inclusive `""`, sai 2.
+    - **Implementado no D06:** `domain.ExitFor`, função pura, conferida pelo teste de tabela `TestExitFor`. Quem a chama (`ui/cli` e o caso de uso `version`) nasce nos cartões D06-OUT e D06-CMD.
 13. **Erro de uso e falha inesperada** (decidido pelo operador em 2026-12-15, D05-51) saem 2, como o `scripts/gate.sh` faz com opção inválida: nada foi verificado. **Ainda não implementado (D06):** vale desde o `cmd` mínimo.
 14. **JSON Schema da saída gerado do código** (decidido pelo operador em 2026-12-15, D05-42): gerado das structs de `ui/cli`, publicado em `docs/` e conferido pela CI contra o gerado (fonte única). **Ainda não implementado (D06):** o gerador e o passo da CI nascem no D06.
 
@@ -66,7 +67,7 @@ Falta um código para "não deu para verificar". Sem ele, um `check` que não ro
 | O quê | Verificador | Situação |
 |---|---|---|
 | `devstack version --json` em schema 1 | teste do `cmd` mínimo e hello do D07 | D06 e D07 |
-| `exit` a partir dos itens, inclusive a lista vazia (D05-50, D05-105) | teste de tabela da função de `domain` | D06 |
+| `exit` a partir dos itens, inclusive a lista vazia (D05-50, D05-105) | teste de tabela da função de `domain` (`TestExitFor`) | existe desde o D06 |
 | Erro de uso sai 2 (D05-51) | teste do `cmd` mínimo | D06 |
 | JSON Schema publicado igual ao gerado (D05-42) | passo da CI que regenera e compara | D06 |
 | Código 2 sem `bwrap` | A11 parte 2 | M3 |
