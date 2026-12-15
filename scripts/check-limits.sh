@@ -1,33 +1,51 @@
 #!/usr/bin/env bash
 # Limites duros da decisão 19 sobre os arquivos rastreados pelo git.
 #
-#   - arquivo .go, .sh ou .ps1 com mais de 400 linhas;
-#   - função .sh ou .ps1 com mais de 60 linhas (em Go é o funlen do golangci);
+#   - arquivo .go, .sh ou PowerShell com mais de 400 linhas;
+#   - função .sh ou PowerShell com mais de 60 linhas de corpo (em Go é o
+#     funlen do golangci); o corpo, como no funlen, não conta a linha da
+#     definição nem a da `}` que a fecha;
 #   - hook bash (.sh sob catalog/ ou packs/) com mais de 150 linhas;
 #   - núcleo com mais de 15.000 linhas de Go: .go sob internal/, sem _test.go,
 #     sem internal/testkit/ e sem gerado.
 #
+# PowerShell: .ps1, .psm1 e .psd1, em qualquer caixa.
+#
 # Gerado: .go cuja primeira linha que não é vazia nem //go:build casa com
 # ^// Code generated .* DO NOT EDIT\.$. Fica fora dos limites de linhas e do
-# núcleo. Nenhuma outra exclusão existe.
+# núcleo. Nenhuma outra exclusão existe. Limite conhecido: um .go escrito à
+# mão com esse cabeçalho forjado foge dos limites (decisão pendente do ADR
+# do D05).
 #
-# Linhas: as do arquivo da árvore de trabalho; a última conta mesmo sem \n.
-# Symlink e submódulo não são medidos; arquivo rastreado que sumiu da árvore
-# de trabalho também não (não há o que medir).
+# Linhas: as do arquivo da árvore de trabalho; a última conta mesmo sem \n;
+# BOM UTF-8 e CR do fim da linha são tirados. Symlink e submódulo não são
+# medidos; arquivo rastreado que sumiu da árvore de trabalho também não (não
+# há o que medir).
 #
-# Detecção de função (heurística por texto, sem parser):
-#   - definição .sh: `nome() {`, `function nome {` ou `function nome() {`;
-#   - definição .ps1 (sem caixa): `function Nome {` ou `function Nome(...) {`;
-#   - a função vai da linha da definição até a primeira linha seguinte que
-#     começa com a mesma indentação da definição seguida de `}`; contam as
-#     linhas entre as duas, inclusive;
-#   - definição que fecha na mesma linha (`f() { x; }`; em .ps1 `{ x }`) tem
-#     uma linha;
-#   - definição sem esse fim: achado "função sem fim reconhecido";
-#   - cabeça de função fora das formas acima (`{` na linha seguinte, corpo em
-#     subshell, parâmetros em várias linhas): achado "forma não reconhecida".
-#   Limite conhecido: um `}` na indentação da definição dentro de heredoc
-#   encerra a função antes da hora.
+# Função .sh (heurística por texto):
+#   - definição: `nome() {`, `function nome {` ou `function nome() {` no
+#     começo da linha;
+#   - a função vai até a primeira linha seguinte que começa com a mesma
+#     indentação da definição seguida de `}`;
+#   - definição que fecha na mesma linha (`f() { x; }`) tem corpo vazio;
+#   - definição sem esse fim: achado "função sem fim reconhecido"; cabeça fora
+#     das formas acima (`{` na linha seguinte, corpo em subshell): achado
+#     "forma não reconhecida".
+#   Limites conhecidos: `}` na indentação da definição dentro de heredoc
+#   encerra a função antes; nome fora de [A-Za-z0-9_:.@-] e definição no meio
+#   da linha não são vistos.
+#
+# Função PowerShell (tokenização simples, sem parser):
+#   - strings '...' e "..." (com crase de escape), here-strings @'...'@ e
+#     @"..."@, comentários # e <# ... #> viram brancos antes de contar chaves;
+#   - definição: `function` ou `filter` (sem caixa) no começo da linha ou
+#     depois de ; { } | & (, seguido de nome, `(...)` opcional na mesma linha
+#     e `{`; a função vai até a `}` que fecha essa `{` (pares de chaves);
+#   - chave sem par: achado "função sem fim reconhecido"; `function` ou
+#     `filter` sem nome válido, sem `{` na mesma linha ou com parâmetros em
+#     várias linhas: achado "forma não reconhecida".
+#   Limites conhecidos: `#` colado no meio de um token (`a#b`) é lido como
+#   comentário; `$(...)` dentro de string não é analisado.
 #
 # Saída: `caminho:linha: mensagem` ou `caminho: mensagem` em stdout e, no fim,
 # `total: N achado(s)`. Código 0 sem achado, 1 com achado, 2 incompleto.
@@ -39,49 +57,106 @@ export LC_ALL=C
 readonly MAX_FILE=400 MAX_FUNC=60 MAX_HOOK=150 MAX_CORE=15000
 
 # Programa awk: lê o arquivo no stdin e escreve um registro por linha,
-# separado por tab: L<n> (linhas), G (gerado), F<linha><tamanho><nome>,
+# separado por tab: L<n> (linhas), G (gerado), F<linha><corpo><nome>,
 # U<linha><nome> (sem fim) e N<linha> (forma não reconhecida).
 read -r -d '' MEASURE_AWK << 'AWK' || :
+  NR == 1 { sub(/^\357\273\277/, "") }
   { sub(/\r$/, ""); line[NR] = $0 }
   END {
     printf "L\t%d\n", NR
+    n = "[A-Za-z_][A-Za-z0-9_:.@-]*"
     if (KIND == "go") {
       for (i = 1; i <= NR; i++) {
         if (line[i] ~ /^[ \t]*$/ || line[i] ~ /^\/\/go:build/) continue
         if (line[i] ~ /^\/\/ Code generated .* DO NOT EDIT\.$/) print "G"
         break
       }
-      exit
-    }
-    n = "[A-Za-z_][A-Za-z0-9_:.@-]*"
-    kw = "[Ff][Uu][Nn][Cc][Tt][Ii][Oo][Nn][ \t]+"
-    if (KIND == "sh") {
+    } else if (KIND == "sh") {
       head = "^(function[ \t]+" n "|" n "[ \t]*\\(\\))"
       def = "^(function[ \t]+" n "([ \t]*\\(\\))?|" n "[ \t]*\\(\\))[ \t]*\\{"
-      one = "[;&][ \t]*\\}([ \t;|&<>].*)?$"
-    } else {
-      head = "^" kw n
-      def = "^" kw n "([ \t]*\\(.*\\))?[ \t]*\\{"
-      one = "[ \t;]\\}[ \t]*$"
-    }
-    for (i = 1; i <= NR; i++) {
-      match(line[i], /^[ \t]*/)
-      ind = substr(line[i], 1, RLENGTH)
-      rest = substr(line[i], RLENGTH + 1)
-      if (rest !~ head) continue
-      if (!match(rest, def)) { printf "N\t%d\n", i; continue }
-      after = substr(rest, RSTART + RLENGTH)
-      name = rest
-      sub("^" kw, "", name)
-      match(name, "^" n)
-      name = substr(name, 1, RLENGTH)
-      if (after ~ one) continue
-      end = 0
-      for (j = i + 1; j <= NR; j++) {
-        if (substr(line[j], 1, length(ind)) == ind && substr(line[j], length(ind) + 1, 1) == "}") { end = j; break }
+      for (i = 1; i <= NR; i++) {
+        match(line[i], /^[ \t]*/)
+        ind = substr(line[i], 1, RLENGTH)
+        rest = substr(line[i], RLENGTH + 1)
+        if (rest !~ head) continue
+        if (!match(rest, def)) { printf "N\t%d\n", i; continue }
+        if (substr(rest, RSTART + RLENGTH) ~ /[;&][ \t]*\}([ \t;|&<>].*)?$/) continue
+        name = rest
+        sub(/^function[ \t]+/, "", name)
+        match(name, "^" n)
+        name = substr(name, 1, RLENGTH)
+        end = 0
+        for (j = i + 1; j <= NR; j++) {
+          if (substr(line[j], 1, length(ind)) == ind && substr(line[j], length(ind) + 1, 1) == "}") { end = j; break }
+        }
+        if (end == 0) printf "U\t%d\t%s\n", i, name
+        else if (end - i - 1 > MAXF) printf "F\t%d\t%d\t%s\n", i, end - i - 1, name
       }
-      if (end == 0) printf "U\t%d\t%s\n", i, name
-      else if (end - i + 1 > MAXF) printf "F\t%d\t%d\t%s\n", i, end - i + 1, name
+    } else {
+      # PowerShell 1: código sem string nem comentário. st: 0 código,
+      # 1 '...', 2 "...", 3 <#...#>, 4 @'...'@, 5 @"..."@.
+      st = 0
+      for (i = 1; i <= NR; i++) {
+        s = line[i]; out = ""; j = 1
+        if (st == 4 || st == 5) {
+          if (substr(s, 1, 2) != (st == 4 ? "'@" : "\"@")) { code[i] = ""; continue }
+          st = 0; out = "  "; j = 3
+        }
+        while (j <= length(s)) {
+          c = substr(s, j, 1); c2 = substr(s, j, 2)
+          if (st == 3) { if (c2 == "#>") { st = 0; out = out "  "; j += 2 } else { out = out " "; j++ }; continue }
+          if (st == 1) { if (c == "'") st = 0; out = out " "; j++; continue }
+          if (st == 2) {
+            if (c == "`") { out = out "  "; j += 2; continue }
+            if (c == "\"") st = 0
+            out = out " "; j++; continue
+          }
+          if (c2 == "<#") { st = 3; out = out "  "; j += 2; continue }
+          if (c == "#") break
+          if ((c2 == "@'" || c2 == "@\"") && substr(s, j + 2) ~ /^[ \t]*$/) { st = (c2 == "@'") ? 4 : 5; break }
+          if (c == "`") { out = out "  "; j += 2; continue }
+          if (c == "'") st = 1
+          else if (c == "\"") st = 2
+          out = out ((st == 0) ? c : " "); j++
+        }
+        code[i] = out
+      }
+      # PowerShell 2: pares de chaves; shut[linha, coluna da {] = linha da }.
+      sp = 0
+      for (i = 1; i <= NR; i++) {
+        for (j = 1; j <= length(code[i]); j++) {
+          c = substr(code[i], j, 1)
+          if (c == "{") { sp++; si[sp] = i; sj[sp] = j }
+          else if (c == "}" && sp > 0) { shut[si[sp], sj[sp]] = i; sp-- }
+        }
+      }
+      # PowerShell 3: definições, em qualquer ponto da linha.
+      for (i = 1; i <= NR; i++) {
+        low = tolower(code[i]); off = 0
+        while (match(substr(low, off + 1), /(^|[;{}|&(])[ \t]*(function|filter)([ \t]|$)/)) {
+          p = off + RSTART + RLENGTH
+          off = p - 1
+          r = substr(code[i], p)
+          match(r, /^[ \t]*/); p += RLENGTH; r = substr(code[i], p)
+          if (!match(r, "^" n)) { printf "N\t%d\n", i; continue }
+          name = substr(r, 1, RLENGTH); p += RLENGTH
+          match(substr(code[i], p), /^[ \t]*/); p += RLENGTH
+          if (substr(code[i], p, 1) == "(") {
+            depth = 0
+            for (q = p; q <= length(code[i]); q++) {
+              c = substr(code[i], q, 1)
+              if (c == "(") depth++
+              else if (c == ")" && --depth == 0) break
+            }
+            if (depth != 0) { printf "N\t%d\n", i; continue }
+            p = q + 1
+            match(substr(code[i], p), /^[ \t]*/); p += RLENGTH
+          }
+          if (substr(code[i], p, 1) != "{") { printf "N\t%d\n", i; continue }
+          if (!((i, p) in shut)) { printf "U\t%d\t%s\n", i, name; continue }
+          if (shut[i, p] - i - 1 > MAXF) printf "F\t%d\t%d\t%s\n", i, shut[i, p] - i - 1, name
+        }
+      }
     }
   }
 AWK
@@ -145,7 +220,7 @@ check_file() {
     case "$tag" in
       L) lines="$a" ;;
       G) gen=1 ;;
-      F) finding "$label:$a: função $c com $b linhas (limite $MAX_FUNC)" ;;
+      F) finding "$label:$a: função $c com $b linhas no corpo (limite $MAX_FUNC)" ;;
       U) finding "$label:$a: função $b sem fim reconhecido" ;;
       N) finding "$label:$a: definição de função em forma não reconhecida" ;;
       *) fail_closed "saída inesperada do awk ao medir $label" ;;
@@ -205,8 +280,12 @@ main() {
     case "$path" in
       *.go) kind='go' ;;
       *.sh) kind='sh' ;;
-      *.ps1) kind='ps1' ;;
-      *) continue ;;
+      *)
+        case "${path,,}" in
+          *.ps1 | *.psm1 | *.psd1) kind='ps1' ;;
+          *) continue ;;
+        esac
+        ;;
     esac
     if [ -L "$path" ] || [ ! -f "$path" ]; then
       continue
