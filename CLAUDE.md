@@ -41,7 +41,7 @@ M0 em andamento: o gate (`scripts/gate.sh`, verificadores `check-*`, hooks e CI)
 | `.claude/rules/cli-api.md` | `internal/{app,ui}/**`: CLI pública como API (ADR 0011). |
 | `.claude/rules/testing.md` | `**/*_test.go`, `internal/testkit/**`, `e2e/**`: estratégia de testes (ADR 0012). |
 | `.claude/rules/gate.md` | `scripts/**`, `.github/**`, `.golangci*`, `docs/SPEC.md`: gate, limites, termos, não-objetivos, modos (ADRs 0014–0016, 0020, 0021). |
-| `.claude/rules/governance.md` | `.github/**`, verificador de governança, assinatura, distro: ADRs 0017–0019. |
+| `.claude/rules/governance.md` | `.github/**`, verificador de governança, assinatura, distro, `.ai/memory/**`: ADRs 0017–0019. |
 
 As regras por caminho do código nascem junto com o ADR de cada uma. As transversais nasceram no D05 (índice em `docs/adr/README.md`); a dos hooks de IA nasce no D08, a de site na abertura do M1, a de cofre (`internal/provider/vault/**`) na do M2, a de worker na do M3 e a de `files` na do M5. Cada regra nova ganha linha na tabela acima. A regra aponta para o ADR; não repete o texto dele.
 

@@ -29,7 +29,9 @@ is_gov_path() {
   done
   for g in "${GOV_PATHS[@],,}"; do
     case "$g" in
-      */) [[ "$p" == "$g"* ]] && return 0 ;;
+      # A entrada com o nome exato, sem a barra (symlink, gitlink ou
+      # arquivo no lugar da pasta), também conta.
+      */) [[ "$p" == "$g"* || "$p" == "${g%/}" ]] && return 0 ;;
       *) [ "$p" = "$g" ] && return 0 ;;
     esac
   done
