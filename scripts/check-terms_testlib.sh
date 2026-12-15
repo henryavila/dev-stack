@@ -5,6 +5,13 @@
 
 CHECK="$SCRIPT_DIR/check-terms.sh"
 
+# Nenhum git da suíte roda hook de quem a executa (core.hooksPath global ou
+# do sistema, hooks do repositório): a configuração por ambiente acrescenta
+# core.hooksPath=/dev/null sem apagar a que o chamador já passou assim.
+git_cfg_n="${GIT_CONFIG_COUNT:-0}"
+export "GIT_CONFIG_KEY_$git_cfg_n=core.hooksPath" "GIT_CONFIG_VALUE_$git_cfg_n=/dev/null"
+export GIT_CONFIG_COUNT=$((git_cfg_n + 1))
+
 # Termos de teste montados em tempo de execução: nenhum aparece literal e
 # contíguo em arquivo versionado (F11).
 T_A="tatu-se""creto"
