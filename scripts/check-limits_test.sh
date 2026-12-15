@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Testes de comportamento de scripts/check-limits.sh.
+# Testes de comportamento de scripts/check-limits.sh. As funções .sh, medidas
+# pelo shfmt, são testadas em scripts/check-limits-sh_test.sh.
 # Cada caso monta um repositório git temporário, gera as fixtures que violam
 # (ou não) os limites e roda o verificador dentro dele. Nenhuma fixture que
 # viola limite é versionada.
@@ -8,6 +9,7 @@ unset CDPATH
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CHECK="$SCRIPT_DIR/check-limits.sh"
+REAL_TOOLS="$(cd "$SCRIPT_DIR/.." && pwd)/.tools"
 
 REPO=""
 TMPDIRS=()
@@ -33,6 +35,7 @@ new_repo() {
   git -C "$REPO" init -q
   # As fixtures com CRLF ficam como estão, sem aviso de conversão.
   git -C "$REPO" config core.autocrlf false
+  ln -s "$REAL_TOOLS" "$REPO/.tools"
 }
 
 # Roda o verificador no diretório $1; o resto é o comando.
@@ -96,19 +99,6 @@ case_tamanho() {
   expect 1 "a.$1: 401 linhas (limite 400)"$'\n'"total: 1 achado(s)"
 }
 
-# Função .sh com 60 linhas de corpo passa e com 61 falha, na forma de
-# cabeça $1.
-case_funcao_sh() {
-  new_repo
-  add_func f.sh "$1" 60
-  run_check
-  expect 0 "total: 0 achado(s)" || return 1
-  : > "$REPO/f.sh"
-  add_func f.sh "$1" 61
-  run_check
-  expect 1 "f.sh:1: função nome com 61 linhas no corpo (limite 60)"$'\n'"total: 1 achado(s)"
-}
-
 case_funcao_ps1() {
   new_repo
   add_func f.ps1 "$1" 60
@@ -120,34 +110,18 @@ case_funcao_ps1() {
   expect 1 "f.ps1:1: função Get-Nome com 61 linhas no corpo (limite 60)"$'\n'"total: 1 achado(s)"
 }
 
-# Uma `}` mais indentada que a definição não encerra a função; a função
-# indentada também é medida até a `}` da indentação dela.
-case_fim_na_indentacao() {
-  new_repo
-  {
-    printf 'externa() {\n'
-    printf '  if true; then\n  :\n  }\n'
-  } > "$REPO/f.sh"
-  add_func f.sh 'interna() {' 61 '  '
-  printf '}\n' >> "$REPO/f.sh"
-  run_check
-  expect 1 "f.sh:1: função externa com 66 linhas no corpo (limite 60)"$'\n'"f.sh:5: função interna com 61 linhas no corpo (limite 60)"$'\n'"total: 2 achado(s)"
-}
-
 case_sem_fim() {
   new_repo
-  printf 'a() {\n  :\n' > "$REPO/f.sh"
   printf 'function Get-B {\n  1\n' > "$REPO/g.ps1"
   run_check
-  expect 1 "f.sh:1: função a sem fim reconhecido"$'\n'"g.ps1:1: função Get-B sem fim reconhecido"$'\n'"total: 2 achado(s)"
+  expect 1 "g.ps1:1: função Get-B sem fim reconhecido"$'\n'"total: 1 achado(s)"
 }
 
 case_forma_nao_reconhecida() {
   new_repo
-  printf 'a()\n{\n  :\n}\nb() (\n  :\n)\n' > "$REPO/f.sh"
   printf 'function Get-B\n{\n  1\n}\n' > "$REPO/g.ps1"
   run_check
-  expect 1 "f.sh:1: definição de função em forma não reconhecida"$'\n'"f.sh:5: definição de função em forma não reconhecida"$'\n'"g.ps1:1: definição de função em forma não reconhecida"$'\n'"total: 3 achado(s)"
+  expect 1 "g.ps1:1: definição de função em forma não reconhecida"$'\n'"total: 1 achado(s)"
 }
 
 # Definição que fecha na mesma linha tem uma linha e não engole a seguinte.
@@ -158,14 +132,6 @@ case_uma_linha() {
   printf 'function Get-A { 1 }\n' > "$REPO/g.ps1"
   run_check
   expect 1 "f.sh:3: função c com 61 linhas no corpo (limite 60)"$'\n'"total: 1 achado(s)"
-}
-
-case_crlf() {
-  new_repo
-  add_func f.sh 'a() {' 61
-  sed -i 's/$/\r/' "$REPO/f.sh"
-  run_check
-  expect 1 "f.sh:1: função a com 61 linhas no corpo (limite 60)"$'\n'"total: 1 achado(s)"
 }
 
 # F03: chaves que se equilibram na linha da definição não a tornam função
@@ -365,17 +331,12 @@ case_falha_de_escrita() {
 case_tamanho go; report "arquivo .go de 400 passa e de 401 falha" $?
 case_tamanho sh; report "arquivo .sh de 400 passa e de 401 falha" $?
 case_tamanho ps1; report "arquivo .ps1 de 400 passa e de 401 falha" $?
-case_funcao_sh 'nome() {'; report "função sh nome() {" $?
-case_funcao_sh 'function nome {'; report "função sh function nome {" $?
-case_funcao_sh 'function nome() {'; report "função sh function nome() {" $?
 case_funcao_ps1 'function Get-Nome {'; report "função ps1 function Nome {" $?
 # shellcheck disable=SC2016 # o $ é texto da fixture .ps1, não expansão
 case_funcao_ps1 'Function Get-Nome([int]$a, $b = (1)) {'; report "função ps1 Function Nome(...) {" $?
-case_fim_na_indentacao; report "fim na indentação da definição" $?
-case_sem_fim; report "função sem fim reconhecido" $?
-case_forma_nao_reconhecida; report "forma de função não reconhecida" $?
+case_sem_fim; report "função .ps1 sem fim reconhecido" $?
+case_forma_nao_reconhecida; report "forma de função .ps1 não reconhecida" $?
 case_uma_linha; report "função de uma linha" $?
-case_crlf; report "função com CRLF" $?
 case_ps1_chaves; report "F03 chaves na linha da definição, F09 filter, F04 BOM" $?
 case_ps1_strings; report "F05 chave em string e comentário do .ps1" $?
 case_ps1_extensoes; report "F12 .ps1, .psm1 e .psd1 em qualquer caixa" $?

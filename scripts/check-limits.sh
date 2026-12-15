@@ -22,18 +22,14 @@
 # medidos; arquivo rastreado que sumiu da árvore de trabalho também não (não
 # há o que medir).
 #
-# Função .sh (heurística por texto):
-#   - definição: `nome() {`, `function nome {` ou `function nome() {` no
-#     começo da linha;
-#   - a função vai até a primeira linha seguinte que começa com a mesma
-#     indentação da definição seguida de `}`;
-#   - definição que fecha na mesma linha (`f() { x; }`) tem corpo vazio;
-#   - definição sem esse fim: achado "função sem fim reconhecido"; cabeça fora
-#     das formas acima (`{` na linha seguinte, corpo em subshell): achado
-#     "forma não reconhecida".
-#   Limites conhecidos: `}` na indentação da definição dentro de heredoc
-#   encerra a função antes; nome fora de [A-Za-z0-9_:.@-] e definição no meio
-#   da linha não são vistos.
+# Função .sh: a contagem vem do shfmt (.tools/bin/shfmt, versão fixada em
+# scripts/tools.versions), que lê o arquivo como bash (`-ln bash --to-json`).
+# Cada nó FuncDecl dá a linha da definição (Pos), a da abertura do corpo
+# (Body.Pos) e a do fim (End); o corpo são as linhas entre a abertura e o fim,
+# excluídas as duas, como no funlen. Heredoc, string, grupo interno, nome
+# com qualquer caractere e definição no meio da linha ficam a cargo do
+# parser. Um .sh que o shfmt não lê é achado "não analisável pelo shfmt" na
+# linha 1. Sem .tools/bin/shfmt, com algum .sh rastreado, a saída é 2.
 #
 # Função PowerShell (tokenização simples, sem parser):
 #   - strings '...' e "..." (com crase de escape), here-strings @'...'@ e
@@ -65,32 +61,12 @@ read -r -d '' MEASURE_AWK << 'AWK' || :
   END {
     printf "L\t%d\n", NR
     n = "[A-Za-z_][A-Za-z0-9_:.@-]*"
+    if (KIND == "sh") exit
     if (KIND == "go") {
       for (i = 1; i <= NR; i++) {
         if (line[i] ~ /^[ \t]*$/ || line[i] ~ /^\/\/go:build/) continue
         if (line[i] ~ /^\/\/ Code generated .* DO NOT EDIT\.$/) print "G"
         break
-      }
-    } else if (KIND == "sh") {
-      head = "^(function[ \t]+" n "|" n "[ \t]*\\(\\))"
-      def = "^(function[ \t]+" n "([ \t]*\\(\\))?|" n "[ \t]*\\(\\))[ \t]*\\{"
-      for (i = 1; i <= NR; i++) {
-        match(line[i], /^[ \t]*/)
-        ind = substr(line[i], 1, RLENGTH)
-        rest = substr(line[i], RLENGTH + 1)
-        if (rest !~ head) continue
-        if (!match(rest, def)) { printf "N\t%d\n", i; continue }
-        if (substr(rest, RSTART + RLENGTH) ~ /[;&][ \t]*\}([ \t;|&<>].*)?$/) continue
-        name = rest
-        sub(/^function[ \t]+/, "", name)
-        match(name, "^" n)
-        name = substr(name, 1, RLENGTH)
-        end = 0
-        for (j = i + 1; j <= NR; j++) {
-          if (substr(line[j], 1, length(ind)) == ind && substr(line[j], length(ind) + 1, 1) == "}") { end = j; break }
-        }
-        if (end == 0) printf "U\t%d\t%s\n", i, name
-        else if (end - i - 1 > MAXF) printf "F\t%d\t%d\t%s\n", i, end - i - 1, name
       }
     } else {
       # PowerShell 1: código sem string nem comentário. st: 0 código,
@@ -162,11 +138,55 @@ read -r -d '' MEASURE_AWK << 'AWK' || :
 AWK
 readonly MEASURE_AWK
 
-list_tmp="" out_tmp=""
+# Programa awk: lê o `shfmt --to-json` (um membro por linha, indentado por
+# tab) e escreve F<linha><corpo><nome> por função acima do limite, em ordem
+# de linha, ou X se a saída não tem a forma esperada. key[d] é a chave que
+# abriu o objeto cujos membros estão na indentação d+1.
+read -r -d '' FUNC_AWK << 'AWK' || :
+  { match($0, /^\t*/); d = RLENGTH; s = substr($0, d + 1) }
+  NR == 1 && s != "{" { bad = 1 }
+  s ~ /^"[A-Za-z]+": [[{]$/ { k = s; sub(/^"/, "", k); sub(/".*$/, "", k); key[d] = k; next }
+  s ~ /^[[{]$/ { key[d] = ""; next }
+  s ~ /^"Type": "[A-Za-z]+",?$/ {
+    t = s; sub(/^"Type": "/, "", t); sub(/",?$/, "", t); type[d] = t
+    if (d == 1 && t == "File") file = 1
+    next
+  }
+  s ~ /^"Line": [0-9]+,?$/ {
+    v = s; gsub(/[^0-9]/, "", v)
+    if (key[d - 1] == "Pos") pos[d - 1] = v
+    if (key[d - 1] == "End") fin[d - 1] = v
+    if (key[d - 1] == "Pos" && d >= 2 && key[d - 2] == "Body") body[d - 2] = v
+    next
+  }
+  s ~ /^"Value": ".*",?$/ && key[d - 1] == "Name" {
+    v = s; sub(/^"Value": "/, "", v); sub(/",?$/, "", v); sub(/^\357\273\277/, "", v)
+    name[d - 1] = v
+    next
+  }
+  s ~ /^[]}],?$/ {
+    c = d + 1
+    if (type[c] == "FuncDecl") {
+      if (pos[c] == "" || fin[c] == "" || body[c] == "" || name[c] == "") bad = 1
+      else if (fin[c] - body[c] - 1 > MAXF) {
+        out[pos[c]] = out[pos[c]] sprintf("F\t%d\t%d\t%s\n", pos[c], fin[c] - body[c] - 1, name[c])
+        if (pos[c] + 0 > last) last = pos[c] + 0
+      }
+    }
+    delete type[c]; delete pos[c]; delete fin[c]; delete body[c]; delete name[c]
+  }
+  END {
+    if (bad || !file) { print "X"; exit }
+    for (i = 1; i <= last; i++) if (i in out) printf "%s", out[i]
+  }
+AWK
+readonly FUNC_AWK
+
+list_tmp="" out_tmp="" json_tmp="" err_tmp=""
 # shellcheck disable=SC2329 # chamada pelo trap
 cleanup() {
   local f
-  for f in "$list_tmp" "$out_tmp"; do
+  for f in "$list_tmp" "$out_tmp" "$json_tmp" "$err_tmp"; do
     if [ -n "$f" ]; then
       rm -f "$f"
     fi
@@ -200,12 +220,34 @@ new_tmp() {
   printf -v "$1" '%s' "$p"
 }
 
+readonly SHFMT='.tools/bin/shfmt'
 count=0
 core=0
+paths=()
+kinds=()
 
 finding() {
   printf '%s\n' "$1"
   count=$((count + 1))
+}
+
+# Acrescenta ao $out_tmp os registros F das funções do .sh $1 ($2 é o rótulo),
+# lidas pelo shfmt; arquivo que o shfmt não lê vira achado.
+measure_sh() {
+  local path="$1" label="$2" status=0
+  "$SHFMT" -ln bash --to-json < "$path" > "$json_tmp" 2> "$err_tmp" || status=$?
+  if [ "$status" -eq 1 ]; then
+    finding "$label:1: não analisável pelo shfmt"
+    printf '%s: shfmt: %s\n' "$label" "$(head -c 500 "$err_tmp")" >&2
+    return 0
+  fi
+  if [ "$status" -ne 0 ]; then
+    fail_closed "shfmt falhou (código $status) ao ler $label"
+  fi
+  awk -v MAXF="$MAX_FUNC" "$FUNC_AWK" < "$json_tmp" >> "$out_tmp" 2>/dev/null || status=$?
+  if [ "$status" -ne 0 ]; then
+    fail_closed "awk falhou (código $status) ao ler a saída do shfmt para $label"
+  fi
 }
 
 # Mede um arquivo e emite os achados. $1 caminho, $2 tipo (go, sh, ps1).
@@ -216,6 +258,9 @@ check_file() {
   if [ "$status" -ne 0 ]; then
     fail_closed "awk falhou (código $status) ao medir $label"
   fi
+  if [ "$kind" = 'sh' ]; then
+    measure_sh "$path" "$label"
+  fi
   while IFS=$'\t' read -r tag a b c; do
     case "$tag" in
       L) lines="$a" ;;
@@ -223,6 +268,7 @@ check_file() {
       F) finding "$label:$a: função $c com $b linhas no corpo (limite $MAX_FUNC)" ;;
       U) finding "$label:$a: função $b sem fim reconhecido" ;;
       N) finding "$label:$a: definição de função em forma não reconhecida" ;;
+      X) fail_closed "saída inesperada do shfmt ao medir $label" ;;
       *) fail_closed "saída inesperada do awk ao medir $label" ;;
     esac
   done < "$out_tmp"
@@ -244,24 +290,11 @@ check_file() {
   esac
 }
 
-main() {
-  local root rec mode path kind status
+# Enche paths e kinds com os arquivos rastreados a medir.
+list_files() {
+  local rec mode path kind status=0
   local -a records=()
 
-  if [ "$#" -ne 0 ]; then
-    fail_closed "uso: check-limits.sh (sem argumentos)"
-  fi
-  new_tmp list_tmp
-  new_tmp out_tmp
-
-  status=0
-  root="$(git rev-parse --show-toplevel 2>/dev/null)" || status=$?
-  if [ "$status" -ne 0 ] || [ -z "$root" ]; then
-    fail_closed "não é um repositório git; não há arquivos rastreados para verificar"
-  fi
-  cd "$root" || fail_closed "não foi possível entrar na raiz do repositório"
-
-  status=0
   git ls-files -s -z > "$list_tmp" 2>/dev/null || status=$?
   if [ "$status" -ne 0 ]; then
     fail_closed "git ls-files falhou (código $status); a lista de arquivos rastreados não é confiável"
@@ -290,7 +323,38 @@ main() {
     if [ -L "$path" ] || [ ! -f "$path" ]; then
       continue
     fi
-    check_file "$path" "$kind"
+    paths+=("$path")
+    kinds+=("$kind")
+  done
+}
+
+main() {
+  local root i status=0
+
+  if [ "$#" -ne 0 ]; then
+    fail_closed "uso: check-limits.sh (sem argumentos)"
+  fi
+  new_tmp list_tmp
+  new_tmp out_tmp
+  new_tmp json_tmp
+  new_tmp err_tmp
+
+  root="$(git rev-parse --show-toplevel 2>/dev/null)" || status=$?
+  if [ "$status" -ne 0 ] || [ -z "$root" ]; then
+    fail_closed "não é um repositório git; não há arquivos rastreados para verificar"
+  fi
+  cd "$root" || fail_closed "não foi possível entrar na raiz do repositório"
+
+  list_files
+  case " ${kinds[*]-} " in
+    *' sh '*)
+      if [ ! -f "$SHFMT" ] || [ ! -x "$SHFMT" ]; then
+        fail_closed "ferramenta ausente: $SHFMT (bash scripts/tools.sh a instala)"
+      fi
+      ;;
+  esac
+  for i in "${!paths[@]}"; do
+    check_file "${paths[$i]}" "${kinds[$i]}"
   done
 
   if [ "$core" -gt "$MAX_CORE" ]; then
