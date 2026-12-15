@@ -1,0 +1,307 @@
+# Configuração do golangci-lint (formato v2), chamada por scripts/gate.sh.
+# Limites da decisão 19 do escopo (.ai/plans/2026-12-14-devstack-escopo.md):
+# mudar um número aqui exige ADR. Exclusão nova também (AP-9).
+version: "2"
+
+linters:
+  # standard: errcheck, govet, ineffassign, staticcheck, unused.
+  default: standard
+  enable:
+    - depguard
+    - dupl
+    - funlen
+  settings:
+    funlen:
+      lines: 60
+      statements: -1
+      ignore-comments: false
+    dupl:
+      threshold: 150
+    # Tabela "Dependência entre pacotes" do escopo. Cada pacote tem a regra do
+    # código (só o que a tabela permite) e a dos testes, que também podem
+    # importar o próprio pacote (pacote _test externo) e o testkit.
+    # lax + deny do módulo inteiro + allow do permitido: o mais específico
+    # vence. "pkg$" casa exato; "pkg/" casa os subpacotes. Prefixo solto não
+    # serve: "internal/plan" casaria "internal/platform".
+    depguard:
+      rules:
+        domain:
+          list-mode: lax
+          files:
+            - "**/internal/domain/**"
+            - "!$test"
+          deny: &module
+            - pkg: github.com/henryavila/dev-stack
+              desc: fora da tabela de dependência entre pacotes
+        domain-test:
+          list-mode: lax
+          files:
+            - "**/internal/domain/**_test.go"
+          deny: *module
+          allow:
+            - github.com/henryavila/dev-stack/internal/domain$
+            - github.com/henryavila/dev-stack/internal/domain/
+            - github.com/henryavila/dev-stack/internal/testkit$
+            - github.com/henryavila/dev-stack/internal/testkit/
+        pure:
+          list-mode: lax
+          files:
+            - "**/internal/config/**"
+            - "**/internal/resolve/**"
+            - "**/internal/plan/**"
+            - "!$test"
+          deny: *module
+          allow:
+            - github.com/henryavila/dev-stack/internal/domain$
+            - github.com/henryavila/dev-stack/internal/domain/
+        config-test:
+          list-mode: lax
+          files:
+            - "**/internal/config/**_test.go"
+          deny: *module
+          allow:
+            - github.com/henryavila/dev-stack/internal/domain$
+            - github.com/henryavila/dev-stack/internal/domain/
+            - github.com/henryavila/dev-stack/internal/config$
+            - github.com/henryavila/dev-stack/internal/config/
+            - github.com/henryavila/dev-stack/internal/testkit$
+            - github.com/henryavila/dev-stack/internal/testkit/
+        resolve-test:
+          list-mode: lax
+          files:
+            - "**/internal/resolve/**_test.go"
+          deny: *module
+          allow:
+            - github.com/henryavila/dev-stack/internal/domain$
+            - github.com/henryavila/dev-stack/internal/domain/
+            - github.com/henryavila/dev-stack/internal/resolve$
+            - github.com/henryavila/dev-stack/internal/resolve/
+            - github.com/henryavila/dev-stack/internal/testkit$
+            - github.com/henryavila/dev-stack/internal/testkit/
+        plan-test:
+          list-mode: lax
+          files:
+            - "**/internal/plan/**_test.go"
+          deny: *module
+          allow:
+            - github.com/henryavila/dev-stack/internal/domain$
+            - github.com/henryavila/dev-stack/internal/domain/
+            - github.com/henryavila/dev-stack/internal/plan$
+            - github.com/henryavila/dev-stack/internal/plan/
+            - github.com/henryavila/dev-stack/internal/testkit$
+            - github.com/henryavila/dev-stack/internal/testkit/
+        host:
+          list-mode: lax
+          files:
+            - "**/internal/host/*.go"
+            - "!$test"
+          deny: *module
+          allow:
+            - github.com/henryavila/dev-stack/internal/domain$
+            - github.com/henryavila/dev-stack/internal/domain/
+        host-test:
+          list-mode: lax
+          files:
+            - "**/internal/host/*_test.go"
+          deny: *module
+          allow:
+            - github.com/henryavila/dev-stack/internal/domain$
+            - github.com/henryavila/dev-stack/internal/domain/
+            - github.com/henryavila/dev-stack/internal/host$
+            - github.com/henryavila/dev-stack/internal/testkit$
+            - github.com/henryavila/dev-stack/internal/testkit/
+        host-real:
+          list-mode: lax
+          files:
+            - "**/internal/host/real/**"
+            - "!$test"
+          deny: *module
+          allow:
+            - github.com/henryavila/dev-stack/internal/domain$
+            - github.com/henryavila/dev-stack/internal/domain/
+            - github.com/henryavila/dev-stack/internal/host$
+        host-real-test:
+          list-mode: lax
+          files:
+            - "**/internal/host/real/**_test.go"
+          deny: *module
+          allow:
+            - github.com/henryavila/dev-stack/internal/domain$
+            - github.com/henryavila/dev-stack/internal/domain/
+            - github.com/henryavila/dev-stack/internal/host$
+            - github.com/henryavila/dev-stack/internal/host/real$
+            - github.com/henryavila/dev-stack/internal/host/real/
+            - github.com/henryavila/dev-stack/internal/testkit$
+            - github.com/henryavila/dev-stack/internal/testkit/
+        state:
+          list-mode: lax
+          files:
+            - "**/internal/state/**"
+            - "!$test"
+          deny: *module
+          allow:
+            - github.com/henryavila/dev-stack/internal/domain$
+            - github.com/henryavila/dev-stack/internal/domain/
+            - github.com/henryavila/dev-stack/internal/host$
+        state-test:
+          list-mode: lax
+          files:
+            - "**/internal/state/**_test.go"
+          deny: *module
+          allow:
+            - github.com/henryavila/dev-stack/internal/domain$
+            - github.com/henryavila/dev-stack/internal/domain/
+            - github.com/henryavila/dev-stack/internal/host$
+            - github.com/henryavila/dev-stack/internal/state$
+            - github.com/henryavila/dev-stack/internal/state/
+            - github.com/henryavila/dev-stack/internal/testkit$
+            - github.com/henryavila/dev-stack/internal/testkit/
+        provider:
+          list-mode: lax
+          files:
+            - "**/internal/provider/*.go"
+            - "!$test"
+          deny: *module
+          allow:
+            - github.com/henryavila/dev-stack/internal/domain$
+            - github.com/henryavila/dev-stack/internal/domain/
+        provider-test:
+          list-mode: lax
+          files:
+            - "**/internal/provider/*_test.go"
+          deny: *module
+          allow:
+            - github.com/henryavila/dev-stack/internal/domain$
+            - github.com/henryavila/dev-stack/internal/domain/
+            - github.com/henryavila/dev-stack/internal/provider$
+            - github.com/henryavila/dev-stack/internal/testkit$
+            - github.com/henryavila/dev-stack/internal/testkit/
+        adapters:
+          list-mode: lax
+          files:
+            - "**/internal/provider/*/**"
+            - "**/internal/platform/**"
+            - "!$test"
+          deny: *module
+          allow:
+            - github.com/henryavila/dev-stack/internal/domain$
+            - github.com/henryavila/dev-stack/internal/domain/
+            - github.com/henryavila/dev-stack/internal/host$
+            - github.com/henryavila/dev-stack/internal/provider$
+        adapters-test:
+          list-mode: lax
+          files:
+            - "**/internal/provider/*/**_test.go"
+            - "**/internal/platform/**_test.go"
+          deny: *module
+          allow:
+            - github.com/henryavila/dev-stack/internal/domain$
+            - github.com/henryavila/dev-stack/internal/domain/
+            - github.com/henryavila/dev-stack/internal/host$
+            - github.com/henryavila/dev-stack/internal/provider$
+            - github.com/henryavila/dev-stack/internal/provider/
+            - github.com/henryavila/dev-stack/internal/platform$
+            - github.com/henryavila/dev-stack/internal/platform/
+            - github.com/henryavila/dev-stack/internal/testkit$
+            - github.com/henryavila/dev-stack/internal/testkit/
+        app:
+          list-mode: lax
+          files:
+            - "**/internal/app/**"
+            - "!$test"
+          deny: *module
+          allow:
+            - github.com/henryavila/dev-stack/internal/domain$
+            - github.com/henryavila/dev-stack/internal/domain/
+            - github.com/henryavila/dev-stack/internal/config$
+            - github.com/henryavila/dev-stack/internal/config/
+            - github.com/henryavila/dev-stack/internal/resolve$
+            - github.com/henryavila/dev-stack/internal/resolve/
+            - github.com/henryavila/dev-stack/internal/plan$
+            - github.com/henryavila/dev-stack/internal/plan/
+            - github.com/henryavila/dev-stack/internal/state$
+            - github.com/henryavila/dev-stack/internal/state/
+            - github.com/henryavila/dev-stack/internal/host$
+            - github.com/henryavila/dev-stack/internal/provider$
+        app-test:
+          list-mode: lax
+          files:
+            - "**/internal/app/**_test.go"
+          deny: *module
+          allow:
+            - github.com/henryavila/dev-stack/internal/domain$
+            - github.com/henryavila/dev-stack/internal/domain/
+            - github.com/henryavila/dev-stack/internal/config$
+            - github.com/henryavila/dev-stack/internal/config/
+            - github.com/henryavila/dev-stack/internal/resolve$
+            - github.com/henryavila/dev-stack/internal/resolve/
+            - github.com/henryavila/dev-stack/internal/plan$
+            - github.com/henryavila/dev-stack/internal/plan/
+            - github.com/henryavila/dev-stack/internal/state$
+            - github.com/henryavila/dev-stack/internal/state/
+            - github.com/henryavila/dev-stack/internal/host$
+            - github.com/henryavila/dev-stack/internal/provider$
+            - github.com/henryavila/dev-stack/internal/app$
+            - github.com/henryavila/dev-stack/internal/app/
+            - github.com/henryavila/dev-stack/internal/testkit$
+            - github.com/henryavila/dev-stack/internal/testkit/
+        ui:
+          list-mode: lax
+          files:
+            - "**/internal/ui/**"
+            - "!$test"
+          deny: *module
+          allow:
+            - github.com/henryavila/dev-stack/internal/domain$
+            - github.com/henryavila/dev-stack/internal/domain/
+            - github.com/henryavila/dev-stack/internal/app$
+            - github.com/henryavila/dev-stack/internal/app/
+        ui-test:
+          list-mode: lax
+          files:
+            - "**/internal/ui/**_test.go"
+          deny: *module
+          allow:
+            - github.com/henryavila/dev-stack/internal/domain$
+            - github.com/henryavila/dev-stack/internal/domain/
+            - github.com/henryavila/dev-stack/internal/app$
+            - github.com/henryavila/dev-stack/internal/app/
+            - github.com/henryavila/dev-stack/internal/ui$
+            - github.com/henryavila/dev-stack/internal/ui/
+            - github.com/henryavila/dev-stack/internal/testkit$
+            - github.com/henryavila/dev-stack/internal/testkit/
+        testkit:
+          list-mode: lax
+          files:
+            - "**/internal/testkit/**"
+          deny: *module
+          allow:
+            - github.com/henryavila/dev-stack/internal/domain$
+            - github.com/henryavila/dev-stack/internal/domain/
+            - github.com/henryavila/dev-stack/internal/host$
+            - github.com/henryavila/dev-stack/internal/provider$
+            - github.com/henryavila/dev-stack/internal/testkit$
+            - github.com/henryavila/dev-stack/internal/testkit/
+        # host/real é importado só por cmd (e pelos próprios testes).
+        host-real-importers:
+          list-mode: lax
+          files:
+            - "$all"
+            - "!**/cmd/**"
+            - "!**/internal/host/real/**"
+          deny:
+            - pkg: github.com/henryavila/dev-stack/internal/host/real
+              desc: host/real é importado só por cmd
+        # testkit é importado só por _test.go (e pelos próprios subpacotes).
+        testkit-importers:
+          list-mode: lax
+          files:
+            - "$all"
+            - "!$test"
+            - "!**/internal/testkit/**"
+          deny:
+            - pkg: github.com/henryavila/dev-stack/internal/testkit
+              desc: testkit é importado só por _test.go
+  exclusions:
+    # Só o cabeçalho canônico "// Code generated ... DO NOT EDIT." exclui.
+    generated: strict
