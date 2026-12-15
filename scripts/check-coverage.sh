@@ -26,6 +26,14 @@
 # GOFLAGS vazio, GOENV=off (ignora `go env -w`) e GOWORK=off (ignora go.work
 # acima do repositório).
 #
+# O alvo também é fixo, porque o perfil muda com ele: GOOS=linux (o que o
+# script mede e diz, "sem arquivos para linux"), GOARCH vazio, que é a
+# arquitetura do host (o go test roda o binário: amd64 fixo não rodaria num
+# host arm64), e CGO_ENABLED=1 (.go com cgo conta como código; desligado, o go
+# os ignora). Num host que não é linux o go test não roda o binário linux: sai
+# 2 sem medir. Sem compilador C no PATH, o go test de um pacote com cgo (ou
+# que importa net) falha: também sai 2, porque é o ambiente.
+#
 # Saída: `caminho: mensagem` em stdout e, no fim, `total: N achado(s)`; a saída
 # do go que falhou vai para stderr. Código 0 sem achado, 1 com achado,
 # 2 incompleto (inclusive `go list` que falha).
@@ -33,7 +41,8 @@ set -euo pipefail
 set -E # o trap ERR vale também dentro de funções e substituições
 unset CDPATH
 export LC_ALL=C
-export GOTOOLCHAIN=local GOFLAGS='' GOENV=off GOWORK=off
+export GOTOOLCHAIN=local GOFLAGS='' GOENV=off GOWORK=off GOOS=linux CGO_ENABLED=1
+unset GOARCH
 
 readonly PACKAGES=(internal/config internal/resolve internal/plan)
 readonly MIN_TENTHS=900 # 90,0% em décimos de ponto percentual
@@ -147,6 +156,11 @@ check_package() {
   "$GO" test -coverprofile="$prof_tmp" "$pkg" > "$log_tmp" 2>&1 || status=$?
   if [ "$status" -ne 0 ]; then
     cat "$log_tmp" >&2
+    # Sem compilador C o cgo ligado não compila (net, os/user): é o
+    # ambiente, não o pacote.
+    if grep -E 'C compiler .*not found' "$log_tmp" > /dev/null; then
+      fail_closed "sem compilador C no PATH para o cgo (CGO_ENABLED=1) ao testar $label; instale um (gcc)"
+    fi
     finding "$label: go test falhou (código $status)"
     return 0
   fi
@@ -239,7 +253,7 @@ check_root() {
 }
 
 main() {
-  local root pkg status
+  local root pkg status host=""
 
   if [ "$#" -ne 0 ]; then
     fail_closed "uso: check-coverage.sh (sem argumentos)"
@@ -254,6 +268,11 @@ main() {
   GO="$root/.tools/bin/go"
   if [ ! -x "$GO" ]; then
     fail_closed "ferramenta ausente: .tools/bin/go (bash scripts/tools.sh a instala)"
+  fi
+  status=0
+  host="$("$GO" env GOHOSTOS 2>/dev/null)" || status=$?
+  if [ "$status" -ne 0 ] || [ "$host" != linux ]; then
+    fail_closed "o alvo é o linux e só roda num host linux (host: ${host:-desconhecido})"
   fi
   new_tmp list_tmp
   new_tmp prof_tmp

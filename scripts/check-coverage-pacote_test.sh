@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Testes de comportamento de scripts/check-coverage.sh sobre o que o go deixa
 # fora da conta: nome de arquivo com espaço no perfil, linha de perfil fora do
-# formato, arquivos cgo e pacote que o build exclui no linux. Cada caso monta
+# formato, arquivos cgo, pacote que o build exclui no linux e o alvo fixo do
+# go (linux, arquitetura do host, cgo ligado). Cada caso monta
 # um módulo Go num repositório git temporário, com .tools ligado ao real.
 set -uo pipefail
 unset CDPATH
@@ -46,11 +47,17 @@ new_repo() {
 }
 
 run_check() {
-  local err_file
+  run_check_env "" PATH="$PATH"
+}
+
+# Roda o verificador com <pasta> à frente do PATH e as variáveis dadas.
+run_check_env() { # <pasta> <VAR=valor...>
+  local err_file dir="$1"
+  shift
   err_file="$(mktemp)"
   TMPDIRS+=("$err_file")
   STATUS=0
-  OUT="$(cd "$REPO" && bash "$CHECK" 2>"$err_file")" || STATUS=$?
+  OUT="$(cd "$REPO" && env PATH="${dir:+$dir:}$PATH" "$@" bash "$CHECK" 2>"$err_file")" || STATUS=$?
   ERR="$(<"$err_file")"
 }
 
@@ -175,11 +182,89 @@ case_excluido_no_linux() {
   expect 1 "internal/config/ignora: pacote sem arquivos para linux; cobertura não medida"$'\n'"internal/config/win: pacote sem arquivos para linux; cobertura não medida"$'\n'"$REST"$'\n'"total: 2 achado(s)"
 }
 
+# O alvo é fixo (linux, arquitetura do host, cgo ligado): GOOS, GOARCH e
+# CGO_ENABLED do ambiente não mudam a medida. F0 tem teste; F1 (_linux.go),
+# F2 (//go:build cgo) e F3 (_<arquitetura do host>.go) não: 1 de 4. Um
+# go_<GOOS>_<GOARCH>_exec falso no PATH impede que um binário de outro alvo
+# rode de verdade (o go test o usa no lugar do binário).
+case_alvo_fixo() {
+  local arch other fake want v
+  arch="$("$REAL_TOOLS/bin/go" env GOHOSTARCH)" || return 1
+  other=arm64
+  [ "$arch" != arm64 ] || other=amd64
+  fake="$(mktemp -d)"
+  TMPDIRS+=("$fake")
+  for v in "windows_$arch" "windows_$other" "linux_$other"; do
+    printf '#!/bin/sh\necho "alvo errado: %s" >&2\nexit 1\n' "$v" > "$fake/go_${v}_exec"
+    chmod +x "$fake/go_${v}_exec"
+  done
+  new_repo
+  write_funcs internal/config/f.go config 1 0
+  write_test internal/config/f_test.go config
+  write_funcs internal/config/g_linux.go config 1 1
+  { printf '//go:build cgo\n\n'; write_funcs internal/config/h.go config 1 2; cat "$REPO/internal/config/h.go"; } > "$REPO/h.tmp"
+  mv "$REPO/h.tmp" "$REPO/internal/config/h.go"
+  write_funcs "internal/config/k_$arch.go" config 1 3
+  want="internal/config: cobertura 25,0% (mínimo 90,0%)"$'\n'"$REST"$'\n'"total: 1 achado(s)"
+  run_check
+  expect 1 "$want" || return 1
+  for v in GOOS=windows "GOARCH=$other" CGO_ENABLED=0 GOOS=darwin; do
+    run_check_env "$fake" "$v"
+    expect 1 "$want" || { echo "  com $v"; return 1; }
+  done
+}
+
+# O alvo é o linux: num host que não é linux o go test não roda o binário, e
+# o verificador sai 2 sem medir. O go de .tools/bin diz que o host é darwin.
+case_host_nao_linux() {
+  new_repo sem-go
+  write_funcs internal/config/f.go config 1 0
+  write_test internal/config/f_test.go config
+  mkdir -p "$REPO/.tools/bin"
+  printf '%s\n' '#!/usr/bin/env bash' \
+    "if [ \"\$1 \$2\" = 'env GOHOSTOS' ]; then echo darwin; exit 0; fi" \
+    "exec '$REAL_TOOLS/bin/go' \"\$@\"" > "$REPO/.tools/bin/go"
+  chmod +x "$REPO/.tools/bin/go"
+  run_check
+  [ "$STATUS" -eq 2 ] && [ -z "$OUT" ] && [[ "$ERR" == *"host linux"* ]]
+}
+
+# F07 da revisão: com o cgo ligado e sem compilador C no PATH, um pacote que
+# importa net não compila. É falha de ambiente, não do pacote: sai 2 e diz
+# que falta o compilador. Um pacote sem cgo continua medido.
+case_sem_compilador_c() {
+  local nocc f b
+  nocc="$(mktemp -d)"
+  TMPDIRS+=("$nocc")
+  for f in /usr/bin/* /bin/*; do
+    b="${f##*/}"
+    case "$b" in
+      gcc* | cc | c89* | c99* | *-gcc* | clang* | tcc | cpp* | *-cpp*) continue ;;
+    esac
+    [ -e "$nocc/$b" ] || ln -s "$f" "$nocc/$b"
+  done
+  new_repo
+  mkdir -p "$REPO/internal/config"
+  printf 'package config\n\nimport "net"\n\nfunc F0() int { return net.IPv4len - 4 }\n' > "$REPO/internal/config/f.go"
+  write_test internal/config/f_test.go config
+  run_check_env "" PATH="$nocc"
+  [ "$STATUS" -eq 2 ] && [ -z "$OUT" ] && [[ "$ERR" == *"compilador C"* ]] ||
+    { printf '  sem compilador, com net: código %s, saída %q\n' "$STATUS" "$OUT"; return 1; }
+  new_repo
+  write_funcs internal/config/f.go config 2 0
+  write_test internal/config/f_test.go config
+  run_check_env "" PATH="$nocc"
+  expect 1 "internal/config: cobertura 50,0% (mínimo 90,0%)"$'\n'"$REST"$'\n'"total: 1 achado(s)"
+}
+
 case_espaco_no_nome; report "F01 .go com espaço no nome entra na conta" $?
 case_linha_fora_do_formato; report "F01 linha do perfil fora do formato sai 2" $?
 case_cgo; report "F03 pacote só com cgo é medido" $?
 case_cgo_testmain; report "F03 instruções do cgo contam com TestMain sem m.Run" $?
 case_excluido_no_linux; report "F03 pacote que o build exclui no linux é achado" $?
+case_alvo_fixo; report "GOOS, GOARCH e CGO_ENABLED do ambiente não mudam a medida" $?
+case_host_nao_linux; report "host que não é linux sai 2" $?
+case_sem_compilador_c; report "F07 sem compilador C com o cgo ligado sai 2" $?
 
 if [ "$FAILED" -ne 0 ]; then
   exit 1

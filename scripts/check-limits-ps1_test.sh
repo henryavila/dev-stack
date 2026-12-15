@@ -2,7 +2,8 @@
 # Testes de comportamento de scripts/check-limits.sh sobre o que a
 # tokenização do PowerShell não sabe medir e por isso vira achado: chaves
 # sem par, subexpressão em string, aspas tipográficas, class, workflow e
-# configuration, e fim de linha CR sem LF. Cada caso monta um repositório
+# configuration (também depois de atributo), `#` colado em token, função
+# pelo drive function: e fim de linha CR sem LF. Cada caso monta um repositório
 # git temporário e gera as fixtures; nenhuma é versionada.
 # shellcheck disable=SC2016 # as fixtures são PowerShell literal: $ não expande
 set -uo pipefail
@@ -119,11 +120,77 @@ case_cr_sem_lf() {
   expect 1 "a.go:1: fim de linha CR sem LF"$'\n'"a.ps1:1: fim de linha CR sem LF"$'\n'"b.ps1:2: fim de linha CR sem LF"$'\n'"total: 3 achado(s)"
 }
 
+# `#` colado no fim de um token (`a#b`) não é comentário no PowerShell, mas
+# em `$a#b` é: a tokenização não sabe qual dos dois e acusa, em vez de esconder
+# a chave que vem depois (aqui a de Get-A, que tem 63 linhas). O mesmo vale
+# para `<#`. `#` no começo da linha ou depois de branco, ; , = | & ( ) { }
+# é comentário e não é achado.
+case_hash_no_token() {
+  new_repo
+  { printf 'function Get-A {\n  Write-Output a#b {\n    1\n  }\n'; body 60; printf '  Write-Output c#d }\n'; } > "$REPO/a.ps1"
+  printf '# c {\nfunction Get-B { # c {\n  1;# c }\n  (1)# c {\n  $x = 1,# c }\n  $y =# c {\n  1|# c }\n}# c }\n' > "$REPO/b.ps1"
+  printf 'Write-Output a<# x #>\n' > "$REPO/c.ps1"
+  run_check
+  expect 1 "a.ps1:2: # colado em token (forma não reconhecida)"$'\n'"a.ps1:65: # colado em token (forma não reconhecida)"$'\n'"c.ps1:1: # colado em token (forma não reconhecida)"$'\n'"total: 3 achado(s)"
+}
+
+# class depois de um atributo (`[DscResource()] class X {`, com ou sem
+# espaço) também é forma não reconhecida: os métodos não são medidos.
+case_class_com_atributo() {
+  new_repo
+  { printf '[DscResource()] class X {\n  [void] Set() {\n'; body 61; printf '  }\n}\n'; } > "$REPO/a.ps1"
+  printf '[DscResource()]class Y {\n  [int] $n\n}\n' > "$REPO/b.ps1"
+  run_check
+  expect 1 "a.ps1:1: forma não reconhecida (class/workflow/configuration)"$'\n'"b.ps1:1: forma não reconhecida (class/workflow/configuration)"$'\n'"total: 2 achado(s)"
+}
+
+# Função definida pelo drive function: (`${function:X} = {` e
+# `$function:X = {`) é medida como função. Outra escrita no drive
+# (Set-Item, atribuição sem `{` na mesma linha) é forma não reconhecida; ler
+# `$function:X` não é.
+case_drive_function() {
+  new_repo
+  {
+    printf '${function:Get-A} = {\n'; body 61; printf '}\n'
+    printf '$Function:Get-B = {\n'; body 61; printf '}\n'
+    printf '${function:Get-C} = { 1 }\nSet-Item function:Get-D {\n  1\n}\n& $function:Get-C\n'
+    printf '$function:Get-E = $function:Get-C\n${function:Get-F} =\n{ 1 }\n$function:Get-G += { 1 }\n'
+    printf '$myfunction:x = 1\nGet-Thing -function:1\n'
+  } > "$REPO/a.ps1"
+  { printf '${function:Get-H} = {\n'; body 60; printf '}\n'; } > "$REPO/b.ps1"
+  run_check
+  expect 1 "a.ps1:1: função Get-A com 61 linhas no corpo (limite 60)"$'\n'"a.ps1:64: função Get-B com 61 linhas no corpo (limite 60)"$'\n'"a.ps1:128: definição de função em forma não reconhecida"$'\n'"a.ps1:132: definição de função em forma não reconhecida"$'\n'"a.ps1:133: definição de função em forma não reconhecida"$'\n'"a.ps1:135: definição de função em forma não reconhecida"$'\n'"total: 6 achado(s)"
+}
+
+# F04 da revisão: ler o drive function: sem `$` (Test-Path, Get-ChildItem,
+# Remove-Item) não define função e não é achado; escrever é forma não
+# reconhecida: atribuição sem `{` na mesma linha, `+=`, e Set-Item ou
+# New-Item (também os apelidos si e ni) com function: como alvo.
+case_drive_leitura() {
+  new_repo
+  printf 'Test-Path function:Get-Foo\nGet-ChildItem Function:\nRemove-Item function:\\Get-Foo\n' > "$REPO/a.ps1"
+  {
+    printf '$function:Get-A =\n{ 1 }\n${function:Get-B} = $x\n$function:Get-C += { 1 }\n'
+    printf 'Set-Item function:Get-D { 1 }\nNew-Item -Path function:Get-E -Value { 1 }\n'
+    printf 'si function:Get-F { 1 }\nni Function:\\Get-G -Value { 1 }\n'
+  } > "$REPO/b.ps1"
+  run_check
+  local l want=""
+  for l in 1 3 4 5 6 7 8; do
+    want+="b.ps1:$l: definição de função em forma não reconhecida"$'\n'
+  done
+  expect 1 "${want}total: 7 achado(s)"
+}
+
 case_chaves_desbalanceadas; report "F02a chaves desbalanceadas no .ps1" $?
 case_subexpressao; report "F02b subexpressão em string do .ps1" $?
 case_aspas_tipograficas; report "F02c aspas tipográficas no .ps1" $?
 case_class_workflow_configuration; report "F04 class, workflow e configuration no .ps1" $?
 case_cr_sem_lf; report "CR sem LF no .ps1 e no .go" $?
+case_hash_no_token; report "# colado em token no .ps1" $?
+case_class_com_atributo; report "class depois de atributo no .ps1" $?
+case_drive_function; report "função pelo drive function: no .ps1" $?
+case_drive_leitura; report "F04 leitura do drive function: não é achado; escrita é" $?
 
 if [ "$FAILED" -ne 0 ]; then
   exit 1

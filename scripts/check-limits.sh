@@ -46,11 +46,21 @@
 #     duplas ou here-string @"..."@ ("subexpressão em string"), aspas
 #     tipográficas “ ” ‘ ’ „ ‚ ‛ fora de comentário ("aspas tipográficas");
 #   - `class`, `workflow` e `configuration` (sem caixa) no começo de instrução
-#     são achado "forma não reconhecida": os métodos de class e o corpo de
-#     workflow e configuration não são medidos (escolhida a opção mais
-#     simples; medir métodos pede parser).
-#   Limite conhecido: `#` colado no meio de um token (`a#b`) é lido como
-#   comentário.
+#     ou depois de atributo (`[DscResource()] class X {`) são achado "forma
+#     não reconhecida": os métodos de class e o corpo de workflow e
+#     configuration não são medidos (escolhida a opção mais simples; medir
+#     métodos pede parser);
+#   - `#` ou `<#` só abre comentário no começo da linha ou depois de branco,
+#     ; , = | & ( ) { }; colado no fim de outro token (`a#b` não é
+#     comentário, `$a#b` é) é achado "# colado em token": a tokenização não
+#     sabe qual dos dois e a chave seguinte poderia sumir da conta;
+#   - drive function: `$function:Nome = {` e `${function:Nome} = {` (a `{` na
+#     mesma linha) são função, medida como as outras; ler o drive
+#     (`$function:Nome`, `Test-Path function:Nome`) não define nada; escrever
+#     de outro jeito (atribuição sem `{`, `+=`, `Set-Item` ou `New-Item`, ou
+#     os apelidos si e ni, com `function:`) é "forma não reconhecida".
+#   Limite conhecido: `function:` dentro de string (`Set-Item "function:X"`)
+#   não é visto.
 #
 # Saída: `caminho:linha: mensagem` ou `caminho: mensagem` em stdout e, no fim,
 # `total: N achado(s)`. Código 0 sem achado, 1 com achado, 2 incompleto.
@@ -60,108 +70,6 @@ unset CDPATH
 export LC_ALL=C
 
 readonly MAX_FILE=400 MAX_FUNC=60 MAX_HOOK=150 MAX_CORE=15000
-
-# Programa awk: lê o arquivo no stdin e escreve um registro por linha,
-# separado por tab: L<n> (linhas), R<linha> (primeira com CR sem LF), G
-# (gerado), F<linha><corpo><nome>,
-# N<linha> (forma não reconhecida) e, no PowerShell, S<linha> ($( em string),
-# Q<linha> (aspas tipográficas), B<linha> (chave sem par) e C<linha> (class,
-# workflow ou configuration).
-read -r -d '' MEASURE_AWK << 'AWK' || :
-  NR == 1 { sub(/^\357\273\277/, "") }
-  { sub(/\r$/, ""); if (!cr && index($0, "\r")) cr = NR; line[NR] = $0 }
-  END {
-    printf "L\t%d\n", NR
-    if (cr) printf "R\t%d\n", cr
-    n = "[A-Za-z_][A-Za-z0-9_:.@-]*"
-    if (KIND == "sh") exit
-    if (KIND == "go") {
-      for (i = 1; i <= NR; i++) {
-        if (line[i] ~ /^[ \t]*$/ || line[i] ~ /^\/\/go:build/) continue
-        if (line[i] ~ /^\/\/ Code generated .* DO NOT EDIT\.$/) print "G"
-        break
-      }
-    } else {
-      # PowerShell 1: código sem string nem comentário. st: 0 código,
-      # 1 '...', 2 "...", 3 <#...#>, 4 @'...'@, 5 @"..."@.
-      st = 0
-      for (i = 1; i <= NR; i++) {
-        s = line[i]; out = ""; j = 1
-        if (st == 4 || st == 5) {
-          if (substr(s, 1, 2) != (st == 4 ? "'@" : "\"@")) {
-            if (st == 5 && index(s, "$(")) subx[i] = 1
-            if (s ~ /\342\200[\230\231\232\233\234\235\236]/) tq[i] = 1
-            code[i] = ""; continue
-          }
-          st = 0; out = "  "; j = 3
-        }
-        while (j <= length(s)) {
-          c = substr(s, j, 1); c2 = substr(s, j, 2)
-          if (st != 3 && substr(s, j, 3) ~ /^\342\200[\230\231\232\233\234\235\236]$/) tq[i] = 1
-          if (st == 3) { if (c2 == "#>") { st = 0; out = out "  "; j += 2 } else { out = out " "; j++ }; continue }
-          if (st == 1) { if (c == "'") st = 0; out = out " "; j++; continue }
-          if (st == 2) {
-            if (c == "`") { out = out "  "; j += 2; continue }
-            if (c2 == "$(") subx[i] = 1
-            if (c == "\"") st = 0
-            out = out " "; j++; continue
-          }
-          if (c2 == "<#") { st = 3; out = out "  "; j += 2; continue }
-          if (c == "#") break
-          if ((c2 == "@'" || c2 == "@\"") && substr(s, j + 2) ~ /^[ \t]*$/) { st = (c2 == "@'") ? 4 : 5; break }
-          if (c == "`") { out = out "  "; j += 2; continue }
-          if (c == "'") st = 1
-          else if (c == "\"") st = 2
-          out = out ((st == 0) ? c : " "); j++
-        }
-        code[i] = out
-      }
-      # PowerShell 2: pares de chaves; shut[linha, coluna da {] = linha da }.
-      sp = 0
-      for (i = 1; i <= NR; i++) {
-        for (j = 1; j <= length(code[i]); j++) {
-          c = substr(code[i], j, 1)
-          if (c == "{") { sp++; si[sp] = i; sj[sp] = j }
-          else if (c == "}" && sp > 0) { shut[si[sp], sj[sp]] = i; sp-- }
-          else if (c == "}") unb[i] = 1
-        }
-      }
-      for (k = 1; k <= sp; k++) unb[si[k]] = 1
-      # PowerShell 3: definições, em qualquer ponto da linha.
-      for (i = 1; i <= NR; i++) {
-        if (i in subx) printf "S\t%d\n", i
-        if (i in tq) printf "Q\t%d\n", i
-        if (i in unb) printf "B\t%d\n", i
-        low = tolower(code[i]); off = 0
-        if (low ~ /(^|[;{}|&(])[ \t]*(class|workflow|configuration)([ \t]|$)/) printf "C\t%d\n", i
-        while (match(substr(low, off + 1), /(^|[;{}|&(])[ \t]*(function|filter)([ \t]|$)/)) {
-          p = off + RSTART + RLENGTH
-          off = p - 1
-          r = substr(code[i], p)
-          match(r, /^[ \t]*/); p += RLENGTH; r = substr(code[i], p)
-          if (!match(r, "^" n)) { printf "N\t%d\n", i; continue }
-          name = substr(r, 1, RLENGTH); p += RLENGTH
-          match(substr(code[i], p), /^[ \t]*/); p += RLENGTH
-          if (substr(code[i], p, 1) == "(") {
-            depth = 0
-            for (q = p; q <= length(code[i]); q++) {
-              c = substr(code[i], q, 1)
-              if (c == "(") depth++
-              else if (c == ")" && --depth == 0) break
-            }
-            if (depth != 0) { printf "N\t%d\n", i; continue }
-            p = q + 1
-            match(substr(code[i], p), /^[ \t]*/); p += RLENGTH
-          }
-          if (substr(code[i], p, 1) != "{") { printf "N\t%d\n", i; continue }
-          if (!((i, p) in shut)) continue
-          if (shut[i, p] - i - 1 > MAXF) printf "F\t%d\t%d\t%s\n", i, shut[i, p] - i - 1, name
-        }
-      }
-    }
-  }
-AWK
-readonly MEASURE_AWK
 
 # Programa awk: lê o `shfmt --to-json` (um membro por linha, indentado por
 # tab) e escreve F<linha><corpo><nome> por função acima do limite, em ordem
@@ -233,6 +141,11 @@ fail_closed() {
   exit 2
 }
 
+# Programa awk que mede linhas e funções PowerShell, ao lado deste script
+# (os registros que ele escreve estão no cabeçalho dele).
+MEASURE_AWK="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/limits/measure.awk"
+readonly MEASURE_AWK
+
 # $1 é o nome da variável global que recebe o caminho do temporário.
 new_tmp() {
   local p status=0
@@ -277,7 +190,7 @@ measure_sh() {
 check_file() {
   local path="$1" kind="$2" label lines=0 gen=0 status=0 tag a b c
   label="${path//[[:cntrl:]]/?}"
-  awk -v KIND="$kind" -v MAXF="$MAX_FUNC" "$MEASURE_AWK" < "$path" > "$out_tmp" 2>/dev/null || status=$?
+  awk -v KIND="$kind" -v MAXF="$MAX_FUNC" -f "$MEASURE_AWK" < "$path" > "$out_tmp" 2>/dev/null || status=$?
   if [ "$status" -ne 0 ]; then
     fail_closed "awk falhou (código $status) ao medir $label"
   fi
@@ -292,6 +205,7 @@ check_file() {
       S) finding "$label:$a: subexpressão em string não analisável" ;;
       Q) finding "$label:$a: aspas tipográficas não analisáveis" ;;
       B) finding "$label:$a: chaves desbalanceadas (forma não reconhecida)" ;;
+      H) finding "$label:$a: # colado em token (forma não reconhecida)" ;;
       R) finding "$label:$a: fim de linha CR sem LF" ;;
       C) finding "$label:$a: forma não reconhecida (class/workflow/configuration)" ;;
       N) finding "$label:$a: definição de função em forma não reconhecida" ;;
