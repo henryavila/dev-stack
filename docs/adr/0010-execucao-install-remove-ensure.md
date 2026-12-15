@@ -14,6 +14,10 @@ O uninstall do mesh não funciona e dá muito erro. A revisão do escopo achou q
 - Uma trava por host serializa toda operação que muda o host: `install`, `remove`, `ensure` e os verbos que aplicam ações. `check` não trava.
 - A trava usa a porta `Lock` de `internal/host`, e o `state` é o dono dela (ADR 0008).
 - Um processo morto não deixa a trava presa: depois de um `install` interrompido, o seguinte roda (A18).
+- **Mecanismo** (decidido pelo operador em 2026-12-15, D05-67): `flock(2)` num arquivo do diretório de estado. O kernel solta a trava quando o processo morre, o que cumpre a A18 sem limpar trava velha.
+- **Trava ocupada** (decidido pelo operador em 2026-12-15, D05-66): o `ensure` espera, com limite, porque o código do projeto o chama em paralelo (A13); `install` e `remove` falham na hora, dizendo qual operação segura a trava.
+- **Chamada aninhada** (decidido pelo operador em 2026-12-15, D05-73): um step ou hook que roda dentro de um `install` ou de um `doctor --fix` pode chamar `devstack ensure` enquanto o pai segura a trava. O pai passa ao filho um token de posse, emitido pelo `state` e válido só para a operação em curso, e o `ensure` com token válido roda sem pedir a trava. O canal do token (variável de ambiente ou descritor herdado) se fixa com o código da trava. As opções descartadas estão no [ADR 0011](0011-cli-publica-como-api.md).
+- **Ainda não implementado (D12):** a trava nasce com o `state` no D12.
 
 **Journal.** O `state` grava cada ação **antes** e **depois** de aplicá-la, por escrita atômica em `~/.local/state/devstack` (ADR 0008).
 
@@ -32,6 +36,7 @@ O uninstall do mesh não funciona e dá muito erro. A revisão do escopo achou q
 | recurso já igual ao desejado, sem entrada no journal | adotado |
 
 **Timeout.** Toda chamada da porta `Exec` tem limite. Estourar o limite ou cancelar encerra o processo e toda a árvore de filhos.
+- **Sem padrão implícito** (decidido pelo operador em 2026-12-15, D05-68): cada chamada declara o seu limite, e o provider o declara junto com os comandos de observação ([ADR 0003](0003-efeitos-executor-so-leitura-e-sandbox.md), D05-36). **Ainda não implementado (D06):** o limite entra na assinatura da porta `Exec` do D06.
 
 **Remoção** (o comando `remove` chega no M4; `project remove` também):
 1. Só remove o que a devstack criou, registrado no estado do host com a origem e o hash do que foi escrito.
@@ -51,6 +56,7 @@ A diferença é intencional: o `install` para na primeira falha, porque a ação
 | Retomada, origem e `destructive` | A18: processo morto entre aplicar e gravar; o `install` seguinte converge, `create` interrompido fica "criado", `rewrite` sobre adotado fica "adotado", nada `destructive` roda | M1 |
 | Timeout da árvore de processos | caso de borda: processo que trava e cria filhos é encerrado inteiro | D12 (executor com timeouts) |
 | Trava com `ensure` concorrente | A13 (3): dois `ensure` ao mesmo tempo não duplicam | M3 |
+| Trava ocupada (`ensure` espera, `install` e `remove` falham) e `ensure` aninhado com token de posse | testes do `state` | D12 |
 | Remoção por referência, apt e dados, idempotência | A8 | M4 |
 | Adotado não sai sem flag | A14 | M4 |
 | `file` editado à mão fica | A8b | M5 |
@@ -71,11 +77,13 @@ Nenhum desses verificadores existe ainda; todos nascem com o código que provam.
 - **Retomar pelo journal, sem observar:** o host muda entre as execuções; o journal diz o que foi tentado, não o que existe.
 - **Trava por recurso:** dois planos concorrentes podem disputar o mesmo serviço único; uma trava global é simples e suficiente para uma máquina de dev.
 - **Remover pelo desejado, sem origem nem hash:** a devstack não saberia separar o que criou do que já existia ou foi editado à mão.
+- **Todos esperarem a trava** (D05-66): esconderia um `install` travado.
+- **Arquivo com PID** (D05-67): pede detectar PID morto e reuso de PID.
+- **Um limite padrão global para o `Exec`**, por exemplo 10 minutos (D05-68): mais simples e mais fácil de errar.
 
 ## Em aberto
 
-1. **Trava ocupada: esperar ou falhar?** Recomendação: o `ensure` espera, com limite, porque o código do projeto o chama em paralelo (A13); `install` e `remove` falham na hora dizendo qual operação segura a trava. Alternativa: todos esperam, o que esconde um `install` travado.
-2. **Mecanismo da trava.** Recomendação: `flock(2)` num arquivo do diretório de estado, que o kernel solta quando o processo morre; cumpre a A18 sem limpeza de trava velha. Alternativa: arquivo com PID, que pede detecção de PID morto e reuso de PID.
-3. **Limite padrão do `Exec`.** O escopo exige limite, sem número. Recomendação: sem padrão implícito; cada chamada declara o seu, e o provider o declara junto com os comandos de observação. Custo: mais um campo por chamada. Alternativa: um padrão global (por exemplo 10 minutos), mais simples e mais fácil de errar.
-4. **Encerramento da árvore.** Recomendação: o processo roda em grupo próprio; no limite, SIGTERM ao grupo, uma espera curta e SIGKILL. A espera é número a fixar no D12.
-5. **"Pedido explícito" de `destructive` na retomada e as flags de remoção do item 4.** O escopo não dá nomes. Recomendação: uma flag por classe (`--include-packages`, `--include-data`, `--include-adopted`) mais confirmação por item no TTY; sem TTY, recusa. Os nomes entram num ADR novo que complementa o 0011, quando o `remove` for desenhado (M4).
+Os D05-66, 67, 68 e 73 foram decididos pelo operador em 2026-12-15 e estão na Decisão. Continuam em aberto:
+
+1. **Encerramento da árvore.** Recomendação: o processo roda em grupo próprio; no limite, SIGTERM ao grupo, uma espera curta e SIGKILL. A espera é número a fixar no D12.
+2. **"Pedido explícito" de `destructive` na retomada e as flags de remoção do item 4.** O escopo não dá nomes. Recomendação: uma flag por classe (`--include-packages`, `--include-data`, `--include-adopted`) mais confirmação por item no TTY; sem TTY, recusa. Os nomes entram num ADR novo que complementa o 0011, quando o `remove` for desenhado (M4).

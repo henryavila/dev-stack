@@ -24,18 +24,21 @@ Os dois lados precisam de um contrato que não dependa de onde os arquivos estã
 - O projeto chama o binário `devstack` pelo PATH, nunca um caminho do repositório da devstack nem do estado do host.
 - O preflight de prod é `devstack check --project . --profile=prod` (decisão 8). Só leitura; nunca roda código do projeto.
 - A saída `--json` é o schema 1 e os códigos de saída são 0, 1 e 2 (2 = incompleto, "não verificado"), ambos do ADR 0006. Schema 1 é API versionada.
+- **`devstack version --json` também é API estável** (decidido pelo operador em 2026-12-15, D05-43), com o schema 1. O hello do D07 o usa. **Ainda não implementado (D06):** nasce no `cmd` mínimo.
+- **De onde vem a versão** (decidido pelo operador em 2026-12-15, D05-102): de `runtime/debug.ReadBuildInfo`, com a versão do módulo principal e o `vcs.revision`, que são o que o item do `version` traz. Não há variável injetada por `-ldflags -X`, que seria variável de pacote mutável (AP-2, [ADR 0002](0002-dependencias-nucleo-e-teto-por-pacote.md)). **Ainda não implementado (D06).**
 
 **Chamada de volta.** O devstack roda o comando da seção `[doctor]` do projeto, que emite schema 1, e valida a saída. No `check` de desenvolvimento, o `doctor` do projeto só roda com `doctor.read_only = true` e dentro do `bwrap` (ADR 0003). Em prod, nunca roda.
 
 **Concorrência.** `ensure` e `step run` mudam o host e passam pela trava global do ADR 0010; dois `ensure` ao mesmo tempo não duplicam nada. `check` não trava.
+- **Chamada aninhada** (decidido pelo operador em 2026-12-15, D05-73): um step ou hook dentro de um `install` ou de um `doctor --fix` que chama `devstack ensure` recebe do pai um token de posse, emitido pelo `state` e válido só para a operação em curso, e não espera a trava que o pai segura. O desenho fica no [ADR 0010](0010-execucao-install-remove-ensure.md). **Ainda não implementado (D12).**
 
-**O que é mudança de API.** Remover ou renomear um dos quatro comandos ou uma flag deles, mudar o significado de um código de saída, ou mudar o schema 1 de forma que um leitor do schema 1 quebre. Essa mudança exige ADR novo e a atualização da regra `cli-api` no mesmo commit (`keeping-rules-current`, itens 2 e 4).
+**O que é mudança de API.** Remover ou renomear um dos comandos públicos (os quatro da tabela e o `version --json`) ou uma flag deles, mudar o significado de um código de saída, ou mudar o schema 1 de forma que um leitor do schema 1 quebre. Essa mudança exige ADR novo e a atualização da regra `cli-api` no mesmo commit (`keeping-rules-current`, itens 2 e 4).
 
 **Fonte única.** O help da CLI é gerado do código; a CI falha se o help versionado divergir.
 
 **Camada de UI.** `internal/ui/cli` só formata: texto ou `--json` schema 1, a partir do fluxo de `Event` que `internal/app` emite. A UI não tem regra de negócio; a TUI, depois do M4 (decisão 17), consome o mesmo fluxo. `ui/*` importa só `app` e `domain`. O TTY é preservado: o motor nunca roda atrás de `| tee` (AP-13).
 
-**Casos de uso** ficam em `internal/app`: `validate`, `install`, `check`, `remove`, `doctor`, `ensure`, `step`, `vault`, `identity`, `project`, `profile`, `files` e `version`. Só os quatro da tabela acima são API pública estável neste ADR.
+**Casos de uso** ficam em `internal/app`: `validate`, `install`, `check`, `remove`, `doctor`, `ensure`, `step`, `vault`, `identity`, `project`, `profile`, `files` e `version`. Só os quatro da tabela acima e o `version --json` (D05-43) são API pública estável neste ADR.
 
 ## Como é verificado
 
@@ -45,6 +48,7 @@ Os dois lados precisam de um contrato que não dependa de onde os arquivos estã
 - **`ensure` concorrente:** a prova A13, item 3 (M3).
 - **Help gerado:** o passo da CI que compara o help ainda não existe; nasce no D12, com a CLI.
 - **Saída `--json`:** testes golden contra o schema 1, no D12 e no D33.
+- **`version --json`** (D05-43, D05-102): teste do `cmd` mínimo no D06 e o hello do D07.
 
 ## Consequências
 
@@ -59,11 +63,15 @@ Os dois lados precisam de um contrato que não dependa de onde os arquivos estã
 - **Biblioteca ou daemon com socket:** a app-a é PHP, e um daemon traria um processo a mais para manter vivo; a CLI com `--json` basta.
 - **Saída em texto livre para o projeto ler:** o projeto acabaria fazendo parse de mensagens em português.
 - **`ensure --port=<n>`:** a porta é detalhe do serviço; o projeto declara o serviço pelo nome.
+- **`version` fora da API estável** (D05-43): o hello do D07 dependeria de uma saída sem contrato.
+- **Versão por `-ldflags -X`** (D05-102): pede uma variável de pacote mutável, que o lint do AP-2 recusa.
+- **`ensure` aninhado que só observa e sai 2 se o serviço não estiver de pé** (D05-73): o step que precisa do banco falharia dentro do `install`.
+- **Trava reentrante por árvore de processos** (D05-73): detectar a árvore depende da plataforma.
 
 ## Em aberto
 
+Os D05-43, 73 e 102 foram decididos pelo operador em 2026-12-15 e estão na Decisão. Continuam em aberto:
+
 1. **Política de transição.** O escopo diz "API versionada", mas não diz como se anuncia uma mudança. Recomendação: semver do devstack; mudança de API só em versão maior, com o comando antigo aceito e avisando por uma versão menor antes. Custo: manter dois caminhos por um tempo. Risco sem política: a app-a quebra num deploy.
-2. **`devstack version --json` entra na API estável?** O hello do D07 o usa. Recomendação: sim, com o mesmo schema 1. Custo baixo.
-3. **Flags de `step run` e `doctor`.** O escopo não fixa `--project`, `--profile` e `--json` em todos os quatro. Recomendação: os quatro aceitam `--project <pasta>` (padrão: a pasta atual) e `--json`; `--profile` só no `check`. Decidir no D12.
-4. **Nome do serviço em `ensure`.** Recomendação: o id da seção `services` do `devstack.toml` (`mysql`, `postgres`), validado contra o catálogo.
-5. **Chamada aninhada.** Um step ou hook que roda dentro de um `install` ou de um `doctor --fix` pode chamar `devstack ensure` enquanto o processo pai segura a trava global. Com uma trava ingênua, o filho espera o pai e o pai espera o filho. Opções: (a) o processo que segura a trava passa ao filho um token de posse (por env ou descritor herdado), e o `ensure` com token válido roda sem pedir a trava; (b) o `ensure` dentro de operação em curso só observa e sai 2 se o serviço não estiver de pé; (c) a trava é reentrante por árvore de processos. Recomendação: (a), com o token emitido pelo `state` e válido só para a operação em curso; o desenho fica no ADR 0010. Custo: um canal a mais entre pai e filho. Risco de (b): o step que precisa do banco falha dentro do `install`. Risco de (c): detectar a árvore de processos depende da plataforma.
+2. **Flags de `step run` e `doctor`.** O escopo não fixa `--project`, `--profile` e `--json` em todos os quatro. Recomendação: os quatro aceitam `--project <pasta>` (padrão: a pasta atual) e `--json`; `--profile` só no `check`. Decidir no D12.
+3. **Nome do serviço em `ensure`.** Recomendação: o id da seção `services` do `devstack.toml` (`mysql`, `postgres`), validado contra o catálogo.

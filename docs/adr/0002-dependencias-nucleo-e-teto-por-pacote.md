@@ -23,7 +23,7 @@ O motor antigo cresceu como arquivos-deus (AP-3: `site/sync.sh` com 1.600 linhas
 | `state` | `domain`, `host` |
 | `provider` (raiz) | `domain` |
 | `provider/*`, `platform/*` | `domain`, `host`, `provider`. Nunca outro `provider/*` ou `platform/*`, nem subpacote do próprio (`provider/tool` não importa `provider/tool/x`) |
-| `app` | `config`, `resolve`, `plan`, `state`, `host`, `provider` |
+| `app` | `domain`, `config`, `resolve`, `plan`, `state`, `host`, `provider` |
 | `ui/*` | `app`, `domain` |
 | `testkit` | `domain`, `host`, `provider` e os próprios subpacotes; importado só por `_test.go` |
 | `cmd/devstack` | tudo |
@@ -31,6 +31,7 @@ O motor antigo cresceu como arquivos-deus (AP-3: `site/sync.sh` com 1.600 linhas
 - **Testes:** o `_test.go` de um pacote pode importar o que o pacote importa, o próprio pacote, os subpacotes dele e o `testkit`. Exceções: o `_test.go` da raiz `provider` não importa `provider/*`; o de `host` não importa `host/real`; os de `provider/*` e `platform/*` importam também qualquer `provider/*` e `platform/*`.
 - `catalog/` e `packs/` são dados, sem Go; só `config` os lê.
 - Pacote de topo novo só entra com ADR e com `scripts/gate-packages.txt` mudado no mesmo commit.
+- **`app` importa `domain`** (decidido pelo operador em 2026-12-15, D05-31): os casos de uso usam os tipos que orquestram. O `.golangci.yml` já permitia; a linha de `app` acima e a tabela do escopo (`.ai/plans/2026-12-14-devstack-escopo.md`) passaram a citar `domain`. Só texto.
 
 **Árvore fechada** (decidido pelo operador em 2026-12-15, D05-28):
 - cada linha de `scripts/gate-packages.txt` vira um pacote exato, sem o casamento `$e/*` que aceita qualquer subpasta;
@@ -53,7 +54,23 @@ O motor antigo cresceu como arquivos-deus (AP-3: `site/sync.sh` com 1.600 linhas
 
 **Núcleo.** É o Go de `internal/`, sem `_test.go`, sem `internal/testkit/` e sem código gerado. Gerado é o `.go` cuja primeira linha que não é vazia nem `//go:build` casa com `^// Code generated .* DO NOT EDIT\.$`. `cmd/` fica fora. Conta-se a linha do arquivo, com comentários e brancos.
 - **Teto total:** 15.000 linhas (decisão 19). Mudar o número exige ADR.
-- **Teto por pacote:** não decidido. Ver "Em aberto".
+- **Teto por pacote** (decidido pelo operador em 2026-12-15, D05-30): a tabela abaixo, 14.200 linhas distribuídas e 800 de reserva, conferida pelo `scripts/check-limits.sh`. Os números não têm base medida: a tabela é revista por ADR no fim do M1, com os números medidos, e cada ajuste antes disso também pede ADR. **Ainda não implementado (D06):** hoje o `check-limits.sh` confere só o teto total; a tabela entra no cartão de lints do D06.
+
+  | Pacote | Teto | Raciocínio |
+  |---|---|---|
+  | `domain` | 700 | tipos e enumerações, sem lógica |
+  | `config` | 1.400 | TOML, fontes (`composer.json`, `package.json`, `.nvmrc`, `mise.toml`), precedência, perfis, locks |
+  | `resolve` | 900 | união, interseção de faixas, conflitos |
+  | `plan` | 700 | diferença desejado × observado |
+  | `state` | 900 | registry, journal, origem, trava, escrita atômica |
+  | `host` | 250 | só interfaces |
+  | `host/real` | 800 | `Exec` com timeout e árvore de processos, `FS`, `Lock` |
+  | `provider` (raiz) | 150 | interfaces |
+  | `provider/*` | 4.500 no total, ≤ 700 cada | dez tipos; `php`, `vault` e `service` são os maiores |
+  | `platform/*` | 2.000 no total | `linux` 1.000, `wsl` 900, `macos` 100 |
+  | `app` | 1.300 | casos de uso finos |
+  | `ui/*` | 600 | só a CLI até o M4 |
+- **Cabeçalho de gerado forjado** (decidido pelo operador em 2026-12-15, D05-33): limite aceito até existir código gerado, na posição do [ADR 0015](0015-limites-e-cobertura.md). Um `.go` escrito à mão com o cabeçalho de gerado foge do núcleo e dos limites; a recusa fica com o verificador de governança, que recusa linha nova com esse cabeçalho sem ADR no mesmo PR ([ADR 0017](0017-governanca-protegida.md)). A conferência de que todo gerado é reproduzido pelo gerador volta à decisão quando o primeiro gerador entrar. Só texto.
 
 **Regras de código sem ADR próprio:**
 - **Sem estado global mutável (AP-2).** Nenhuma variável de pacote mutável; dependências entram por construtor (`Exec`, `FS`, `Clock`, `Lock`, `Platform`). Variável de ambiente só é lida em `cmd` e `config`, e nunca como costura de teste.
@@ -63,6 +80,9 @@ O motor antigo cresceu como arquivos-deus (AP-3: `site/sync.sh` com 1.600 linhas
 - As demais regras de código têm ADR próprio: efeito declarado (ADR 0003), `Secret` (ADR 0004), hook bash como exceção (ADR 0005), um dono por arquivo de estado (ADR 0008).
 
 **Lints de AP-2, AP-5 e do motor atrás de `tee`** (decidido pelo operador em 2026-12-15, D05-27): entram num cartão de gate próprio, com fixtures negativas, na mesma leva do D06. O mesmo cartão traz os outros lints do D01 que faltam ([ADR 0014](0014-gate-unico-e-ferramentas-fixadas.md)). **Ainda não implementado:** até esse cartão, nenhum lint confere essas três regras.
+- **Biblioteca do analisador** (decidido pelo operador em 2026-12-15, D05-96): o analisador próprio do cartão de lints usa `golang.org/x/tools/go/analysis`, em versão fixada, e mora numa raiz própria fora do núcleo, com linha no `scripts/gate-packages.txt`. A dependência, o lugar e a versão ficam no ADR 0024, ainda não escrito.
+- **Exceções do lint do AP-2** (decidido pelo operador em 2026-12-15, D05-99): o lint aceita duas formas de variável de pacote que não mudam depois de iniciadas, o erro sentinela `var ErrX = errors.New(...)` e a conferência de interface `var _ I = (*T)(nil)`. A exceção do lint de plataforma, do mesmo item, está no [ADR 0009](0009-contrato-de-plataforma.md).
+- **O que é vocabulário para o lint do AP-5** (decidido pelo operador em 2026-12-15, D05-100): todo tipo nomeado de `domain` com tipo de base `string` ou inteiro, sem lista mantida à mão.
 
 ## Como é verificado
 
@@ -73,7 +93,7 @@ O motor antigo cresceu como arquivos-deus (AP-3: `site/sync.sh` com 1.600 linhas
 | Pacote de topo novo | passo "pacotes permitidos" do `scripts/gate.sh` | existe |
 | Subpacote novo (árvore fechada, D05-28) | o mesmo passo, com pacote exato, grafo do `go list` e symlink; casos em `scripts/gate-packages_test.sh` (árvore listada passa, subpacote e raiz fora da lista são achados, symlink é achado, linha inválida, acento em todo locale e NUL dão 2, última linha sem `\n` vale, auxiliar ausente dá 2) e em `scripts/gate-packages-grafo_test.sh` (`testdata/` importado no `cmd`, só no `windows` e por `_test.go`, módulo aninhado por `replace`, `replace` com `..`, por symlink de fora e em `testdata/.x/` são achados; `go list` que falha, pacote sem `Dir` (por um `go` falso), `realpath` que falha ou sai vazio, e `GOROOT` ou `GOMODCACHE` sobre arquivo rastreado dão 2; pasta com `..` é resolvida; biblioteca padrão e cache de módulos dentro da raiz sem arquivo rastreado e `replace` para fora ficam fora) | existe |
 | Teto total do núcleo | `scripts/check-limits.sh` (`MAX_CORE=15000`) | existe |
-| Teto por pacote | — | não existe; entra com a decisão em aberto |
+| Teto por pacote | `scripts/check-limits.sh` | não existe; entra no D06 (D05-30) |
 | AP-2, AP-5, motor atrás de `tee` | lint com fixture negativa | não existe; entra no cartão de lints com o D06 (D05-27) |
 | Fonte única | job da CI que regenera e compara | não existe; deve nascer no cartão que criar o primeiro gerador (o schema do `config`, no D12, é o primeiro previsto) |
 
@@ -84,7 +104,8 @@ O motor antigo cresceu como arquivos-deus (AP-3: `site/sync.sh` com 1.600 linhas
 - Um provider não reutiliza código de outro: código comum vai para `domain` ou vira cartão próprio (AP-4).
 - O `depguard` só vê importação; acoplamento por dado (o mesmo caminho escrito em dois pacotes) fica com o lint do AP-14 (ADR 0008).
 - Com a árvore fechada, todo subpacote novo custa um ADR e uma linha na lista, inclusive os internos legítimos.
-- Um `.go` escrito à mão com o cabeçalho de gerado forjado foge do núcleo e dos limites. Ver "Em aberto".
+- Um `.go` escrito à mão com o cabeçalho de gerado forjado foge do núcleo e dos limites. É limite aceito até existir código gerado (D05-33); a recusa fica com a governança (ADR 0017).
+- Com o teto por pacote (D05-30), um pacote que cresce além do seu pede ADR, mesmo com folga no total; os números são revistos no fim do M1.
 
 ## Alternativas descartadas
 
@@ -93,26 +114,12 @@ O motor antigo cresceu como arquivos-deus (AP-3: `site/sync.sh` com 1.600 linhas
 - **Teto só por arquivo:** 400 linhas por arquivo não impedem um pacote de engolir o orçamento inteiro.
 - **Manter a árvore de `internal/` aberta abaixo das raízes listadas** (D05-28): custo zero, mas um `provider/phpfpm` (tipo sem ADR) ou um subpacote de `domain` entraria sem achado. A revisão do escopo já tinha achado um tipo sem provider (`worker`) e um provider sem tipo (`phpfpm`).
 - **Cada lint chegar com o primeiro código que ele vigia** (D05-27): o código nasceria fora da regra e o lint chegaria com dívida.
+- **Só o teto total** (D05-30): custo zero, mas um pacote cresce às custas dos outros sem sinal.
+- **Tetos por grupo** (puros, adaptadores, `app` e `ui`) (D05-30): meio-termo, sem sinal de qual pacote do grupo cresceu.
+- **Tirar do `.golangci.yml` a permissão de `app` importar `domain`** (D05-31): `app` não poderia tocar nos tipos que ele mesmo orquestra.
+- **Gerador no repositório e gate que confere que todo gerado é reproduzido por ele** (D05-33, a recomendação original deste ADR): um passo a mais no job de fonte única, que ainda não existe; sem código gerado, não há o que reproduzir.
+- **Lista de tipos de vocabulário mantida à mão** (D05-100): um tipo novo esquecido na lista escaparia do lint do AP-5.
 
 ## Em aberto
 
-1. **Divisão do teto por pacote.** Proposta, não decidida (14.200 linhas distribuídas, 800 de reserva):
-
-   | Pacote | Teto | Raciocínio |
-   |---|---|---|
-   | `domain` | 700 | tipos e enumerações, sem lógica |
-   | `config` | 1.400 | TOML, fontes (`composer.json`, `package.json`, `.nvmrc`, `mise.toml`), precedência, perfis, locks |
-   | `resolve` | 900 | união, interseção de faixas, conflitos |
-   | `plan` | 700 | diferença desejado × observado |
-   | `state` | 900 | registry, journal, origem, trava, escrita atômica |
-   | `host` | 250 | só interfaces |
-   | `host/real` | 800 | `Exec` com timeout e árvore de processos, `FS`, `Lock` |
-   | `provider` (raiz) | 150 | interfaces |
-   | `provider/*` | 4.500 no total, ≤ 700 cada | dez tipos; `php`, `vault` e `service` são os maiores |
-   | `platform/*` | 2.000 no total | `linux` 1.000, `wsl` 900, `macos` 100 |
-   | `app` | 1.300 | casos de uso finos |
-   | `ui/*` | 600 | só a CLI até o M4 |
-
-   Opções: (a) só o total, como hoje: custo zero, risco de um pacote crescer às custas dos outros sem sinal; (b) a tabela acima, conferida pelo `check-limits.sh`: custo de um ADR por ajuste, risco de os números serem chutes (não há base medida); (c) tetos por grupo (puros, adaptadores, `app`+`ui`): meio-termo. **Recomendação:** (b), revista por ADR no fim do M1 com os números medidos.
-2. **`app` importa `domain`.** O `.golangci.yml` já permite, porque os casos de uso usam os tipos de `domain`. A tabela do escopo, seguida na Decisão acima, não cita `domain` na linha de `app`: código e escopo divergem. Recomendação: aceitar e incluir `domain` na linha de `app` ao aceitar este ADR. Alternativa: tirar a permissão do `.golangci.yml`, o que obrigaria `app` a não tocar nos tipos que ele mesmo orquestra.
-3. **Cabeçalho de gerado forjado.** Recomendação: o gerador vive no repositório e o gate confere que todo `.go` com o cabeçalho é reproduzido por ele. Custo: um passo a mais no job de fonte única.
+Nenhum item. Os três que havia (D05-30, teto por pacote; D05-31, `app` importa `domain`; D05-33, cabeçalho de gerado forjado) foram decididos pelo operador em 2026-12-15 e estão na Decisão; o D05-30 diz "Ainda não implementado (D06)". O aceite deste ADR é do operador.
