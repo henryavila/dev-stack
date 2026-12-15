@@ -251,7 +251,8 @@ case_ambiente_go() {
   write_pkg internal/config 10 10
   printf '//go:build !semteste\n\npackage config\n\nfunc G0() int { return 0 }\nfunc G1() int { return 1 }\n' > "$REPO/internal/config/g.go"
   envfile="$REPO/goenv"
-  printf 'GOFLAGS=-tags=semteste\n' > "$envfile"
+  # GOOS/GOARCH só no arquivo do GOENV: se ele valesse, o go test falharia.
+  printf 'GOFLAGS=-tags=semteste\nGOOS=js\nGOARCH=wasm\n' > "$envfile"
   local want=$'internal/config: cobertura 83,3% (mínimo 90,0%)\ninternal/resolve: ainda não existe\ninternal/plan: ainda não existe\ntotal: 1 achado(s)'
   run_check_in "$REPO" env GOFLAGS=-tags=semteste bash "$CHECK"
   expect 1 "$want" || return 1
@@ -296,6 +297,16 @@ case_gotoolchain() {
   write_pkg internal/config 10 10
   run_check_in "$REPO" env GOTOOLCHAIN=auto GOPROXY=off bash "$CHECK"
   [ "$STATUS" -eq 2 ] && [[ "$ERR" == *"GOTOOLCHAIN=local"* ]]
+}
+
+# Pasta da lista que o go list não consegue ler (aqui, um módulo aninhado)
+# sai 2; não vira "sem pacote Go".
+case_go_list_erro() {
+  new_repo
+  write_pkg internal/config 10 10
+  printf 'module example.test/aninhado\n\ngo 1.22\n' > "$REPO/internal/config/go.mod"
+  run_check
+  [ "$STATUS" -eq 2 ] && [[ "$ERR" == *"go list"* ]] && [[ "$ERR" == *"main module"* ]]
 }
 
 case_subpasta() {
@@ -344,6 +355,7 @@ case_ambiente_go; report "F06 GOFLAGS e GOENV não mudam a medida" $?
 case_go_work; report "F07 go.work acima é ignorado" $?
 case_symlink; report "F08 pasta da lista como symlink" $?
 case_gotoolchain; report "F11 GOTOOLCHAIN=local" $?
+case_go_list_erro; report "go list com erro sai 2" $?
 case_fora_de_repo; report "fora de repositório sai 2" $?
 case_argumento; report "argumento sai 2" $?
 case_falha_de_escrita; report "falha de escrita sai 2" $?
