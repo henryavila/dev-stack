@@ -6,7 +6,7 @@
 
 ## Contexto
 
-O repositório tem um colaborador só, e o GitHub não deixa o autor aprovar o próprio PR. Revisão obrigatória não protege nada. Quem escreve o código são agentes, e o antipadrão AP-9 do mesh foi justamente afrouxar o gate (`--no-verify`, `//nolint`, exclusão de lint, job desligado) para passar. A proteção tem de vir de checks que o agente não consegue mudar nem imitar, e de uma aprovação que só o operador produz: uma assinatura com chave de hardware.
+O repositório tem um colaborador só, e o GitHub não deixa o autor aprovar o próprio PR. Revisão obrigatória não protege nada. Quem escreve o código são agentes, e o antipadrão AP-9, um HARD GATE herdado da app-a, é justamente afrouxar o gate (`--no-verify`, `//nolint`, exclusão de lint, job desligado) para passar. A proteção tem de vir de checks que o agente não consegue mudar nem imitar, e de uma aprovação que só o operador produz: uma assinatura com chave de hardware.
 
 Este ADR registra, depois do fato, o verificador que já está na `main`: `scripts/check-governance.sh`, as bibliotecas de `scripts/governance/` e o workflow `.github/workflows/governance.yml`.
 
@@ -26,7 +26,7 @@ Este ADR registra, depois do fato, o verificador que já está na `main`: `scrip
 | R2 caminho de governança | diff que toca caminho de governança sem o head assinado (`assinatura`), ou com a base sem `.github/allowed_signers` (`allowed-signers-ausente`). |
 | R3 controle desligado | linha ou arquivo que desliga controle sem ADR novo no mesmo PR (`controle-desligado`). Com ADR novo o R3 não roda, e o ADR, que é caminho de governança, cai no R2. |
 | R4 nome reservado | workflow fora do `governance.yml` com job cujo `id` é `governance-verifier` ou `terms-verifier`, ou cujo `name:` contém um deles, sem caixa (`job-homonimo`); workflow novo ou alterado com YAML que o leitor não acompanha (`yaml-nao-suportado`). |
-| R5 estrutura nova | `internal/domain/**`, `.go` da raiz de `internal/host/` ou `internal/provider/`, `go.mod` ou `go.work` em qualquer pasta, pacote de topo novo em `internal/` ou `cmd/`, ou `.go` novo fora deles ou em pasta `_x`/`.x`, sem ADR novo (`estrutura-sem-adr`) e sem mudar um `.claude/rules/*.md` (`estrutura-sem-regra`). |
+| R5 estrutura nova | `internal/domain/**`; `.go` da raiz de `internal/host/` ou `internal/provider/`; qualquer mudança em `go.mod` ou `go.work`, em qualquer pasta (não só arquivo novo); pacote de topo novo em `internal/` ou `cmd/`; `.go` novo fora de `internal/` e `cmd/`, ou com uma pasta ou o próprio arquivo começando por `_` ou `.` (`_x/`, `.x/`, `_x.go`, `.x.go`), fora de `testdata/`. Recusa sem ADR novo (`estrutura-sem-adr`) ou sem mudar um `.claude/rules/*.md` (`estrutura-sem-regra`). |
 
 **Caminhos de governança (R2), sem diferença de caixa** (`scripts/governance/paths.sh`):
 - pastas e arquivos na raiz: `.github/`, `scripts/`, `docs/adr/`, `docs/consumers.md`, `.mcp.json`, `.golangci.*`;
@@ -41,7 +41,7 @@ Este ADR registra, depois do fato, o verificador que já está na `main`: `scrip
 - linha de comando que sai do `scripts/gate.sh` e não volta idêntica no mesmo diff;
 - `.golangci.*` apagado; linha nova sob `exclusions`, `exclude*`, `disable*` ou `skip*` do `.golangci.yml`/`.yaml`;
 - em `.go` fora de `testdata/`: `//nolint`, cabeçalho de código gerado, `//go:build ignore`, `.Skip`/`.Skipf`/`.SkipNow` sem `#<n>` ou URL de issue na linha, `#nosec`, `//lint:ignore`;
-- em shell (classificado como o gate classifica: extensão, `scripts/hooks/` ou shebang): linha de comentário `# shellcheck ... disable=`; no `.shellcheckrc`, `disable=`.
+- em shell (extensão `.sh`, `.bash` ou `.ksh` sem diferença de caixa, `scripts/hooks/` ou shebang de `sh`, `bash`, `dash` ou `ksh`, direto ou por `env`; um superconjunto do que o gate trata como shell): linha de comentário `# shellcheck ... disable=`; no `.shellcheckrc`, `disable=`.
 
 **Falha fechada no YAML (R4).** O leitor por linha (`name-values.awk`) recusa, num workflow novo ou alterado, o que não sabe ler: CR no meio da linha, NEL, U+2028, U+2029, linha que começa com TAB, `jobs:` ou job em fluxo, âncora ou alias, linha do nível dos jobs ou do corpo que não é chave em bloco, `name:` vazio, em bloco (`|`, `>`), por alias, com aspas que não fecham ou com `\` em aspas duplas, e workflow sem `jobs:` na coluna 0. Um workflow em fluxo que já estava na base e que o PR não toca não trava o PR.
 
@@ -84,3 +84,7 @@ Este ADR registra, depois do fato, o verificador que já está na `main`: `scrip
    - exigir branch atualizada ou usar fila de merge. **Recomendação:** branch atualizada. O `governance.yml` e o `ci.yml` não escutam `merge_group`, então na fila os checks obrigatórios ficariam pendentes; usar a fila pede mudar os dois workflows antes.
 4. **Falsos positivos aceitos do R4:** `needs: [` de várias linhas com o `]` no nível das chaves do corpo do job, e `name:` de job com `\` em aspas duplas, saem `yaml-nao-suportado`. **Recomendação:** aceitar; o autor reescreve a linha (lista numa linha só ou em bloco, aspas simples). Ensinar o leitor amplia a superfície de desvio.
 5. **Head vazio.** O escopo fala em commit vazio assinado, e o verificador aceita qualquer head assinado. (a) manter: só o operador assina, e um commit dele com conteúdo também é dele; (b) exigir que a árvore do head seja a do pai: fecha o caso de o operador assinar sem querer um commit com conteúdo, ao custo de uma regra a mais. **Recomendação:** (a), com o fluxo do `docs/signing.md` (`git commit-tree -S` com a árvore do topo revisado), que já produz o commit vazio.
+6. **Divergências entre o escopo e o código**, uma por linha, com a recomendação de manter ou não o código:
+   - **Dois nomes reservados, contra um.** O escopo fala no nome único do check do verificador; o R4 reserva `governance-verifier` e `terms-verifier`. **Manter o código:** o `terms-verifier` também é check obrigatório da `main` e precisa da mesma proteção; o escopo é que deve passar a dizer "os nomes".
+   - **Caminhos de governança mais amplos.** O escopo diz "scripts e configurações de gate e lint" e `.claude/`, `CLAUDE.md`, `AGENTS.md`; o código protege `scripts/` inteiro e arquivos e pastas de agente em qualquer pasta. **Manter o código:** uma lista de scripts do gate deixaria passar o script novo que o `gate.sh` passe a chamar, e os agentes leem instrução em pasta aninhada. Custo: toda mudança em `scripts/` pede assinatura.
+   - **`go.mod`/`go.work` em qualquer pasta e `.go` novo fora de `internal/`/`cmd/`.** O escopo cita o `go.mod` e o pacote de topo; o R5 também pega módulo ou workspace aninhado e `.go` em lugar que o build ou o lint tratam de outro jeito. **Manter o código:** cada um desses muda o que o `go` vê e escaparia das regras de dependência sem ADR.
