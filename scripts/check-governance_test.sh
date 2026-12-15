@@ -337,6 +337,31 @@ case_falha_inesperada() {
   [ -z "$(ls -A "$td")" ]
 }
 
+# Rodada 2, F09: o --attr-source chegou no git 2.41 e só funciona no
+# merge-tree a partir do 2.43; git mais antigo sai 2 com mensagem clara.
+fake_git() { # <pasta> <git de verdade> <versão anunciada>
+  printf "#!/bin/sh\n[ \"\$1\" = version ] && { echo 'git version %s'; exit 0; }\nexec '%s' \"\$@\"\n" \
+    "$3" "$2" > "$1/git"
+  chmod +x "$1/git"
+}
+
+case_git_antigo() {
+  local bin real v
+  new_fixture
+  w README.md '# fixture' 'mudou'
+  pr_commit
+  bin="$(new_tmp)"
+  real="$(command -v git)"
+  for v in '2.42.9' '2.39.3 (Apple Git-146)' '1.99.0' 'x'; do
+    fake_git "$bin" "$real" "$v"
+    run_raw env PATH="$bin:$PATH" bash "$CHECK" --repo "$REPO" --base "$BASE" --head "$HEAD"
+    expect 2 && [[ "$ERR" == *"git 2.43"* ]] || { OUT="$v: $OUT"; return 1; }
+  done
+  fake_git "$bin" "$real" 2.43.0
+  run_raw env PATH="$bin:$PATH" bash "$CHECK" --repo "$REPO" --base "$BASE" --head "$HEAD"
+  expect 0
+}
+
 # F04: a fixture e o verificador não deixam nada no TMPDIR, nem as chaves
 # privadas de teste.
 case_temporarios_limpos() {
@@ -383,6 +408,7 @@ case_argumentos_ausentes; report "argumentos ausentes saem 2" $?
 case_sha_inexistente; report "SHA inexistente ou inválido sai 2" $?
 case_evento_invalido; report "evento inválido ou jq ausente sai 2" $?
 case_falha_inesperada; report "falha inesperada sai 2 e limpa o temporário" $?
+case_git_antigo; report "git anterior ao 2.43 sai 2" $?
 case_temporarios_limpos; report "F04 fixture e verificador não deixam temporário" $?
 
 finish
