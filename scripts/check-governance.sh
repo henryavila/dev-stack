@@ -14,9 +14,9 @@
 # base) e as regras R2 a R5 não rodam.
 #
 # A garantia vale para a base do momento do check. Sem branch atualizada
-# antes do merge (ou fila de merge) no ruleset, um PR verde contra uma base
-# antiga entra numa main que já mudou e o resultado nunca foi verificado. Qual
-# das duas o ruleset usa depende do D05-02, ainda em aberto (ADR 0017).
+# antes do merge no ruleset, um PR verde contra uma base antiga entraria numa
+# main que já mudou e o resultado nunca seria verificado. Por isso o ruleset
+# exige branch atualizada, sem fila de merge (D05-02, ADR 0017).
 #
 # Regras (escopo v2: "Governança protegida (AP-9)", "Governo do escopo",
 # decisões 25 e 26):

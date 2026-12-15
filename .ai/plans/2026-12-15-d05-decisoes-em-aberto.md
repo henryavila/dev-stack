@@ -16,7 +16,7 @@ Em todos, o operador escolheu a recomendação. Cada decisão está registrada n
 - **Implementado na leva 3:** D05-04 e 05 (cartão L3B), 06 (L3C), 16 (L3A), 28 (L3D) e 82 (L3E), na `main` com a CI verde. A prova real da sonda do D05-16 continua com o operador, na distro, e pede antes o modo do D05-91.
 - **Só texto:** D05-08, 09, 10, 11, 12, 14, 15, 17 e 25. O ADR e, quando era o caso, o escopo (`2026-12-14-devstack-escopo.md`) já dizem o decidido; não há código a fazer.
 - **Texto já escrito:** D05-92 e 93, no ADR 0018 e no `docs/signing.md`. O D05-93 pede ao operador uma conferência antes do primeiro `allowed_signers`.
-- **Campo do ruleset:** D05-02 e 03 entram no passo a passo do D05-01; o ADR já diz o decidido. Os comentários do D05-02 no `governance.yml` e no `check-governance.sh` mudam com o D05-19.
+- **Campo do ruleset:** D05-02 e 03 entram no passo a passo do D05-01; o ADR já diz o decidido. Os comentários do D05-02 no `governance.yml` e no `check-governance.sh` já dizem o decidido.
 - **Próxima leva de código:** D05-07, 13, 18, 19, 20, 21, 22, 23, 24, 26, 90, 91, 94 e 95 (seção abaixo). O ADR diz "Ainda não implementado", e o código atual continua com a brecha até lá.
 - **Outros cartões:** D05-01 (operador, depois da sonda), 27 (lints com o D06) e 39 (D06). O ADR de cada um diz o que ainda não foi feito.
 
@@ -70,7 +70,7 @@ Os catorze itens decididos com código a fazer formam a leva 4 (um cartão ou ma
 | D05-07 | lista de códigos de `# shellcheck disable=` aceitos sem ADR, só com motivo na mesma linha, começando com o `SC2329` | arquivo de dados novo em `scripts/governance/` (100644, com linha na tabela de auxiliares do ADR 0021), `scripts/governance/controls.sh` e `scripts/check-governance_controls_test.sh` (ADR 0017) |
 | D05-13 | SHA-256 do `ssh-keygen.exe` no `.versions`, conferido antes de cada assinatura; hash diferente sai 2 sem assinar | `scripts/wsl-ssh-sign.versions`, `scripts/wsl-ssh-sign.sh`, `scripts/wsl-ssh-sign_test.sh` e `docs/signing.md` (ADR 0018) |
 | D05-18 | busca do `wsl.exe` e do `cmd.exe` na união do `PATH` com os fixos | `scripts/agent-distro/verify.sh` e a suíte do verify (ADR 0019) |
-| D05-19 | `runs-on: ubuntu-26.04` no job `gate` e nos dois jobs do `governance.yml`; junto, os comentários de cabeçalho do `governance.yml` e do `check-governance.sh` passam a dizer branch atualizada, sem fila de merge (D05-02) | `.github/workflows/ci.yml`, `.github/workflows/governance.yml` e `scripts/check-governance.sh` (ADRs 0014 e 0017) |
+| D05-19 | `runs-on: ubuntu-26.04` no job `gate` e nos dois jobs do `governance.yml` | `.github/workflows/ci.yml` e `.github/workflows/governance.yml` (ADR 0014) |
 | D05-20 | validação da declaração inteira antes de qualquer efeito | `scripts/tools.sh` e `scripts/tools_test.sh` (ADR 0014) |
 | D05-21 | teto de 400 linhas para `.awk` | `scripts/check-limits.sh` e a suíte dele (ADR 0015) |
 | D05-22 | teto para shell sem `.sh`, pelo shebang | `scripts/check-limits.sh` e a suíte dele (ADR 0015); a regra do `.sh` minúsculo no catálogo fica para o primeiro hook (ADR 0005) |

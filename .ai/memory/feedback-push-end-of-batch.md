@@ -15,3 +15,5 @@ Ao terminar uma leva (cartões juntados na `main` e gates verdes no resultado), 
 **How to apply:** o push vale para o fim de leva, depois do merge e do gate no resultado. Não vale no meio de uma leva nem para branches de cartão. Merge na `main` continua pedindo o sim do operador. Ver [[devstack-status]].
 
 **Depois do push, conferir a CI** (`gh run list --branch main`). O gate local verde não prova a CI. O runner bloqueia user namespace sem privilégio, e a CI da `main` ficou vermelha por 4 pushes seguidos (do f5508fa ao 6070455) sem ninguém ver; descoberto em 2026-12-15.
+
+**Quando o ruleset ligar** (D05-03, decidido em 2026-12-15: PR obrigatório, sem bypass), a leva deixa de fechar por push direto da `main`. Ela passa a fechar por PR, com a aprovação assinada do operador. Até lá, esta regra continua valendo.

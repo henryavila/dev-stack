@@ -7,8 +7,8 @@
 # Os ids e os names dos jobs são os checks obrigatórios do ruleset. O
 # check-governance.sh recusa PR que use esses nomes em outro workflow (R4).
 # O check avalia o merge com a base do momento e não vale para uma main que
-# mudou depois dele. Se o ruleset exige branch atualizada antes do merge ou
-# usa fila de merge depende do D05-02, ainda em aberto (ADR 0017).
+# mudou depois dele. Por isso o ruleset exige branch atualizada antes do
+# merge, sem fila de merge (D05-02, ADR 0017).
 name: governance
 
 on:
