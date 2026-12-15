@@ -25,7 +25,9 @@ O devstack segue o ciclo desejado → observado → plano → aplicar. Duas cois
    | `rewrite` | muda um recurso que já existe | `ALTER USER` quando a senha do banco diverge |
    | `destructive` | remove recurso ou dado | remoção do que o devstack criou |
 
-2. `Apply` só é chamado pelo executor. O executor recebe o conjunto de efeitos que o comando permite e recusa a ação com efeito fora dele. O escopo fixa o conjunto só para o `doctor --fix` (item 3) e para o `check` (itens 5 e 6); os outros comandos estão em "Em aberto" 6.
+   **Valor zero inválido** (decidido pelo operador em 2026-12-15, D05-38): o valor zero de `Effect` não é nenhum dos cinco, e o executor recusa a `Action` que o tem. Uma `Action` montada como literal sem `Effect` não passa. **Ainda não implementado (D06):** o tipo e o teste nascem no D06.
+
+2. `Apply` só é chamado pelo executor. O executor recebe o conjunto de efeitos que o comando permite e recusa a ação com efeito fora dele. O escopo fixa o conjunto só para o `doctor --fix` (item 3) e para o `check` (itens 5 e 6); os outros comandos estão em "Em aberto" 3.
 3. `doctor --fix` só aplica `start`. Nunca aplica `create`, `rewrite` nem `destructive`. Ampliar esse conjunto exige ADR novo.
 4. Ação `destructive` nunca roda sozinha numa retomada de `install` (ADR 0010).
 
@@ -33,6 +35,8 @@ O devstack segue o ciclo desejado → observado → plano → aplicar. Duas cois
 
 5. `check` e o preflight de prod usam o `ReadOnlyExecutor`. Ele não aplica **por tipo**: não tem método que aplique, e o erro aparece na compilação, não em tempo de execução.
 6. No `check` e em prod, os providers recebem só portas de leitura: o FS sem método de escrita e um `Exec` restrito aos comandos de observação que cada provider declara.
+   - **Formato da declaração** (decidido pelo operador em 2026-12-15, D05-36): cada provider declara uma lista de programas e de prefixos de argumentos, entregue no construtor do `Exec` só leitura. É um formato só, para todos os providers (AP-4). **Ainda não implementado (D06).**
+   - **`Observe` só com portas de leitura em todos os comandos** (decidido pelo operador em 2026-12-15, D05-37): a interface de provider entrega ao `Observe` só portas de leitura também no `install`, no `ensure` e nos outros comandos que aplicam, não só no `check` e em prod. **Ainda não implementado (D06).**
 
 **Código do projeto** (`step.check` e o `doctor` do projeto)
 
@@ -57,6 +61,8 @@ O devstack segue o ciclo desejado → observado → plano → aplicar. Duas cois
 |---|---|---|
 | Toda ação `read` deixa o fake igual; toda ação que muda o fake declara outro efeito | teste de contrato no harness do `testkit` | não existe; o harness nasce no D06 e roda em cada provider do D13 em diante |
 | Vocabulário de `Effect` sem literal solto | lint de AP-5 | não existe; entra no cartão de lints com o D06 (D05-27) |
+| Valor zero de `Effect` recusado | teste de unidade | não existe; D06 (D05-38) |
+| `Observe` só com portas de leitura, em todo comando | o tipo da interface de provider | não existe; D06 (D05-37) |
 | Estado do host igual antes e depois do `check` | A11: parte 1 (providers do M1), parte 2 (`step.check` e `doctor` no `bwrap`, sem `bwrap` sai 2) e parte 3 (`check --profile=prod` não roda código do projeto) | M1, M3 e M4 |
 | `destructive` não roda sozinho na retomada | A18 | M1 |
 | `bwrap` funciona no container do e2e | hello do D07 (sem `bwrap`, o hello falha) | D07 |
@@ -77,15 +83,17 @@ O devstack segue o ciclo desejado → observado → plano → aplicar. Duas cois
 - **Container (Docker, Podman) como sandbox.** Containers são não-objetivo do produto (decisão 3).
 - **Rodar o código do projeto também em prod.** O preflight observa o servidor de produção; código do projeto ali é risco sem ganho.
 - **Sem `bwrap`, rodar mesmo assim e avisar.** Um aviso não impede a escrita; o item sai 2.
+- **Construtor obrigatório de `Action`** (D05-38): uma `Action` montada como literal escaparia.
+- **Cada provider declarar os comandos de observação no formato que quiser** (D05-36): cada um inventaria um formato (AP-4).
+- **Portas só de leitura apenas no `check` e em prod** (D05-37): um `Observe` que escreve passaria no `install` e só quebraria no `check`.
 
 ## Em aberto
 
+Os D05-36, 37 e 38 foram decididos pelo operador em 2026-12-15 e estão na Decisão, com "Ainda não implementado (D06)". Continuam em aberto:
+
 1. **Opções do `bwrap` e do container (pendência do D04).** As flags exatas do `bwrap` e as opções do container e do host da CI (seccomp, AppArmor, com o perfil `bwrap-userns-restrict` do Ubuntu 26.04, e namespace de usuário) saem do experimento do D04, que ainda não rodou. Este ADR **só pode ser aceito com esse resultado**, escrito aqui. Recomendação: o D04 roda antes do aceite e entrega a linha de comando do `bwrap` que cumpre as propriedades da decisão 8, com um teste negativo de cada uma.
 2. **Como "`bwrap` usável" é decidido.** Opções: (a) rodar um comando trivial no `bwrap` com as mesmas opções antes do código do projeto; (b) só procurar o binário. Recomendação: (a). Custo: um processo a mais por `check`. Risco de (b): o binário existe e o AppArmor o bloqueia, e o erro vira falha do projeto em vez de 2.
-3. **Formato da declaração dos comandos de observação.** O escopo diz que cada provider declara os seus, sem dizer como. Recomendação: uma lista de programas e prefixos de argumentos, entregue no construtor do `Exec` só leitura, decidida no D06. Risco de deixar para cada provider: cada um inventa um formato (AP-4).
-4. **`Observe` com portas só leitura também no `install`.** O escopo exige isso no `check` e em prod. Recomendação: a interface de provider entrega ao `Observe` só portas de leitura em todos os comandos. Custo: nenhum além do D06. Risco de não fazer: um `Observe` que escreve passa no `install` e só quebra no `check`.
-5. **Como garantir que toda `Action` tem `Effect`.** Opções: (a) o valor zero de `Effect` é inválido e o executor recusa a ação com ele; (b) construtor obrigatório de `Action`. Recomendação: (a), com teste no D06. Risco de (b): uma `Action` montada como literal escapa.
-6. **Efeitos permitidos por comando.** O escopo só fixa o `doctor --fix` e o `check`. Recomendação:
+3. **Efeitos permitidos por comando.** O escopo só fixa o `doctor --fix` e o `check`. Recomendação:
 
    | Comando | Efeitos permitidos | Observação |
    |---|---|---|

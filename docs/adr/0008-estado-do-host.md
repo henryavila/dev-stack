@@ -13,8 +13,10 @@ Uma operação que morre no meio precisa deixar rastro suficiente para a próxim
 ## Decisão
 
 **Lugar.** Todo o estado do host fica em `~/.local/state/devstack`. Nada de estado dentro do projeto.
+- **Raiz por `XDG_STATE_HOME`** (decidido pelo operador em 2026-12-15, D05-61): o `cmd` lê `XDG_STATE_HOME` (padrão `~/.local/state`) e passa ao `state`, pelo construtor, a raiz `devstack` dentro dessa pasta; a leitura de ambiente fica no `cmd` (AP-2). Onde este ADR diz `~/.local/state/devstack`, vale a raiz resolvida assim. **Ainda não implementado (D12):** o `state` só ganha código no D12 (D05-103).
 
 **Dono único.** Só o pacote `internal/state` escreve nesse diretório, com escrita atômica. Os outros pacotes leem e pedem mudanças pela API dele. `state` importa só `domain` e as interfaces de `host`.
+- **O que o D06 entrega do `state`** (decidido pelo operador em 2026-12-15, D05-103, `state` no D06): só a interface, declarada no ADR 0023 com as outras assinaturas do D06. Nenhuma implementação até o D12, que traz registry, journal, origem e trava global (escopo). O cartão condicional do `state` sai da leva do D06.
 - **Lint do AP-14** (decidido pelo operador em 2026-12-15, D05-27): o lint que recusa escrita no diretório do estado fora de `state` entra num cartão de gate próprio, com fixtures negativas, na mesma leva do D06, junto com os outros lints do D01 ([ADR 0014](0014-gate-unico-e-ferramentas-fixadas.md)). **Ainda não implementado:** até esse cartão, o dono único depende só de revisão.
 
 **O que o `state` guarda:**
@@ -73,10 +75,14 @@ A trava global e a retomada pelo journal são do ADR 0010.
 - **Remover pelo observado, sem proveniência:** remove o que outro instalador criou.
 - **Comando `adopt` explícito:** descartado pelo operador; a adoção genérica no `install` cobre qualquer instalador.
 - **Remoto git como identidade:** a app-a e a app-b dividem o remoto.
+- **Ignorar `XDG_STATE_HOME`** (D05-61): o estado ficaria fora do lugar que o usuário configurou.
+- **O `state` ler `XDG_STATE_HOME` ele mesmo** (D05-61): leitura de ambiente fora de `cmd` e `config` (AP-2).
+- **O mínimo do `state` já no D06** (D05-103), como o construtor com a raiz e a escrita atômica: código sem consumidor até o D12, escrito antes do desenho do journal.
 
 ## Em aberto
 
+Os D05-61 e 103 foram decididos pelo operador em 2026-12-15 e estão na Decisão. Continuam em aberto:
+
 1. **Formato e versão dos arquivos de estado.** Recomendação: JSON, um arquivo por item da tabela, cada um com campo `schema` e migração feita só pelo `state`. Custo: escrever a migração quando o formato mudar. Risco de não versionar: um binário novo lê estado velho errado.
-2. **Caminho do estado em `XDG_STATE_HOME`.** Recomendação: o `cmd` lê `XDG_STATE_HOME` (padrão `~/.local/state`) e passa a raiz ao `state` pelo construtor; a leitura de ambiente fica em `cmd` (AP-2). Custo baixo. Risco de ignorar: estado fora do lugar que o usuário configurou.
-3. **Dois registros com o mesmo `project.id`** em pastas diferentes (que não são worktrees do mesmo repositório). Recomendação: o `project add` recusa. Custo: um clone extra do mesmo projeto precisa de outro id.
-4. **Retenção do journal.** Recomendação: guardar as entradas da última operação completa e das incompletas; decidir no D12.
+2. **Dois registros com o mesmo `project.id`** em pastas diferentes (que não são worktrees do mesmo repositório). Recomendação: o `project add` recusa. Custo: um clone extra do mesmo projeto precisa de outro id.
+3. **Retenção do journal.** Recomendação: guardar as entradas da última operação completa e das incompletas; decidir no D12.

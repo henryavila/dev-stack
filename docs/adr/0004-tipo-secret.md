@@ -19,8 +19,12 @@ No motor antigo (`machine/` do App-A), segredo era string. Os hooks eram carrega
    - `Secret` implementa `fmt.Formatter` e `slog.LogValuer`, e os dois devolvem uma máscara fixa;
    - `MarshalJSON` e `MarshalText` falham;
    - o valor só sai por um método de nome único, usado nos pontos de entrega e vigiado pelo analisador do item 5.
+   - **O método é `Reveal()`** (decidido pelo operador em 2026-12-15, D05-97, nome do método do `Secret`). **Ainda não implementado (D06).**
 4. O valor chega ao cliente (mysql, psql e outros) **por stdin ou por arquivo 0600**, nunca por argv. Argv é legível por qualquer usuário no `/proc` e aparece em `ps`.
-5. Um lint proíbe formatar segredo. **Ferramenta e cartão** (decidido pelo operador em 2026-12-15, D05-27): um analisador próprio, não o `forbidigo`. Ele recusa `Secret` como argumento de `fmt`, `log`, `slog` e `errors` e vigia o método de nome único do item 3. Entra num cartão de gate próprio, com fixtures negativas, na mesma leva do D06, junto com os outros lints do D01 ([ADR 0014](0014-gate-unico-e-ferramentas-fixadas.md)).
+5. Um lint proíbe formatar segredo. **Ferramenta e cartão** (decidido pelo operador em 2026-12-15, D05-27): um analisador próprio, não o `forbidigo`. Ele recusa `Secret` como argumento de `fmt`, `log`, `slog` e `errors` e vigia o método de nome único do item 3. Entra num cartão de gate próprio, com fixtures negativas, na mesma leva do D06, junto com os outros lints do D01 ([ADR 0014](0014-gate-unico-e-ferramentas-fixadas.md)). A biblioteca e o lugar do analisador ficam no ADR 0024 (D05-96, [ADR 0002](0002-dependencias-nucleo-e-teto-por-pacote.md)).
+   - **Onde o `Reveal()` é permitido** (decidido pelo operador em 2026-12-15, D05-98, o que o analisador vigia): a chamada de `Reveal()` só é aceita nos pacotes de uma lista, vazia no D06, porque ainda não há ponto de entrega; fora dela, é achado. O resultado de `Reveal()` nunca vai direto a `fmt`, `log`, `slog` ou `errors`.
+   - **Também nos logs de teste** (decidido pelo operador em 2026-12-15, D05-98): nem o `Secret` nem o resultado de `Reveal()` vão a `t.Log`, `t.Error`, `t.Fatal` e afins do `testing`. Os logs da CI de um repositório público são públicos.
+   - **Ainda não implementado (D06):** o analisador entra no cartão de lints do D06.
 6. **Cofre:**
    - o devstack nunca imprime valor fora do editor;
    - o `vault status` compara HMAC com chave, nunca o texto puro;
@@ -36,7 +40,7 @@ No motor antigo (`machine/` do App-A), segredo era string. Os hooks eram carrega
 
 | O quê | Verificador | Situação |
 |---|---|---|
-| Lint que proíbe formatar `Secret` e vigia o método que lê o valor | analisador próprio do gate, com fixtures negativas | não existe; entra no cartão de lints com o D06 (D05-27) |
+| Lint que proíbe formatar `Secret` (também em `t.Log` e afins) e aceita `Reveal()` só nos pacotes da lista | analisador próprio do gate, com fixtures negativas | não existe; entra no cartão de lints com o D06 (D05-27, D05-98) |
 | `Secret` mascarado em `fmt` e `slog`; `MarshalJSON` e `MarshalText` falham | teste unitário do tipo | não existe; D06, junto do tipo (D05-39) |
 | Nenhum valor em stdout, stderr, log ou JSON | A4 (`vault capture` + `vault apply` recriam o `.env` byte a byte) | M2 |
 | Senha rotacionada pelo fluxo faz o serviço recusar o valor antigo | A10 parte 2 | M3 |
@@ -44,7 +48,8 @@ No motor antigo (`machine/` do App-A), segredo era string. Os hooks eram carrega
 
 ## Consequências
 
-- Vazar um segredo pede um gesto explícito no código: chamar o método de nome único, que o analisador e a revisão enxergam.
+- Vazar um segredo pede um gesto explícito no código: chamar `Reveal()`, que o analisador só aceita nos pacotes da lista (D05-98) e que a revisão enxerga.
+- Todo ponto de entrega novo (cliente do banco, `apply` do cofre) põe o seu pacote na lista do analisador, e a lista mostra quem lê segredo.
 - Um `Secret` dentro de uma struct serializada em JSON faz a serialização falhar, em vez de vazar o valor.
 - Há um analisador próprio a manter.
 - Todo ponto que entrega segredo a um processo precisa de stdin ou de arquivo temporário 0600, o que pede cuidado com limpeza do arquivo e com clientes que só aceitam a senha por argv ou por env.
@@ -58,6 +63,8 @@ No motor antigo (`machine/` do App-A), segredo era string. Os hooks eram carrega
 - **Campo não exportado sem nenhum método de formatação, contando só com o lint** (D05-39): `fmt.Sprintf("%v", s)` imprime o conteúdo do campo.
 - **`forbidigo` como lint de segredo** (D05-27): casa por nome, não por tipo, e deixa passar.
 - **Senha por argv com `ps` "protegido".** Depende da configuração do host (`hidepid`), que o devstack não controla.
+- **`Reveal()` livre em qualquer pacote, vigiando só o destino** (D05-98): um ponto de entrega novo apareceria sem passar pela lista, e um destino que o analisador não conhece vazaria.
+- **Deixar `t.Log` e afins fora do analisador** (D05-98): um teste que falha imprimiria o segredo no log público da CI.
 
 ## Em aberto
 

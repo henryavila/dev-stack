@@ -25,8 +25,11 @@ O devstack mexe no host: apt, systemd, polkit, CA, hosts e firewall do Windows. 
 **Fakes.** Vivem só em `internal/testkit`, um por ferramenta, compartilhados. `testkit` é importado só por `_test.go`.
 
 **Harness de contrato.** O `testkit` lista os providers registrados e recusa o que não tiver remoção testada nem a declaração de que não remove, desde o primeiro provider. Um teste de contrato garante que toda ação `read` deixa o fake igual e que toda ação que muda o fake declara outro efeito.
+- **De onde vem a lista de providers** (decidido pelo operador em 2026-12-15, D05-106, lista do harness): o `testkit` não importa `provider/*` ([ADR 0002](0002-dependencias-nucleo-e-teto-por-pacote.md)). O pacote que compõe o registro dos providers (`app` ou `cmd`) passa a lista ao `testkit` no teste de contrato. A mesma lista é comparada com os tipos de `domain` ([ADR 0001](0001-modelo-de-recursos-e-providers.md), D05-35). **Ainda não implementado (D06):** nasce com o harness.
 
 **Lints do D01 que faltam** (decidido pelo operador em 2026-12-15, D05-27): os lints da camada acima que o gate ainda não tem (plataforma, caminho absoluto, segredo, AP-2, AP-5, AP-14, assert de texto e as regras portadas do mesh) entram num cartão de gate próprio, com fixtures negativas, na mesma leva do D06 ([ADR 0014](0014-gate-unico-e-ferramentas-fixadas.md)). **Ainda não implementado:** até esse cartão, eles não rodam.
+- **Todo `eval`** (decidido pelo operador em 2026-12-15, D05-101, alcance do "sem `eval`"): o lint recusa todo `eval` em shell, não só o de substituição de comando, que era o alcance da regra do mesh.
+- **Caminho de outro repositório fica de fora** (decidido pelo operador em 2026-12-15, D05-101): a regra não tem definição no repositório, e o lint não entra no cartão de lints até ter uma. Até lá, a revisão a carrega.
 
 **Proibido:**
 - assert de texto estático ("o texto existe no arquivo"): teste que lê arquivo-fonte `.go` ou `.sh` falha;
@@ -74,6 +77,8 @@ O devstack mexe no host: apt, systemd, polkit, CA, hosts e firewall do Windows. 
 - **Runner no Windows de uso do operador:** o WSL alcança o Windows real e o `wsl --shutdown` derruba a distro de trabalho.
 - **Filtro do e2e por `paths:` no workflow:** deixa o check obrigatório pendente para sempre.
 - **Fechar o cartão pelo relato do executor:** um relato não é um check no SHA.
+- **Recusar só o `eval` de substituição de comando, como no mesh** (D05-101): as outras formas de `eval` também reinterpretam texto como código.
+- **O `testkit` importar os providers para montar a lista** (D05-106): fere a tabela do ADR 0002, que só deixa o `testkit` importar a raiz `provider`.
 
 ## Em aberto
 

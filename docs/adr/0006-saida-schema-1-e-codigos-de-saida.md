@@ -15,7 +15,7 @@ A saída do devstack é lida por gente e por programas:
 
 Isso faz do formato uma API entre repositórios, que precisa de versão. O motor antigo já tinha um "schema 1", que o `doctor` do App-A emite hoje: `{"schema":1,"script","scope","exit","items":[{id,state,label,detail,hint,data}]}`, com `state` em `ok|fail|warn|skip|action` e os códigos 0 (ok), 1 (falhou) e 2 (precisa do usuário).
 
-O escopo mantém o nome "schema 1", mas muda o sentido do código 2 (correção da quarta rodada de revisão do escopo). Assim, o schema 1 do devstack não coincide com o do motor antigo (ver "Em aberto" 2).
+O escopo mantém o nome "schema 1", mas muda o sentido do código 2 (correção da quarta rodada de revisão do escopo). Assim, o schema 1 do devstack não coincide com o do motor antigo (ver a Decisão 10, D05-41).
 
 Falta um código para "não deu para verificar". Sem ele, um `check` que não rodou o código do projeto (sem `bwrap`, ADR [0003](0003-efeitos-executor-so-leitura-e-sandbox.md)) sairia 0 e pareceria verde.
 
@@ -33,17 +33,42 @@ Falta um código para "não deu para verificar". Sem ele, um `check` que não ro
 
 2. Um item "não verificado" nunca sai como 0. A CI trata o código 2 como falha.
 3. **`--json`** imprime em stdout um documento em **schema 1**. O campo `schema` traz o número da versão.
-4. **Schema 1 é API versionada.** Depois que este ADR for aceito, mudança incompatível no schema 1 do devstack (campo obrigatório novo, campo removido ou renomeado, valor de `state` ou código com outro sentido) cria o schema 2, com ADR novo. A regra vale a partir da definição deste ADR, não do formato do motor antigo ("Em aberto" 2).
+4. **Schema 1 é API versionada.** Depois que este ADR for aceito, mudança incompatível no schema 1 do devstack (campo obrigatório novo, campo removido ou renomeado, valor de `state` ou código com outro sentido) cria o schema 2, com ADR novo. A regra vale a partir da definição deste ADR, não do formato do motor antigo (Decisão 10).
 5. **Uma fonte só:** a saída texto e o `--json` são gerados, em `ui/cli`, do mesmo fluxo de `Event` que o `app` emite. A UI não tem regra; a TUI futura consome os mesmos eventos.
 6. **Quem emite schema 1:** todo comando da CLI com `--json`, os hooks (ADR 0005) e o `doctor` do projeto. O devstack valida o schema 1 que recebe de hooks e do `doctor`.
 7. **Segredo nunca aparece** no JSON nem no texto (ADR [0004](0004-tipo-secret.md)).
 8. O primeiro emissor é `devstack version --json`, do D06.
+9. **Envelope** (decidido pelo operador em 2026-12-15, D05-40). Obrigatórios: `schema`, `exit` e `items`. Em cada item, obrigatórios `id` e `state`; opcionais `label`, `detail`, `hint` e `data`. `command` é opcional e fica no lugar do `script` do motor antigo; `scope` sai, porque o perfil de projeto já vem da linha de comando. O `doctor` do App-A ajusta o nome de um campo na migração (Em aberto 2). **Ainda não implementado (D06):** o envelope nasce com o `version --json`. Exemplo:
+
+   ```json
+   {
+     "schema": 1,
+     "command": "check",
+     "exit": 2,
+     "items": [
+       {"id": "service/redis", "state": "ok", "label": "redis ativo"},
+       {"id": "step/app-key", "state": "unverified", "label": "step.check",
+        "detail": "bwrap indisponível", "hint": "instale o bubblewrap"}
+     ]
+   }
+   ```
+10. **Número do schema** (decidido pelo operador em 2026-12-15, D05-41): o schema 1 do devstack é uma definição nova, que reaproveita o número porque o motor antigo sai de cena (o `doctor` do App-A migra no M4 e o motor sai no D44). O escopo e a CLI pública ([ADR 0011](0011-cli-publica-como-api.md)) já o nomeiam assim. Na transição, um documento com `"schema": 1` pode estar no formato antigo; o devstack só aceita o `doctor` do App-A depois da migração (Em aberto 2). Só texto.
+11. **Valores de `state`** (decidido pelo operador em 2026-12-15, D05-49): `ok`, `fail`, `warn`, `skip`, `action` e `unverified`, que é o "não verificado". O sentido exato de `action` no motor antigo se confirma no relatório do D10. **Ainda não implementado (D06).**
+12. **`exit` a partir dos itens** (decidido pelo operador em 2026-12-15, D05-50): 2 se algum item é `unverified`; senão 1 se algum é `fail`; senão 0. `warn` e `skip` não mudam o código. É a mesma regra do `scripts/gate.sh`.
+    - **Onde a regra mora** (decidido pelo operador em 2026-12-15, D05-105, regra do código de saída): em `domain`, como função pura; `ui/cli` e os casos de uso a chamam, e a UI continua sem regra (item 5).
+    - **Lista vazia** (D05-105): uma lista de itens vazia sai 2, porque nada foi verificado.
+    - **Ainda não implementado (D06).**
+13. **Erro de uso e falha inesperada** (decidido pelo operador em 2026-12-15, D05-51) saem 2, como o `scripts/gate.sh` faz com opção inválida: nada foi verificado. **Ainda não implementado (D06):** vale desde o `cmd` mínimo.
+14. **JSON Schema da saída gerado do código** (decidido pelo operador em 2026-12-15, D05-42): gerado das structs de `ui/cli`, publicado em `docs/` e conferido pela CI contra o gerado (fonte única). **Ainda não implementado (D06):** o gerador e o passo da CI nascem no D06.
 
 ## Como é verificado
 
 | O quê | Verificador | Situação |
 |---|---|---|
 | `devstack version --json` em schema 1 | teste do `cmd` mínimo e hello do D07 | D06 e D07 |
+| `exit` a partir dos itens, inclusive a lista vazia (D05-50, D05-105) | teste de tabela da função de `domain` | D06 |
+| Erro de uso sai 2 (D05-51) | teste do `cmd` mínimo | D06 |
+| JSON Schema publicado igual ao gerado (D05-42) | passo da CI que regenera e compara | D06 |
 | Código 2 sem `bwrap` | A11 parte 2 | M3 |
 | `check --profile=prod` sai 0 no saudável e 1 com a explicação | A16 | M4 |
 | `doctor` do projeto validado em schema 1 | A17 | M3 e M4 |
@@ -62,27 +87,17 @@ Falta um código para "não deu para verificar". Sem ele, um `check` que não ro
 - **Só 0 e 1, com "não verificado" como falha.** Perde a diferença entre o defeito e a falta de prova; o operador investiga o projeto quando o problema é o host.
 - **Manter o 2 do motor antigo ("precisa do usuário").** Um comando que espera o usuário já está no TTY; o que a CI precisa saber é se houve verificação.
 - **Texto como API.** Quebra a cada mudança de frase e é o assert de texto que o escopo proíbe.
+- **Manter `script` e `scope` do motor antigo** (D05-40): `script` não diz nada fora do motor em bash, e o perfil de projeto já vem da linha de comando.
+- **Começar no schema 2** (D05-41): o número nunca teria dois sentidos, mas o schema seria renomeado em todo o escopo e no contrato com o App-A.
+- **Deixar o 1 vencer o 2** (D05-50): uma falha real esconderia que parte do host nem foi vista.
+- **A regra do código em `ui/cli` ou em `app`** (D05-105): em `ui/cli`, a UI teria regra; em `app`, cada caso de uso a repetiria. Em `domain`, ela é uma função pura testada por tabela.
+- **Lista vazia sai 0** (D05-105): um comando que não verificou nada pareceria verde.
+- **Erro de uso sai 1** (D05-51): diria que algo foi verificado e falhou.
+- **Schema da saída escrito à mão** (D05-42): o doc e o código divergiriam.
 
 ## Em aberto
 
-1. **Campos do envelope.** O escopo não os fixa. Recomendação, como mínimo: obrigatórios `schema`, `exit` e `items`; em cada item, obrigatórios `id` e `state`, opcionais `label`, `detail`, `hint` e `data`; `command` opcional no lugar do `script` do motor antigo; `scope` sai, porque o perfil de projeto já vem da linha de comando. Custo: o `doctor` do App-A ajusta o nome de um campo. Risco de manter `script`: o nome não diz nada fora do motor em bash. Exemplo do envelope proposto:
+Os D05-40, 41, 42, 49, 50 e 51 e o D05-105 foram decididos pelo operador em 2026-12-15 e estão na Decisão (itens 9 a 14). Continuam em aberto:
 
-   ```json
-   {
-     "schema": 1,
-     "command": "check",
-     "exit": 2,
-     "items": [
-       {"id": "service/redis", "state": "ok", "label": "redis ativo"},
-       {"id": "step/app-key", "state": "unverified", "label": "step.check",
-        "detail": "bwrap indisponível", "hint": "instale o bubblewrap"}
-     ]
-   }
-   ```
-2. **Número do schema.** O escopo chama de schema 1 um formato que muda o sentido do código 2 e, com o item 1, renomeia `script` e tira `scope`: pela Decisão 4, isso seria um schema 2 do formato antigo. Opções: (a) o schema 1 do devstack é uma definição nova, que reaproveita o número porque o motor antigo sai de cena (o `doctor` do App-A migra no M4 e o motor sai no D44); (b) começar no schema 2, para o número nunca ter dois sentidos. Recomendação: (a), como o escopo e a CLI pública (ADR 0011) já nomeiam. Custo de (a): durante a transição, um documento com `"schema": 1` pode estar no formato antigo; o devstack só aceita o `doctor` do App-A depois da migração do item 8. Custo de (b): renomear o schema em todo o escopo e no contrato com o App-A.
-3. **Valor de `state` para "não verificado".** Recomendação: `unverified`, somado a `ok`, `fail`, `warn`, `skip` e `action`. O sentido exato de `action` no motor antigo se confirma no relatório do D10.
-4. **Relação entre `exit` e os itens.** Recomendação, igual ao `scripts/gate.sh`: 2 se algum item é `unverified`; senão 1 se algum é `fail`; senão 0. `warn` e `skip` não mudam o código. Risco de deixar 1 vencer o 2: uma falha real esconde que parte do host nem foi vista.
-5. **Erro de uso e falha inesperada.** Recomendação: saem 2, como o `scripts/gate.sh` faz com opção inválida, porque nada foi verificado.
-6. **Mudança compatível.** Recomendação: campo opcional novo e valor novo de `state` com regra de código já definida não mudam o número do schema; o consumidor ignora o que não conhece.
-7. **Schema JSON de saída gerado do código.** Recomendação: um JSON Schema gerado das structs de `ui/cli`, publicado em `docs/` e conferido pela CI contra o gerado (fonte única), a partir do D06.
-8. **Migração do `doctor` do App-A** para o novo sentido do código 2 e os campos acima: cartão da decisão 21 no M4, antes da A17-M4.
+1. **Mudança compatível.** Recomendação: campo opcional novo e valor novo de `state` com regra de código já definida não mudam o número do schema; o consumidor ignora o que não conhece.
+2. **Migração do `doctor` do App-A** para o novo sentido do código 2 e os campos do envelope (Decisão 9): cartão da decisão 21 no M4, antes da A17-M4.

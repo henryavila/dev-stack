@@ -32,7 +32,9 @@ Este ADR registra, depois do fato, como `scripts/check-limits.sh`, `scripts/limi
 - **Gerado:** há duas regras, e elas não são iguais.
   - O `check-limits` (`measure.awk`) dá como gerado só o `.go` cuja primeira linha que não é vazia nem `//go:build` casa `^// Code generated .* DO NOT EDIT\.$`. Esse arquivo fica fora do limite de linhas e do núcleo.
   - O golangci-lint, com `generated: strict`, segue a convenção do Go (`ast.IsGenerated`): o cabeçalho vale em qualquer comentário antes da linha `package`. O arquivo gerado fica fora de todos os linters, inclusive do `funlen`.
-  - Consequência: um `.go` com licença, linha vazia e depois o cabeçalho de gerado é medido pelo `check-limits` (arquivo e núcleo), mas o `funlen` não o vê, e uma função de 61 linhas nele passa. A brecha está em "Em aberto".
+  - Consequência: um `.go` com licença, linha vazia e depois o cabeçalho de gerado é medido pelo `check-limits` (arquivo e núcleo), mas o `funlen` não o vê, e uma função de 61 linhas nele passa.
+  - **O `check-limits` acusa o cabeçalho fora da primeira linha útil** (decidido pelo operador em 2026-12-15, D05-32): o `.go` com o cabeçalho de gerado num comentário antes do `package`, mas fora da primeira linha útil, é achado do `check-limits`. A brecha do `funlen` fecha sem mudar o golangci; um gerado legítimo com licença antes do cabeçalho põe o cabeçalho na primeira linha. **Ainda não implementado (D06):** um caso no `measure.awk` e um teste, no cartão de lints do D06; até lá, a brecha fica aberta.
+  - **Cabeçalho forjado** (decidido pelo operador em 2026-12-15, D05-33): limite aceito até existir código gerado. Um `.go` escrito à mão com o cabeçalho na primeira linha útil foge dos limites e do núcleo; a recusa fica com o verificador de governança ([ADR 0017](0017-governanca-protegida.md)). O [ADR 0002](0002-dependencias-nucleo-e-teto-por-pacote.md) segue a mesma posição. Só texto.
   - Nenhuma outra exclusão existe.
 - **`.awk`:** hoje não é medido. Os programas awk do gate (`scripts/limits/measure.awk`, `scripts/nongoals/scan.awk` e os de `scripts/governance/`) ficam fora dos limites.
 - Arquivo sem uma das extensões acima, inclusive script com shebang e sem extensão (`scripts/hooks/*`). Hoje o `scripts/hooks/pre-push` (123 linhas) passa pelo shellcheck, mas não pelos limites.
@@ -63,7 +65,7 @@ Este ADR registra, depois do fato, como `scripts/check-limits.sh`, `scripts/limi
 - O shfmt passa a ser ferramenta do gate só para medir funções `.sh`.
 - PowerShell com forma que a tokenização não entende não passa: o autor reescreve em forma simples. É mais rígido que o necessário, de propósito.
 - A cobertura só é medida num host Linux; em outro, o verificador sai 2. Num Linux sem compilador C, sai 2 quando algum pacote medido usa cgo ou importa `net`.
-- Um `.go` escrito à mão com o cabeçalho de gerado forjado foge dos limites. O verificador de governança recusa linha nova com esse cabeçalho sem ADR no mesmo PR (ADR 0017), mas um arquivo forjado com ADR passaria.
+- Um `.go` escrito à mão com o cabeçalho de gerado forjado foge dos limites. O verificador de governança recusa linha nova com esse cabeçalho sem ADR no mesmo PR (ADR 0017), mas um arquivo forjado com ADR passaria. É limite aceito até existir código gerado (D05-33).
 - Os limites leem a árvore de trabalho, não o índice. No `pre-commit`, um arquivo com mudanças fora do índice é medido como está no disco.
 
 ## Alternativas descartadas
@@ -74,13 +76,10 @@ Este ADR registra, depois do fato, como `scripts/check-limits.sh`, `scripts/limi
 - **Deixar os `.awk` fora, ou medir também a função deles** (D05-21): fora, o awk do gate cresce sem teto; a função pediria um parser de awk, com o risco das formas não reconhecidas do PowerShell.
 - **Medir shell só pela extensão** (D05-22): segue a letra da decisão 19, mas um hook sem extensão cresce sem teto.
 - **Contar funções `.sh` por regex.** Errava em heredoc, string e definição no meio da linha; o shfmt resolve pelo parser.
+- **O `check-limits` adotar a regra do Go para gerado** (D05-32): as duas regras ficariam iguais, mas o arquivo com licença antes do cabeçalho sairia também do limite de linhas, e a brecha dependeria só do ADR 0017.
+- **Medir funções Go também no `check-limits`** (D05-32): mais forte, mas pede um parser de Go no verificador.
+- **Exigir que todo gerado venha de um `//go:generate` rastreado** (D05-33): mais forte, mas custa um verificador novo antes de existir código gerado.
 
 ## Em aberto
 
-1. **Cabeçalho de gerado forjado.** Hoje a recusa depende do ADR 0017.
-   - Opção A, aceitar o limite como está (recomendada até existir código gerado): sem custo.
-   - Opção B, exigir que todo gerado venha de um `//go:generate` rastreado: mais forte; custa um verificador novo.
-2. **As duas regras de gerado divergem.** O golangci aceita o cabeçalho em qualquer comentário antes do `package`; o `check-limits`, só na primeira linha útil. Uma função longa escapa do `funlen` num arquivo que o `check-limits` mede.
-   - Opção A, o `check-limits` acusa como achado o `.go` com o cabeçalho de gerado fora da primeira linha útil (recomendada): fecha a brecha sem mudar o golangci; custa um caso no `measure.awk` e um teste; um gerado legítimo com licença antes teria de pôr o cabeçalho na primeira linha.
-   - Opção B, o `check-limits` adota a regra do Go: as duas regras ficam iguais, mas o arquivo com licença antes do cabeçalho também sai do limite de linhas; a brecha passa a depender só do ADR 0017.
-   - Opção C, medir funções Go também no `check-limits`, sem depender do golangci: mais forte; pede um parser de Go no verificador.
+Nenhum item. Os dois que havia (D05-32, as duas regras de gerado, e D05-33, cabeçalho forjado) foram decididos pelo operador em 2026-12-15 e estão na Decisão; o D05-32 diz "Ainda não implementado (D06)". O aceite deste ADR é do operador.

@@ -153,7 +153,7 @@ Conferida por `go-arch-lint` ou `depguard`, na CI. `catalog/` e `packs/` são da
 | `state` | `domain` e as interfaces de `host` |
 | `provider` (interfaces, na raiz) | só `domain` |
 | `provider/*`, `platform/*` | `domain`, as interfaces de `host` e a interface de provider |
-| `app` | `config`, `resolve`, `plan`, `state`, e as **interfaces** de provider e de `host` |
+| `app` | `domain`, `config`, `resolve`, `plan`, `state`, e as **interfaces** de provider e de `host` (D05-31) |
 | `ui/*` | só `app` e `domain` (eventos) |
 | `testkit` | `domain`, interfaces de `host` e de provider; importado só por `_test.go` |
 | `cmd` | monta tudo |

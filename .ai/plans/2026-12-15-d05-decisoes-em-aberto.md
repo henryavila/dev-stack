@@ -2,13 +2,15 @@
 
 Os ADRs 0001–0021 estão propostos. Cada um só é aceito quando os itens dele forem decididos. Este arquivo junta os itens, agrupados pelo momento em que bloqueiam.
 
-O ADR 0022 já foi aceito e não tem itens em aberto. Um item que aparece em mais de um ADR entra uma vez só, com todos os ADRs na coluna ADR.
+O ADR 0022 já foi aceito e não tem itens em aberto. Um item que aparece em mais de um ADR entra uma vez só, com todos os ADRs na coluna ADR. Os D05-96 a 106 não vieram dos ADRs: são pontos do plano da leva do D06 (N2 a N14), numerados aqui quando o operador os decidiu.
 
 ## Para decidir primeiro
 
 Os 8 itens prioritários (D05-01, 04, 05, 06, 16, 27, 28 e 39) foram decididos pelo operador em 2026-12-15. Na mesma data, à tarde, ele decidiu o D05-82 e, em lote pela recomendação, os D05-08, 10, 11, 12, 15, 18, 20, 21, 22, 24, 25 e 26. Todos estão em "Decididos".
 
-À noite, ele decidiu pela recomendação os 15 de "Antes de ligar o ruleset": D05-02, 03, 07, 09, 13, 14, 17, 19 e 23 e os achados novos D05-90 a D05-95. Nos D05-19 e D05-23, a recomendação foi revista antes da pergunta: a imagem fixada é a `ubuntu-26.04`, não a `ubuntu-24.04` que o ADR recomendava, e as subpastas seguem uma lista de entradas, porque a regra antiga reprovaria o `verify-sondas.sh` da L3A. Nenhum item bloqueia mais o ruleset; os próximos a decidir são os de "Antes do D06".
+À noite, ele decidiu pela recomendação os 15 de "Antes de ligar o ruleset": D05-02, 03, 07, 09, 13, 14, 17, 19 e 23 e os achados novos D05-90 a D05-95. Nos D05-19 e D05-23, a recomendação foi revista antes da pergunta: a imagem fixada é a `ubuntu-26.04`, não a `ubuntu-24.04` que o ADR recomendava, e as subpastas seguem uma lista de entradas, porque a regra antiga reprovaria o `verify-sondas.sh` da L3A. Nenhum item bloqueia mais o ruleset.
+
+Ainda à noite, para o D06, ele decidiu pela recomendação os 14 de "Antes do D06" (D05-29 a 38 e 40 a 43) e nove de "Antes do M1" (D05-49, 50, 51, 61, 65, 66, 67, 68 e 73). No D05-33, em que os ADRs divergiam, vale a posição do ADR 0015 (limite aceito até existir código gerado), e o ADR 0002 se alinha a ela. Na mesma conversa, ele decidiu onze pontos do plano do D06 que não tinham número; eles entram aqui como D05-96 a 106, já decididos. Os pontos de processo da leva estão em "Processo do D06". Os próximos a decidir são os de "Antes do M1".
 
 ## Decididos
 
@@ -19,6 +21,9 @@ Em todos, o operador escolheu a recomendação. Cada decisão está registrada n
 - **Campo do ruleset:** D05-02 e 03 entram no passo a passo do D05-01; o ADR já diz o decidido. Os comentários do D05-02 no `governance.yml` e no `check-governance.sh` já dizem o decidido.
 - **Próxima leva de código:** D05-07, 13, 18, 19, 20, 21, 22, 23, 24, 26, 90, 91, 94 e 95 (seção abaixo). O ADR diz "Ainda não implementado", e o código atual continua com a brecha até lá.
 - **Outros cartões:** D05-01 (operador, depois da sonda), 27 (lints com o D06) e 39 (D06). O ADR de cada um diz o que ainda não foi feito.
+- **Só texto, do D06:** D05-31, 33, 41 e 103. O D05-31 já valia no `.golangci.yml`; a tabela do escopo passou a citar `domain` na linha de `app`.
+- **D06:** D05-29, 30, 32, 34 a 38, 40, 42, 43, 49, 50, 51, 68, 97 a 102, 104, 105 e 106. O ADR diz "Ainda não implementado (D06)", e a coluna Implementação diz o cartão do rascunho do D06 que o faz. O D05-96 pede antes o ADR 0024.
+- **Depois do D06:** D05-61, 66, 67 e 73 (D12, com o `state` e a trava) e 65 (D14, com o adaptador `wsl`).
 
 | # | ADR | Decisão do operador | Implementação |
 |---|---|---|---|
@@ -50,7 +55,30 @@ Em todos, o operador escolheu a recomendação. Cada decisão está registrada n
 | D05-26 | [0021](../../docs/adr/0021-modos-de-script-e-auxiliares-do-gate.md) | O `check-governance.sh` confere as bibliotecas antes do `source` e sai 2 sem elas. | próxima leva de código |
 | D05-27 | [0002](../../docs/adr/0002-dependencias-nucleo-e-teto-por-pacote.md), [0003](../../docs/adr/0003-efeitos-executor-so-leitura-e-sandbox.md), [0004](../../docs/adr/0004-tipo-secret.md), [0008](../../docs/adr/0008-estado-do-host.md), [0009](../../docs/adr/0009-contrato-de-plataforma.md), [0012](../../docs/adr/0012-estrategia-de-testes.md), [0014](../../docs/adr/0014-gate-unico-e-ferramentas-fixadas.md) | Os lints do D01 que faltam (AP-2, AP-5, AP-14, motor atrás de `tee`, plataforma, caminho absoluto, segredo, assert de texto, sem `eval`, sem `grep -q` em pipe, sem caminho de outro repositório) entram num cartão de gate próprio, com fixtures negativas, na mesma leva do D06. Plataforma e caminho absoluto ficam proibidos fora de `internal/platform/`. O segredo é vigiado por um analisador próprio, não pelo `forbidigo`. | cartão de lints com o D06 |
 | D05-28 | [0001](../../docs/adr/0001-modelo-de-recursos-e-providers.md), [0002](../../docs/adr/0002-dependencias-nucleo-e-teto-por-pacote.md) | A árvore de `internal/` fica fechada: cada linha do `scripts/gate-packages.txt` vira pacote exato, e a lista nomeia os dez providers, os três adaptadores e `ui/cli`. Subpacote novo pede ADR e uma linha na lista. | implementado, cartão L3D (ADRs 0001, 0002 e 0014) |
+| D05-29 | [0001](../../docs/adr/0001-modelo-de-recursos-e-providers.md) | Uma regra do `depguard` nega a `plan`, `resolve` e `domain` a biblioteca padrão com IO, com fixture no `scripts/depguard_test.sh`. | D06, cartão de lints (ADR 0001) |
+| D05-30 | [0002](../../docs/adr/0002-dependencias-nucleo-e-teto-por-pacote.md) | A tabela de teto por pacote (14.200 linhas e 800 de reserva) vale, conferida pelo `check-limits.sh` e revista por ADR no fim do M1. | D06, cartão de lints (ADR 0002) |
+| D05-31 | [0002](../../docs/adr/0002-dependencias-nucleo-e-teto-por-pacote.md) | `app` importa `domain`; a linha de `app` no ADR e no escopo cita `domain`. | só texto (ADR 0002 e escopo); o `.golangci.yml` já permitia |
+| D05-32 | [0015](../../docs/adr/0015-limites-e-cobertura.md) | O `check-limits` acusa o `.go` com o cabeçalho de gerado fora da primeira linha útil. | D06, cartão de lints (`measure.awk` e um teste; ADR 0015) |
+| D05-33 | [0002](../../docs/adr/0002-dependencias-nucleo-e-teto-por-pacote.md), [0015](../../docs/adr/0015-limites-e-cobertura.md) | Vale a posição do 0015: o cabeçalho de gerado forjado fica como limite aceito até existir código gerado, com a recusa na governança (0017); o 0002 se alinha. | só texto (ADRs 0002 e 0015) |
+| D05-34 | [0020](../../docs/adr/0020-nao-objetivos-e-sinais.md) | O sinal do não-objetivo "Linux nativo e Mac" são os lints de plataforma e de caminho absoluto do ADR 0009; o `docs/SPEC.md` os cita quando existirem. | D06, cartão de lints (ADR 0020; o SPEC muda com os lints) |
+| D05-35 | [0001](../../docs/adr/0001-modelo-de-recursos-e-providers.md) | O harness de contrato do `testkit` compara os providers registrados com os tipos de `domain` e falha na diferença. | D06, cartão do `testkit` (ADR 0001) |
+| D05-36 | [0003](../../docs/adr/0003-efeitos-executor-so-leitura-e-sandbox.md) | Cada provider declara os comandos de observação numa lista de programas e prefixos de argumentos, entregue no construtor do `Exec` só leitura. | D06, cartão das portas (ADR 0003) |
+| D05-37 | [0003](../../docs/adr/0003-efeitos-executor-so-leitura-e-sandbox.md) | O `Observe` recebe só portas de leitura em todos os comandos, também no `install`. | D06, cartão das portas (ADR 0003) |
+| D05-38 | [0003](../../docs/adr/0003-efeitos-executor-so-leitura-e-sandbox.md) | O valor zero de `Effect` é inválido, e o executor recusa a `Action` com ele, com teste no D06. | D06, cartão de `domain` (ADR 0003) |
 | D05-39 | [0004](../../docs/adr/0004-tipo-secret.md) | O `Secret` implementa `fmt.Formatter` e `slog.LogValuer` com máscara fixa; `MarshalJSON` e `MarshalText` falham; o valor só sai por um método de nome único, que o analisador do D05-27 vigia. | D06 (Secret) |
+| D05-40 | [0006](../../docs/adr/0006-saida-schema-1-e-codigos-de-saida.md) | Envelope: obrigatórios `schema`, `exit` e `items`; no item, `id` e `state`; `command` no lugar de `script`; `scope` sai. | D06, cartão da saída (ADR 0006) |
+| D05-41 | [0006](../../docs/adr/0006-saida-schema-1-e-codigos-de-saida.md) | O schema 1 do devstack é definição nova, que reaproveita o número. | só texto (ADR 0006) |
+| D05-42 | [0006](../../docs/adr/0006-saida-schema-1-e-codigos-de-saida.md) | JSON Schema da saída gerado das structs de `ui/cli`, publicado em `docs/` e conferido na CI. | D06, cartão da saída (ADR 0006) |
+| D05-43 | [0011](../../docs/adr/0011-cli-publica-como-api.md) | `devstack version --json` entra na API estável, com o schema 1. | D06, cartão do `cmd` (ADR 0011) |
+| D05-49 | [0006](../../docs/adr/0006-saida-schema-1-e-codigos-de-saida.md) | `unverified` é o `state` do "não verificado", junto de `ok`, `fail`, `warn`, `skip` e `action`. | D06, cartões de `domain` e da saída (ADR 0006) |
+| D05-50 | [0006](../../docs/adr/0006-saida-schema-1-e-codigos-de-saida.md) | `exit` é 2 se algum item é `unverified`; senão 1 se algum é `fail`; senão 0. | D06, cartão de `domain` (ADR 0006; lugar e lista vazia no D05-105) |
+| D05-51 | [0006](../../docs/adr/0006-saida-schema-1-e-codigos-de-saida.md) | Erro de uso e falha inesperada saem 2. | D06, cartão do `cmd` (ADR 0006) |
+| D05-61 | [0008](../../docs/adr/0008-estado-do-host.md) | O `cmd` lê `XDG_STATE_HOME` e passa a raiz ao `state` pelo construtor (AP-2). | D12, com o `state` (ADR 0008) |
+| D05-65 | [0009](../../docs/adr/0009-contrato-de-plataforma.md) | O `cmd` detecta o WSL pelo kernel; sem interop, as partes Windows saem 2 no `check` e o `install` para antes delas. | D14, com o adaptador `wsl` (ADR 0009) |
+| D05-66 | [0010](../../docs/adr/0010-execucao-install-remove-ensure.md) | O `ensure` espera a trava, com limite; `install` e `remove` falham na hora dizendo quem a segura. | D12, com a trava (ADR 0010) |
+| D05-67 | [0010](../../docs/adr/0010-execucao-install-remove-ensure.md) | A trava é `flock(2)` num arquivo do diretório de estado. | D12, com a trava (ADR 0010) |
+| D05-68 | [0010](../../docs/adr/0010-execucao-install-remove-ensure.md) | O `Exec` não tem limite padrão implícito: cada chamada declara o seu. | D06, cartão das portas (ADR 0010) |
+| D05-73 | [0011](../../docs/adr/0011-cli-publica-como-api.md), [0010](../../docs/adr/0010-execucao-install-remove-ensure.md) | No `ensure` aninhado, o pai passa ao filho um token de posse emitido pelo `state`, válido só para a operação; desenho no 0010. | D12, com a trava (ADRs 0010 e 0011) |
 | D05-82 | [0019](../../docs/adr/0019-distro-dos-agentes.md) | Mantém a falha das suítes que pedem `unshare -r` e garante o ambiente no host da CI já, sem esperar o D04: o job `gate` libera o user namespace sem privilégio no runner (o sysctl do AppArmor) antes do gate. Sai de "Dependem do D04". | implementado, cartão L3E (ADRs 0014 e 0019) |
 | D05-90 | [0017](../../docs/adr/0017-governanca-protegida.md) | `gate` fica reservado no R4, aceito só no job `gate` do `ci.yml`. | próxima leva de código |
 | D05-91 | [0019](../../docs/adr/0019-distro-dos-agentes.md) | Um modo novo do `create.sh` recopia como root só o `verify.sh`, o `verify-sondas.sh` e o `vsock-probe.sh` numa distro existente e roda o `verify.sh`, com a descrição no `docs/agent-distro.md`. | próxima leva de código, antes da prova real da sonda |
@@ -58,6 +86,17 @@ Em todos, o operador escolheu a recomendação. Cada decisão está registrada n
 | D05-93 | [0018](../../docs/adr/0018-assinatura-de-commit-no-wsl.md) | O principal do `allowed_signers` é um identificador que pode ser público, nunca e-mail da organização. Antes do uso, conferir que o `git verify-commit` aceita principal diferente do e-mail do committer (não provado). | texto já escrito (ADR 0018 e `docs/signing.md`); a conferência é do operador |
 | D05-94 | [0017](../../docs/adr/0017-governanca-protegida.md) | O R3 compara o `gate.sh` por passo: recusa o passo cujo nome some; a edição dentro de um passo fica com o R2 e a revisão. | próxima leva de código |
 | D05-95 | [0017](../../docs/adr/0017-governanca-protegida.md) | O R3 recusa linha nova ou alterada com `shell:` ou `defaults:` em workflow, sem ADR novo. | próxima leva de código |
+| D05-96 | [0002](../../docs/adr/0002-dependencias-nucleo-e-teto-por-pacote.md) | Biblioteca do analisador (N2 do plano do D06): o analisador próprio usa `golang.org/x/tools/go/analysis`, em versão fixada, numa raiz própria fora do núcleo, registrada no `scripts/gate-packages.txt`; o detalhe vai no ADR 0024. | ADR 0024 (orquestrador), depois o cartão de lints do D06 |
+| D05-97 | [0004](../../docs/adr/0004-tipo-secret.md) | Nome do método do `Secret` (N3): `Reveal()`. | D06, cartão do `Secret` (ADR 0004) |
+| D05-98 | [0004](../../docs/adr/0004-tipo-secret.md) | Onde o `Reveal()` é permitido (N4 e N9): numa lista de pacotes, vazia no D06; nem o resultado nem o `Secret` vão direto a `fmt`, `log`, `slog`, `errors`, `t.Log`, `t.Error` e afins. | D06, cartão de lints (ADR 0004) |
+| D05-99 | [0002](../../docs/adr/0002-dependencias-nucleo-e-teto-por-pacote.md), [0009](../../docs/adr/0009-contrato-de-plataforma.md) | Exceções de AP-2 e de plataforma (N6): o lint do AP-2 aceita `var ErrX = errors.New(...)` e `var _ I = (*T)(nil)`; o de plataforma aceita build constraint e `_linux.go` só em `internal/host/real`. | D06, cartão de lints (ADRs 0002 e 0009) |
+| D05-100 | [0002](../../docs/adr/0002-dependencias-nucleo-e-teto-por-pacote.md) | O que é vocabulário para o lint do AP-5 (N7): todo tipo nomeado de `domain` com base `string` ou inteiro. | D06, cartão de lints (ADR 0002) |
+| D05-101 | [0012](../../docs/adr/0012-estrategia-de-testes.md) | Alcance do "sem `eval`" (N8): todo `eval` em shell é proibido; o lint de caminho de outro repositório fica de fora até ter definição. | D06, cartão de lints (ADR 0012) |
+| D05-102 | [0011](../../docs/adr/0011-cli-publica-como-api.md) | De onde vem a versão (N10): `runtime/debug.ReadBuildInfo`, com a versão do módulo e o `vcs.revision`. | D06, cartão do `cmd` (ADR 0011) |
+| D05-103 | [0008](../../docs/adr/0008-estado-do-host.md) | `state` no D06 (N11): só a interface, no ADR 0023; nenhuma implementação até o D12; o cartão condicional do `state` sai. | só texto (ADR 0008); a interface vai no ADR 0023 |
+| D05-104 | [0009](../../docs/adr/0009-contrato-de-plataforma.md) | Tamanho da porta `Platform` (N12): mínima, com o que o hello do D07 usa, e cresce por ADR. | D06, cartão das portas (ADR 0009) |
+| D05-105 | [0006](../../docs/adr/0006-saida-schema-1-e-codigos-de-saida.md) | Regra do código de saída (N13): mora em `domain`, como função pura; lista de itens vazia sai 2. | D06, cartão de `domain` (ADR 0006) |
+| D05-106 | [0012](../../docs/adr/0012-estrategia-de-testes.md) | Lista do harness (N14): o pacote que compõe o registro (`app` ou `cmd`) passa a lista de providers ao `testkit` no teste de contrato. | D06, cartão do `testkit` (ADR 0012) |
 
 **Extensão ratificada.** A L3B estendeu o verificador de termos aos cabeçalhos do commit e da tag (autor, committer, e-mail, assinatura) e ao título e à descrição do PR, além do que o D05-05 pedia. O operador ratificou a extensão em 2026-12-15; o [ADR 0016](../../docs/adr/0016-termos-proibidos.md) já a registra assim.
 
@@ -88,22 +127,15 @@ Nenhum item em aberto. Os 15 foram decididos pelo operador em 2026-12-15 e estã
 
 ## Antes do D06 (esqueleto)
 
-| # | ADR | Decisão | Recomendação | Custo e risco |
-|---|---|---|---|---|
-| D05-29 | [0001](../../docs/adr/0001-modelo-de-recursos-e-providers.md) | Como garantir a pureza de `plan`, `resolve` e `domain`. | Regra do `depguard` que nega a biblioteca padrão com IO, com fixture, no cartão do D05-27. | Manter a lista; um pacote de IO esquecido passa (a lista de permissão é mais segura e mais cara). |
-| D05-30 | [0002](../../docs/adr/0002-dependencias-nucleo-e-teto-por-pacote.md) | Teto de linhas por pacote. | A tabela proposta, conferida pelo `check-limits.sh` e revista por ADR no fim do M1. | Um ADR por ajuste e números sem base medida; só o total deixa um pacote crescer sem sinal. |
-| D05-31 | [0002](../../docs/adr/0002-dependencias-nucleo-e-teto-por-pacote.md) | `app` pode importar `domain`, como o `.golangci.yml` já permite? | Aceitar e incluir `domain` na linha de `app`. | Só texto do ADR; tirar a permissão impede `app` de usar os tipos que orquestra. |
-| D05-32 | [0015](../../docs/adr/0015-limites-e-cobertura.md) | As regras de arquivo gerado do golangci e do `check-limits` divergem. | O `check-limits` acusa o `.go` com o cabeçalho de gerado fora da primeira linha útil. | Um caso no `measure.awk` e um teste; hoje uma função longa escapa do `funlen`. |
-| D05-33 | [0002](../../docs/adr/0002-dependencias-nucleo-e-teto-por-pacote.md), [0015](../../docs/adr/0015-limites-e-cobertura.md) | Como recusar um `.go` escrito à mão com cabeçalho de gerado forjado. | Os ADRs divergem. 0002: o gerador mora no repositório e o gate confere que todo gerado é reproduzido por ele. 0015: aceitar o limite até existir código gerado. | Um passo a mais no job de fonte única; aceitar deixa a recusa só com a governança (0017). |
-| D05-34 | [0020](../../docs/adr/0020-nao-objetivos-e-sinais.md) | Qual o sinal do não-objetivo "Linux nativo e Mac". | Os lints de plataforma do D05-27, citados no `docs/SPEC.md` quando existirem. | Sem verificador novo; só revisão deixa código de plataforma vazar. |
-| D05-35 | [0001](../../docs/adr/0001-modelo-de-recursos-e-providers.md) | Como verificar o mapa tipo ↔ provider. | O harness de contrato do `testkit` compara os providers registrados com os tipos de `domain`. | Um teste a mais no D06; sem ele, o tipo sem provider volta em silêncio. |
-| D05-36 | [0003](../../docs/adr/0003-efeitos-executor-so-leitura-e-sandbox.md) | Formato da declaração dos comandos de observação de cada provider. | Lista de programas e prefixos de argumentos, entregue no construtor do `Exec` só leitura. | Decidir no D06; deixar a cada provider gera formatos soltos (AP-4). |
-| D05-37 | [0003](../../docs/adr/0003-efeitos-executor-so-leitura-e-sandbox.md) | `Observe` recebe só portas de leitura também no `install`? | Sim, em todos os comandos. | Nenhum custo além do D06; sem isso, um `Observe` que escreve só quebra no `check`. |
-| D05-38 | [0003](../../docs/adr/0003-efeitos-executor-so-leitura-e-sandbox.md) | Como garantir que toda `Action` tem `Effect`. | O valor zero de `Effect` é inválido e o executor recusa, com teste no D06. | Barato; com construtor obrigatório, uma `Action` literal escapa. |
-| D05-40 | [0006](../../docs/adr/0006-saida-schema-1-e-codigos-de-saida.md) | Campos do envelope schema 1. | Obrigatórios `schema`, `exit` e `items`; no item, `id` e `state`; `command` no lugar de `script`; `scope` sai. | O `doctor` da app-a ajusta um campo; manter `script` não diz nada fora do motor antigo. |
-| D05-41 | [0006](../../docs/adr/0006-saida-schema-1-e-codigos-de-saida.md) | Número do schema: reaproveitar o 1 ou começar no 2. | Reaproveitar o 1 como definição nova. | Na transição, um `"schema": 1` pode estar no formato antigo; o 2 obriga a renomear escopo e contrato. |
-| D05-42 | [0006](../../docs/adr/0006-saida-schema-1-e-codigos-de-saida.md) | Gerar do código o JSON Schema da saída. | Gerar das structs de `ui/cli`, publicar em `docs/` e conferir na CI, a partir do D06. | Um gerador e um passo de CI; sem ele, doc e código divergem. |
-| D05-43 | [0011](../../docs/adr/0011-cli-publica-como-api.md) | `devstack version --json` entra na API estável? | Sim, com o schema 1. | Custo baixo; o hello do D07 depende dele. |
+Nenhum item em aberto. Os 14 foram decididos pelo operador em 2026-12-15 e estão em "Decididos", com os nove de "Antes do M1" que o D06 usa (D05-49, 50, 51, 61, 65, 66, 67, 68 e 73) e os pontos novos D05-96 a 106. Para começar o D06 faltam o ADR 0023 e o ADR 0024, com o aceite do operador (seção abaixo).
+
+## Processo do D06
+
+Decidido pelo operador em 2026-12-15, a partir do plano da leva do D06. É processo da leva, não decisão de ADR:
+- **ADR 0023 antes dos cartões** (N1). O orquestrador escreve o ADR 0023 com as assinaturas Go do D06 (`domain`, portas de `host`, interface de provider, `Event`, envelope e a interface do `state`, D05-103) antes de qualquer cartão, e o ADR entra no primeiro commit da `m0/d06`. O verificador de governança (R5) recusa o PR que muda `internal/domain/**` sem acrescentar um ADR. O ADR 0024 (D05-96) vem junto, antes do cartão de lints.
+- **PR único** (N1). Os cartões integram na branch `m0/d06`, e a leva vai à `main` num PR único a partir dela.
+- **Fechamento pelo gate** (N15). Nenhuma área do D06 tem e2e real. Cada cartão fecha pelo gate verde e pelo check `gate` `success` no SHA final do PR da leva. O hello do D07 é o e2e da leva: se ele falhar, o D06 reabre. É exceção, decidida pelo operador, ao HARD GATE "cartão só fecha com o e2e real da área".
+- **Posse de linhas** (N20). O código e os testes de cada cartão são disjuntos; ADRs e regras não, porque o ADR e a regra mudam no mesmo commit do código. Cada cartão muda só as linhas que o plano da leva lhe dá, e o orquestrador junta as linhas vizinhas na integração, sem mudar o sentido.
 
 ## Antes do M1
 
@@ -114,9 +146,6 @@ Nenhum item em aberto. Os 15 foram decididos pelo operador em 2026-12-15 e estã
 | D05-46 | [0005](../../docs/adr/0005-hooks-como-processo.md) | Hook pode chamar sudo no `run` e no `script`? | Não; o que precisa de privilégio vira driver, pelas regras de sudoers e polkit. | Alguns steps viram Go; com sudo, o hook vira caminho de elevação sem efeito declarado. |
 | D05-47 | [0005](../../docs/adr/0005-hooks-como-processo.md) | Como tratar código fora de 0, 1 e 2, morte por sinal e timeout do hook. | Os três saem 2, "não verificado". | Baixo; tratar como 1 faz um hook quebrado parecer achado do projeto. |
 | D05-48 | [0005](../../docs/adr/0005-hooks-como-processo.md) | Hook com saída que não é schema 1 válido. | O item sai 2 e a mensagem cita o hook, sem repetir a saída bruta. | Menos detalhe para depurar; repetir a saída pode vazar segredo. |
-| D05-49 | [0006](../../docs/adr/0006-saida-schema-1-e-codigos-de-saida.md) | Valor de `state` para "não verificado". | `unverified`, junto de `ok`, `fail`, `warn`, `skip` e `action`. | O sentido de `action` só se confirma no relatório do D10. |
-| D05-50 | [0006](../../docs/adr/0006-saida-schema-1-e-codigos-de-saida.md) | Relação entre `exit` e os itens. | 2 se algum item é `unverified`; senão 1 se algum é `fail`; senão 0. | Baixo; deixar o 1 vencer esconde que parte do host nem foi vista. |
-| D05-51 | [0006](../../docs/adr/0006-saida-schema-1-e-codigos-de-saida.md) | Código de erro de uso e de falha inesperada. | Saem 2, como o `gate.sh`. | Baixo; nada foi verificado. |
 | D05-52 | [0006](../../docs/adr/0006-saida-schema-1-e-codigos-de-saida.md) | O que conta como mudança compatível do schema. | Campo opcional novo e `state` novo com regra de código definida não mudam o número. | O consumidor precisa ignorar o que não conhece. |
 | D05-53 | [0007](../../docs/adr/0007-toml-schema-precedencia-e-locks.md) | Nome da chave da faixa do devstack em `project`. | `project.devstack`. | Custo baixo; risco só de nome. |
 | D05-54 | [0007](../../docs/adr/0007-toml-schema-precedencia-e-locks.md) | Faixa × lock com vários projetos registrados. | Em desenvolvimento o binário cabe na faixa de todos; em prod vale a versão exata do lock. | Um projeto atrasado segura os outros; lock por projeto põe dois binários no mesmo estado. |
@@ -126,19 +155,13 @@ Nenhum item em aberto. Os 15 foram decididos pelo operador em 2026-12-15 e estã
 | D05-58 | [0007](../../docs/adr/0007-toml-schema-precedencia-e-locks.md) | Incluir o `.devstack/devstack.lock` na lista do que o devstack escreve no projeto. | Incluir, escrito só pelo comando de atualização. | Sem custo; sem isso o comando viola o contrato do 0007. |
 | D05-59 | [0007](../../docs/adr/0007-toml-schema-precedencia-e-locks.md), [0011](../../docs/adr/0011-cli-publica-como-api.md) | Nome do comando que atualiza os locks. | Decidir no D12; entra no help gerado. | Adiado para o D12. |
 | D05-60 | [0008](../../docs/adr/0008-estado-do-host.md) | Formato e versão dos arquivos de estado. | JSON, um arquivo por item, com campo `schema` e migração só pelo `state`. | Escrever migração quando mudar; sem versão, um binário novo lê estado velho errado. |
-| D05-61 | [0008](../../docs/adr/0008-estado-do-host.md) | Onde fica o estado. | O `cmd` lê `XDG_STATE_HOME` e passa a raiz ao `state` pelo construtor (AP-2). | Custo baixo; ignorar põe o estado fora do lugar configurado. |
 | D05-62 | [0008](../../docs/adr/0008-estado-do-host.md) | Dois registros com o mesmo `project.id` em pastas diferentes. | O `project add` recusa. | Um segundo clone do mesmo projeto precisa de outro id. |
 | D05-63 | [0008](../../docs/adr/0008-estado-do-host.md) | Retenção do journal. | Guardar a última operação completa e as incompletas; decidir no D12. | Adiado para o D12. |
 | D05-64 | [0009](../../docs/adr/0009-contrato-de-plataforma.md) | Como o `wsl` reusa o `linux`, se o `depguard` proíbe a importação. | Composição no `cmd`: o `wsl` recebe o `linux` pelo construtor e delega. | O contrato expõe o que o `wsl` delega; liberar a importação acopla adaptadores. |
-| D05-65 | [0009](../../docs/adr/0009-contrato-de-plataforma.md) | Detecção da plataforma e WSL sem interop. | Detectar o WSL pelo kernel; sem interop, as partes Windows saem 2 no `check` e o `install` para antes delas. | Baixo; sem decidir, o adaptador errado é escolhido em silêncio na distro dos agentes. |
-| D05-66 | [0010](../../docs/adr/0010-execucao-install-remove-ensure.md) | Trava ocupada: esperar ou falhar. | O `ensure` espera, com limite; `install` e `remove` falham na hora dizendo quem segura a trava. | Todos esperarem esconde um `install` travado. |
-| D05-67 | [0010](../../docs/adr/0010-execucao-install-remove-ensure.md) | Mecanismo da trava. | `flock(2)` num arquivo do diretório de estado. | Baixo; arquivo com PID pede detectar PID morto e reusado. |
-| D05-68 | [0010](../../docs/adr/0010-execucao-install-remove-ensure.md) | Limite padrão do `Exec`. | Sem padrão implícito; cada chamada declara o seu. | Um campo a mais por chamada; um padrão global é mais fácil de errar. |
 | D05-69 | [0010](../../docs/adr/0010-execucao-install-remove-ensure.md) | Encerramento da árvore de processos no limite. | Grupo próprio; SIGTERM ao grupo, espera curta e SIGKILL; a espera se fixa no D12. | Baixo; o número da espera fica para o D12. |
 | D05-70 | [0011](../../docs/adr/0011-cli-publica-como-api.md) | Política de transição da CLI como API. | Semver; mudança só em versão maior, com o comando antigo aceito e avisando por uma versão menor antes. | Dois caminhos por um tempo; sem política, a app-a quebra num deploy. |
 | D05-71 | [0011](../../docs/adr/0011-cli-publica-como-api.md) | Flags de `ensure`, `step run`, `check` e `doctor`. | Os quatro aceitam `--project` e `--json`; `--profile` só no `check`; decidir no D12. | Baixo; sem fixar, a API pública fica desigual. |
 | D05-72 | [0011](../../docs/adr/0011-cli-publica-como-api.md) | Nome do serviço em `ensure`. | O id da seção `services` do `devstack.toml`, validado contra o catálogo. | Baixo. |
-| D05-73 | [0011](../../docs/adr/0011-cli-publica-como-api.md), [0010](../../docs/adr/0010-execucao-install-remove-ensure.md) | Chamada aninhada de `ensure` dentro de `install` ou `doctor --fix`, que hoje faria deadlock na trava. | O pai passa ao filho um token de posse emitido pelo `state`, válido só para a operação; desenho no 0010. | Um canal a mais entre pai e filho; só observar faz o step falhar dentro do `install`. |
 | D05-74 | [0012](../../docs/adr/0012-estrategia-de-testes.md) | Onde mora o harness do e2e Linux (bloqueia o D07). | Testes Go em `e2e/` com build tag, com a raiz no `gate-packages.txt` por ADR. | Um ADR e uma linha; scripts em bash fariam parse de JSON em bash. |
 | D05-75 | [0012](../../docs/adr/0012-estrategia-de-testes.md) | Cartão do seletor do conjunto afetado do e2e WSL. | D11, junto com o orquestrador da VM. | Baixo. |
 | D05-76 | [0013](../../docs/adr/0013-hooks-de-ia.md) | Linguagem e lugar dos hooks de IA (D08). | Bash em `scripts/`, chamado pelo `gate.sh`. | Limite de 400 linhas e testes em shell; Go pediria raiz nova e ADR. |
@@ -170,10 +193,10 @@ Nenhum item em aberto. Os 15 foram decididos pelo operador em 2026-12-15 e estã
 | Grupo | Itens |
 |---|---|
 | Antes de ligar o ruleset | 0 |
-| Antes do D06 (esqueleto) | 14 |
-| Antes do M1 | 36 |
+| Antes do D06 (esqueleto) | 0 |
+| Antes do M1 | 27 |
 | Dependem do D04 | 2 |
 | Podem esperar o marco que usa (M2+) | 7 |
-| **Em aberto** | **59** |
-| Decididos (2026-12-15) | 36 |
-| **Total** | **95** |
+| **Em aberto** | **36** |
+| Decididos (2026-12-15) | 70 |
+| **Total** | **106** |

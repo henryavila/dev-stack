@@ -22,7 +22,9 @@ Este ADR registra, depois do fato, o que `scripts/check-nongoals.sh`, `scripts/n
 | `NG-gui` | GUI | import de toolkit de GUI ou de bandeja (fyne, gio, webview, walk, wails, Qt, GTK, andlabs/ui, lorca, systray, GLFW); pacote `gtk*`, `qt*` ou `webkit*` (sem caixa) no `#cgo pkg-config:` | parcial: UI web servida pelo binário e toolkit ligado sem `pkg-config` ficam com a revisão |
 | `NG-autoupdate` | auto-update no login | import de biblioteca que troca o próprio binário (go-update, selfupdate e afins) | parcial: o gatilho no login fica com a revisão |
 | `NG-framework` | lógica de framework no núcleo | palavra `laravel`, `artisan`, `horizon` ou `wordpress` em `.go` fora de `testdata/` e de `_test.go`, no caminho e no texto, inclusive em comentário, ciente de camelCase e sigla; literal `wp` | total na forma direta |
-| — | Linux nativo como plataforma de desenvolvimento, e Mac antes do adaptador completo | nenhum | sem sinal mecânico honesto; fica com a revisão |
+| — | Linux nativo como plataforma de desenvolvimento, e Mac antes do adaptador completo | nenhum nesta tabela; vem dos lints de plataforma do ADR 0009 (D05-34) | até esses lints existirem, só a revisão |
+
+**Sinal do "Linux nativo e Mac"** (decidido pelo operador em 2026-12-15, D05-34): o sinal são os lints de plataforma e de caminho absoluto do [ADR 0009](0009-contrato-de-plataforma.md) (nome de plataforma e caminho absoluto do sistema fora de `internal/platform/`), sem verificador novo. O `docs/SPEC.md` passa a citá-los quando existirem. **Ainda não implementado (D06):** os lints entram no cartão de lints do D06 (D05-27); até lá, a revisão carrega este não-objetivo.
 
 **Tipos de sinal.**
 - **`import`:** o caminho igual ao prefixo ou abaixo dele, nos imports que o `go list -e -deps -test` dá para cada módulo, em GOOS `linux`, `darwin` e `windows` com GOARCH `amd64` e `arm64`, com cgo ligado. Contam também `require`, `tool` e os dois lados do `replace` do `go.mod`. Num `.go` que nenhum alvo compila, a string que casa a regra vira achado "fora do build".
@@ -65,12 +67,12 @@ Este ADR registra, depois do fato, o que `scripts/check-nongoals.sh`, `scripts/n
 - **Sinal para tudo, inclusive HTTP.** Travaria o uso legítimo (baixar um binário fixado); um sinal que dá falso positivo é desligado na primeira semana.
 - **Manter `kind` e pedir exceção a cada uso.** O campo `kind` aparece em todo TOML; seria uma exceção por arquivo.
 - **Tirar da tabela, sem ADR, todo sinal que der falso positivo.** Deixaria a tabela encolher sem registro; o SPEC já exige ADR para exceção.
+- **A revisão como único controle do "Linux nativo e Mac"** (D05-34): sem custo, mas código de plataforma vazaria para fora do adaptador sem sinal.
 
 ## Em aberto
 
-1. **Não-objetivo sem sinal.** O escopo pede um sinal verificável por não-objetivo; "Linux nativo e Mac" não tem.
-   - Opção A, o sinal vem dos lints de plataforma do ADR 0009 (nome de plataforma e caminho absoluto fora de `platform/`) e o `docs/SPEC.md` passa a citá-los quando existirem (recomendada): sem verificador novo.
-   - Opção B, aceitar a revisão como único controle: sem custo; o risco é código de plataforma vazar para fora do adaptador.
-2. **Exceções já previstas.** O serviço sshd do M3 (no Ubuntu a unit se chama `ssh`, e o literal `"ssh"` é sinal de frota) e a integração de chaves SSH depois do M4 (que deve precisar de `golang.org/x/crypto/ssh`).
+O D05-34 (sinal do "Linux nativo e Mac") foi decidido pelo operador em 2026-12-15 e está na Decisão. Continua em aberto:
+
+1. **Exceções já previstas.** O serviço sshd do M3 (no Ubuntu a unit se chama `ssh`, e o literal `"ssh"` é sinal de frota) e a integração de chaves SSH depois do M4 (que deve precisar de `golang.org/x/crypto/ssh`).
    - Opção A, um ADR de exceção na abertura de cada marco, com o escopo mais estreito possível, por exemplo só o literal dentro do adaptador de plataforma (recomendada).
    - Opção B, tirar `ssh` da tabela de literais agora: menos atrito no M3; o risco é perder o sinal de frota mais comum.
