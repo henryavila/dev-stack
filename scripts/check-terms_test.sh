@@ -143,7 +143,8 @@ case_locale_fixo() {
   no_term "$OUT" "$T_E" && no_term "$ERR" "$T_E"
 }
 
-# F08: BOM e CR na lista de termos, e CR no nome vindo do git, são limpos.
+# F08: BOM e CR na lista de termos são limpos. O CR no nome vindo do git não
+# é removido (F17): o nome segue intacto e só a impressão mostra o CR como ?.
 case_bom_cr() {
   new_repo
   printf '%s\n' "$T_A" > "$REPO/arquivo.txt"
