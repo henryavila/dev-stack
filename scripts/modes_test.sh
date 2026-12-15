@@ -41,7 +41,9 @@ want_mode() { # <repositório> <caminho>
     scripts/*.sh) ;;
     *) return 0 ;;
   esac
-  IFS= read -r first < "$1/$2" || true
+  # O shebang vem do blob do índice, como o modo: um script apagado com rm
+  # e ainda no índice não tem arquivo na árvore de trabalho.
+  IFS= read -r first < <(git -C "$1" cat-file blob ":$2") || true
   if [[ "$first" == '#!'* ]]; then
     echo 100755
   else
