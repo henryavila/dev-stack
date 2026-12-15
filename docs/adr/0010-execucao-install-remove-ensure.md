@@ -1,0 +1,81 @@
+# 0010. Execução de `install`, `remove` e `ensure`
+
+- **Status:** Proposto (2026-12-15)
+- **Substitui:** nenhum
+- **Origem:** escopo v2 (seções: Arquitetura › Execução do `install`, `remove` e `ensure` (ADR 10), Remoção, Qualidade › Testes (casos de borda), Provas A8, A13, A14, A18; decisões do operador: n.º 13)
+
+## Contexto
+
+O uninstall do mesh não funciona e dá muito erro. A revisão do escopo achou que o `install` não tinha semântica de execução: sem trava global (só o `ensure` travava), sem dizer o que fica quando a ação N de M falha, nem quando o estado é gravado. Um teste do `machine/` ficou preso 2h46 num stub em laço; é o risco de executar processo sem timeout nem limpeza de filhos, que a porta `Exec` do desenho também não previa. Este ADR fixa como as operações que mudam o host rodam, param e retomam, e como a remoção decide o que tirar.
+
+## Decisão
+
+**Trava global.**
+- Uma trava por host serializa toda operação que muda o host: `install`, `remove`, `ensure` e os verbos que aplicam ações. `check` não trava.
+- A trava usa a porta `Lock` de `internal/host`, e o `state` é o dono dela (ADR 0008).
+- Um processo morto não deixa a trava presa: depois de um `install` interrompido, o seguinte roda (A18).
+
+**Journal.** O `state` grava cada ação **antes** e **depois** de aplicá-la, por escrita atômica em `~/.local/state/devstack` (ADR 0008).
+
+**Falha no meio.**
+- A ação N falha: o plano para ali. Não há rollback nem compensação.
+- O journal diz o que foi feito. O próximo `install` recalcula o plano a partir do **observado**, não do journal.
+- Ação `destructive` nunca roda sozinha numa retomada: o plano recalculado não a aplica sem o pedido explícito de quem roda.
+
+**Origem de um recurso** (gravada no estado do host, ADR 0008):
+
+| Situação no journal e no host | Origem |
+|---|---|
+| `create` com "antes" e "depois" | criado |
+| `create` com "antes" e sem "depois" (interrompido) | criado |
+| `start` ou `rewrite` interrompido | mantém a origem que o recurso já tinha |
+| recurso já igual ao desejado, sem entrada no journal | adotado |
+
+**Timeout.** Toda chamada da porta `Exec` tem limite. Estourar o limite ou cancelar encerra o processo e toda a árvore de filhos.
+
+**Remoção** (o comando `remove` chega no M4; `project remove` também):
+1. Só remove o que a devstack criou, registrado no estado do host com a origem e o hash do que foi escrito.
+2. Nada sai sem plano: `remove` mostra o plano, e aplicar exige `--apply`.
+3. Contagem de referências: item pedido por outro projeto registrado ou pelo perfil pessoal não sai.
+4. Pacotes apt, dados (bancos, diretórios de dados de serviço) e recursos com origem "adotado" nunca saem por padrão: exigem flag própria e confirmação por item.
+5. `file` só sai se o hash bater. Editado à mão, a devstack avisa e mantém.
+6. Todo provider com `Apply` de criação tem a remoção testada no contrato, ou declara que não remove. O harness de contrato do `testkit` lista os providers registrados e recusa o que não tiver nenhum dos dois, desde o primeiro provider (M1).
+7. Remover é idempotente e continua depois de uma falha, com um relatório único no fim.
+
+A diferença é intencional: o `install` para na primeira falha, porque a ação seguinte pode depender dela; o `remove` continua, porque tirar um item não depende de tirar outro, e parar no meio deixaria mais resto.
+
+## Como é verificado
+
+| O quê | Prova | Marco |
+|---|---|---|
+| Retomada, origem e `destructive` | A18: processo morto entre aplicar e gravar; o `install` seguinte converge, `create` interrompido fica "criado", `rewrite` sobre adotado fica "adotado", nada `destructive` roda | M1 |
+| Timeout da árvore de processos | caso de borda: processo que trava e cria filhos é encerrado inteiro | D12 (executor com timeouts) |
+| Trava com `ensure` concorrente | A13 (3): dois `ensure` ao mesmo tempo não duplicam | M3 |
+| Remoção por referência, apt e dados, idempotência | A8 | M4 |
+| Adotado não sai sem flag | A14 | M4 |
+| `file` editado à mão fica | A8b | M5 |
+| Provider sem remoção nem declaração | harness de contrato do `testkit` | D06 |
+
+Nenhum desses verificadores existe ainda; todos nascem com o código que provam.
+
+## Consequências
+
+- Um `install` interrompido se conserta rodando `install` de novo; não há comando de reparo.
+- Sem rollback, uma falha pode deixar o host num meio-termo até o próximo `install`. É aceito: o observado é a verdade, e o rollback do mesh era uma fonte de erro.
+- A trava impede dois `install` paralelos, inclusive de projetos diferentes. Operações longas bloqueiam o `ensure` que o código do projeto chama.
+- Remover fica conservador: o que a devstack não sabe que criou nunca sai sem pedido explícito.
+
+## Alternativas descartadas
+
+- **Rollback transacional:** muitos recursos não têm desfazer seguro (pacote apt, banco); compensar errado é pior que parar.
+- **Retomar pelo journal, sem observar:** o host muda entre as execuções; o journal diz o que foi tentado, não o que existe.
+- **Trava por recurso:** dois planos concorrentes podem disputar o mesmo serviço único; uma trava global é simples e suficiente para uma máquina de dev.
+- **Remover pelo desejado, sem origem nem hash:** a devstack não saberia separar o que criou do que já existia ou foi editado à mão.
+
+## Em aberto
+
+1. **Trava ocupada: esperar ou falhar?** Recomendação: o `ensure` espera, com limite, porque o código do projeto o chama em paralelo (A13); `install` e `remove` falham na hora dizendo qual operação segura a trava. Alternativa: todos esperam, o que esconde um `install` travado.
+2. **Mecanismo da trava.** Recomendação: `flock(2)` num arquivo do diretório de estado, que o kernel solta quando o processo morre; cumpre a A18 sem limpeza de trava velha. Alternativa: arquivo com PID, que pede detecção de PID morto e reuso de PID.
+3. **Limite padrão do `Exec`.** O escopo exige limite, sem número. Recomendação: sem padrão implícito; cada chamada declara o seu, e o provider o declara junto com os comandos de observação. Custo: mais um campo por chamada. Alternativa: um padrão global (por exemplo 10 minutos), mais simples e mais fácil de errar.
+4. **Encerramento da árvore.** Recomendação: o processo roda em grupo próprio; no limite, SIGTERM ao grupo, uma espera curta e SIGKILL. A espera é número a fixar no D12.
+5. **"Pedido explícito" de `destructive` na retomada e as flags de remoção do item 4.** O escopo não dá nomes. Recomendação: uma flag por classe (`--include-packages`, `--include-data`, `--include-adopted`) mais confirmação por item no TTY; sem TTY, recusa. Os nomes entram num ADR novo que complementa o 0011, quando o `remove` for desenhado (M4).
