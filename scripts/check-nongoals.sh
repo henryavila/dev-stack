@@ -12,9 +12,13 @@
 #      windows com GOARCH amd64 e arm64, diz os imports e os arquivos que o
 #      Go de fato compila: resolve symlink, pacote em testdata/ importado e
 #      build constraints.
-#   4. scripts/nongoals/scan.awk lê esses arquivos (veja o cabeçalho dele).
+#   4. scripts/nongoals/scan.awk lê todo .go rastreado, compilado ou não
+#      (veja o cabeçalho dele); a lista do go list diz só os imports e quais
+#      arquivos compilam.
 # O Go vem de <raiz>/.tools/bin/go, sem rede (GOPROXY=off, -mod=readonly).
-# Sem go.mod rastreado não há código Go compilado, e o Go não é exigido.
+# Sem go.mod rastreado nada compila, o Go não é exigido e todo .go é lido
+# como fora do build.
+# vendor/, go.work e submódulo não são analisados: viram achado.
 #
 # Saída: "caminho:linha: [regra] mensagem" em stdout e "total: N achado(s)".
 # Código: 0 sem achado; 1 com achado; 2 incompleto (nada foi verificado).
@@ -40,7 +44,6 @@ TPL='{{$d := .Dir}}P	{{$d}}	{{if .Error}}{{printf "%q" .Error.Err}}{{end}}
 {{end}}{{range .CgoFiles}}F	{{$d}}	{{.}}
 {{end}}{{range .TestGoFiles}}F	{{$d}}	{{.}}
 {{end}}{{range .XTestGoFiles}}F	{{$d}}	{{.}}
-{{end}}{{range .IgnoredGoFiles}}F	{{$d}}	{{.}}
 {{end}}'
 
 work="" tree="" GO=""
@@ -85,7 +88,8 @@ unsupported() {
 
 # Classifica um caminho rastreado: vendor/ e go.work viram achado; .go e
 # go.mod com caractere de controle saem 2 (o nome cru quebraria as listas e
-# a saída); os go.mod fora de testdata/ vão para $work/mods.
+# a saída); os .go vão para $work/gofiles e os go.mod fora de testdata/,
+# para $work/mods.
 classify() {
   local path="$1" v
   case "/$path" in
@@ -106,6 +110,9 @@ classify() {
         *[[:cntrl:]]*) fail_closed "caminho de código Go com caractere de controle no índice (${path//[[:cntrl:]]/?}); renomeie o arquivo" ;;
       esac
       ;;
+  esac
+  case "$path" in
+    *.go) printf '%s\n' "$path" >> "$work/gofiles" ;;
   esac
   case "/$path" in
     */testdata/*) ;;
@@ -243,6 +250,8 @@ main() {
   tree="$(cd "$work/tree" && pwd -P)"
   : > "$work/findings"
   : > "$work/raw"
+  : > "$work/records"
+  : > "$work/gofiles"
   export_index
 
   if [ -s "$work/mods" ]; then
@@ -260,11 +269,11 @@ main() {
       i=$((i + 1))
     done
     normalize
-    status=0
-    awk -v root="$tree" -v rules="$LIB/rules.txt" -f "$LIB/rules.awk" \
-      -f "$LIB/scan.awk" "$work/records" "$work/records" >> "$work/findings" || status=$?
-    [ "$status" -eq 0 ] || exit 2
   fi
+  status=0
+  awk -v root="$tree" -v rules="$LIB/rules.txt" -v recs="$work/records" -f "$LIB/rules.awk" \
+    -f "$LIB/scan.awk" "$work/records" "$work/gofiles" >> "$work/findings" || status=$?
+  [ "$status" -eq 0 ] || exit 2
 
   count="$(wc -l < "$work/findings")"
   cat "$work/findings"
