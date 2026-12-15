@@ -40,9 +40,11 @@ head_is() { # <sha>
   [[ "$(git -C "$REPO" rev-parse HEAD)" == "$1" ]]
 }
 
-# Commit recusado: o HEAD não muda e a saída não traz o termo.
+# Commit recusado pelo check-terms: o HEAD não muda, a saída diz o caminho e
+# a linha e não traz o termo.
 refused() { # <head anterior>
-  [[ "$STATUS" -ne 0 && "$OUT" != *"$TERM_X"* ]] && head_is "$1"
+  [[ "$STATUS" -ne 0 && "$OUT" != *"$TERM_X"* ]] && head_is "$1" &&
+    [[ "$OUT" == *"LEIA:2: termo proibido"* ]]
 }
 
 case_commit_a() {
@@ -51,7 +53,7 @@ case_commit_a() {
   h="$(git -C "$REPO" rev-parse HEAD)"
   echo "$TERM_X" >> "$REPO/LEIA"
   tgit commit -q -a -m a
-  refused "$h" && [[ "$OUT" == *"LEIA:2: termo proibido"* ]]
+  refused "$h"
 }
 
 case_commit_caminho() {
@@ -84,7 +86,8 @@ case_commit_a_worktree() {
   STATUS=0
   OUT="$(cd "$base/wt" && FORBIDDEN_TERMS="$TERM_X" "${GIT[@]}" commit -q -a -m wt 2>&1)" ||
     STATUS=$?
-  [[ "$STATUS" -ne 0 && "$OUT" != *"$TERM_X"* && "$(git -C "$base/wt" rev-parse HEAD)" == "$h" ]]
+  [[ "$STATUS" -ne 0 && "$OUT" != *"$TERM_X"* && "$(git -C "$base/wt" rev-parse HEAD)" == "$h" ]] &&
+    [[ "$OUT" == *"LEIA:2: termo proibido"* ]]
 }
 
 # Controle: commit -a limpo passa.
@@ -109,7 +112,8 @@ case_push_historico() {
   commit_all correcao > /dev/null || return 1
   install_hooks || return 1
   tgit push -q "$BARE" HEAD:refs/heads/main
-  [[ "$STATUS" -eq 1 && "$OUT" == *"$ruim"* && "$OUT" != *"$TERM_X"* ]] &&
+  [[ "$STATUS" -eq 1 && "$OUT" != *"$TERM_X"* ]] &&
+    [[ "$OUT" == *"pre-push: commit $ruim tem termo proibido"* ]] &&
     [[ -z "$(git -C "$BARE" for-each-ref)" ]]
 }
 
