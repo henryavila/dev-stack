@@ -179,7 +179,15 @@ case_shellcheck_disable() {
   pr_commit
   sign operador
   run_gov
-  expect 1 controle-desligado
+  expect 1 controle-desligado || return 1
+  # Citar a diretiva num texto ou no meio de um comentário não a cria.
+  new_fixture
+  w scripts/util.sh '#!/usr/bin/env bash' '# o R3 recusa "# shellcheck disable" novo' \
+    "echo '# shellcheck disable=SC2086'"
+  pr_commit
+  sign operador
+  run_gov
+  expect 0
 }
 
 case_exclusao_golangci() {
