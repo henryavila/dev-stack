@@ -1,0 +1,111 @@
+#!/usr/bin/env bash
+# R3 do check-governance.sh: desligar controle só com ADR novo no mesmo PR.
+# Biblioteca carregada pelo check-governance.sh (código da main); só define
+# funções e usa o estado dele (REPO, BASE, HEAD, RAW_*, TMP_DIR, GOV_DIR).
+# A detecção e o que ela não pega estão documentados no topo dele.
+
+job_ids() {
+  blob_of "$1" "$2" | awk -v q="'" -f "$GOV_DIR/job-ids.awk"
+}
+
+is_workflow() {
+  [[ "$1" =~ ^\.github/workflows/[^/]+\.ya?ml$ ]]
+}
+
+workflows_at() {
+  git_ro ls-tree -z --name-only "$1" -- .github/workflows/ | tr '\0' '\n'
+}
+
+rule_workflows() {
+  local files f id base_ids head_ids
+  local -A seen=()
+  files="$(workflows_at "$BASE")"
+  while IFS= read -r f; do
+    is_workflow "$f" || continue
+    base_ids="$(job_ids "$BASE" "$f")"
+    head_ids="$(job_ids "$HEAD" "$f")"
+    seen=()
+    while IFS= read -r id; do
+      [ -z "$id" ] || seen["$id"]=1
+    done <<< "$head_ids"
+    while IFS= read -r id; do
+      if [ -n "$id" ] && [ -z "${seen[$id]:-}" ]; then
+        refuse controle-desligado "o job '$(show "$id")' some de $(show "$f")"
+      fi
+    done <<< "$base_ids"
+  done <<< "$files"
+}
+
+# Tipo de arquivo da tabela governance/disabling-lines.tsv.
+file_kind() {
+  if is_workflow "$1"; then
+    printf workflow
+    return 0
+  fi
+  case "$1" in
+    *.go) printf go ;;
+    *.sh | *.bash) printf shell ;;
+    .shellcheckrc | */.shellcheckrc) printf shellcheckrc ;;
+  esac
+}
+
+# Linha nova que desliga controle, pela tabela governance/disabling-lines.tsv.
+check_added_patterns() {
+  local p="$1" kind lines k re what
+  kind="$(file_kind "$p")"
+  [ -n "$kind" ] || return 0
+  lines="$(patch_of "$p" | awk -v want=+ -f "$GOV_DIR/patch-lines.awk")"
+  while IFS=$'\t' read -r k re what; do
+    [ "$k" = "$kind" ] || continue
+    if printf '%s\n' "$lines" | grep -E -i -c -e "$re" > /dev/null; then
+      refuse controle-desligado "$(show "$p") $what"
+    fi
+  done < "$GOV_DIR/disabling-lines.tsv"
+}
+
+check_gate_steps() {
+  local gone
+  gone="$(awk -f "$GOV_DIR/gate-steps.awk" "$TMP_DIR/gate.add" "$TMP_DIR/gate.del")"
+  if [ -n "$gone" ]; then
+    refuse controle-desligado "scripts/gate.sh perde o passo '$(show "$gone")'"
+  fi
+}
+
+check_golangci() {
+  local p="$1" n
+  blob_of "$HEAD" "$p" > "$TMP_DIR/golangci"
+  patch_of "$p" > "$TMP_DIR/golangci.patch"
+  n="$(awk -f "$GOV_DIR/golangci-exclusions.awk" "$TMP_DIR/golangci" "$TMP_DIR/golangci.patch")"
+  if [ -n "$n" ]; then
+    refuse controle-desligado "exclusão de lint nova em $(show "$p") (linha $n)"
+  fi
+}
+
+# R3: desligar controle só com ADR novo no mesmo PR.
+rule_controls() {
+  local i p s
+  adr_added && return 0
+  rule_workflows
+  for i in "${!RAW_PATH[@]}"; do
+    p="${RAW_PATH[i]}" s="${RAW_STATUS[i]}"
+    if [[ "$p" == scripts/hooks/* ]]; then
+      if [ "$s" = D ]; then
+        refuse controle-desligado "o hook $(show "$p") foi apagado"
+      elif [ "${RAW_OLDMODE[i]}" = 100755 ] && [ "${RAW_NEWMODE[i]}" != 100755 ]; then
+        refuse controle-desligado "o hook $(show "$p") perde o bit de execução"
+      fi
+    fi
+    if [[ "$p" =~ $GOV_GOLANGCI_RE ]] && [ "$s" = D ]; then
+      refuse controle-desligado "a config de lint $(show "$p") foi apagada"
+    fi
+    if [ "$p" = scripts/gate.sh ]; then
+      patch_of "$p" | awk -v want=+ -f "$GOV_DIR/patch-lines.awk" > "$TMP_DIR/gate.add"
+      patch_of "$p" | awk -v want=- -f "$GOV_DIR/patch-lines.awk" > "$TMP_DIR/gate.del"
+      check_gate_steps
+    fi
+    if [[ "$p" =~ ^\.golangci\.ya?ml$ ]] && [ "$s" != D ]; then
+      check_golangci "$p"
+    fi
+    [ "$s" = D ] || check_added_patterns "$p"
+  done
+}

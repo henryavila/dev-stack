@@ -1,0 +1,313 @@
+#!/usr/bin/env bash
+# Verificador de governança (M0-D03). Roda pelo pull_request_target com o
+# código da main e decide se um PR pode entrar. Lê só o git do PR e o JSON do
+# evento; nunca executa nada do conteúdo do PR.
+#
+# Uso: check-governance.sh --repo <dir> --base <sha> --head <sha> [--event <json>]
+# Saída: 0 aceito; 1 recusado (cada motivo numa linha "motivo: detalhe" no
+# stdout); 2 incompleto (uso, ambiente, entrada ausente ou falha inesperada:
+# nada foi verificado). Avisos e o resumo vão para o stderr.
+#
+# Regras (escopo v2: "Governança protegida (AP-9)", "Governo do escopo",
+# decisões 25 e 26):
+#   R1 fork: head.repo diferente de base.repo no evento. Sem --event, não roda.
+#   R2 caminho de governança (GOV_PATHS) no diff base...head: o commit head
+#      tem de passar no git verify-commit contra o .github/allowed_signers
+#      lido do commit base.
+#   R3 desligar controle sem ADR novo no mesmo PR (com ADR, segue para o R2).
+#   R4 job homônimo de um check dos verificadores fora do governance.yml.
+#   R5 estrutura nova (domain, raiz de host/provider, go.mod, pacote de topo)
+#      sem ADR novo e sem mudança em .claude/rules/*.md.
+#
+# Detecção do R3, por diff base...head, sem interpretar YAML de verdade:
+#   - job some: chave do primeiro nível sob "jobs:" de um workflow do base que
+#     falta no mesmo arquivo do head (arquivo apagado ou renomeado conta);
+#   - linha nova "if: false" ou "continue-on-error: true" (também com aspas ou
+#     ${{ }}) em qualquer workflow, seja no job, seja num passo;
+#   - arquivo apagado em scripts/hooks/, ou hook que perde o bit de execução;
+#   - linha de comando (não vazia, não comentário) que sai do scripts/gate.sh
+#     e não volta idêntica no mesmo diff (editar uma linha conta como remover);
+#   - .golangci.* apagado; linha nova sob uma chave exclusions, exclude*,
+#     disable* ou skip* do .golangci.yml/.yaml;
+#   - linha nova da tabela governance/disabling-lines.tsv: //nolint em .go,
+#     "# shellcheck disable" em .sh/.bash, "disable=" no .shellcheckrc.
+# Não pega: if com outra expressão sempre falsa, passo apagado de dentro de um
+# job, "on:" ou paths-ignore que impedem o workflow de rodar, "exit 0" novo no
+# gate.sh, mudança nos scripts que o gate.sh chama, limites afrouxados no
+# .golangci, config de lint em outro formato (.toml/.json), job criado por
+# matrix ou workflow reutilizável com nome calculado (R4).
+#
+# Segurança: todo git passa por git_ro, com hooks e fsmonitor desligados,
+# programa ssh fixo, diff sem driver externo e sem textconv, e leitura de
+# blob por cat-file (sem filtros do .gitattributes).
+set -euo pipefail
+set -E
+unset CDPATH GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_EXTERNAL_DIFF GIT_PAGER
+export LC_ALL=C.UTF-8
+
+# Caminhos de governança (escopo v2, "Governança protegida (AP-9)"). Prefixo
+# terminado em / vale para a pasta; o resto é caminho exato. .golangci.* vale
+# para qualquer formato da config de lint.
+GOV_PATHS=(.github/ scripts/ .golangci.yml .claude/ CLAUDE.md AGENTS.md docs/adr/ docs/consumers.md)
+GOV_GOLANGCI_RE='^\.golangci\.[^/]+$'
+VERIFIER_WORKFLOW=.github/workflows/governance.yml
+VERIFIER_CHECKS=(governance-verifier terms-verifier)
+ADR_RE='^docs/adr/[0-9]{4}-[^/]+\.md$'
+RULE_RE='^\.claude/rules/[^/]+\.md$'
+# O R3, os programas awk e a tabela do R3 ficam ao lado, no código da main.
+GOV_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/governance"
+# shellcheck source-path=SCRIPTDIR source=governance/controls.sh
+source "$GOV_DIR/controls.sh"
+
+REPO="" BASE="" HEAD="" EVENT="" TMP_DIR=""
+REASONS=()
+RAW_STATUS=() RAW_PATH=() RAW_OLDMODE=() RAW_NEWMODE=()
+
+# shellcheck disable=SC2329 # chamada pelo trap EXIT
+cleanup() {
+  [ -z "$TMP_DIR" ] || rm -rf "$TMP_DIR"
+}
+trap cleanup EXIT
+
+# shellcheck disable=SC2329 # chamada pelo trap ERR
+on_err() {
+  local s=$?
+  trap - ERR
+  printf 'erro: falha inesperada (código %d); nada foi verificado\n' "$s" >&2 || :
+  exit 2
+}
+trap on_err ERR
+
+incomplete() {
+  printf 'erro: %s; nada foi verificado\n' "$1" >&2
+  exit 2
+}
+
+usage_error() {
+  printf 'uso: check-governance.sh --repo <dir> --base <sha> --head <sha> [--event <event.json>]\n' >&2
+  incomplete "$1"
+}
+
+refuse() {
+  REASONS+=("$1: $2")
+}
+
+# Caracteres de controle de um caminho aparecem como ?.
+show() {
+  printf '%s' "${1//[[:cntrl:]]/?}"
+}
+
+# Todo git do PR passa por aqui: nada configurado pelo repositório roda.
+git_ro() {
+  git -C "$REPO" --no-pager -c core.hooksPath=/dev/null -c core.fsmonitor=false \
+    -c core.pager=cat -c gpg.ssh.program=ssh-keygen "$@"
+}
+
+# Diff com patch de um arquivo, sem driver externo e sem textconv.
+patch_of() {
+  git_ro diff --no-ext-diff --no-textconv --no-renames --no-color -U0 \
+    "$BASE...$HEAD" -- ":(literal)$1"
+}
+
+# Conteúdo de um caminho num commit, sem filtros; vazio se não existe.
+blob_of() {
+  if git_ro cat-file -e "$1:$2" 2>/dev/null; then
+    git_ro cat-file blob "$1:$2"
+  fi
+}
+
+parse_args() {
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --repo | --base | --head | --event)
+        [ $# -ge 2 ] || usage_error "falta o valor de $1"
+        case "$1" in
+          --repo) REPO="$2" ;;
+          --base) BASE="$2" ;;
+          --head) HEAD="$2" ;;
+          --event) EVENT="$2" ;;
+        esac
+        shift 2
+        ;;
+      *) usage_error "argumento desconhecido: $(show "$1")" ;;
+    esac
+  done
+  [ -n "$REPO" ] || usage_error "falta --repo"
+  [ -n "$BASE" ] || usage_error "falta --base"
+  [ -n "$HEAD" ] || usage_error "falta --head"
+}
+
+# $1 é o nome da variável que tem o SHA e recebe o SHA completo.
+resolve_commit() {
+  local sha="${!1}" full status=0
+  [[ "$sha" =~ ^[0-9a-fA-F]{7,64}$ ]] || incomplete "--${1,,} não é um SHA: $(show "$sha")"
+  full="$(git_ro rev-parse --verify --quiet --end-of-options "$sha^{commit}")" || status=$?
+  [ "$status" -eq 0 ] || incomplete "--${1,,} $sha não existe no repositório"
+  printf -v "$1" '%s' "$full"
+}
+
+setup() {
+  command -v git > /dev/null 2>&1 || incomplete "git ausente"
+  [ -d "$REPO" ] || incomplete "--repo não é uma pasta: $(show "$REPO")"
+  git_ro rev-parse --git-dir > /dev/null 2>&1 || incomplete "--repo não é um repositório git"
+  resolve_commit BASE
+  resolve_commit HEAD
+  git_ro merge-base "$BASE" "$HEAD" > /dev/null 2>&1 ||
+    incomplete "base e head não têm ancestral comum"
+  umask 077
+  TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/check-governance.XXXXXX")" ||
+    incomplete "mktemp falhou"
+}
+
+# Lista do diff base...head (modos, status e caminho), sem renomeação.
+load_diff() {
+  local -a recs=()
+  local i old new status
+  git_ro diff --no-ext-diff --no-textconv --no-renames --raw -z \
+    "$BASE...$HEAD" > "$TMP_DIR/raw" || incomplete "git diff falhou"
+  mapfile -d '' -t recs < "$TMP_DIR/raw"
+  for ((i = 0; i + 1 < ${#recs[@]}; i += 2)); do
+    read -r old new _ _ status <<< "${recs[i]#:}"
+    RAW_OLDMODE+=("$old")
+    RAW_NEWMODE+=("$new")
+    RAW_STATUS+=("$status")
+    RAW_PATH+=("${recs[i + 1]}")
+  done
+}
+
+# R1 (decisão 26): PR de fork não entra.
+rule_fork() {
+  local head_repo base_repo
+  if [ -z "$EVENT" ]; then
+    printf 'aviso: R1 (fork) não verificada: sem --event\n' >&2
+    return 0
+  fi
+  command -v jq > /dev/null 2>&1 || incomplete "jq ausente; o evento não pode ser lido"
+  [ -f "$EVENT" ] && [ -r "$EVENT" ] || incomplete "evento ilegível: $(show "$EVENT")"
+  jq -e '.pull_request | type == "object"' "$EVENT" > /dev/null 2>&1 ||
+    incomplete "o evento não tem pull_request"
+  base_repo="$(jq -r '.pull_request.base.repo.full_name // empty' "$EVENT")" ||
+    incomplete "não foi possível ler o evento"
+  [ -n "$base_repo" ] || incomplete "o evento não tem pull_request.base.repo.full_name"
+  head_repo="$(jq -r '.pull_request.head.repo.full_name // empty' "$EVENT")" ||
+    incomplete "não foi possível ler o evento"
+  if [ "$head_repo" != "$base_repo" ]; then
+    refuse fork "o head vem de '$(show "${head_repo:-<ausente>}")' e a base é '$(show "$base_repo")'"
+  fi
+}
+
+is_gov_path() {
+  local p="$1" g
+  [[ "$p" =~ $GOV_GOLANGCI_RE ]] && return 0
+  for g in "${GOV_PATHS[@]}"; do
+    case "$g" in
+      */) [[ "$p" == "$g"* ]] && return 0 ;;
+      *) [ "$p" = "$g" ] && return 0 ;;
+    esac
+  done
+  return 1
+}
+
+adr_added() {
+  local i
+  for i in "${!RAW_PATH[@]}"; do
+    [ "${RAW_STATUS[i]}" = A ] && [[ "${RAW_PATH[i]}" =~ $ADR_RE ]] && return 0
+  done
+  return 1
+}
+
+# R2: caminho de governança exige o head assinado por uma chave do base.
+rule_signature() {
+  local i first="" signers="$TMP_DIR/allowed_signers" entry
+  for i in "${!RAW_PATH[@]}"; do
+    if is_gov_path "${RAW_PATH[i]}"; then
+      first="${RAW_PATH[i]}"
+      break
+    fi
+  done
+  [ -n "$first" ] || return 0
+  entry="$(git_ro ls-tree "$BASE" -- .github/allowed_signers)" ||
+    incomplete "git ls-tree falhou no base"
+  if [[ "$entry" != 100644\ blob\ * && "$entry" != 100755\ blob\ * ]]; then
+    refuse allowed-signers-ausente "o PR muda caminho de governança ($(show "$first")) e o base ${BASE:0:12} não tem .github/allowed_signers"
+    return 0
+  fi
+  git_ro cat-file blob "$BASE:.github/allowed_signers" > "$signers" ||
+    incomplete "não foi possível ler o .github/allowed_signers do base"
+  command -v ssh-keygen > /dev/null 2>&1 || incomplete "ssh-keygen ausente"
+  if ! git_ro -c gpg.format=ssh -c gpg.ssh.allowedSignersFile="$signers" \
+    -c gpg.minTrustLevel=fully verify-commit "$HEAD" > /dev/null 2>&1; then
+    refuse assinatura "o PR muda caminho de governança ($(show "$first")) e o head ${HEAD:0:12} não tem assinatura válida de uma chave do .github/allowed_signers do base"
+  fi
+}
+
+# R4: nenhum workflow fora do governance.yml menciona o nome de um check dos
+# verificadores (id, name: ou qualquer outro lugar do arquivo).
+rule_homonym() {
+  local files f c text
+  files="$(workflows_at "$HEAD")"
+  while IFS= read -r f; do
+    is_workflow "$f" || continue
+    [ "$f" != "$VERIFIER_WORKFLOW" ] || continue
+    text="$(blob_of "$HEAD" "$f")"
+    text="${text,,}"
+    for c in "${VERIFIER_CHECKS[@]}"; do
+      if [[ "$text" == *"$c"* ]]; then
+        refuse job-homonimo "$(show "$f") usa o nome reservado '$c' de um check dos verificadores"
+      fi
+    done
+  done <<< "$files"
+}
+
+# Pacote de topo novo: .go direto em internal/<x>/ ou cmd/<x>/ (ou na raiz de
+# internal/ ou cmd/) onde o base não tem .go direto.
+new_top_package() {
+  local p="$1" dir names
+  [[ "$p" =~ ^(internal|cmd)/([^/]+/)?[^/]+\.go$ ]] || return 1
+  dir="${p%/*}/"
+  names="$(git_ro ls-tree --name-only "$BASE" -- "$dir")"
+  ! printf '%s\n' "$names" | grep -E -c '\.go$' > /dev/null
+}
+
+# R5 (escopo, "Governo do escopo"): estrutura nova exige ADR novo e regra
+# por caminho mudada no mesmo PR.
+rule_structure() {
+  local i p s hit="" rule=0
+  for i in "${!RAW_PATH[@]}"; do
+    p="${RAW_PATH[i]}" s="${RAW_STATUS[i]}"
+    [[ "$p" =~ $RULE_RE ]] && [[ "$s" == [AM] ]] && rule=1
+    [ -z "$hit" ] || continue
+    if [[ "$p" == internal/domain/* || "$p" == go.mod ]] ||
+      [[ "$p" =~ ^internal/(host|provider)/[^/]+\.go$ ]]; then
+      hit="$p"
+    elif [ "$s" = A ] && new_top_package "$p"; then
+      hit="$p (pacote de topo novo)"
+    fi
+  done
+  [ -n "$hit" ] || return 0
+  adr_added || refuse estrutura-sem-adr "$(show "$hit") exige um ADR novo em docs/adr/ no mesmo PR"
+  [ "$rule" -eq 1 ] || refuse estrutura-sem-regra "$(show "$hit") exige mudar ao menos um .claude/rules/*.md no mesmo PR"
+}
+
+main() {
+  local r
+  parse_args "$@"
+  setup
+  load_diff
+  rule_fork
+  rule_signature
+  rule_controls
+  rule_homonym
+  rule_structure
+  if [ ${#REASONS[@]} -eq 0 ]; then
+    printf 'governança: aceito (%d arquivo(s) no diff)\n' "${#RAW_PATH[@]}" >&2
+    exit 0
+  fi
+  for r in "${REASONS[@]}"; do
+    printf '%s\n' "$r"
+  done
+  printf 'governança: recusado (%d motivo(s))\n' "${#REASONS[@]}" >&2
+  exit 1
+}
+
+main "$@"

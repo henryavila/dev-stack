@@ -1,0 +1,9 @@
+# Linhas novas que desligam controle (R3 do check-governance.sh).
+# Campos separados por TAB: tipo do arquivo, regex ERE (sem caixa) e o que a
+# linha nova faz. Tipos: workflow (.github/workflows/*.yml), go (*.go), shell
+# (*.sh, *.bash) e shellcheckrc (.shellcheckrc em qualquer pasta).
+workflow	^[ ]*(-[ ]+)?if:[ ]*["']?(\$\{\{[ ]*)?false([ ]*\}\})?["']?[ ]*(#.*)?$	ganha 'if: false'
+workflow	^[ ]*(-[ ]+)?continue-on-error:[ ]*["']?(\$\{\{[ ]*)?true([ ]*\}\})?["']?[ ]*(#.*)?$	ganha 'continue-on-error: true'
+go	//[ ]*nolint	ganha //nolint
+shell	#[ ]*shellcheck[ ]+disable	ganha '# shellcheck disable'
+shellcheckrc	^[ ]*disable[ ]*=	ganha 'disable='
