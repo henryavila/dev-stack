@@ -168,7 +168,7 @@ case_cgo_pkg_config_formas() {
   new_module
   printf "package p\n\n// #cgo pkg-config: 'gtk+-3.0'\nimport \"C\"\n" | put p1/a.go
   printf 'package p\n\n// #cgo pkg-config : Qt5Core\nimport "C"\n' | put p2/a.go
-  printf 'package p\n\n/* #cgo pkg-config: webkit2gtk-4.1 */\nimport "C"\n' | put p3/a.go
+  printf 'package p\n\n/* #cgo pkg-config: webkit2gtk-4.1*/\nimport "C"\n' | put p3/a.go
   printf 'package p\n\n/*#cgo pkg-config: gtk4 zlib\n*/\nimport "C"\n' | put p4/a.go
   printf 'package p\n\n// #cgo pkg-config: gtk\\+-2.0 --static\nimport "C"\n' | put p5/a.go
   printf 'package p\n\n// #cgo freebsd pkg-config: gtk+-3.0\nimport "C"\n' | put p6/a.go
@@ -180,14 +180,16 @@ case_cgo_pkg_config_formas() {
     "$(hit p5 NG-gui pkg-config gtk+-2.0)"
 }
 
-# As mesmas formas num .go fora do build, lidas só pelo texto.
+# As mesmas formas num .go fora do build, lidas só pelo texto; #cgo sem
+# espaço, linha que começa com * e outro verbo não são a diretiva.
 case_cgo_pkg_config_formas_fora() {
   new_module
   printf "package p\n\n// #cgo pkg-config: 'gtk+-3.0'\nimport \"C\"\n" | put _x/p1/a.go
   printf 'package p\n\n// #cgo pkg-config : Qt5Core\nimport "C"\n' | put _x/p2/a.go
-  printf 'package p\n\n/* #cgo pkg-config: webkit2gtk-4.1 */\nimport "C"\n' | put _x/p3/a.go
+  printf 'package p\n\n/* #cgo pkg-config: webkit2gtk-4.1*/\nimport "C"\n' | put _x/p3/a.go
   printf 'package p\n\n/*#cgo pkg-config: gtk4 zlib\n*/\nimport "C"\n' | put _x/p4/a.go
-  printf 'package p\n\n// #cgopkg-config: gtk4\n//  * #cgo pkg-config: gtk4\n' | put _x/p5/a.go
+  printf 'package p\n\n// #cgopkg-config: gtk4\n//  * #cgo pkg-config: gtk4\n// #cgo LDFLAGS: gtk4.o\n' |
+    put _x/p5/a.go
   run_check
   expect_hits "$(hit _x/p1/a.go:3 NG-gui pkgfora gtk+-3.0)" \
     "$(hit _x/p2/a.go:3 NG-gui pkgfora Qt5Core)" \
