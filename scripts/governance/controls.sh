@@ -22,16 +22,21 @@
 #     em .go, //nolint, cabeçalho de código gerado, //go:build ignore,
 #     .Skip/.SkipNow/.Skipf sem "#<n>" ou URL de issue na linha, #nosec e
 #     //lint:ignore; diretiva shellcheck com disable= (linha só de
-#     comentário) em shell, reconhecido como o gate reconhece (file_kind),
-#     salvo "# shellcheck disable=<código> # <motivo>" com um código só, da
-#     lista governance/shellcheck-allowed.txt; "disable=" no .shellcheckrc;
+#     comentário) em shell, reconhecido como o gate reconhece (file_kind,
+#     também workflow ou .shellcheckrc com shebang; arquivo que vira shell
+#     no merge conta inteiro), salvo "# shellcheck disable=<código> #
+#     <motivo>" com um código só, da lista governance/shellcheck-allowed.txt;
+#     "disable=" no .shellcheckrc;
 #   - em workflow, linha nova com BASH_ENV ou ENV (com caixa, palavra
 #     inteira), só como texto: o bash lê esse arquivo antes de cada passo
 #     (D05-95);
 #   - em workflow, linha nova com TAB, ou com chave que a tabela não lê por
 #     texto: escape (\) em chave entre aspas duplas, tag (! ou !!), âncora
 #     (&) ou alias (*) antes da chave, chave explícita "? " ou merge "<<:";
-#     recusada como yaml-nao-suportado, nunca aceita sem ler.
+#     recusada como yaml-nao-suportado, nunca aceita sem ler;
+#   - link novo ou alterado com caminho de shell (.sh/.bash/.ksh ou
+#     scripts/hooks/): link-de-shell, porque o linter do gate lê o alvo, que
+#     o R3 não segue.
 # Não pega: continuação de um "if: >-" de várias linhas, .SkipNow passado
 # como valor (f := t.SkipNow; f()), passo apagado de dentro de um job, "on:"
 # ou paths-ignore que impedem o workflow de rodar, "exit 0" novo no gate.sh,
@@ -83,35 +88,49 @@ rule_workflows() {
   done <<< "$files"
 }
 
-# Tipo de arquivo da tabela governance/disabling-lines.tsv, em FILE_KIND
-# (vazio se nenhum). Shell num superconjunto do que o gate manda ao
-# linter de shell: extensão .sh/.bash/.ksh (sem caixa), scripts/hooks/ ou, em
-# qualquer outro arquivo regular, o shell_shebang do scripts/shell/shebang.sh
-# (a mesma função do gate.sh) sobre o blob do merge, copiado para um arquivo
-# temporário: o conteúdo do PR, nunca o checkout da base. Link não conta;
-# shebang que a função não classifica (2) sai 2. testdata/ só tira o .go (o
-# go build e o lint não olham a pasta); o shell e o .shellcheckrc de lá
-# contam como em qualquer pasta.
-file_kind() { # <caminho> <modo novo>
+# Shell pelo caminho: extensão .sh/.bash/.ksh (sem caixa) ou scripts/hooks/.
+is_shell_path() { # <caminho>
+  case "${1,,}" in
+    *.sh | *.bash | *.ksh | scripts/hooks/*) return 0 ;;
+  esac
+  return 1
+}
+
+# 0 se o <caminho> é shell no <commit>, num superconjunto do que o gate
+# manda ao linter de shell: pelo caminho ou, em arquivo regular (link não
+# conta), pelo shell_shebang do scripts/shell/shebang.sh (a mesma função do
+# gate.sh) sobre o blob do <commit> (o merge ou a base), copiado para um
+# arquivo temporário, nunca sobre o checkout. Shebang que a função não
+# classifica sai 2.
+is_shell_at() { # <commit> <caminho> <modo>
   local rc=0
+  ! is_shell_path "$2" || return 0
+  [ "$3" = 100644 ] || [ "$3" = 100755 ] || return 1
+  blob_of "$1" "$2" > "$TMP_DIR/kind"
+  shell_shebang "$TMP_DIR/kind" || rc=$?
+  [ "$rc" -ne 2 ] ||
+    incomplete "o shebang de $(show "$2") não dá para classificar (opção do env desconhecida)"
+  return "$rc"
+}
+
+# Tipos da tabela governance/disabling-lines.tsv do arquivo, em FILE_KIND
+# (separados por espaço; vazio se nenhum). Um workflow ou .shellcheckrc com
+# shebang de shell vai também ao linter do gate: ganha o tipo shell. O .go
+# nunca vai. testdata/ só tira o .go (o go build e o lint não olham a pasta);
+# o shell e o .shellcheckrc de lá contam como em qualquer pasta.
+file_kind() { # <caminho> <modo novo>
   FILE_KIND=""
   if is_workflow "$1"; then
     FILE_KIND=workflow
-    return 0
+  else
+    case "$1" in
+      *.go) [[ "/$1" == */testdata/* ]] || FILE_KIND=go; return 0 ;;
+      .shellcheckrc | */.shellcheckrc) FILE_KIND=shellcheckrc ;;
+    esac
   fi
-  case "$1" in
-    *.go) [[ "/$1" == */testdata/* ]] || FILE_KIND=go; return 0 ;;
-    .shellcheckrc | */.shellcheckrc) FILE_KIND=shellcheckrc; return 0 ;;
-  esac
-  case "${1,,}" in
-    *.sh | *.bash | *.ksh | scripts/hooks/*) FILE_KIND=shell; return 0 ;;
-  esac
-  [ "$2" = 100644 ] || [ "$2" = 100755 ] || return 0
-  blob_of "$MERGED" "$1" > "$TMP_DIR/kind"
-  shell_shebang "$TMP_DIR/kind" || rc=$?
-  [ "$rc" -ne 2 ] ||
-    incomplete "o shebang de $(show "$1") não dá para classificar (opção do env desconhecida)"
-  [ "$rc" -ne 0 ] || FILE_KIND=shell
+  if is_shell_at "$MERGED" "$1" "$2"; then
+    FILE_KIND+="${FILE_KIND:+ }shell"
+  fi
   return 0
 }
 
@@ -165,20 +184,28 @@ shellcheck_allowed_re() {
 
 # Linha nova que desliga controle, pela tabela governance/disabling-lines.tsv.
 # O "a menos que" @shellcheck-allowed é a lista do D05-07 (ADR 0017).
-check_added_patterns() { # <caminho> <modo novo>
-  local p="$1" kind lines k re what unless
-  file_kind "$p" "$2"
-  kind="$FILE_KIND"
-  [ -n "$kind" ] || return 0
+# Arquivo que vira shell no merge (shebang trocado, por exemplo) e não era
+# shell na base: todas as linhas dele contam como novas para o tipo shell.
+check_added_patterns() { # <caminho> <modo antigo> <modo novo>
+  local p="$1" kinds lines shell_lines use k re what unless
+  file_kind "$p" "$3"
+  [ -n "$FILE_KIND" ] || return 0
+  kinds=" $FILE_KIND "
   lines="$(patch_of "$p" | awk -v want=+ -f "$GOV_DIR/patch-lines.awk")"
-  [ "$kind" != workflow ] || check_workflow_lines "$p" "$lines"
+  shell_lines="$lines"
+  if [[ "$kinds" == *" shell "* ]] && ! is_shell_at "$BASE" "$p" "$2"; then
+    shell_lines="$(blob_of "$MERGED" "$p" | LC_ALL=C tr -d '\000')"
+  fi
+  [[ "$kinds" != *" workflow "* ]] || check_workflow_lines "$p" "$lines"
   while IFS=$'\t' read -r k re what unless; do
-    [ "$k" = "$kind" ] || continue
+    [[ "$kinds" == *" $k "* ]] || continue
+    use="$lines"
+    [ "$k" != shell ] || use="$shell_lines"
     if [ "$unless" = @shellcheck-allowed ]; then
       shellcheck_allowed_re
       unless="$SHELLCHECK_ALLOWED_RE"
     fi
-    if matching_lines "$lines" "$re" "$unless" > /dev/null; then
+    if matching_lines "$use" "$re" "$unless" > /dev/null; then
       refuse controle-desligado "$(show "$p") $what"
     fi
   done < "$GOV_DIR/disabling-lines.tsv"
@@ -251,6 +278,11 @@ rule_controls() {
     if [[ "$p" =~ ^\.golangci\.ya?ml$ ]] && [ "$s" != D ]; then
       check_golangci "$p"
     fi
-    [ "$s" = D ] || check_added_patterns "$p" "${RAW_NEWMODE[i]}"
+    # O gate passa ao linter um link .sh ou de scripts/hooks/, e o linter lê
+    # o alvo, que pode não ser shell para o R3: link assim falha fechado.
+    if [ "$s" != D ] && [ "${RAW_NEWMODE[i]}" = 120000 ] && is_shell_path "$p"; then
+      refuse link-de-shell "$(show "$p") é link que o gate passa ao shellcheck; o R3 não segue link"
+    fi
+    [ "$s" = D ] || check_added_patterns "$p" "${RAW_OLDMODE[i]}" "${RAW_NEWMODE[i]}"
   done
 }

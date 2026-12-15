@@ -58,6 +58,26 @@ case_auxiliar_ausente() {
   expect_incomplete "auxiliar ausente, ilegível ou não é arquivo regular: scripts/shell/shebang.sh"
 }
 
+# O shell/shebang.sh ilegível, como link ou como pasta também sai 2.
+case_shebang_nao_regular() {
+  local m msg="ilegível ou não é arquivo regular: scripts/shell/shebang.sh"
+  for m in ilegivel link pasta; do
+    copy_verifier
+    case "$m" in
+      ilegivel) chmod 000 "$GOV/../shell/shebang.sh" ;;
+      link)
+        rm "$GOV/../shell/shebang.sh"
+        ln -s "$SCRIPT_DIR/shell/shebang.sh" "$GOV/../shell/shebang.sh"
+        ;;
+      pasta)
+        rm "$GOV/../shell/shebang.sh"
+        mkdir "$GOV/../shell/shebang.sh"
+        ;;
+    esac
+    expect_incomplete "$msg" || { OUT="$m: $OUT"; return 1; }
+  done
+}
+
 case_auxiliar_nao_regular() {
   copy_verifier
   rm "$GOV/controls.sh"
@@ -123,6 +143,7 @@ case_lista_shellcheck() {
 
 case_copia_intacta; report "a cópia intacta do verificador aceita um PR comum" $?
 case_auxiliar_ausente; report "D05-26 auxiliar ausente sai 2" $?
+case_shebang_nao_regular; report "DIV shell/shebang.sh ilegível, link ou pasta sai 2" $?
 case_auxiliar_nao_regular; report "D05-26 auxiliar que é pasta, link ou ilegível sai 2" $?
 case_biblioteca_nao_carrega; report "D05-26 biblioteca que não carrega sai 2" $?
 case_regex_ilegivel; report "F5 regex ilegível na tabela do R3 sai 2" $?

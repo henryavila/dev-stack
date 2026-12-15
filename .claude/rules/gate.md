@@ -23,7 +23,7 @@ Vale ao mexer no gate, num verificador `check-*`, num hook, na CI ou na configur
 | Prepare o runner só no passo `bash scripts/ci-userns.sh`, no job `gate`, antes do `gate.sh --ci`; não troque a falha da suíte de `unshare -r` por 2 | [0014](../../docs/adr/0014-gate-unico-e-ferramentas-fixadas.md), [0019](../../docs/adr/0019-distro-dos-agentes.md) |
 | Não mude 400, 60, 150, 15.000 nem 90,0%, nem a lista de pacotes da cobertura, sem ADR | [0015](../../docs/adr/0015-limites-e-cobertura.md) |
 | Conte a função pelo corpo, sem a linha da definição e a da `}`, com comentários | [0015](../../docs/adr/0015-limites-e-cobertura.md) |
-| Meça o `.awk` só pelo teto de arquivo e o shell sem `.sh` com os tetos do `.sh`; reconheça o shebang só pelo `shell_shebang` de `scripts/shell/shebang.sh`, comum ao gate e ao `check-limits`: lista fechada dos shells do shellcheck, PowerShell pela extensão e `env` desconhecido sai 2 | [0015](../../docs/adr/0015-limites-e-cobertura.md) |
+| Meça o `.awk` só pelo teto de arquivo e o shell sem `.sh` com os tetos do `.sh`; reconheça o shebang só pelo `shell_shebang` de `scripts/shell/shebang.sh`, comum ao gate, ao `check-limits` e ao R3 do `check-governance`: lista fechada dos shells do shellcheck, PowerShell pela extensão e `env` desconhecido sai 2 | [0015](../../docs/adr/0015-limites-e-cobertura.md) |
 | Não crie exclusão de medida além do cabeçalho canônico de gerado em `.go` | [0015](../../docs/adr/0015-limites-e-cobertura.md) |
 | Nunca imprima um termo proibido nem o ponha no argv; sem lista, saia 2 | [0016](../../docs/adr/0016-termos-proibidos.md) |
 | Não versione a lista de termos nem um termo de teste literal | [0016](../../docs/adr/0016-termos-proibidos.md) |

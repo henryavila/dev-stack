@@ -151,6 +151,62 @@ case_shell_pelo_shebang_do_gate() {
   [ "$STATUS" -eq 2 ] && [ -z "$OUT" ] && [[ "$ERR" == *"o shebang de tools/run não dá para classificar"* ]]
 }
 
+# Link .sh ou de scripts/hooks/: o gate o passa ao shellcheck, que lê o
+# alvo; o alvo sem extensão e sem shebang não é shell para o R3. Falha
+# fechado como link-de-shell.
+case_link_de_shell() {
+  local l
+  for l in tools/x.sh scripts/hooks/x; do
+    new_fixture
+    w tools/alvo '# shellcheck shell=bash' '# shellcheck disable=SC2086' "echo \$x"
+    ln -s "$(realpath -m --relative-to="$(dirname "$REPO/$l")" "$REPO/tools/alvo")" "$REPO/$l"
+    pr_commit
+    sign operador
+    run_gov
+    expect 1 link-de-shell || { OUT="$l: $OUT"; return 1; }
+  done
+}
+
+# Workflow e .shellcheckrc com shebang de shell vão ao shellcheck do gate:
+# a regra de shell vale também neles.
+case_shebang_em_workflow_e_shellcheckrc() {
+  local p
+  for p in .github/workflows/x.yml tools/.shellcheckrc; do
+    new_fixture
+    w "$p" '#!/bin/sh' '# shellcheck disable=SC2086' 'on: pull_request' 'jobs:' '  x:' \
+      '    runs-on: ubuntu-latest' '    steps:' '      - run: "true"'
+    pr_commit
+    sign operador
+    run_gov
+    expect 1 controle-desligado && [[ "$OUT" == *"ganha '# shellcheck disable'"* ]] ||
+      { OUT="$p: $OUT"; return 1; }
+  done
+}
+
+# Arquivo que vira shell no merge (python3 → bash) conta inteiro: o disable
+# que já estava na base passa a valer. Se já era shell na base, só as linhas
+# novas contam.
+case_vira_shell() {
+  local from
+  for from in '#!/usr/bin/env python3' '#!/usr/bin/env bash'; do
+    new_fixture
+    g switch -q main
+    w tools/run "$from" '# shellcheck disable=SC2086' 'echo ok'
+    g add -A
+    g commit -q -m 'run na base'
+    BASE="$(g rev-parse HEAD)"
+    g switch -q -C pr
+    w tools/run '#!/usr/bin/env bash' '# shellcheck disable=SC2086' 'echo ok2'
+    pr_commit
+    run_gov
+    if [ "$from" = '#!/usr/bin/env bash' ]; then
+      expect 0 || { OUT="$from: $OUT"; return 1; }
+    else
+      expect 1 controle-desligado || { OUT="$from: $OUT"; return 1; }
+    fi
+  done
+}
+
 # Rodada 3: o gate passa o shellcheck em shell de qualquer pasta, testdata/
 # também; só o .go de testdata/ fica fora (go build e lint não olham). O
 # .shellcheckrc de testdata/ também conta (rodada 4, F04).
@@ -319,6 +375,9 @@ case_shellcheck_permitido; report "D05-07 shellcheck disable da lista com motivo
 
 case_shell_como_o_gate; report "shell pela extensão em qualquer caixa, hooks ou shebang, como o gate" $?
 case_shell_pelo_shebang_do_gate; report "DIV shell sem .sh pelo shell_shebang do gate, lido do PR" $?
+case_link_de_shell; report "DIV link .sh ou de hook falha fechado" $?
+case_shebang_em_workflow_e_shellcheckrc; report "DIV workflow e .shellcheckrc com shebang de shell" $?
+case_vira_shell; report "DIV arquivo que vira shell no merge conta inteiro" $?
 case_shell_em_testdata; report "shell disable e .shellcheckrc novos em testdata/ são pegos como nas outras pastas" $?
 case_hook_renomeado; report "F09 hook renomeado para fora conta como apagado" $?
 case_shellcheckrc_e_golangci; report "F09 disable= no .shellcheckrc e .golangci.yml apagado" $?
