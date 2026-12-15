@@ -106,12 +106,12 @@ case_yaml_nao_suportado() {
 
 # Outras formas em que o nome escaparia da leitura por linha: name: por
 # alias, com escape entre aspas duplas, com aspas que não fecham na linha ou
-# com o valor na linha seguinte, corpo do job em fluxo e workflow inteiro em
-# fluxo (JSON), sem jobs: na coluna 0.
+# com o valor na linha seguinte, job ou corpo do job em fluxo na linha de
+# baixo e workflow inteiro em fluxo (JSON), sem jobs: na coluna 0.
 case_yaml_nao_suportado_outras() {
   local -a wf
   local i
-  for i in 1 2 3 4 5 6; do
+  for i in 1 2 3 4 5 6 7; do
     case "$i" in
       1) wf=('env: {N: &n governance-verifier}' 'jobs:' '  lint:' '    name: *n') ;;
       2) wf=('jobs:' '  lint:' '    name: "governance-\u0076erifier"') ;;
@@ -119,6 +119,7 @@ case_yaml_nao_suportado_outras() {
       4) wf=('jobs:' '  lint:' '    name:' '      governance-verifier') ;;
       5) wf=('jobs:' '  lint:' '    {name: governance-verifier, runs-on: ubuntu-latest}') ;;
       6) wf=('{"jobs": {"lint": {"name": "governance-verifier"}}}') ;;
+      7) wf=('jobs:' '  {lint: {name: governance-verifier, runs-on: ubuntu-latest}}') ;;
     esac
     new_fixture
     w .github/workflows/outro.yml "${wf[@]}"
@@ -134,7 +135,7 @@ case_yaml_nao_suportado_outras() {
 # que o PR não toca não trava o PR.
 case_yaml_comum_e_base() {
   new_fixture
-  w .github/workflows/outro.yml 'name: outro' 'on: pull_request' 'jobs:' '  build:  # x' \
+  w .github/workflows/outro.yml 'name: outro' 'on: pull_request' 'jobs: # x' '  build: # x' \
     "    'name': \"build (linux)\"  # comentário" '    runs-on: ubuntu-latest' '    needs:' \
     '    - lint' '    env: {A: b}' '    steps:' '    - name: passo' '      run: |' \
     '        echo governance-verifier' '  "lint":' '    runs-on: ubuntu-latest' \
