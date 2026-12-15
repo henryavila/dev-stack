@@ -15,16 +15,18 @@ GOV_NAMES=(CLAUDE.md AGENTS.md CLAUDE.local.md GEMINI.md opencode.json opencode.
 GOV_DIRS=(.claude .opencode .codex .gemini .cursor)
 GOV_GOLANGCI_RE='^\.golangci\.[^/]+$'
 
+# Sem caixa: num checkout de Windows ou Mac, Scripts/ e CLAUDE.MD são os
+# mesmos arquivos.
 is_gov_path() {
-  local p="$1" g
+  local p="${1,,}" g
   [[ "$p" =~ $GOV_GOLANGCI_RE ]] && return 0
-  for g in "${GOV_NAMES[@]}"; do
+  for g in "${GOV_NAMES[@],,}"; do
     [ "${p##*/}" = "$g" ] && return 0
   done
-  for g in "${GOV_DIRS[@]}"; do
+  for g in "${GOV_DIRS[@],,}"; do
     [[ "/$p" == */"$g"/* ]] && return 0
   done
-  for g in "${GOV_PATHS[@]}"; do
+  for g in "${GOV_PATHS[@],,}"; do
     case "$g" in
       */) [[ "$p" == "$g"* ]] && return 0 ;;
       *) [ "$p" = "$g" ] && return 0 ;;
