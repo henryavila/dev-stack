@@ -94,6 +94,8 @@ worktree_repo() {
   cat > "$REPO/scripts/repo_test.sh" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
+# Nenhum índice ou repositório do hook chega aos testes.
+[[ -z "${GIT_DIR:-}${GIT_INDEX_FILE:-}${DEVSTACK_HOOK_INDEX:-}" ]] || exit 1
 d="$(mktemp -d)"
 git init -q "$d"
 echo x > "$d/f"

@@ -15,6 +15,10 @@ unset CDPATH
 # este repositório em vez dos temporários deles.
 unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY \
   GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_PREFIX GIT_NAMESPACE
+# Índice que o pre-commit vai gravar no commit: vai só para o check-terms; os
+# outros passos e os testes não o herdam.
+hook_index="${DEVSTACK_HOOK_INDEX:-}"
+unset DEVSTACK_HOOK_INDEX
 
 # A raiz sai do caminho do próprio script: os testes copiam o gate.sh para um
 # repositório temporário com verificadores falsos ao lado dele.
@@ -74,6 +78,14 @@ check_step() { # <verificador>
   if [[ ! -f "$path" ]]; then
     err "verificador ausente: scripts/$1"
     return 2
+  fi
+  if [[ "$1" == check-terms.sh && -n "$hook_index" ]]; then
+    if [[ ! -f "$hook_index" ]]; then
+      err "índice do hook ausente: $hook_index"
+      return 2
+    fi
+    GIT_INDEX_FILE="$hook_index" bash "$path"
+    return
   fi
   bash "$path"
 }
