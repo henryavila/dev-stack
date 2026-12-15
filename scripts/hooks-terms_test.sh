@@ -13,6 +13,7 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/gate_testlib.sh"
 # arquivo, que o próprio check-terms confere.
 TERM_X="$(printf 'termo-%s-%s' inventado hooks)"
 BARE=""
+RUIM=""
 
 # Repositório com o gate, os hooks e o check-terms reais e os outros
 # verificadores falsos; um commit limpo inicial. [sem-hooks] deixa os hooks
@@ -150,6 +151,138 @@ case_push_intervalo() {
   [[ "$STATUS" -eq 0 && "$(git -C "$BARE" rev-parse main)" == "$(git -C "$REPO" rev-parse HEAD)" ]]
 }
 
+# Termo num commit que só o remoto priv tem; feat nasce de priv/wip e
+# corrige por cima. O push para origin confere os commits que origin não
+# tem, inclusive os de priv (as refs de outro remoto não contam como
+# publicadas). Grava em RUIM o sha curto do commit com o termo.
+priv_repo() {
+  local priv
+  terms_repo sem-hooks || return 1
+  new_dir priv
+  git -C "$priv" init -q --bare
+  git -C "$REPO" remote add priv "$priv"
+  git -C "$REPO" remote add origin "$BARE"
+  git -C "$REPO" switch -q -c wip
+  echo "$TERM_X" >> "$REPO/LEIA"
+  commit_all ruim > /dev/null || return 1
+  RUIM="$(git -C "$REPO" rev-parse --short HEAD)"
+  git -C "$REPO" push -q priv wip 2> /dev/null || return 1
+  git -C "$REPO" switch -q --detach
+  git -C "$REPO" branch -q -D wip
+  install_hooks || return 1
+  git -C "$REPO" switch -q -c feat priv/wip || return 1
+  echo limpo > "$REPO/LEIA"
+  tgit commit -q -a -m correcao
+  [[ "$STATUS" -eq 0 ]]
+}
+
+# Push recusado pelo termo do commit RUIM; nada chegou ao BARE.
+push_refused() {
+  [[ "$STATUS" -eq 1 && "$OUT" != *"$TERM_X"* ]] &&
+    [[ "$OUT" == *"pre-push: commit $RUIM tem termo proibido"* ]] &&
+    [[ -z "$(git -C "$BARE" for-each-ref)" ]]
+}
+
+case_push_outro_remoto() {
+  priv_repo || return 1
+  tgit push -q origin feat
+  push_refused
+}
+
+# Push por URL: não há refs do destino para excluir; confere tudo.
+case_push_url() {
+  priv_repo || return 1
+  tgit push -q "$BARE" feat
+  push_refused
+}
+
+# Avança o main do BARE por outro clone: o sha remoto que o clone <dir>
+# vai ver no push é desconhecido para ele.
+advance_bare() { # <base>
+  local o="$1/outro"
+  rm -rf -- "$o"
+  git clone -q --no-local -b main "$BARE" "$o" 2> /dev/null || return 1
+  echo "outro $RANDOM" >> "$o/LEIA"
+  "${GIT[@]}" -C "$o" commit -q -a -m outro || return 1
+  git -C "$o" push -q origin HEAD:main 2> /dev/null
+}
+
+# Clone --no-local com push --force e sha remoto desconhecido: o que origin
+# já tinha (um termo antigo) não é conferido de novo; um termo novo é.
+case_push_force_clone() {
+  local base c h
+  terms_repo sem-hooks || return 1
+  echo "$TERM_X" >> "$REPO/LEIA"
+  commit_all ruim > /dev/null || return 1
+  echo limpo > "$REPO/LEIA"
+  commit_all correcao > /dev/null || return 1
+  git -C "$REPO" push -q "$BARE" HEAD:refs/heads/main 2> /dev/null || return 1
+  new_dir base
+  c="$base/clone"
+  git clone -q --no-local -b main "$BARE" "$c" 2> /dev/null || return 1
+  ln -s "$TOOLS" "$c/.tools"
+  echo novo >> "$c/LEIA"
+  "${GIT[@]}" -C "$c" commit -q -a -m novo || return 1
+  advance_bare "$base" || return 1
+  (cd "$c" && bash scripts/install-hooks.sh > /dev/null) || return 1
+  STATUS=0
+  OUT="$(cd "$c" && FORBIDDEN_TERMS="$TERM_X" "${GIT[@]}" push -q --force origin HEAD:main 2>&1)" ||
+    STATUS=$?
+  [[ "$STATUS" -eq 0 && "$(git -C "$BARE" rev-parse main)" == "$(git -C "$c" rev-parse HEAD)" ]] ||
+    return 1
+  git -C "$c" config --unset core.hooksPath
+  echo "$TERM_X" >> "$c/LEIA"
+  "${GIT[@]}" -C "$c" commit -q -a -m ruim2 || return 1
+  RUIM="$(git -C "$c" rev-parse --short HEAD)"
+  echo limpo > "$c/LEIA"
+  "${GIT[@]}" -C "$c" commit -q -a -m correcao2 || return 1
+  advance_bare "$base" || return 1
+  h="$(git -C "$BARE" rev-parse main)"
+  (cd "$c" && bash scripts/install-hooks.sh > /dev/null) || return 1
+  STATUS=0
+  OUT="$(cd "$c" && FORBIDDEN_TERMS="$TERM_X" "${GIT[@]}" push -q --force origin HEAD:main 2>&1)" ||
+    STATUS=$?
+  [[ "$STATUS" -eq 1 && "$OUT" == *"pre-push: commit $RUIM tem termo proibido"* ]] &&
+    [[ "$(git -C "$BARE" rev-parse main)" == "$h" ]]
+}
+
+# Blob, árvore e tag anotada de árvore numa ref não têm commit para conferir:
+# o push é recusado com saída 1 e diz a ref e o tipo; nada chega ao BARE.
+case_push_nao_commit() {
+  local blob tree
+  terms_repo || return 1
+  blob="$(echo dado | git -C "$REPO" hash-object -w --stdin)" || return 1
+  tgit push -q "$BARE" "$blob:refs/tags/x"
+  [[ "$STATUS" -eq 1 && "$OUT" == *"pre-push: refs/tags/x: ${blob:0:7}"*"não é commit (blob)"* ]] ||
+    return 1
+  tree="$(git -C "$REPO" rev-parse "HEAD^{tree}")"
+  tgit push -q "$BARE" "$tree:refs/tags/t"
+  [[ "$STATUS" -eq 1 && "$OUT" == *"pre-push: refs/tags/t: ${tree:0:7}"*"não é commit (tree)"* ]] ||
+    return 1
+  "${GIT[@]}" -C "$REPO" tag -a -m arvore ta "$tree" || return 1
+  tgit push -q "$BARE" refs/tags/ta
+  [[ "$STATUS" -eq 1 && "$OUT" == *"pre-push: refs/tags/ta: "*"não é commit (tag de tree)"* ]] &&
+    [[ -z "$(git -C "$BARE" for-each-ref)" ]]
+}
+
+# Tag anotada de commit é conferida pelo commit: a do commit com termo é
+# recusada (mesmo com a árvore atual limpa); a do commit limpo sobe.
+case_push_tag_anotada() {
+  terms_repo sem-hooks || return 1
+  "${GIT[@]}" -C "$REPO" tag -a -m limpa v0 || return 1
+  echo "$TERM_X" >> "$REPO/LEIA"
+  commit_all ruim > /dev/null || return 1
+  RUIM="$(git -C "$REPO" rev-parse --short HEAD)"
+  "${GIT[@]}" -C "$REPO" tag -a -m suja v1 || return 1
+  echo limpo > "$REPO/LEIA"
+  commit_all correcao > /dev/null || return 1
+  install_hooks || return 1
+  tgit push -q "$BARE" refs/tags/v1
+  push_refused || return 1
+  tgit push -q "$BARE" refs/tags/v0
+  [[ "$STATUS" -eq 0 && "$(git -C "$BARE" rev-parse 'v0^{commit}')" == "$(git -C "$REPO" rev-parse 'v0^{commit}')" ]]
+}
+
 case_commit_a; report "pre-commit recusa termo que entra por commit -a" $?
 case_commit_caminho; report "pre-commit recusa termo que entra por commit -- <caminho>" $?
 case_commit_i; report "pre-commit recusa termo que entra por commit -i" $?
@@ -158,4 +291,9 @@ case_commit_a_limpo; report "pre-commit aceita commit -a limpo" $?
 case_push_historico; report "pre-push recusa termo no histórico corrigido por cima" $?
 case_push_limpo; report "pre-push aceita histórico limpo" $?
 case_push_intervalo; report "pre-push confere só os commits que o remoto não tem" $?
+case_push_outro_remoto; report "pre-push não exclui os commits de outro remoto" $?
+case_push_url; report "pre-push por URL confere todos os commits alcançáveis" $?
+case_push_force_clone; report "pre-push com sha remoto desconhecido exclui só o destino" $?
+case_push_nao_commit; report "pre-push recusa blob, árvore e tag de árvore" $?
+case_push_tag_anotada; report "pre-push confere tag anotada pelo commit" $?
 finish
