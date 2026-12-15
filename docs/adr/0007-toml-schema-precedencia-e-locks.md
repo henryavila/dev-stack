@@ -6,7 +6,7 @@
 
 ## Contexto
 
-O motor antigo descrevia cada projeto com um `project.env` plano e uma pasta por módulo. Esse formato não expressa listas de itens com estrutura (sites, workers, itens do cofre, steps) sem convenção de nome de chave: a app-a sozinha tinha 16 pastas de segredo, site e step. O mesh mantinha um parser de YAML próprio, que sai (decisão 14).
+O motor antigo descrevia cada módulo com um `module.env` próprio, numa pasta por módulo, e o plano v1 propunha um `project.env` plano com essas pastas. Esse formato não expressa listas de itens com estrutura (sites, workers, itens do cofre, steps) sem convenção de nome de chave: a app-a sozinha tinha 16 pastas de segredo, site e step. O mesh mantinha um parser de YAML próprio, que sai (decisão 14).
 
 Os projetos já declaram versões em arquivos que outras ferramentas leem (`composer.json`, `package.json`, `.nvmrc`, `.tool-versions`, `mise.toml`). Repetir a versão no arquivo da devstack cria uma segunda fonte que diverge. E uma versão como `node@lts` muda com o tempo: sem lock, duas máquinas instalam versões diferentes do mesmo pedido.
 
@@ -23,10 +23,14 @@ Os projetos já declaram versões em arquivos que outras ferramentas leem (`comp
 | `runtimes` | o que o mise instala quando não sai das fontes |
 | `apt` | pacotes |
 | `services` | faixa de versão (`min`, `max` opcional), start, `needed_when`, banco e usuário a partir de chaves do `.env`, env que o serviço escreve |
-| `sites`, `workers`, `vault` | formato fechado nos ADRs de site (M1), cofre (M2) e worker (M3) |
+| `sites` | domínio, aliases, root, template e `https` |
+| `workers` | `cmd`, `needs`, porta com chave de env, `singleton = "host"` e isolamento por worktree |
+| `vault` | repositório e itens |
 | `steps` | `check` + `run` ou `script`, com `after` |
 | `doctor` | comando do projeto que emite schema 1, `read_only` e `scratch` |
 | `profiles.<nome>` | perfil de projeto |
+
+Os campos de `sites`, `workers` e `vault` acima são os que o escopo já fixa. O resto do formato dessas três seções fica com os ADRs de site (M1), cofre (M2) e worker (M3).
 
 **Schema.** O JSON Schema do `devstack.toml` é gerado das structs Go de `internal/config`. Ninguém o escreve à mão. A CI falha se o schema versionado divergir do gerado.
 
@@ -88,8 +92,9 @@ Os projetos já declaram versões em arquivos que outras ferramentas leem (`comp
 ## Em aberto
 
 1. **Nome da chave da faixa do devstack em `project`.** Recomendação: `project.devstack` (ex.: `">=0.3,<0.4"`), como no exemplo do relatório de consumidores. Custo baixo; o risco é só de nome.
-2. **Faixa × lock entre projetos.** Com vários projetos registrados que pedem faixas diferentes, qual binário vale na máquina de desenvolvimento? Opções: (a) o binário instalado precisa caber na faixa de todos, e o `validate` acusa quem não cabe; (b) o lock de cada projeto manda. Recomendação: (a) em desenvolvimento e versão exata do lock em prod (o `preflight/fetch.sh` já baixa a versão fixada). Custo de (a): um projeto atrasado segura a atualização dos outros. Risco de (b): dois binários no mesmo host disputando o mesmo estado.
+2. **Faixa × lock entre projetos.** Com vários projetos registrados que pedem faixas diferentes, qual binário vale na máquina de desenvolvimento? Opções: (a) o binário instalado precisa caber na faixa de todos, e o `validate` acusa quem não cabe; (b) o lock de cada projeto manda. Recomendação: (a) em desenvolvimento e versão exata do lock em prod (o `preflight/fetch.sh`, que chega no D15, baixa a versão fixada). Custo de (a): um projeto atrasado segura a atualização dos outros. Risco de (b): dois binários no mesmo host disputando o mesmo estado.
 3. **Schema desconhecido e chave desconhecida.** O escopo não diz o que o devstack faz com `schema = 2` ou com uma chave que ele não conhece. Recomendação: os dois são erro do `validate`, que diz o caminho da chave. Custo: projeto com chave nova não roda num devstack velho. Risco de só avisar: erro de digitação silencioso.
 4. **Como o perfil de projeto desliga uma seção** com `inherit = true` (ex.: `workers = false`?). Recomendação: decidir no D12, com teste de tabela; a forma escolhida entra no schema gerado.
 5. **`profiles.prod` com `inherit = true` explícito.** Recomendação: erro do `validate`, em vez de trocar o valor em silêncio.
-6. **Nome do comando que atualiza os locks.** O escopo só diz que é explícito. Recomendação: decidir no D12; o comando entra no help gerado da CLI ([0011](0011-cli-publica-como-api.md)).
+6. **O `devstack.lock` fora da lista de escrita.** O escopo lista o que o devstack escreve no projeto e não inclui o `.devstack/devstack.lock`, que o comando explícito de atualização grava. É lacuna do escopo. Recomendação: incluir o lock na lista, escrito só por esse comando, nunca por `install` ou `check`. Custo: nenhum. Risco de não incluir: o comando de atualização viola o contrato que este ADR declara.
+7. **Nome do comando que atualiza os locks.** O escopo só diz que é explícito. Recomendação: decidir no D12; o comando entra no help gerado da CLI ([0011](0011-cli-publica-como-api.md)).
