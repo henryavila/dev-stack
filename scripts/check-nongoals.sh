@@ -167,15 +167,39 @@ export_index() {
   check_links
 }
 
-# Symlink rastreado que resolve fora da árvore aponta para o que o índice
-# não tem: vira achado.
+# Normaliza pelo texto o caminho absoluto $1 (., .. e barras repetidas).
+lexical() {
+  local part out=""
+  local -a parts=()
+  IFS=/ read -r -d '' -a parts < <(printf '%s\0' "$1") || :
+  for part in "${parts[@]}"; do
+    case "$part" in
+      '' | .) ;;
+      ..) out="${out%/*}" ;;
+      *) out+="/$part" ;;
+    esac
+  done
+  printf '%s\n' "${out:-/}"
+}
+
+# Symlink rastreado que resolve fora da árvore, ou cujo alvo não existe
+# nela, aponta para o que o índice não tem: vira achado. Quando nem a
+# pasta do alvo existe, readlink -f falha, e o lugar sai do texto do alvo.
 check_links() {
-  local path real
+  local path real target
   [ ${#links[@]} -gt 0 ] || return 0
   for path in "${links[@]}"; do
-    real="$(readlink -f -- "$tree/$path" 2>/dev/null)" || real=""
+    if ! real="$(readlink -f -- "$tree/$path" 2>/dev/null)"; then
+      target="$(readlink -- "$tree/$path")"
+      case "$target" in
+        /*) real="$target" ;;
+        *) real="$(lexical "$(dirname -- "$tree/$path")/$target")" ;;
+      esac
+    fi
     case "$real" in
-      "$tree" | "$tree"/*) ;;
+      "$tree" | "$tree"/*)
+        [ -e "$tree/$path" ] || unsupported "$path" 'symlink quebrado: o alvo não existe no repositório'
+        ;;
       *) unsupported "$path" 'symlink para fora do repositório não é suportado (exige ADR)' ;;
     esac
   done
