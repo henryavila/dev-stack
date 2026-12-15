@@ -137,18 +137,54 @@ case_pr_nao_roda() { # <dir>
   [[ "$calls" == "sign" ]] || { echo "a aprovação não passou pelo ssh-keygen.exe: '$calls'"; return 1; }
 }
 
+# Reinstalar só apaga a instalação anterior se ela é uma pasta nossa ao lado do
+# link: um link adulterado para ../vitima não leva a vítima junto.
+case_nao_apaga_fora() { # <dir>
+  local dir=$1 dest="$1/home/$DEST_REL" victim="$1/home/.local/share/vitima"
+  setup_fakes "$dir"
+  make_clone "$dir" "op@example.invalid ssh-ed25519 AAAA" || return 1
+  run_install "$dir"
+  expect_status "$dir" 0 || return 1
+  mkdir -p "$victim" && printf 'dado\n' >"$victim/arquivo"
+  ln -sfn ../vitima "$dest" || return 1
+  run_install "$dir"
+  expect_status "$dir" 0 || return 1
+  [[ -f "$victim/arquivo" ]] || { echo "a reinstalação apagou ../vitima"; return 1; }
+  [[ -L "$dest" && -f "$dest/allowed_signers" ]] || { echo "não reinstalou"; return 1; }
+}
+
+# Destino que é pasta de verdade, não o link: 2, com a pasta intacta.
+case_destino_nao_link() { # <dir>
+  local dir=$1 dest="$1/home/$DEST_REL"
+  setup_fakes "$dir"
+  make_clone "$dir" "op@example.invalid ssh-ed25519 AAAA" || return 1
+  mkdir -p "$dest" && printf 'dado\n' >"$dest/arquivo"
+  run_install "$dir"
+  expect_status "$dir" 2 || return 1
+  [[ "$(cat "$dir/err")" == *"não é o link de uma instalação"* ]] || { cat "$dir/err"; return 1; }
+  [[ -f "$dest/arquivo" && ! -e "$dest/allowed_signers" ]] || { echo "mexeu na pasta"; return 1; }
+}
+
+# Hooks do cliente que um PR pode plantar numa pasta versionada; cada um deixa
+# um rastro PR-HOOK-RAN-<nome>.
+CLIENT_HOOKS=(applypatch-msg pre-applypatch post-applypatch pre-commit pre-merge-commit
+  prepare-commit-msg commit-msg post-commit pre-rebase post-checkout post-merge pre-push
+  reference-transaction push-to-checkout pre-auto-gc post-rewrite post-index-change)
+
 # O fluxo do docs/signing.md: aprovar com `git commit-tree -S` sobre o topo do
-# PR, sem checkout. Nem o script nem hooks do PR rodam, mesmo com o clone
-# apontando core.hooksPath para uma pasta versionada.
+# PR, sem checkout, de um clone na main. Nem o script nem nenhum hook do PR
+# roda, mesmo com o clone apontando core.hooksPath para uma pasta versionada.
 case_aprova_sem_checkout() { # <dir>
-  local dir=$1 work="$1/work" aprov
+  local dir=$1 work="$1/work" aprov hook ran
   setup_fakes "$dir"
   use_real_exe "$dir" || return 1
   make_key "$dir" chave || return 1
   make_clone "$dir" "op@example.invalid namespaces=\"git\" $(cat "$dir/home/chave.pub")" || return 1
   git -C "$work" switch -q -c pr && mkdir -p "$work/.githooks" || return 1
   printf '#!/usr/bin/env bash\ntouch "%s/PR-CODE-RAN"\nexec ssh-keygen "$@"\n' "$dir" >"$work/scripts/wsl-ssh-sign.sh"
-  printf '#!/usr/bin/env bash\ntouch "%s/PR-HOOK-RAN"\n' "$dir" | tee "$work/.githooks/pre-commit" >"$work/.githooks/commit-msg"
+  for hook in "${CLIENT_HOOKS[@]}"; do
+    printf '#!/usr/bin/env bash\ntouch "%s/PR-HOOK-RAN-%s"\ncat >/dev/null\n' "$dir" "$hook" >"$work/.githooks/$hook"
+  done
   chmod +x "$work/.githooks/"*
   git -C "$work" add -A && git -C "$work" commit -q -m pr && git -C "$work" push -q "$dir/origin.git" pr 2>/dev/null ||
     return 1
@@ -165,7 +201,8 @@ case_aprova_sem_checkout() { # <dir>
     printf '%s' "$aprov"
   )" || { echo "fluxo de aprovação falhou"; return 1; }
   [[ "$(git -C "$dir/origin.git" rev-parse pr)" == "$aprov" ]] || { echo "o topo do PR não é a aprovação"; return 1; }
-  [[ ! -e "$dir/PR-CODE-RAN" && ! -e "$dir/PR-HOOK-RAN" ]] || { echo "código do PR rodou no host"; return 1; }
+  ran="$(find "$dir" -maxdepth 1 -name 'PR-*-RAN*' -printf '%f ')"
+  [[ -z "$ran" ]] || { echo "código do PR rodou no host: $ran"; return 1; }
 }
 
 tmp="$(mktemp -d)"
@@ -180,6 +217,12 @@ report "reinstalar troca o link e apaga a instalação anterior" $?
 tmp="$(mktemp -d)"
 ( trap 'rm -rf "$tmp"' EXIT; case_destino_em_repo "$tmp" )
 report "destino dentro de repositório git sai 2" $?
+tmp="$(mktemp -d)"
+( trap 'rm -rf "$tmp"' EXIT; case_nao_apaga_fora "$tmp" )
+report "reinstalar com link adulterado não apaga pasta fora da instalação" $?
+tmp="$(mktemp -d)"
+( trap 'rm -rf "$tmp"' EXIT; case_destino_nao_link "$tmp" )
+report "destino que é pasta real sai 2 e fica intacto" $?
 tmp="$(mktemp -d)"
 ( trap 'rm -rf "$tmp"' EXIT; case_pr_nao_roda "$tmp" )
 report "aprovar a branch de um PR não roda o script nem aceita a chave do PR" $?
