@@ -1,6 +1,6 @@
 # 0022. Decisões por padrão do produto
 
-- **Status:** Aceito (2026-12-14, confirmado pelo operador)
+- **Status:** Aceito (2026-12-14, confirmado pelo operador). A confirmação vale para a coluna Decisão. A coluna Motivo e a seção "Como é verificado" foram escritas no D05 e entram como registro, não como decisão confirmada.
 - **Substitui:** nenhum
 - **Origem:** escopo v2 (seção: Decisões por padrão (confirmadas em 2026-12-14)); motivos dos relatórios de investigação 02, 04 e 05 e da revisão adversarial do escopo
 
@@ -38,7 +38,7 @@ As seis rodadas de revisão do escopo deixaram uma lista de escolhas de produto 
 
 - Os cartões de funcionalidade não reabrem estas escolhas.
 - O motivo fica registrado ao lado de cada uma; quem quiser mudar sabe o que precisa refutar.
-- As linhas 8 a 12 e 14 só têm efeito do M2 em diante; até lá, são compromisso registrado.
+- Várias linhas só têm efeito em marcos adiante: 4 e 7 no M3; 8 e 9 do M2 em diante; 2, 10, 11, 12 e 14 no M5. Até lá, são compromisso registrado.
 
 ## Alternativas descartadas
 
