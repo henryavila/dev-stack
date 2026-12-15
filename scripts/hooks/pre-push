@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# Hook do git (core.hooksPath = scripts/hooks, por scripts/install-hooks.sh).
+# Confere os termos proibidos em cada commit novo do push (o gate só vê o
+# índice atual, e um commit de correção por cima esconderia o termo que o
+# histórico leva ao remoto) e chama o gate, o mesmo comando que a CI roda (a
+# CI acrescenta --ci). Sai com o pior código: 2, depois 1, depois 0.
+set -euo pipefail
+unset CDPATH
+# O git exporta GIT_DIR e GIT_INDEX_FILE para o hook (absolutos numa worktree
+# ligada); os testes que o gate roda criam repositórios próprios e não podem
+# herdá-los.
+unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY \
+  GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_PREFIX GIT_NAMESPACE
+
+hooks_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+check_terms="$hooks_dir/../check-terms.sh"
+worst=0
+tmp="$(mktemp -d)"
+trap 'rm -rf -- "$tmp"' EXIT
+
+note() { # <código>
+  if [[ "$1" -ne 0 && "$1" -ne 1 ]]; then
+    worst=2
+  elif [[ "$1" -eq 1 && "$worst" -eq 0 ]]; then
+    worst=1
+  fi
+}
+
+# Commits que o push leva, lidos do stdin do git:
+# <ref local> <sha local> <ref remota> <sha remoto>.
+new_commits() {
+  local lsha rsha
+  while read -r _ lsha _ rsha; do
+    [[ -n "$lsha" && ! "$lsha" =~ ^0+$ ]] || continue
+    if [[ -n "$rsha" && ! "$rsha" =~ ^0+$ ]] &&
+      git cat-file -e "$rsha^{commit}" 2> /dev/null; then
+      git rev-list "$lsha" "^$rsha" || return 2
+    else
+      git rev-list "$lsha" --not --remotes || return 2
+    fi
+  done
+}
+
+# Roda o check-terms com o índice montado da árvore de cada commit.
+check_commits() {
+  local c short status
+  while IFS= read -r c; do
+    short="$(git rev-parse --short "$c")" || return 2
+    rm -f -- "$tmp/index"
+    GIT_INDEX_FILE="$tmp/index" git read-tree "$c" || return 2
+    status=0
+    GIT_INDEX_FILE="$tmp/index" bash "$check_terms" || status=$?
+    case "$status" in
+      0) ;;
+      1) echo "pre-push: commit $short tem termo proibido; o push foi recusado" >&2 ;;
+      *)
+        echo "pre-push: commit $short: check-terms não verificou (código $status)" >&2
+        return 2
+        ;;
+    esac
+    note "$status"
+  done < "$tmp/commits"
+}
+
+status=0
+if [[ ! -f "$check_terms" ]]; then
+  echo "pre-push: erro: verificador ausente: scripts/check-terms.sh" >&2
+  status=2
+elif ! new_commits > "$tmp/commits"; then
+  echo "pre-push: erro: não foi possível listar os commits do push" >&2
+  status=2
+else
+  check_commits || status=$?
+fi
+note "$status"
+
+status=0
+bash "$hooks_dir/../gate.sh" || status=$?
+note "$status"
+exit "$worst"

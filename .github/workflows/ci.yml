@@ -1,0 +1,28 @@
+# Gate da CI: o mesmo scripts/gate.sh que os hooks chamam, com --ci.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    name: gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .tools/cache
+          key: tools-${{ runner.os }}-${{ hashFiles('scripts/tools.versions') }}
+      - run: bash scripts/tools.sh
+      # Roda código do PR: nenhum segredo entra aqui. Os termos proibidos
+      # são conferidos pelo job terms-verifier (pull_request_target), com o
+      # verificador da base; por isso o --ci pula só o check-terms.
+      - run: bash scripts/gate.sh --ci
