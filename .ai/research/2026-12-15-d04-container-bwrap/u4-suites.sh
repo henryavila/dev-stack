@@ -15,6 +15,7 @@ source "$D04_DIR/lib.sh"
 
 main() {
   local t log
+  guard_wsl
   mask_stderr
   log=$(mktemp)
   step "U4: suítes que pedem unshare -r"

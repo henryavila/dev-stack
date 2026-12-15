@@ -5,9 +5,13 @@
 # .ai/research/2026-12-15-d04-container-bwrap/d04-experimento.yml.
 #
 # Só o push dispara (sem workflow_dispatch). Sem segredo e com o token só
-# de leitura. Cada passo tem timeout-minutes. Cada passo registra o próprio
-# código e segue: o resultado está nas linhas RESULTADO do log, não no
-# verde do job.
+# de leitura. Cada passo tem timeout-minutes, e a soma dos passos cabe no
+# timeout-minutes do job (d04-host 135 de 150; d04-container 195 de 210).
+# Cada passo de medida tem continue-on-error: true, para que um passo que
+# estoura o tempo não pule os seguintes; só vale nesta branch descartável
+# (a regra de governança proíbe isso nos workflows da main). Cada passo
+# registra o próprio código e segue: o resultado está nas linhas RESULTADO
+# do log, não no verde do job.
 name: d04-experimento
 
 on:
@@ -28,7 +32,7 @@ jobs:
       matrix:
         os: [ubuntu-26.04, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 120
+    timeout-minutes: 150
     env:
       ROT: H1-${{ matrix.os }}
     steps:
@@ -38,40 +42,49 @@ jobs:
           persist-credentials: false
       - name: U1-U3 antes do ci-userns
         timeout-minutes: 15
+        continue-on-error: true
         run: |
           rc=0; D04_HOST="$ROT-antes" bash "$EXP/host-probe.sh" --sudo || rc=$?; echo "código: $rc"
       - name: U4 antes do ci-userns
         timeout-minutes: 15
+        continue-on-error: true
         run: |
           rc=0; D04_HOST="$ROT-antes" bash "$EXP/u4-suites.sh" || rc=$?; echo "código: $rc"
       - name: bubblewrap e polkitd no runner
         timeout-minutes: 10
+        continue-on-error: true
         run: |
           rc=0
           sudo apt-get update -qq > /dev/null && sudo apt-get install -y -qq bubblewrap polkitd > /dev/null || rc=$?
           echo "código: $rc"; dpkg-query -W bubblewrap polkitd || true
       - name: fixtures como root
         timeout-minutes: 15
+        continue-on-error: true
         run: |
           rc=0; sudo env D04_HOST="$ROT" bash "$EXP/fixtures-root.sh" --usuario "$(id -un)" || rc=$?; echo "código: $rc"
       - name: B0-B11 no runner antes do ci-userns
         timeout-minutes: 15
+        continue-on-error: true
         run: |
           rc=0; D04_HOST="$ROT-antes" bash "$EXP/bwrap-probe.sh" || rc=$?; echo "código: $rc"
       - name: ci-userns
         timeout-minutes: 15
+        continue-on-error: true
         run: |
           rc=0; bash scripts/ci-userns.sh || rc=$?; echo "código: $rc"
       - name: U1-U3 depois do ci-userns
         timeout-minutes: 15
+        continue-on-error: true
         run: |
           rc=0; D04_HOST="$ROT-depois" bash "$EXP/host-probe.sh" --sudo || rc=$?; echo "código: $rc"
       - name: U4 depois do ci-userns
         timeout-minutes: 15
+        continue-on-error: true
         run: |
           rc=0; D04_HOST="$ROT-depois" bash "$EXP/u4-suites.sh" || rc=$?; echo "código: $rc"
       - name: B0-B11 no runner depois do ci-userns
         timeout-minutes: 15
+        continue-on-error: true
         run: |
           rc=0; D04_HOST="$ROT-depois" bash "$EXP/bwrap-probe.sh" || rc=$?; echo "código: $rc"
 
@@ -82,7 +95,7 @@ jobs:
       matrix:
         os: [ubuntu-26.04, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 200
+    timeout-minutes: 210
     env:
       ROT: H1-${{ matrix.os }}
     steps:
@@ -92,25 +105,31 @@ jobs:
           persist-credentials: false
       - name: U1-U3 do host do container
         timeout-minutes: 15
+        continue-on-error: true
         run: |
           rc=0; D04_HOST="$ROT-antes" bash "$EXP/host-probe.sh" --sudo || rc=$?; echo "código: $rc"
       - name: Docker antes do ci-userns (com C9)
         timeout-minutes: 40
+        continue-on-error: true
         run: |
           rc=0; D04_HOST="$ROT-docker-antes" bash "$EXP/container-probe.sh" docker --c9 || rc=$?; echo "código: $rc"
       - name: Podman sem root antes do ci-userns
         timeout-minutes: 40
+        continue-on-error: true
         run: |
           rc=0; D04_HOST="$ROT-podman-antes" bash "$EXP/container-probe.sh" podman || rc=$?; echo "código: $rc"
       - name: ci-userns
         timeout-minutes: 15
+        continue-on-error: true
         run: |
           rc=0; bash scripts/ci-userns.sh || rc=$?; echo "código: $rc"
       - name: Docker depois do ci-userns
         timeout-minutes: 40
+        continue-on-error: true
         run: |
           rc=0; D04_HOST="$ROT-docker-depois" bash "$EXP/container-probe.sh" docker || rc=$?; echo "código: $rc"
       - name: Podman sem root depois do ci-userns
         timeout-minutes: 40
+        continue-on-error: true
         run: |
           rc=0; D04_HOST="$ROT-podman-depois" bash "$EXP/container-probe.sh" podman || rc=$?; echo "código: $rc"

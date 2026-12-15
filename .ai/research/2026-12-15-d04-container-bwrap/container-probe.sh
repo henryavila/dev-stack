@@ -209,6 +209,7 @@ main() {
   RT=$1
   [ "$RT" = docker ] || [ "$RT" = podman ] || usage
   [ "${2:-}" != --c9 ] || C9=1
+  guard_wsl
   command -v "$RT" > /dev/null 2>&1 || {
     res C0 nao-medido "$RT ausente neste runner"
     exit 2

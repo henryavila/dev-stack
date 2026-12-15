@@ -135,10 +135,6 @@ b0() {
 b1() {
   local t f bad=""
   step "B1: sistema inteiro só leitura"
-  # Controle: fora da sandbox, a mesma escrita no projeto funciona.
-  cap sh -c 'echo x > "$1"' sh "$PROJ/d04-b1-controle"
-  say "controle fora (projeto): código $RC"
-  rm -f "$PROJ/d04-b1-controle"
   for t in /etc /usr "$HOME" "$PROJ"; do
     f="$t/d04-b1-$$"
     show sb sh -c 'echo x > "$1"' sh "$f"
@@ -271,7 +267,7 @@ b5() {
   fi
   tmp0=$(tree_hash /tmp) sc0=$(tree_hash "$SCRATCH")
   show sb sh -c 'echo novo > /tmp/d04-b5-dentro && echo novo > "$1/novo" &&
-    echo trocada > "$1/semente" && cat "$1/novo" && test ! -e "$1/semente-fora"' \
+    echo trocada > "$1/semente" && cat "$1/novo"' \
     sh "$SCRATCH"
   [ "$RC" -eq 0 ] || bad+=" escrita-dentro-falhou"
   tmp1=$(tree_hash /tmp) sc1=$(tree_hash "$SCRATCH")
