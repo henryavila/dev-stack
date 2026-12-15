@@ -31,7 +31,8 @@
 # arquitetura do host (o go test roda o binário: amd64 fixo não rodaria num
 # host arm64), e CGO_ENABLED=1 (.go com cgo conta como código; desligado, o go
 # os ignora). Num host que não é linux o go test não roda o binário linux: sai
-# 2 sem medir.
+# 2 sem medir. Sem compilador C no PATH, o go test de um pacote com cgo (ou
+# que importa net) falha: também sai 2, porque é o ambiente.
 #
 # Saída: `caminho: mensagem` em stdout e, no fim, `total: N achado(s)`; a saída
 # do go que falhou vai para stderr. Código 0 sem achado, 1 com achado,
@@ -155,6 +156,11 @@ check_package() {
   "$GO" test -coverprofile="$prof_tmp" "$pkg" > "$log_tmp" 2>&1 || status=$?
   if [ "$status" -ne 0 ]; then
     cat "$log_tmp" >&2
+    # Sem compilador C o cgo ligado não compila (net, os/user): é o
+    # ambiente, não o pacote.
+    if grep -E 'C compiler .*not found' "$log_tmp" > /dev/null; then
+      fail_closed "sem compilador C no PATH para o cgo (CGO_ENABLED=1) ao testar $label; instale um (gcc)"
+    fi
     finding "$label: go test falhou (código $status)"
     return 0
   fi
