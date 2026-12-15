@@ -18,6 +18,7 @@ Vale ao mexer no gate, num verificador `check-*`, num hook, na CI ou na configur
 | Mantenha `go vet` e `golangci-lint` nos três GOOS e o `nolintlint` exigindo linter e motivo | [0014](../../docs/adr/0014-gate-unico-e-ferramentas-fixadas.md) |
 | Pacote Go novo só entra com o ADR e a linha em `scripts/gate-packages.txt` no mesmo commit | [0014](../../docs/adr/0014-gate-unico-e-ferramentas-fixadas.md) |
 | Não dê segredo ao job `gate`: o `check-terms` da CI fica no `terms-verifier` | [0014](../../docs/adr/0014-gate-unico-e-ferramentas-fixadas.md) |
+| Prepare o runner só no passo `bash scripts/ci-userns.sh`, no job `gate`, antes do `gate.sh --ci`; não troque a falha da suíte de `unshare -r` por 2 | [0014](../../docs/adr/0014-gate-unico-e-ferramentas-fixadas.md), [0019](../../docs/adr/0019-distro-dos-agentes.md) |
 | Não mude 400, 60, 150, 15.000 nem 90,0%, nem a lista de pacotes da cobertura, sem ADR | [0015](../../docs/adr/0015-limites-e-cobertura.md) |
 | Conte a função pelo corpo, sem a linha da definição e a da `}`, com comentários | [0015](../../docs/adr/0015-limites-e-cobertura.md) |
 | Não crie exclusão de medida além do cabeçalho canônico de gerado em `.go` | [0015](../../docs/adr/0015-limites-e-cobertura.md) |

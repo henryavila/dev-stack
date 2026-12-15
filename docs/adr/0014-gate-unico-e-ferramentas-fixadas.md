@@ -12,7 +12,7 @@ Este ADR registra, depois do fato, o gate que já está na `main`.
 
 ## Decisão
 
-**Um comando só.** `bash scripts/gate.sh` é o gate inteiro. O `pre-commit` e o `pre-push` (`scripts/hooks/`) o chamam sem argumentos. A CI (`.github/workflows/ci.yml`, job `gate`, em `push` para a `main` e em `pull_request`) roda `bash scripts/tools.sh` e depois `bash scripts/gate.sh --ci`. O `scripts/install-hooks.sh` aponta o `core.hooksPath` do clone para `scripts/hooks`.
+**Um comando só.** `bash scripts/gate.sh` é o gate inteiro. O `pre-commit` e o `pre-push` (`scripts/hooks/`) o chamam sem argumentos. A CI (`.github/workflows/ci.yml`, job `gate`, em `push` para a `main` e em `pull_request`) roda `bash scripts/tools.sh`, `bash scripts/ci-userns.sh` e depois `bash scripts/gate.sh --ci`. O `scripts/install-hooks.sh` aponta o `core.hooksPath` do clone para `scripts/hooks`.
 
 **Passos, nesta ordem.** Todos rodam, mesmo que um falhe:
 
@@ -50,6 +50,13 @@ O `scripts/tools.sh` baixa para `.tools/` (fora do git) e confere o SHA-256 de c
 - O segredo é vigiado por um analisador próprio, não pelo `forbidigo` ([ADR 0004](0004-tipo-secret.md)).
 - **Ainda não implementado:** nenhum deles está hoje no `.golangci.yml` nem em `scripts/`.
 
+**O que a CI pede do runner** (decidido pelo operador em 2026-12-15, D05-82, no [ADR 0019](0019-distro-dos-agentes.md)). Os testes de `scripts/` incluem a suíte do ambiente da distro dos agentes, que precisa de user namespace sem privilégio e de `binfmt_misc` por namespace. A imagem do runner traz `kernel.apparmor_restrict_unprivileged_userns=1`, que barra os dois, e o gate da CI dava 1 em quatro casos dessa suíte. Antes do gate, o passo `bash scripts/ci-userns.sh`:
+- grava `kernel.apparmor_restrict_unprivileged_userns=0` com `sudo -n sysctl -w`, se a chave existe e não está em 0, e relê o valor; `sysctl` ausente, chave ausente, gravação recusada ou sem efeito só avisam;
+- prova com as duas sondas do `userns_ok` de `scripts/agent-distro_testlib.sh` (`binfmt_misc` montado num namespace, com `unshare -rmn`, e `unshare --map-user=4242 --map-group=0 true`) mais o `unshare -rm` do caso do reexec da suíte (`unshare -rm true`);
+- sai 1, dizendo qual sonda falhou e o erro dela, se alguma falhar; o job para antes do gate.
+
+O passo não recebe segredo e não muda o `runs-on` nem o `permissions: contents: read`. O gate não libera nada sozinho: num host local com a mesma restrição, a suíte falha até o operador liberar.
+
 **`--ci`.** Pula só o `check-terms`, que na CI roda no job `terms-verifier` pelo `pull_request_target`, com o verificador da `main` e o segredo da lista (ADR 0016). O job `gate` roda código do PR e não recebe segredo. `--ci` só é aceito com `GITHUB_ACTIONS=true`; fora disso o gate sai 2. Os hooks nunca passam `--ci`. Flag desconhecida sai 2.
 
 ## Como é verificado
@@ -59,6 +66,9 @@ O `scripts/tools.sh` baixa para `.tools/` (fora do git) e confere o SHA-256 de c
 - `scripts/gate-go_test.sh`: `funlen`, `nolintlint`, `dupl`, `depguard`, gerado, `GOFLAGS`, `GOENV` e `go.work` do chamador ignorados, os três GOOS, `.go` fora do build, `go.mod` e `.golangci.yml` ausentes, `go list` que falha, sem teto de achados.
 - `scripts/tools_test.sh` (hash errado, cache adulterado, plataforma, declaração incompleta, link quebrado) e `scripts/hooks_test.sh` (os hooks chamam o gate sem argumento e sem `GIT_DIR` nem `GIT_INDEX_FILE`).
 - Os lints do D01 que faltam ainda não têm verificador; cada um chega com fixture negativa no cartão de lints com o D06 (D05-27).
+- `scripts/ci-userns_test.sh`: o `ci-userns.sh` com `sudo`, `sysctl` e `unshare` falsos no `PATH` (chave em 1, em 0 e ausente; `sysctl` ausente; gravação recusada ou sem efeito na releitura; cada sonda que falha; argumento) e com o `unshare` real.
+- `scripts/ci-userns-step_test.sh`: lê o `ci.yml` como texto, sem parser YAML. Job é chave de dois espaços sob `jobs:`; passo é item `- ` sob o `steps:` do job. A coluna das chaves é a do primeiro caractere depois do `- ` (em `-   run: x`, a do `r`): contam a chave da linha do item e as das linhas seguintes nessa coluna, e linha mais funda (sob `with:`, por exemplo) não é do passo. Chave é texto que casa com `^[A-Za-z0-9_-]+:`; linha do passo que não casa (`"if"` entre aspas, a merge key `<<: *x`, linha entre o `- ` e a coluna das chaves) conta como chave desconhecida. O comando é um `run:` de uma linha. Confere que o passo do `ci-userns.sh` está no job `gate`, antes do `gate.sh --ci`, só com as chaves `run` e `name`, e recusa as mutações: passo removido, depois do gate, em outro job antes do `gate`; com `if:`, `continue-on-error:` ou `working-directory:`, também entre aspas; com `<<:`; `-   run:` com `if:` na coluna das chaves; e `run:` sob o `with:` de outra action. Passo em fluxo ou `run: |` não é lido, e o caso falha fechado.
+- Que o `sysctl` grava de verdade no runner e que as sondas passam lá, só a CI prova.
 - O verificador de governança (ADR 0017) recusa PR que tire uma linha de comando do `gate.sh`, apague um hook ou um job, ou acrescente exclusão ao `.golangci.yml` sem ADR novo.
 
 ## Consequências
@@ -68,6 +78,7 @@ O `scripts/tools.sh` baixa para `.tools/` (fora do git) e confere o SHA-256 de c
 - O gate só roda completo num host Linux x86_64: em outro, as ferramentas faltam e ele sai 2. O `check-coverage` também sai 2 num Linux sem compilador C quando um pacote medido usa cgo ou importa `net` (ADR 0015).
 - O `go test` roda só no GOOS nativo. Os outros GOOS passam por `go vet` e `golangci-lint`, sem executar teste.
 - O gate roda todos os passos sempre: fica lento à medida que os testes de scripts crescem.
+- A CI depende de `sudo` sem senha no runner, que os runners hospedados do GitHub dão. Num runner sem ele, ou com outra restrição de user namespace, o passo do `ci-userns.sh` falha antes do gate e diz o motivo.
 - O cartão de lints é um cartão a mais no M0, mas o código Go do D06 nasce já sob os lints.
 
 ## Alternativas descartadas
@@ -80,7 +91,7 @@ O `scripts/tools.sh` baixa para `.tools/` (fora do git) e confere o SHA-256 de c
 
 ## Em aberto
 
-1. **Imagem do runner sem versão.** O job `gate` usa `runs-on: ubuntu-latest`, que muda sozinha; os jobs do `governance.yml` fixam `ubuntu-24.04`. O git, o bash, o awk e o compilador C do gate vêm dessa imagem.
+1. **Imagem do runner sem versão.** O job `gate` usa `runs-on: ubuntu-latest`, que muda sozinha; os jobs do `governance.yml` fixam `ubuntu-24.04`. O git, o bash, o awk e o compilador C do gate vêm dessa imagem, e também a restrição de user namespace que o `ci-userns.sh` libera (D05-82).
    - Opção A, fixar `ubuntu-24.04` no `ci.yml` (recomendada): custo de uma linha; o risco é a imagem envelhecer e a troca virar PR explícito.
    - Opção B, manter `ubuntu-latest`: sem custo agora; o risco é a CI mudar de resultado sem commit.
 2. **Declaração incompleta descoberta tarde.** O `tools.sh` só nota a chave que falta quando chega à ferramenta dela.
