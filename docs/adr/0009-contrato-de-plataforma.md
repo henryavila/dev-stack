@@ -11,7 +11,7 @@ A primeira plataforma a provar é o WSL, mas o `wsl` não é um sistema à parte
 ## Decisão
 
 **Porta.** `Platform` é uma porta de `internal/host` (só interface). Os adaptadores ficam em `internal/platform/{linux,wsl,macos}` e implementam essa porta. O `cmd/devstack` escolhe o adaptador e o injeta; providers e `app` falam só com a porta.
-- **Porta mínima no D06** (decidido pelo operador em 2026-12-15, D05-104, tamanho da porta `Platform`): a porta nasce no D06 só com o que o hello do D07 usa e cresce por ADR, quando um provider pede uma área nova. A lista abaixo é o que os adaptadores cobrem ao fim, não a assinatura do D06. **Ainda não implementado (D06).**
+- **Porta mínima, com o primeiro adaptador** (decidido pelo operador em 2026-12-15, D05-104, tamanho da porta `Platform`; o momento mudou no mesmo dia pela escolha 6 do [ADR 0023](0023-esqueleto-do-d06-assinaturas-go.md)): a porta e o vocabulário de plataforma nascem com o primeiro adaptador (D12 e D14), por ADR, só com o que ele usa, e crescem por ADR quando um provider pede uma área nova. O D06 não tem nenhum dos dois, porque o hello do D07 não os usa e uma porta sem consumidor é o AP-7. A lista abaixo é o que os adaptadores cobrem ao fim.
 
 **O que um adaptador cobre:**
 1. pacotes do sistema;

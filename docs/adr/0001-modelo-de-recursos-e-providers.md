@@ -21,7 +21,7 @@ A devstack precisa de um modelo único, em que todo recurso do host passa pelo m
 
 **Tipos de domínio.** `internal/domain` define, puros e sem IO: `Requirement`, `Resource`, `State`, `Action` (com `Effect`), `Plan`, `Secret` (ADR 0004) e `Event`.
 
-**Pureza de `plan`, `resolve` e `domain`** (decidido pelo operador em 2026-12-15, D05-29): uma regra do `depguard` nega a esses três pacotes a biblioteca padrão com IO (`os`, `os/exec`, `os/signal`, `net`, `net/http`, `syscall`, `io/ioutil`), com fixture no `scripts/depguard_test.sh`. A lista é de pacotes negados: um pacote de IO esquecido nela passa. **Ainda não implementado (D06):** entra no cartão de lints do D06 (D05-27); até lá, `os/exec` em `plan` dá 0 achados.
+**Pureza de `plan`, `resolve` e `domain`** (decidido pelo operador em 2026-12-15, D05-29): uma regra do `depguard` nega a esses três pacotes a biblioteca padrão com IO (`os`, `os/exec`, `os/signal`, `net`, `net/http`, `syscall`, `io/ioutil`, mais as entradas que a regra 4 do [ADR 0023](0023-esqueleto-do-d06-assinaturas-go.md) acrescenta, decididas pelo operador em 2026-12-15), com fixture no `scripts/depguard_test.sh`. A lista é de pacotes negados: um pacote de IO esquecido nela passa. **Ainda não implementado (D06):** entra no cartão de lints do D06 (D05-27); até lá, `os/exec` em `plan` dá 0 achados.
 
 **Pacotes.** A árvore de partida de `internal/` está abaixo. As regras de importação estão no [ADR 0002](0002-dependencias-nucleo-e-teto-por-pacote.md).
 - Pacote de topo novo pede ADR.
@@ -37,7 +37,7 @@ A devstack precisa de um modelo único, em que todo recurso do host passa pelo m
 | `internal/plan` | desejado × observado → ações com efeito (puro) |
 | `internal/state` | dono único do estado do host, do registry e do journal (ADR 0008) |
 | `internal/provider` | interfaces na raiz; um subpacote por tipo de recurso |
-| `internal/host` | portas, só interfaces: `Exec` (com timeout), `FS`, `Clock`, `Lock`, `Platform` |
+| `internal/host` | portas: interfaces e os tipos de valor das assinaturas delas, sem implementação nem IO ([ADR 0023](0023-esqueleto-do-d06-assinaturas-go.md), escolha 4): `Exec` (com timeout), `FS`, `Clock`, `Lock`, `Platform` |
 | `internal/host/real` | implementação real das portas |
 | `internal/platform/{linux,wsl,macos}` | adaptadores de plataforma ([ADR 0009](0009-contrato-de-plataforma.md)) |
 | `internal/app` | casos de uso: `validate`, `install`, `check`, `remove`, `doctor`, `ensure`, `step`, `vault`, `identity`, `project`, `profile`, `files`, `version` |
@@ -65,7 +65,7 @@ A devstack precisa de um modelo único, em que todo recurso do host passa pelo m
 - Units do systemd, launchd e caminhos do sistema são detalhe do adaptador de plataforma, nunca do modelo.
 - **Catálogo declarativo, com drivers em Go:** pacote apt; release do GitHub com SHA; ferramenta do mise; serviço do sistema e de usuário; arquivo. Hook bash só onde não há driver (ADR 0005).
 - Remoção por provider: [ADR 0010](0010-execucao-install-remove-ensure.md).
-- **Tipo ↔ provider conferido** (decidido pelo operador em 2026-12-15, D05-35): o harness de contrato do `testkit`, que já lista os providers registrados para a regra de remoção, compara essa lista com a enumeração de tipos de `domain` e falha na diferença, tipo sem provider ou provider sem tipo. A lista chega ao `testkit` pelo pacote que compõe o registro ([ADR 0012](0012-estrategia-de-testes.md), D05-106). **Ainda não implementado (D06):** nasce com o harness.
+- **Tipo ↔ provider conferido** (decidido pelo operador em 2026-12-15, D05-35): o harness de contrato do `testkit`, que já lista os providers registrados para a regra de remoção, compara essa lista com a enumeração de tipos de `domain` e falha na diferença, tipo sem provider ou provider sem tipo, salvo os tipos da lista `pending` do teste de contrato, que só encolhe: tipo pendente que ganha provider falha até sair dela ([ADR 0023](0023-esqueleto-do-d06-assinaturas-go.md), escolha 3, decidida pelo operador em 2026-12-15). A lista chega ao `testkit` pelo pacote que compõe o registro ([ADR 0012](0012-estrategia-de-testes.md), D05-106). **Ainda não implementado (D06):** nasce com o harness.
 
 ## Como é verificado
 

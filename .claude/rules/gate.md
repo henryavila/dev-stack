@@ -4,11 +4,14 @@ paths:
   - ".github/**"
   - ".golangci*"
   - "docs/SPEC.md"
+  - "gatelint/**"
+  - "go.mod"
+  - "go.sum"
 ---
 
 # Gate, verificadores e CI
 
-Vale ao mexer no gate, num verificador `check-*`, num hook, na CI ou na configuração do golangci-lint.
+Vale ao mexer no gate, num verificador `check-*`, num hook, na CI, na configuração do golangci-lint, no `gatelint` ou no `go.mod`.
 
 | Decisão | ADR |
 |---|---|
@@ -31,6 +34,8 @@ Vale ao mexer no gate, num verificador `check-*`, num hook, na CI ou na configur
 | Leia commit e tag com `GIT_NO_REPLACE_OBJECTS=1`, e ponha `set +xv` antes de qualquer uso de nome de ref | [0016](../../docs/adr/0016-termos-proibidos.md) |
 | Mude `scripts/nongoals/rules.txt` e `docs/SPEC.md` no mesmo commit; exceção a sinal pede ADR | [0020](../../docs/adr/0020-nao-objetivos-e-sinais.md) |
 | Não tire nem estreite um sinal sem ADR, com o motivo no SPEC | [0020](../../docs/adr/0020-nao-objetivos-e-sinais.md) |
+| Ponha lint que depende de tipo no `gatelint`, um arquivo por lint, com a configuração em código e sem flag | [0024](../../docs/adr/0024-analisador-proprio-do-gate.md) |
+| Não deixe o gate gravar no `go.mod` nem no `go.sum`: baixe os módulos com `-modfile` numa cópia fora do repositório (falha sai 2) e confira com `go mod tidy -diff` na árvore, com `GOPROXY=off` (diferença no stdout sai 1, outro erro sai 2); só o teste do passo desliga a rede, com proxy de fixture e `GOSUMDB=off` | [0024](../../docs/adr/0024-analisador-proprio-do-gate.md) |
 | Ponha hook e script de entrada em 100755 e `*_testlib.sh` em 100644 | [0021](../../docs/adr/0021-modos-de-script-e-auxiliares-do-gate.md) |
 | Nas subpastas de `scripts/`, só as entradas da lista do `modes_test.sh` ficam em 100755; entrada nova muda a lista no mesmo commit | [0021](../../docs/adr/0021-modos-de-script-e-auxiliares-do-gate.md) |
 | Ponha auxiliar de verificador na subpasta dele, como dado ou biblioteca, e teste na raiz de `scripts/`; `*_test.sh` em subpasta é achado do gate | [0021](../../docs/adr/0021-modos-de-script-e-auxiliares-do-gate.md) |

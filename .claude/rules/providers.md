@@ -23,6 +23,9 @@ Vale ao escrever ou mudar tipo de `domain`, provider, adaptador de plataforma, p
 | No `check`, rode `step.check` e o `doctor` do projeto só em desenvolvimento, sem sudo e dentro do `bwrap`; em prod, nunca | [0003](../../docs/adr/0003-efeitos-executor-so-leitura-e-sandbox.md) |
 | No `check`, sem `bwrap` usável, não rode o código do projeto: o item sai "não verificado" (código 2) | [0003](../../docs/adr/0003-efeitos-executor-so-leitura-e-sandbox.md) |
 | No provider `step`, rode o hook como processo separado (nunca `source`), com timeout, e valide a saída em schema 1 | [0005](../../docs/adr/0005-hooks-como-processo.md) |
+| Siga a forma de provider do ADR 0023: portas de leitura para o `Observe`, de escrita só para o `Apply`, e a declaração de observação com programa, prefixo e limite | [0023](../../docs/adr/0023-esqueleto-do-d06-assinaturas-go.md) |
+| Em provider e plataforma, não importe pacote da lista de negação nem chame função do L-PORT (as listas completas estão no ADR 0023, regras 4 e 6, e no ADR 0024): ali o host só se lê e se escreve pelas portas, que `host/real` e `cmd` montam. Isso não vale para `config`, `state` e `app`, que seguem os ADRs 0001 e 0002 | [0023](../../docs/adr/0023-esqueleto-do-d06-assinaturas-go.md) |
+| Não declare shell nem programa que roda outro programa (`sh`, `env`, `sudo`, `xargs` e os da lista do harness) como comando de observação | [0023](../../docs/adr/0023-esqueleto-do-d06-assinaturas-go.md) |
 | Passe segredo como `Secret`, nunca como `string`, e nunca o formate | [0004](../../docs/adr/0004-tipo-secret.md) |
 | Entregue `Secret` ao cliente por stdin ou arquivo 0600, nunca por argv | [0004](../../docs/adr/0004-tipo-secret.md) |
 | Não deixe valor de segredo chegar a log, erro, stdout, stderr ou JSON | [0004](../../docs/adr/0004-tipo-secret.md) |
