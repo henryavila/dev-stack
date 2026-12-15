@@ -16,8 +16,9 @@
 #   - linha nova da tabela governance/disabling-lines.tsv, em qualquer pasta:
 #     em .go, //nolint, cabeçalho de código gerado, //go:build ignore,
 #     .Skip/.SkipNow/.Skipf sem "#<n>" ou URL de issue na linha, #nosec e
-#     //lint:ignore; diretiva shellcheck com disable= em .sh/.bash (linha só
-#     de comentário); "disable=" no .shellcheckrc.
+#     //lint:ignore; diretiva shellcheck com disable= (linha só de
+#     comentário) em shell, reconhecido como o gate reconhece (file_kind);
+#     "disable=" no .shellcheckrc.
 # Não pega: continuação de um "if: >-" de várias linhas, passo apagado de
 # dentro de um job, "on:" ou paths-ignore que impedem o workflow de rodar,
 # "exit 0" novo no gate.sh, mudança nos scripts que o gate.sh chama, limites
@@ -59,17 +60,30 @@ rule_workflows() {
 }
 
 # Tipo de arquivo da tabela governance/disabling-lines.tsv.
-file_kind() {
+# Shell como o gate classifica: extensão .sh/.bash/.ksh (sem caixa),
+# scripts/hooks/ ou primeira linha (até 64 bytes) com shebang de sh, bash,
+# dash ou ksh, direto ou por env [-S], lida da árvore do merge. Link não conta.
+SHELL_SHEBANG_RE='^#![[:space:]]*(/usr(/local)?)?/bin/(env[[:space:]]+(-S[[:space:]]+)?)?(sh|bash|dash|ksh)([[:space:]]|$)'
+
+file_kind() { # <caminho> <modo novo>
+  local first=""
   if is_workflow "$1"; then
     printf workflow
     return 0
   fi
   case "$1" in
-    testdata/* | */testdata/*) ;;
-    *.go) printf go ;;
-    *.sh | *.bash) printf shell ;;
-    .shellcheckrc | */.shellcheckrc) printf shellcheckrc ;;
+    testdata/* | */testdata/*) return 0 ;;
+    *.go) printf go; return 0 ;;
+    .shellcheckrc | */.shellcheckrc) printf shellcheckrc; return 0 ;;
   esac
+  case "${1,,}" in
+    *.sh | *.bash | *.ksh | scripts/hooks/*) printf shell; return 0 ;;
+  esac
+  [ "$2" = 100644 ] || [ "$2" = 100755 ] || return 0
+  blob_of "$MERGED" "$1" > "$TMP_DIR/kind"
+  IFS= read -r first < "$TMP_DIR/kind" || :
+  [[ "${first:0:64}" =~ $SHELL_SHEBANG_RE ]] && printf shell
+  return 0
 }
 
 # Linhas novas que casam a regex e não casam a "a menos que" (se houver).
@@ -82,9 +96,9 @@ matching_lines() { # <linhas> <regex> [<a menos que>]
 }
 
 # Linha nova que desliga controle, pela tabela governance/disabling-lines.tsv.
-check_added_patterns() {
+check_added_patterns() { # <caminho> <modo novo>
   local p="$1" kind lines k re what unless
-  kind="$(file_kind "$p")"
+  kind="$(file_kind "$p" "$2")"
   [ -n "$kind" ] || return 0
   lines="$(patch_of "$p" | awk -v want=+ -f "$GOV_DIR/patch-lines.awk")"
   while IFS=$'\t' read -r k re what unless; do
@@ -138,6 +152,6 @@ rule_controls() {
     if [[ "$p" =~ ^\.golangci\.ya?ml$ ]] && [ "$s" != D ]; then
       check_golangci "$p"
     fi
-    [ "$s" = D ] || check_added_patterns "$p"
+    [ "$s" = D ] || check_added_patterns "$p" "${RAW_NEWMODE[i]}"
   done
 }
