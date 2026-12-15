@@ -6,14 +6,18 @@
 # Leitura textual, sem parser YAML (o gate não tem um):
 #   - job é chave de dois espaços sob "jobs:";
 #   - passo é item "- " na indentação do primeiro item sob o "steps:" do job;
-#     as chaves do passo são as da linha do "- " e as da indentação logo
-#     abaixo dele (item + 2); chave mais funda (sob "with:", por exemplo) não
-#     é do passo;
+#   - a coluna das chaves do passo é a do primeiro caractere depois do "- "
+#     (em "-   run: x", a do "r"); as chaves são a da linha do item e as das
+#     linhas seguintes nessa coluna; linha mais funda (sob "with:", por
+#     exemplo) não é do passo;
+#   - chave é texto que casa com ^[A-Za-z0-9_-]+: ; linha do passo que não
+#     casa ("if" entre aspas, a merge key "<<: *x", linha entre o "- " e a
+#     coluna das chaves) conta como chave desconhecida, "?";
 #   - o comando é o valor do "run:" do passo, de uma linha só.
 # O passo do ci-userns.sh só vale com as chaves "run" e "name": "if",
-# "continue-on-error", "working-directory", "env", "shell" e qualquer outra
-# o recusam. Passo em fluxo ("- {run: x}") ou "run: |" de várias linhas não
-# é reconhecido, e o caso falha fechado.
+# "continue-on-error", "working-directory", "env", "shell", "?" e qualquer
+# outra o recusam. Passo em fluxo ("- {run: x}") ou "run: |" de várias
+# linhas não é reconhecido, e o caso falha fechado.
 set -uo pipefail
 unset CDPATH
 
@@ -46,7 +50,7 @@ ci_steps() { # <ci.yml>
     function addkey(line,   k, v) {
       k = line
       sub(/^[ ]*(-[ ]+)?/, "", k)
-      if (k !~ /^[A-Za-z0-9_-]+:/) return
+      if (k !~ /^[A-Za-z0-9_-]+:/) k = "?"
       sub(/:.*/, "", k)
       keys = keys (keys == "" ? "" : ",") k
       if (k != "run") return
@@ -68,9 +72,13 @@ ci_steps() { # <ci.yml>
       if (sind < 0) next
       if (ind <= sind) { flush(); sind = -1; next }
       if ($0 ~ /^ *-[ ]/ && (iind < 0 || ind == iind)) {
-        iind = ind; flush(); instep = 1; addkey($0); next
+        iind = ind; flush(); instep = 1
+        match($0, /^ *-[ ]+/); kcol = RLENGTH
+        addkey($0); next
       }
-      if (instep && ind == iind + 2) addkey($0)
+      if (!instep || ind > kcol) next
+      if (ind == kcol) addkey($0)
+      else addkey("?")
     }
     END { flush() }
   ' "$1"
@@ -182,6 +190,27 @@ case_run_em_with() {
   ! ci_userns_before_gate "$m"
 }
 
+# Chave que o leitor não reconhece recusa o passo.
+case_if_com_aspas() {
+  refused ifq $'      - run: '"$USERNS_STEP"$'\n        "if": false'
+}
+
+case_coe_com_aspas() {
+  refused coeq $'      - run: '"$USERNS_STEP"$'\n        \'continue-on-error\': true'
+}
+
+case_merge_key() {
+  refused merge $'      - run: '"$USERNS_STEP"$'\n        <<: *x'
+}
+
+# A coluna das chaves é a do que vem depois do "- ", não item + 2.
+case_coluna_das_chaves() {
+  local m
+  m="$(REPL=$'      -   run: '"$USERNS_STEP" mutant coluna)" || return 1
+  ci_userns_before_gate "$m" || return 1
+  refused colunaif $'      -   run: '"$USERNS_STEP"$'\n          if: false'
+}
+
 case_ci_yml_real; report "ci.yml: passo no job gate, antes do gate.sh --ci" $?
 case_com_name; report "controle: passo com name: é aceito" $?
 case_sem_passo; report "mutação: passo removido é recusado" $?
@@ -192,6 +221,10 @@ case_if_false; report "mutação: passo com if: é recusado" $?
 case_continue_on_error; report "mutação: passo com continue-on-error: é recusado" $?
 case_working_directory; report "mutação: passo com working-directory: é recusado" $?
 case_run_em_with; report "mutação: run: sob o with: de outra action é recusado" $?
+case_if_com_aspas; report "mutação: passo com \"if\": é recusado" $?
+case_coe_com_aspas; report "mutação: passo com 'continue-on-error': é recusado" $?
+case_merge_key; report "mutação: passo com a merge key <<: é recusado" $?
+case_coluna_das_chaves; report "mutação: -   run: com if: na coluna das chaves é recusado" $?
 
 [[ "$FAILED" -eq 0 ]] || exit 1
 exit 0
