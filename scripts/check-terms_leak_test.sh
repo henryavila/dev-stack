@@ -53,8 +53,12 @@ case_xtrace_sem_termo() {
 }
 
 # F12: stderr de git e mktemp não vaza termo do caminho nem do TMPDIR.
+# F18: o blob esvaziado fica num repositório principal com o termo no nome da
+# pasta, e o verificador roda num worktree ligado fora dela. Ali o git escreve
+# o caminho absoluto do objeto no stderr; no repositório comum ele é relativo
+# e o caso passaria mesmo com o stderr cru do git.
 case_stderr_sem_termo() {
-  local td sha obj
+  local td wt sha obj
   new_repo_named "$T_A-repo"
   printf 'limpo\n' > "$REPO/arquivo.txt"
   git -C "$REPO" add arquivo.txt
@@ -63,11 +67,17 @@ case_stderr_sem_termo() {
   run_check env TMPDIR="$(dirname "$REPO")/$T_A-inexistente" FORBIDDEN_TERMS="$T_A" bash "$CHECK"
   [ "$STATUS" -eq 2 ] || return 1
   no_term "$ERR" "$T_A" || return 1
+
+  git -C "$REPO" -c user.name=teste -c user.email=teste@example.invalid \
+    -c commit.gpgsign=false -c core.hooksPath=/dev/null commit -q -m inicial || return 1
+  wt="$(mktemp -d)"
+  TMPDIRS+=("$wt")
+  git -C "$REPO" worktree add -q --detach "$wt/ligado" 2>/dev/null || return 1
   sha="$(git -C "$REPO" rev-parse :arquivo.txt)"
   obj="$REPO/.git/objects/${sha:0:2}/${sha:2}"
   chmod u+w "$obj"
   : > "$obj"
-  run_check env TMPDIR="$td" FORBIDDEN_TERMS="$T_A" bash "$CHECK"
+  run_check_in "$wt/ligado" env TMPDIR="$td" FORBIDDEN_TERMS="$T_A" bash "$CHECK"
   [ "$STATUS" -eq 2 ] || return 1
   no_term "$ERR" "$T_A"
 }
