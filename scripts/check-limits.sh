@@ -140,13 +140,12 @@ readonly MEASURE_AWK
 
 # Programa awk: lê o `shfmt --to-json` (um membro por linha, indentado por
 # tab) e escreve F<linha><corpo><nome> por função acima do limite, em ordem
-# de linha, ou X se a saída não tem a forma esperada. key[d] é a chave que
-# abriu o objeto cujos membros estão na indentação d+1.
+# de linha, ou X se a saída não tem a forma esperada. key[d] é a última chave
+# que abriu objeto ou lista na indentação d; o estado da indentação d+1 é
+# apagado quando o objeto que a contém fecha.
 read -r -d '' FUNC_AWK << 'AWK' || :
   { match($0, /^\t*/); d = RLENGTH; s = substr($0, d + 1) }
-  NR == 1 && s != "{" { bad = 1 }
   s ~ /^"[A-Za-z]+": [[{]$/ { k = s; sub(/^"/, "", k); sub(/".*$/, "", k); key[d] = k; next }
-  s ~ /^[[{]$/ { key[d] = ""; next }
   s ~ /^"Type": "[A-Za-z]+",?$/ {
     t = s; sub(/^"Type": "/, "", t); sub(/",?$/, "", t); type[d] = t
     if (d == 1 && t == "File") file = 1
