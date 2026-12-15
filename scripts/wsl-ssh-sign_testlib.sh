@@ -38,6 +38,26 @@ BANNER="$(versions_value openssh_banner)" || { echo "FAIL openssh_banner ausente
 
 temp_dir() { printf '%s' "$1/c/Users/Fulano de Tal/AppData/Local/Temp"; }
 
+# Grava em $1/versions.pinned o arquivo de versões real com o
+# openssh_keygen_sha256 trocado por $2 (por padrão, o SHA-256 do
+# ssh-keygen.exe falso) e o copia para a instalação em $1/inst. O real traz
+# um marcador no lugar do hash, que o operador preenche.
+pin_keygen() { # <dir> [hash]
+  local dir=$1 sum=${2:-} line found=0
+  if [[ -z "$sum" ]]; then
+    sum="$(sha256sum <"$dir/c/Program Files/OpenSSH/ssh-keygen.exe")" || return 1
+    sum=${sum%% *}
+  fi
+  while IFS= read -r line; do
+    if [[ "$line" == openssh_keygen_sha256=* ]]; then
+      line="openssh_keygen_sha256=\"$sum\"" found=1
+    fi
+    printf '%s\n' "$line"
+  done <"$VERSIONS" >"$dir/versions.pinned"
+  [[ $found -eq 1 ]] || { echo "openssh_keygen_sha256 ausente em $VERSIONS"; return 1; }
+  cp "$dir/versions.pinned" "$dir/inst/wsl-ssh-sign.versions"
+}
+
 # wslpath e cmd.exe falsos em $1/fakebin, mapeando C:\ para $1/c.
 fake_interop() { # <dir>
   cat >"$1/fakebin/wslpath" <<'EOF'
@@ -112,6 +132,7 @@ EOF
   printf 'chave-falsa\n' >"$dir/git tmp/minha chave"
   printf 'publica-falsa\n' >"$dir/git tmp/minha chave.pub"
   chmod 644 "$dir/git tmp/minha chave" "$dir/git tmp/minha chave.pub"
+  pin_keygen "$dir"
 }
 
 # Troca o ssh-keygen.exe falso por um que chama o ssh-keygen do Linux de
@@ -130,6 +151,7 @@ printf 'sign\n' >>"$FAKE_ROOT/exe.calls"
 exec "$REAL_KEYGEN" "${args[@]}"
 EOF
   rm -f "$1/fakebin/ssh-keygen"
+  pin_keygen "$1"
 }
 
 # Chave ed25519 sem senha em $1/home/chave, com modo 644 como vem de uma cópia

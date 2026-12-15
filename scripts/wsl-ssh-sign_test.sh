@@ -171,17 +171,90 @@ case_versoes_invalidas() { # <dir>
   setup_fakes "$dir"
   mkdir -p "$dir/copia"
   cp "$SIGN" "$dir/copia/wsl-ssh-sign.sh"
-  grep -v '^openssh_banner=' "$VERSIONS" >"$dir/copia/wsl-ssh-sign.versions"
+  grep -v '^openssh_banner=' "$dir/versions.pinned" >"$dir/copia/wsl-ssh-sign.versions"
   SIGN_UNDER_TEST="$dir/copia/wsl-ssh-sign.sh" \
     run_sign "$dir" /dev/null -Y sign -n git -f "$dir/git tmp/minha chave" "$buf"
   expect_status "$dir" 2 || return 1
   [[ "$(cat "$dir/err")" == *"declaração incompleta"* ]] || { cat "$dir/err"; return 1; }
-  { cat "$VERSIONS"; printf 'touch "%s/executou"\n' "$dir"; } >"$dir/copia/wsl-ssh-sign.versions"
+  { cat "$dir/versions.pinned"; printf 'touch "%s/executou"\n' "$dir"; } >"$dir/copia/wsl-ssh-sign.versions"
   SIGN_UNDER_TEST="$dir/copia/wsl-ssh-sign.sh" \
     run_sign "$dir" /dev/null -Y sign -n git -f "$dir/git tmp/minha chave" "$buf"
   expect_status "$dir" 2 || return 1
   [[ ! -e "$dir/executou" ]] || { echo "o arquivo de versões foi executado"; return 1; }
   [[ ! -e "$dir/exe.argv" && ! -e "$buf.sig" ]] || { echo "assinou com versões inválidas"; return 1; }
+}
+
+# Recusa pelo hash do ssh-keygen.exe (D05-13): sai 2 com a mensagem $2, o
+# ssh-keygen.exe não é chamado e nada é assinado.
+refused_by_hash() { # <dir> <trecho esperado no stderr>
+  local dir=$1 buf="$1/git tmp/buffer"
+  run_sign "$dir" /dev/null -Y sign -n git -f "$dir/git tmp/minha chave" "$buf"
+  expect_status "$dir" 2 || return 1
+  [[ "$(cat "$dir/err")" == *"$2"* ]] || { echo "mensagem sem '$2':"; cat "$dir/err"; return 1; }
+  [[ ! -e "$dir/exe.argv" ]] || { echo "ssh-keygen.exe foi chamado"; return 1; }
+  [[ ! -e "$buf.sig" ]] || { echo ".sig criado"; return 1; }
+  temp_empty "$dir"
+}
+
+# O hash como o Get-FileHash o imprime, em maiúsculas, também vale.
+case_hash_certo() { # <dir>
+  local dir=$1 buf="$1/git tmp/buffer" sum
+  setup_fakes "$dir"
+  sum="$(sha256sum <"$dir/c/Program Files/OpenSSH/ssh-keygen.exe")" && sum=${sum%% *}
+  pin_keygen "$dir" "${sum^^}" || return 1
+  run_sign "$dir" /dev/null -Y sign -n git -f "$dir/git tmp/minha chave" "$buf"
+  expect_status "$dir" 0 || return 1
+  cmp -s "$buf.sig" "$dir/expected.sig" || { echo ".sig errado ou ausente"; return 1; }
+  [[ -f "$dir/exe.argv" ]] || { echo "ssh-keygen.exe não foi chamado"; return 1; }
+}
+
+# ssh-keygen.exe trocado na pasta, com o mesmo banner no ssh.exe.
+case_hash_errado() { # <dir>
+  local dir=$1 exe="$1/c/Program Files/OpenSSH/ssh-keygen.exe" sum
+  setup_fakes "$dir"
+  printf '# trocado\n' >>"$exe"
+  sum="$(sha256sum <"$exe")" && sum=${sum%% *}
+  refused_by_hash "$dir" "encontrado $sum; nada foi assinado"
+}
+
+# O .versions versionado traz o marcador: até o operador preencher, sai 2. Sem
+# a linha, também.
+case_hash_nao_preenchido() { # <dir>
+  local dir=$1
+  setup_fakes "$dir"
+  cp "$VERSIONS" "$dir/inst/wsl-ssh-sign.versions"
+  refused_by_hash "$dir" "openssh_keygen_sha256 não preenchido" || return 1
+  grep -v '^openssh_keygen_sha256=' "$dir/versions.pinned" >"$dir/inst/wsl-ssh-sign.versions"
+  refused_by_hash "$dir" "declaração incompleta"
+}
+
+# Só o ssh-keygen.exe some da pasta; o ssh.exe continua com o banner certo.
+case_keygen_ausente() { # <dir>
+  setup_fakes "$1"
+  rm -f "$1/c/Program Files/OpenSSH/ssh-keygen.exe"
+  refused_by_hash "$1" "encontrada nenhum ssh-keygen.exe"
+}
+
+# ssh-keygen.exe que passa no -x mas não se lê (uma pasta, que nem o root lê
+# como arquivo): sem hash calculado, não assina.
+case_hash_incalculavel() { # <dir>
+  local exe="$1/c/Program Files/OpenSSH/ssh-keygen.exe"
+  setup_fakes "$1"
+  rm -f "$exe" && mkdir "$exe" || return 1
+  refused_by_hash "$1" "não consegui calcular o SHA-256"
+}
+
+# Um sha256sum falso antes no PATH, que imprime o hash fixado, não faz um
+# ssh-keygen.exe trocado assinar: o script não procura o sha256sum no PATH.
+case_sha256sum_falso_no_path() { # <dir>
+  local dir=$1 exe="$1/c/Program Files/OpenSSH/ssh-keygen.exe" pinned sum
+  setup_fakes "$dir"
+  pinned="$(sha256sum <"$exe")" && pinned=${pinned%% *}
+  printf '#!/usr/bin/env bash\ncat >/dev/null\nprintf "%%s  -\\n" %s\n' "$pinned" >"$dir/fakebin/sha256sum"
+  chmod +x "$dir/fakebin/sha256sum"
+  printf '# trocado\n' >>"$exe"
+  sum="$(sha256sum <"$exe")" && sum=${sum%% *}
+  refused_by_hash "$dir" "encontrado $sum; nada foi assinado"
 }
 
 # Tudo que não é -Y sign vai ao ssh-keygen do Linux com o mesmo argv e stdin.
@@ -264,6 +337,24 @@ report "OpenSSH ausente sai 2 e não assina" $?
 tmp="$(mktemp -d)"
 ( trap 'rm -rf "$tmp"' EXIT; case_versoes_invalidas "$tmp" )
 report "arquivo de versões incompleto ou com código sai 2 sem executar" $?
+tmp="$(mktemp -d)"
+( trap 'rm -rf "$tmp"' EXIT; case_hash_certo "$tmp" )
+report "ssh-keygen.exe com o SHA-256 fixado (em maiúsculas) assina" $?
+tmp="$(mktemp -d)"
+( trap 'rm -rf "$tmp"' EXIT; case_hash_errado "$tmp" )
+report "ssh-keygen.exe com outro SHA-256 sai 2 e não assina" $?
+tmp="$(mktemp -d)"
+( trap 'rm -rf "$tmp"' EXIT; case_hash_nao_preenchido "$tmp" )
+report "SHA-256 não preenchido ou ausente no .versions sai 2 e não assina" $?
+tmp="$(mktemp -d)"
+( trap 'rm -rf "$tmp"' EXIT; case_keygen_ausente "$tmp" )
+report "ssh-keygen.exe ausente, com ssh.exe presente, sai 2 e não assina" $?
+tmp="$(mktemp -d)"
+( trap 'rm -rf "$tmp"' EXIT; case_hash_incalculavel "$tmp" )
+report "SHA-256 impossível de calcular sai 2 e não assina" $?
+tmp="$(mktemp -d)"
+( trap 'rm -rf "$tmp"' EXIT; case_sha256sum_falso_no_path "$tmp" )
+report "sha256sum falso no PATH não faz um ssh-keygen.exe trocado assinar" $?
 tmp="$(mktemp -d)"
 ( trap 'rm -rf "$tmp"' EXIT; case_repassa_ao_linux "$tmp" )
 report "verify e find-principals vão ao ssh-keygen do Linux sem mudança" $?
