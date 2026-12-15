@@ -170,16 +170,40 @@ case_sem_shfmt() {
   [[ "$ERR" == *".tools/bin/shfmt"* ]] && [[ "$ERR" == *"scripts/tools.sh"* ]]
 }
 
-# Saída do shfmt em formato que o leitor não conhece: sai 2, nunca passa.
-case_json_inesperado() {
-  new_repo sem-tools
+# Instala em $REPO/.tools/bin/shfmt um falso com o corpo $1 (bash); $SHFMT_REAL
+# é o shfmt real.
+fake_shfmt() {
   mkdir -p "$REPO/.tools/bin"
-  printf '%s\n' '#!/usr/bin/env bash' 'cat > /dev/null' \
-    "printf '{\\n\\t\"Type\": \"FuncDecl\",\\n\\t\"Name\": {\\n}\\n'" > "$REPO/.tools/bin/shfmt"
+  printf '#!/usr/bin/env bash\nSHFMT_REAL=%q\n%s\n' "$REAL_TOOLS/bin/shfmt" "$1" > "$REPO/.tools/bin/shfmt"
   chmod +x "$REPO/.tools/bin/shfmt"
+}
+
+# Saída do shfmt em formato que o leitor não conhece, sem nada ou com código
+# diferente de 0 e 1: sai 2, nunca passa nem vira achado.
+case_json_inesperado() {
+  local key
+  new_repo sem-tools
   write_func f.sh 'a() {' 61
+  for key in Pos End Name Body; do
+    fake_shfmt "\"\$SHFMT_REAL\" \"\$@\" | sed 's/^\\t\\t\\t\\t\"$key\": {/\\t\\t\\t\\t\"Outro\": {/'"
+    run_check
+    [ "$STATUS" -eq 2 ] && [ -z "$OUT" ] && [[ "$ERR" == *"saída inesperada do shfmt"* ]] ||
+      { echo "  sem $key: código $STATUS"; return 1; }
+  done
+  fake_shfmt 'cat > /dev/null'
   run_check
-  [ "$STATUS" -eq 2 ] && [[ "$ERR" == *"shfmt"* ]]
+  [ "$STATUS" -eq 2 ] && [[ "$ERR" == *"saída inesperada do shfmt"* ]] || { echo "  saída vazia"; return 1; }
+  fake_shfmt 'exit 3'
+  run_check
+  [ "$STATUS" -eq 2 ] && [[ "$ERR" == *"shfmt falhou (código 3)"* ]] || { echo "  código 3"; return 1; }
+}
+
+# O .sh é lido como bash, mesmo com shebang de sh.
+case_shebang_sh() {
+  new_repo
+  { printf '#!/bin/sh\nfunction e {\n  [[ -n x ]]\n'; body 60; printf '}\n'; } > "$REPO/e.sh"
+  run_check
+  expect 1 "e.sh:2: função e com 61 linhas no corpo (limite 60)"$'\n'"total: 1 achado(s)"
 }
 
 case_corpo 'nome() {'; report "corpo 60/61 em nome() {" $?
@@ -194,6 +218,7 @@ case_crlf_bom; report "CRLF e BOM" $?
 case_nao_analisavel; report ".sh não analisável pelo shfmt" $?
 case_sem_shfmt; report "shfmt ausente sai 2 só com .sh" $?
 case_json_inesperado; report "saída do shfmt inesperada sai 2" $?
+case_shebang_sh; report "shebang de sh é lido como bash" $?
 
 if [ "$FAILED" -ne 0 ]; then
   exit 1
