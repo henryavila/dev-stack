@@ -54,7 +54,7 @@ O motor antigo cresceu como arquivos-deus (AP-3: `site/sync.sh` com 1.600 linhas
 
 **Núcleo.** É o Go de `internal/`, sem `_test.go`, sem `internal/testkit/` e sem código gerado. Gerado é o `.go` cuja primeira linha que não é vazia nem `//go:build` casa com `^// Code generated .* DO NOT EDIT\.$`. `cmd/` fica fora. Conta-se a linha do arquivo, com comentários e brancos.
 - **Teto total:** 15.000 linhas (decisão 19). Mudar o número exige ADR.
-- **Teto por pacote** (decidido pelo operador em 2026-12-15, D05-30): a tabela abaixo, 14.200 linhas distribuídas e 800 de reserva, conferida pelo `scripts/check-limits.sh`. Os números não têm base medida: a tabela é revista por ADR no fim do M1, com os números medidos, e cada ajuste antes disso também pede ADR. **Ainda não implementado (D06):** hoje o `check-limits.sh` confere só o teto total; a tabela entra no cartão de lints do D06.
+- **Teto por pacote** (decidido pelo operador em 2026-12-15, D05-30): a tabela abaixo, 14.200 linhas distribuídas e 800 de reserva, conferida pelo `scripts/check-limits.sh`. Os números não têm base medida: a tabela é revista por ADR no fim do M1, com os números medidos, e cada ajuste antes disso também pede ADR. **Implementado (D06):** os números estão em `scripts/limits/ceilings.tsv`, lida pelo `check-limits.sh`, com a linha `gatelint` de 1.500 do [ADR 0024](0024-analisador-proprio-do-gate.md) (item 5), fora do núcleo. Conta-se como no teto total (`.go` sem `_test.go` e sem gerado), por pasta exata, como a árvore fechada: `provider` (raiz) e `provider/php` são pacotes diferentes, e o subpacote e o `testdata/` não somam no pai. A linha com `/*` soma os subpacotes diretos, e `provider/*` confere também cada um contra 700. O achado diz o pacote, as linhas, o teto e o ADR (`internal/plan: 701 linhas de Go (teto 700, ADR 0002)`). Pacote sem linha (`cmd/devstack`, `internal/testkit`) não tem teto próprio; o total de 15.000 continua valendo. Tabela ausente, ilegível, vazia ou com linha fora do formato sai 2.
 
   | Pacote | Teto | Raciocínio |
   |---|---|---|
@@ -93,7 +93,7 @@ O motor antigo cresceu como arquivos-deus (AP-3: `site/sync.sh` com 1.600 linhas
 | Pacote de topo novo | passo "pacotes permitidos" do `scripts/gate.sh` | existe |
 | Subpacote novo (árvore fechada, D05-28) | o mesmo passo, com pacote exato, grafo do `go list` e symlink; casos em `scripts/gate-packages_test.sh` (árvore listada passa, subpacote e raiz fora da lista são achados, symlink é achado, linha inválida, acento em todo locale e NUL dão 2, última linha sem `\n` vale, auxiliar ausente dá 2) e em `scripts/gate-packages-grafo_test.sh` (`testdata/` importado no `cmd`, só no `windows` e por `_test.go`, módulo aninhado por `replace`, `replace` com `..`, por symlink de fora e em `testdata/.x/` são achados; `go list` que falha, pacote sem `Dir` (por um `go` falso), `realpath` que falha ou sai vazio, e `GOROOT` ou `GOMODCACHE` sobre arquivo rastreado dão 2; pasta com `..` é resolvida; biblioteca padrão e cache de módulos dentro da raiz sem arquivo rastreado e `replace` para fora ficam fora) | existe |
 | Teto total do núcleo | `scripts/check-limits.sh` (`MAX_CORE=15000`) | existe |
-| Teto por pacote | `scripts/check-limits.sh` | não existe; entra no D06 (D05-30) |
+| Teto por pacote | `scripts/check-limits.sh` com `scripts/limits/ceilings.tsv`; casos em `scripts/check-limits-go_test.sh` (cada pacote exato e o `gatelint` no teto passam e uma linha acima falha; `provider/*` no total e em cada um, `ui/*` e `platform/*` no total; subpacote, pai, `testdata/`, `_test.go` e gerado não contam; tabela ausente, ilegível ou fora do formato sai 2) | existe (D05-30) |
 | AP-2, AP-5, motor atrás de `tee` | lint com fixture negativa | não existe; entra no cartão de lints com o D06 (D05-27) |
 | Fonte única | job da CI que regenera e compara | não existe; deve nascer no cartão que criar o primeiro gerador (o schema do `config`, no D12, é o primeiro previsto) |
 
@@ -122,4 +122,4 @@ O motor antigo cresceu como arquivos-deus (AP-3: `site/sync.sh` com 1.600 linhas
 
 ## Em aberto
 
-Nenhum item. Os três que havia (D05-30, teto por pacote; D05-31, `app` importa `domain`; D05-33, cabeçalho de gerado forjado) foram decididos pelo operador em 2026-12-15 e estão na Decisão; o D05-30 diz "Ainda não implementado (D06)". O aceite deste ADR é do operador.
+Nenhum item. Os três que havia (D05-30, teto por pacote; D05-31, `app` importa `domain`; D05-33, cabeçalho de gerado forjado) foram decididos pelo operador em 2026-12-15 e estão na Decisão; o D05-30 foi implementado no D06. O aceite deste ADR é do operador.

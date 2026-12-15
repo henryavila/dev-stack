@@ -41,7 +41,7 @@ Este ADR registra, depois do fato, como `scripts/check-limits.sh`, `scripts/limi
   - O `check-limits` (`measure.awk`) dá como gerado só o `.go` cuja primeira linha que não é vazia nem `//go:build` casa `^// Code generated .* DO NOT EDIT\.$`. Esse arquivo fica fora do limite de linhas e do núcleo.
   - O golangci-lint, com `generated: strict`, segue a convenção do Go (`ast.IsGenerated`): o cabeçalho vale em qualquer comentário antes da linha `package`. O arquivo gerado fica fora de todos os linters, inclusive do `funlen`.
   - Consequência: um `.go` com licença, linha vazia e depois o cabeçalho de gerado é medido pelo `check-limits` (arquivo e núcleo), mas o `funlen` não o vê, e uma função de 61 linhas nele passa.
-  - **O `check-limits` acusa o cabeçalho fora da primeira linha útil** (decidido pelo operador em 2026-12-15, D05-32): o `.go` com o cabeçalho de gerado num comentário antes do `package`, mas fora da primeira linha útil, é achado do `check-limits`. A brecha do `funlen` fecha sem mudar o golangci; um gerado legítimo com licença antes do cabeçalho põe o cabeçalho na primeira linha. **Ainda não implementado (D06):** um caso no `measure.awk` e um teste, no cartão de lints do D06; até lá, a brecha fica aberta.
+  - **O `check-limits` acusa o cabeçalho fora da primeira linha útil** (decidido pelo operador em 2026-12-15, D05-32): o `.go` com o cabeçalho de gerado num comentário antes do `package`, mas fora da primeira linha útil, é achado do `check-limits`. A brecha do `funlen` fecha sem mudar o golangci; um gerado legítimo com licença antes do cabeçalho põe o cabeçalho na primeira linha. **Implementado (D06):** o `measure.awk` percorre os comentários e brancos antes do `package` (o `package` dentro de `/* */` não para a busca) e acusa a primeira linha que termina com `// Code generated .* DO NOT EDIT.` fora da primeira linha útil, inclusive com recuo ou dentro de `/* */`: achado "cabeçalho de gerado fora da primeira linha útil (ADR 0015)". O arquivo continua medido. O mesmo texto na linha do `package`, depois dela ou dentro de uma função não é gerado nem achado. Verificado em `scripts/check-limits-go_test.sh` e no caso do gerado de `scripts/check-limits_test.sh`.
   - **Cabeçalho forjado** (decidido pelo operador em 2026-12-15, D05-33): limite aceito até existir código gerado. Um `.go` escrito à mão com o cabeçalho na primeira linha útil foge dos limites e do núcleo; a recusa fica com o verificador de governança ([ADR 0017](0017-governanca-protegida.md)). O [ADR 0002](0002-dependencias-nucleo-e-teto-por-pacote.md) segue a mesma posição. Só texto.
   - Nenhuma outra exclusão existe.
 - **Função `.awk`:** o `.awk` tem só o teto de arquivo (D05-21, abaixo).
@@ -66,10 +66,11 @@ Este ADR registra, depois do fato, como `scripts/check-limits.sh`, `scripts/limi
 ## Como é verificado
 
 - `scripts/check-limits_test.sh`, `scripts/check-limits-sh_test.sh` e `scripts/check-limits-ps1_test.sh`: 400 passa e 401 falha em cada linguagem (inclusive `.awk` e shell sem `.sh`, pelo shebang ou em `scripts/hooks/`), 150 e 151 no hook, 15.000 e 15.001 no núcleo, gerado só no cabeçalho exato e só em `.go`, as formas de PowerShell que viram achado, shfmt ausente sai 2.
+- `scripts/check-limits-go_test.sh`: o cabeçalho de gerado depois de licença e linha vazia, dentro de `/* */` ou depois de um `package` em comentário é achado; na primeira linha útil é gerado; depois do `package` não é nada (D05-32). Os casos do teto por pacote estão no [ADR 0002](0002-dependencias-nucleo-e-teto-por-pacote.md).
 - `scripts/shell-shebang_test.sh`: o reconhecimento do shebang de shell, comum ao `check-limits` e ao shellcheck do gate.
 - `scripts/gate-go_test.sh`: `funlen` com 60 passa e 61 falha, comentários contam.
 - `scripts/check-coverage_test.sh` e `scripts/check-coverage-pacote_test.sh`: abaixo e acima de 90%, 90,0% exato, 89,95%, sem teste, teste quebrado, cgo, alvo fixo, host não linux e sem compilador C saem 2.
-- Os números vivem em `check-limits.sh` (`MAX_FILE`, `MAX_FUNC`, `MAX_HOOK`, `MAX_CORE`), em `check-coverage.sh` (`MIN_TENTHS`, `PACKAGES`) e no `.golangci.yml`. Os três são caminhos de governança: mudar exige a aprovação assinada do ADR 0017. O verificador de governança não reconhece um número afrouxado; quem confere é a revisão, contra este ADR.
+- Os números vivem em `check-limits.sh` (`MAX_FILE`, `MAX_FUNC`, `MAX_HOOK`, `MAX_CORE`), em `scripts/limits/ceilings.tsv` (o teto por pacote do ADR 0002), em `check-coverage.sh` (`MIN_TENTHS`, `PACKAGES`) e no `.golangci.yml`. Os três são caminhos de governança: mudar exige a aprovação assinada do ADR 0017. O verificador de governança não reconhece um número afrouxado; quem confere é a revisão, contra este ADR.
 
 ## Consequências
 
@@ -94,4 +95,4 @@ Este ADR registra, depois do fato, como `scripts/check-limits.sh`, `scripts/limi
 
 ## Em aberto
 
-Nenhum item. Os dois que havia (D05-32, as duas regras de gerado, e D05-33, cabeçalho forjado) foram decididos pelo operador em 2026-12-15 e estão na Decisão; o D05-32 diz "Ainda não implementado (D06)". O aceite deste ADR é do operador.
+Nenhum item. Os dois que havia (D05-32, as duas regras de gerado, e D05-33, cabeçalho forjado) foram decididos pelo operador em 2026-12-15 e estão na Decisão; o D05-32 foi implementado no D06. O aceite deste ADR é do operador.
