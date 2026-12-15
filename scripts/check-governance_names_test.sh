@@ -104,6 +104,31 @@ case_yaml_nao_suportado() {
   done
 }
 
+# Outras formas em que o nome escaparia da leitura por linha: name: por
+# alias, com escape entre aspas duplas, com aspas que não fecham na linha ou
+# com o valor na linha seguinte, corpo do job em fluxo e workflow inteiro em
+# fluxo (JSON), sem jobs: na coluna 0.
+case_yaml_nao_suportado_outras() {
+  local -a wf
+  local i
+  for i in 1 2 3 4 5 6; do
+    case "$i" in
+      1) wf=('env: {N: &n governance-verifier}' 'jobs:' '  lint:' '    name: *n') ;;
+      2) wf=('jobs:' '  lint:' '    name: "governance-\u0076erifier"') ;;
+      3) wf=('jobs:' '  lint:' '    name: "governance-' '      verifier"') ;;
+      4) wf=('jobs:' '  lint:' '    name:' '      governance-verifier') ;;
+      5) wf=('jobs:' '  lint:' '    {name: governance-verifier, runs-on: ubuntu-latest}') ;;
+      6) wf=('{"jobs": {"lint": {"name": "governance-verifier"}}}') ;;
+    esac
+    new_fixture
+    w .github/workflows/outro.yml "${wf[@]}"
+    pr_commit
+    sign operador
+    run_gov
+    expect 1 yaml-nao-suportado || { OUT="caso $i: $OUT"; return 1; }
+  done
+}
+
 # Um workflow comum (sequência compacta, name: com aspas e comentário, chaves
 # entre aspas) continua aceito; um workflow em fluxo que já estava na base e
 # que o PR não toca não trava o PR.
@@ -198,6 +223,7 @@ case_homonimo_so_name_de_job; report "R4 só olha o name: do job" $?
 case_homonimo_so_id_e_name; report "F12 R4 ignora o nome citado em comentário ou comando" $?
 case_jobs_entre_aspas; report "R4 com 'jobs': ou \"jobs\": entre aspas" $?
 case_yaml_nao_suportado; report "R4 recusa jobs ou job em fluxo e name: em bloco" $?
+case_yaml_nao_suportado_outras; report "R4 recusa name: por alias, escape, aspas abertas, valor abaixo, corpo e workflow em fluxo" $?
 case_yaml_comum_e_base; report "R4 aceita workflow comum e workflow em fluxo intocado da base" $?
 case_name_fora_de_jobs; report "R4 ignora name: em defaults: ou env: do workflow" $?
 case_domain; report "R5 internal/domain" $?
