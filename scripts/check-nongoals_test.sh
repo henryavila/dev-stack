@@ -50,7 +50,7 @@ import "os/exec"
 func f() { _ = exec.Command("wp", "core", "install") }
 var s = "sh -c 'wp plugin list'"
 func runWP() { wp := 1; _ = wp }
-var t = []string{"wpa_supplicant", "WPA2", "awp", "wps", "wp-cli.phar"}
+var t = []string{"wpa", "wpa_supplicant", "WPA2", "awp", "wps", "wp-cli.phar"}
 EOF
   printf 'package x\n' | put internal/wp/cli.go
   run_check
