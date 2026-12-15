@@ -69,6 +69,7 @@ write_funcs() {
 
 # Teste em $1 do pacote $2 que chama F0.
 write_test() {
+  mkdir -p "$(dirname "$REPO/$1")"
   printf 'package %s\n\nimport "testing"\n\nfunc TestF(t *testing.T) {\n\tif F0() != 0 {\n\t\tt.Fatal("F0")\n\t}\n}\n' \
     "$2" > "$REPO/$1"
 }
