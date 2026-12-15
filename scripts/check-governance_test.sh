@@ -347,6 +347,28 @@ case_falha_inesperada() {
   [ -z "$(ls -A "$td")" ]
 }
 
+# F04: a fixture e o verificador não deixam nada no TMPDIR, nem as chaves
+# privadas de teste.
+case_temporarios_limpos() {
+  local td script
+  td="$(new_tmp)"
+  script="$(new_tmp)/smoke.sh"
+  cat > "$script" <<'EOF'
+source "$1"
+new_fixture
+w scripts/util.sh '#!/usr/bin/env bash' 'echo util 2'
+pr_commit
+sign operador
+run_gov --event "$(event_file dono/devstack dono/devstack)"
+[ "$STATUS" -eq 0 ] || exit 1
+mark="$(new_tmp)/marcador"
+: > "$mark"
+EOF
+  env TMPDIR="$td" CHECK="$CHECK" bash "$script" "$SCRIPT_DIR/governance/test-fixture.sh" \
+    > /dev/null 2>&1 || return 1
+  [ -z "$(ls -A "$td")" ]
+}
+
 case_sem_governanca; report "PR sem caminho de governança é aceito" $?
 case_fork; report "R1 PR de fork é recusado" $?
 case_scripts_assinado; report "R2 scripts/ com head assinado pela chave do base" $?
@@ -375,6 +397,7 @@ case_argumentos_ausentes; report "argumentos ausentes saem 2" $?
 case_sha_inexistente; report "SHA inexistente ou inválido sai 2" $?
 case_evento_invalido; report "evento inválido ou jq ausente sai 2" $?
 case_falha_inesperada; report "falha inesperada sai 2 e limpa o temporário" $?
+case_temporarios_limpos; report "F04 fixture e verificador não deixam temporário" $?
 
 if [ "$FAILED" -ne 0 ]; then
   exit 1
