@@ -57,7 +57,7 @@ O `scripts/tools.sh` baixa para `.tools/` (fora do git) e confere o SHA-256 de c
 
 - O hook, a CI e o agente rodam o mesmo comando e veem o mesmo resultado, salvo o `check-terms`, que na CI muda de job.
 - Trocar uma versão é mudar `scripts/tools.versions`, com o SHA-256 novo, num PR de governança.
-- O gate só roda completo num host Linux x86_64: em outro, as ferramentas faltam e ele sai 2. O `check-coverage` ainda exige compilador C (ADR 0015).
+- O gate só roda completo num host Linux x86_64: em outro, as ferramentas faltam e ele sai 2. O `check-coverage` também sai 2 num Linux sem compilador C quando um pacote medido usa cgo ou importa `net` (ADR 0015).
 - O `go test` roda só no GOOS nativo. Os outros GOOS passam por `go vet` e `golangci-lint`, sem executar teste.
 - O gate roda todos os passos sempre: fica lento à medida que os testes de scripts crescem.
 

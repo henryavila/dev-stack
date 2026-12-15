@@ -17,11 +17,11 @@ Este ADR registra, depois do fato, como `scripts/check-limits.sh`, `scripts/limi
 | Limite | Valor | Onde vale |
 |---|---|---|
 | Linhas por arquivo | ≤ 400 | `.go`, `.sh`, `.ps1`, `.psm1`, `.psd1` rastreados |
-| Linhas de corpo por função | ≤ 60 | Go (`funlen`), `.sh` (shfmt) e PowerShell (`measure.awk`) |
+| Linhas de corpo por função | ≤ 60 (até 62 linhas físicas) | Go (`funlen`), `.sh` (shfmt) e PowerShell (`measure.awk`) |
 | Linhas de hook | ≤ 150 | `.sh` sob `catalog/` ou `packs/` |
 | Núcleo | ≤ 15.000 linhas de Go | `.go` sob `internal/`, sem `_test.go`, sem `internal/testkit/` e sem gerado; o teto por pacote é do ADR 0002 |
 
-**Como conta uma função.** O corpo são as linhas entre a linha da definição e a da `}` final, sem as duas, com comentários e linhas em branco. A regra é a mesma nas três linguagens:
+**Como conta uma função.** O corpo são as linhas entre a linha da definição e a da `}` final, sem as duas, com comentários e linhas em branco. Corpo ≤ 60, ou seja, até 62 linhas físicas contando a definição e a `}`. A regra é a mesma nas três linguagens:
 - **Go:** `funlen` com `lines: 60`, `statements: -1` (sem limite de instruções) e `ignore-comments: false`.
 - **`.sh`:** o `.tools/bin/shfmt` lê o arquivo como bash (`-ln bash --to-json`) e cada `FuncDecl` dá a linha de início e de fim. Uma `{` na linha seguinte à definição conta no corpo. Heredoc, string, nome com qualquer caractere e definição no meio da linha ficam com o parser. Um `.sh` que o shfmt não lê é achado "não analisável pelo shfmt" na linha 1.
 - **PowerShell:** tokenização simples, sem parser. Strings, here-strings e comentários viram brancos antes de contar chaves. A definição é `function` ou `filter` (sem caixa), seguida de nome, `(...)` opcional na mesma linha e `{`; vale também `$function:Nome = {` e `${function:Nome} = {`. O que a tokenização não sabe medir é achado e nunca passa: chave sem par, `$(` em string de aspas duplas, aspas tipográficas fora de comentário, `#` colado em token, `class`, `workflow` e `configuration` (também depois de atributo), definição com parâmetros em várias linhas e escrita no drive `function:` de outra forma (`Set-Item`, `New-Item`, `si`, `ni`, `+=`).
@@ -29,7 +29,11 @@ Este ADR registra, depois do fato, como `scripts/check-limits.sh`, `scripts/limi
 **Como conta um arquivo.** As linhas do arquivo da árvore de trabalho; a última conta mesmo sem `\n`; BOM UTF-8 e o CR do fim da linha são tirados. CR sem LF é achado "fim de linha CR sem LF". `.go` tem a extensão com caixa (o Go só compila `.go`); `.sh` e PowerShell, em qualquer caixa. Symlink, submódulo e arquivo rastreado que sumiu da árvore não são medidos.
 
 **O que fica de fora.**
-- **Gerado:** só `.go` cuja primeira linha que não é vazia nem `//go:build` casa `^// Code generated .* DO NOT EDIT\.$`. Fica fora de todos os limites e do núcleo; o golangci-lint usa a mesma regra (`generated: strict`). Nenhuma outra exclusão existe.
+- **Gerado:** há duas regras, e elas não são iguais.
+  - O `check-limits` (`measure.awk`) dá como gerado só o `.go` cuja primeira linha que não é vazia nem `//go:build` casa `^// Code generated .* DO NOT EDIT\.$`. Esse arquivo fica fora do limite de linhas e do núcleo.
+  - O golangci-lint, com `generated: strict`, segue a convenção do Go (`ast.IsGenerated`): o cabeçalho vale em qualquer comentário antes da linha `package`. O arquivo gerado fica fora de todos os linters, inclusive do `funlen`.
+  - Consequência: um `.go` com licença, linha vazia e depois o cabeçalho de gerado é medido pelo `check-limits` (arquivo e núcleo), mas o `funlen` não o vê, e uma função de 61 linhas nele passa. A brecha está em "Em aberto".
+  - Nenhuma outra exclusão existe.
 - **`.awk`:** não é medido. Os programas awk do gate (`scripts/limits/measure.awk`, `scripts/nongoals/scan.awk` e os de `scripts/governance/`) ficam fora dos limites. É um limite aceito; a decisão está em "Em aberto".
 - Arquivo sem uma das extensões acima, inclusive script com shebang e sem extensão (`scripts/hooks/*`).
 
@@ -38,7 +42,7 @@ Este ADR registra, depois do fato, como `scripts/check-limits.sh`, `scripts/limi
 - Cada pacote dessas pastas e dos subpacotes, com `.go` que não é teste, precisa de cobertura de instruções ≥ 90,0%, medida por `go test -coverprofile` do próprio pacote. A comparação é em inteiros, sem arredondar: 89,95% falha.
 - Pacote sem teste conta 0,0%. `go test` que falha é achado. Perfil sem bloco, com instruções no pacote (`TestMain` que não chama `m.Run`), conta 0,0%. Pasta com `.go` de produção que o build exclui no linux é achado.
 - Pasta que não existe sai como linha informativa, sem achado. Hoje nenhuma das três existe.
-- Alvo fixo: `GOOS=linux`, `CGO_ENABLED=1`, `GOARCH` do host, com o Go de `.tools/bin` e `GOTOOLCHAIN=local`, `GOFLAGS=''`, `GOENV=off`, `GOWORK=off`. Num host que não é linux, sai 2 sem medir. Sem compilador C no `PATH`, o `go test` com cgo falha e o verificador sai 2, porque é o ambiente.
+- Alvo fixo: `GOOS=linux`, `CGO_ENABLED=1`, `GOARCH` do host, com o Go de `.tools/bin` e `GOTOOLCHAIN=local`, `GOFLAGS=''`, `GOENV=off`, `GOWORK=off`. Num host que não é linux, sai 2 sem medir. Sem compilador C no `PATH`, o `go test` de um pacote com cgo, ou que importa `net`, falha com "C compiler ... not found"; o verificador reconhece essa mensagem e sai 2, porque é o ambiente. Pacote sem cgo e sem `net` é medido normalmente sem compilador C.
 
 **Códigos.** Os dois verificadores saem 0 sem achado, 1 com achado e 2 quando não conseguem medir (fora de repositório, argumento, ferramenta ausente, `git ls-files` ou `go list` que falha, saída inesperada do shfmt ou do awk).
 
@@ -54,7 +58,7 @@ Este ADR registra, depois do fato, como `scripts/check-limits.sh`, `scripts/limi
 - Arquivo-deus e função longa param no gate, em qualquer das linguagens do produto.
 - O shfmt passa a ser ferramenta do gate só para medir funções `.sh`.
 - PowerShell com forma que a tokenização não entende não passa: o autor reescreve em forma simples. É mais rígido que o necessário, de propósito.
-- A cobertura só é medida num host Linux com compilador C. Em outro host, o gate sai 2.
+- A cobertura só é medida num host Linux; em outro, o verificador sai 2. Num Linux sem compilador C, sai 2 quando algum pacote medido usa cgo ou importa `net`.
 - Um `.go` escrito à mão com o cabeçalho de gerado forjado foge dos limites. O verificador de governança recusa linha nova com esse cabeçalho sem ADR no mesmo PR (ADR 0017), mas um arquivo forjado com ADR passaria.
 - Os limites leem a árvore de trabalho, não o índice. No `pre-commit`, um arquivo com mudanças fora do índice é medido como está no disco.
 
@@ -77,3 +81,7 @@ Este ADR registra, depois do fato, como `scripts/check-limits.sh`, `scripts/limi
 3. **Cabeçalho de gerado forjado.** Hoje a recusa depende do ADR 0017.
    - Opção A, aceitar o limite como está (recomendada até existir código gerado): sem custo.
    - Opção B, exigir que todo gerado venha de um `//go:generate` rastreado: mais forte; custa um verificador novo.
+4. **As duas regras de gerado divergem.** O golangci aceita o cabeçalho em qualquer comentário antes do `package`; o `check-limits`, só na primeira linha útil. Uma função longa escapa do `funlen` num arquivo que o `check-limits` mede.
+   - Opção A, o `check-limits` acusa como achado o `.go` com o cabeçalho de gerado fora da primeira linha útil (recomendada): fecha a brecha sem mudar o golangci; custa um caso no `measure.awk` e um teste; um gerado legítimo com licença antes teria de pôr o cabeçalho na primeira linha.
+   - Opção B, o `check-limits` adota a regra do Go: as duas regras ficam iguais, mas o arquivo com licença antes do cabeçalho também sai do limite de linhas; a brecha passa a depender só do ADR 0017.
+   - Opção C, medir funções Go também no `check-limits`, sem depender do golangci: mais forte; pede um parser de Go no verificador.
