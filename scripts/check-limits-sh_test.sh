@@ -210,6 +210,15 @@ case_shebang_sh() {
   expect 1 "e.sh:2: função e com 61 linhas no corpo (limite 60)"$'\n'"total: 1 achado(s)"
 }
 
+# A extensão .sh é comparada sem caixa, como a do PowerShell.
+case_extensao_sem_caixa() {
+  new_repo
+  awk 'BEGIN { for (i = 1; i <= 401; i++) print "# " i }' > "$REPO/A.SH"
+  write_func b.Sh 'b() {' 61
+  run_check
+  expect 1 "A.SH: 401 linhas (limite 400)"$'\n'"b.Sh:1: função b com 61 linhas no corpo (limite 60)"$'\n'"total: 2 achado(s)"
+}
+
 case_corpo 'nome() {'; report "corpo 60/61 em nome() {" $?
 case_corpo 'function nome {'; report "corpo 60/61 em function nome {" $?
 case_corpo 'function nome() {'; report "corpo 60/61 em function nome() {" $?
@@ -223,6 +232,7 @@ case_nao_analisavel; report ".sh não analisável pelo shfmt" $?
 case_sem_shfmt; report "shfmt ausente sai 2 só com .sh" $?
 case_json_inesperado; report "saída do shfmt inesperada sai 2" $?
 case_shebang_sh; report "shebang de sh é lido como bash" $?
+case_extensao_sem_caixa; report "extensão .sh sem caixa" $?
 
 if [ "$FAILED" -ne 0 ]; then
   exit 1
