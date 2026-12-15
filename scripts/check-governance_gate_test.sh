@@ -82,6 +82,30 @@ case_gate_nao_lido() {
   gate_loses '/^CHECKS=/a unset "CHECKS[1]"' check-a.sh
 }
 
+# Laço e continuação que o awk não acompanha falham fechado (F4).
+case_laco_e_continuacao() {
+  local ed
+  for ed in 's/^run_step "go test"/done\n&/' "\$a for x in a; do" \
+    's/^run_step "go test"/echo \\\n&/' "s/^run_step \"go test\"/x=\"a\\n&/;\$a \""; do
+    gate_pr "$ed"
+    expect 1 gate-nao-suportado || { OUT="$ed: $OUT"; return 1; }
+  done
+  # \ no fim de um comentário não continua a linha.
+  gate_pr 's/^run_step "go test"/# fim \\\n&/'
+  expect 0
+}
+
+# Laço de dentro que reusa a variável: o nome sai da lista dele; lista que o
+# awk não conhece (palavra com $, array que não é literal) tira o passo.
+case_laco_aninhado_e_lista() {
+  gate_loses "s/^  run_step \"\\\$c\"/  for c in outro; do\n&\n  done/" check-a.sh || return 1
+  gate_loses "s/^  run_step \"\\\$c\"/  for c in \"\$@\"; do\n&\n  done/" check-a.sh || return 1
+  gate_loses "s/^for c in \"\\\${CHECKS\\[@\\]}\"; do\$/for c in check-a.sh check-b.sh \$EXTRA; do/" \
+    check-a.sh || return 1
+  gate_loses "s/^for c in \"\\\${CHECKS\\[@\\]}\"; do\$/for c in \"\${OUTRO[@]}\" check-a.sh check-b.sh; do/" \
+    check-a.sh
+}
+
 # Um base que o awk não lê também trava: a comparação não teria o que ler.
 case_base_nao_lida() {
   new_fixture
@@ -135,6 +159,8 @@ case_passo_renomeado; report "D05-94 passo renomeado" $?
 case_linha_editada_no_passo; report "D05-94 linha editada dentro de um passo é aceita" $?
 case_passo_novo; report "D05-94 passo novo é aceito" $?
 case_gate_nao_lido; report "D05-94 gate.sh que o awk não lê falha fechado" $?
+case_laco_e_continuacao; report "D05-94 done solto, laço sem done, continuação e aspas abertas falham fechado" $?
+case_laco_aninhado_e_lista; report "D05-94 laço que reusa a variável e lista desconhecida tiram o passo" $?
 case_base_nao_lida; report "D05-94 gate.sh da base que o awk não lê falha fechado" $?
 case_com_adr; report "D05-94 passo removido com ADR novo segue para o R2" $?
 case_gate_real; report "D05-94 gate.sh real é lido e o passo de um array dele é contado" $?

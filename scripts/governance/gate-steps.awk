@@ -11,12 +11,33 @@
 # "u <o quê> (linha N)", para o R3 recusar em vez de aceitar sem ler:
 # run_step fora do começo da linha (e que não seja a definição run_step()),
 # sem nome na linha, com nome de aspas que não fecham, com \, ` ou $(, ou
-# colado a outra palavra; linha que continua a anterior (\ no fim) e cita
-# run_step; here-document (<<); laço numa linha só (do ou done no meio da
+# colado a outra palavra; linha que continua a anterior (\ no fim, fora de
+# comentário) e cita run_step; texto de várias linhas (aspas abertas no fim
+# da linha); here-document (<<); laço numa linha só (do ou done no meio da
 # linha); done sem laço aberto e laço sem done.
 # Uso: LC_ALL=C awk -f gate-steps.awk < gate.sh
 function bad(what, n) { print "u " what " (linha " n ")" }
-function code(s) { sub(/(^|[ \t])#.*$/, "", s); sub(/[ \t]+$/, "", s); return s }
+# Código da linha, sem o comentário (# no começo de uma palavra, fora de
+# aspas) e sem os espaços do fim. oq: a linha acaba com aspas abertas; bs: a
+# linha acaba com \ fora de aspas e de comentário (continua na seguinte).
+function code(s,   i, n, ch, q, o, prev) {
+  q = ""; o = ""; prev = " "; bs = 0
+  n = length(s)
+  for (i = 1; i <= n; i++) {
+    ch = substr(s, i, 1)
+    if (q == "'") { o = o ch; if (ch == "'") q = ""; continue }
+    if (ch == "\\") { o = o substr(s, i, 2); bs = i == n; i++; prev = "x"; continue }
+    if (q == "\"") { o = o ch; if (ch == "\"") q = ""; continue }
+    if (ch == "#" && prev ~ /[ \t;&|()]/) break
+    if (ch == "'" || ch == "\"") q = ch
+    o = o ch
+    prev = ch
+  }
+  oq = q != ""
+  if (oq) bs = 0
+  sub(/[ \t]+$/, "", o)
+  return o
+}
 function count(s, re,   n) {
   n = 0
   while (match(s, re)) { n++; s = substr(s, RSTART + RLENGTH) }
@@ -30,7 +51,7 @@ function literal(w) {
 # Arrays A=(...) literais: an[A] itens (-1 desconhecido), ai[A, k].
 function arrays(   i, c, a, body, n, w, k, v) {
   for (i = 1; i <= NR; i++) {
-    c = code(line[i])
+    c = cl[i]
     if (!match(c, /^[ \t]*[A-Za-z_][A-Za-z0-9_]*=\(/)) continue
     a = substr(c, 1, RLENGTH - 2)
     sub(/^[ \t]*/, "", a)
@@ -49,7 +70,7 @@ function arrays(   i, c, a, body, n, w, k, v) {
   for (a in an) {
     n = 0
     for (i = 1; i <= NR; i++) {
-      c = code(line[i])
+      c = cl[i]
       n += count(c, "(^|[^A-Za-z0-9_])" a "([^A-Za-z0-9_]|$)")
       n -= count(c, "\\$\\{#?" a "\\[@\\]\\}")
     }
@@ -144,12 +165,13 @@ function step(raw, n,   s, q, e, name, after) {
 { sub(/\r$/, ""); line[NR] = $0 }
 END {
   VAR = "\\$(\\{[A-Za-z_][A-Za-z0-9_]*\\}|[A-Za-z_][A-Za-z0-9_]*)"
+  for (i = 1; i <= NR; i++) { cl[i] = code(line[i]); co[i] = oq; cb[i] = bs }
   arrays()
   word = "(^|[^A-Za-z0-9_])run_step([^A-Za-z0-9_]|$)"
   for (i = 1; i <= NR; i++) {
-    c = code(line[i])
-    if (cont && c ~ word) bad("run_step em linha que continua a anterior (\\ no fim)", i)
-    cont = line[i] ~ /\\$/
+    c = cl[i]
+    if (cb[i - 1] && c ~ word) bad("run_step em linha que continua a anterior (\\ no fim)", i)
+    if (co[i]) bad("texto de várias linhas (aspas abertas no fim da linha)", i)
     if (c == "") continue
     if (c ~ /(^|[^<])<<([^<]|$)/) bad("here-document (<<)", i)
     if (c ~ /[;&|][ \t]*done([ \t;&|<>)]|$)/ || c ~ /;[ \t]*do[ \t]+[^ \t]/) bad("laço numa linha só (do ou done no meio da linha)", i)

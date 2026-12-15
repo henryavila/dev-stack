@@ -36,7 +36,7 @@ Uma entrada nova numa subpasta muda a lista no mesmo commit. **Ainda não implem
 |---|---|---|
 | `scripts/limits/` | `measure.awk` | `check-limits.sh` (`awk -f`) |
 | `scripts/nongoals/` | `rules.txt` (tabela), `rules.awk`, `scan.awk`, `gomod.awk`; `test-helpers.sh` | `check-nongoals.sh`; o `test-helpers.sh` só pelos testes, por `source` |
-| `scripts/governance/` | `controls.sh`, `paths.sh` (bibliotecas por `source`), os `.awk`, `disabling-lines.tsv`, `shellcheck-allowed.txt` (lista do D05-07, ADR 0017); `test-fixture.sh` | `check-governance.sh` (ADR 0017); o `test-fixture.sh` só pelos testes |
+| `scripts/governance/` | `controls.sh`, `names.sh`, `paths.sh` (bibliotecas por `source`), os `.awk`, `disabling-lines.tsv`, `shellcheck-allowed.txt` (lista do D05-07, ADR 0017); `test-fixture.sh` | `check-governance.sh` (ADR 0017); o `test-fixture.sh` só pelos testes |
 | `scripts/terms/` | `objects.sh` (biblioteca por `source`, só no modo `--objects`) | `check-terms.sh` (ADR 0016) |
 | `scripts/gate/` | `packages.sh` (biblioteca por `source`: o passo "pacotes permitidos", ADR 0002) | `gate.sh` (ADR 0014) |
 
@@ -52,7 +52,7 @@ Nessas pastas, os `.sh`, `.awk`, `.txt` e `.tsv` estão em 100644. Os arquivos d
 **Decididos pelo operador para as subpastas:**
 - **Teste em subpasta** (decidido pelo operador em 2026-12-15, D05-24): o gate recusa `*_test.sh` em subpasta de `scripts/`, que hoje passa pelo shellcheck e nunca roda, sem aviso. Todo teste mora na raiz, como hoje. **Ainda não implementado:** entra, com um caso de teste, na próxima leva de código; hoje não há nenhum.
 - **Nome das bibliotecas de teste das subpastas** (decidido pelo operador em 2026-12-15, D05-25): `nongoals/test-helpers.sh` e `governance/test-fixture.sh` ficam com os nomes de hoje, porque moram na subpasta do verificador. O padrão `*_testlib.sh` vale para a raiz de `scripts/`.
-- **`check-governance.sh` sem `governance/`** (decidido pelo operador em 2026-12-15, D05-26): o verificador confere as bibliotecas antes do `source` e sai 2, "incompleto", como o `gate.sh` e o `check-terms.sh`. **Feito:** antes de qualquer verificação, o `check-governance.sh` confere que cada auxiliar de `scripts/governance/` que ele usa (as bibliotecas, os `.awk`, o `.tsv` e a lista do D05-07) existe e é arquivo regular, sem link; carrega as bibliotecas com `source ... || incomplete` e confere que as funções que chama existem. Qualquer falha sai 2, sem nada no stdout. Verificado em `scripts/check-governance_libs_test.sh`, sobre uma cópia do verificador: auxiliar ausente, auxiliar que é pasta ou link, biblioteca com erro de sintaxe, que sai com `return` ou que não define as funções → 2.
+- **`check-governance.sh` sem `governance/`** (decidido pelo operador em 2026-12-15, D05-26): o verificador confere as bibliotecas antes do `source` e sai 2, "incompleto", como o `gate.sh` e o `check-terms.sh`. **Feito:** antes de qualquer verificação, o `check-governance.sh` confere que cada auxiliar de `scripts/governance/` que ele usa (as bibliotecas, os `.awk`, o `.tsv` e a lista do D05-07) existe, é legível e é arquivo regular, sem link; carrega as bibliotecas com `source ... || incomplete` e confere que as funções que chama existem. Qualquer falha sai 2, sem nada no stdout. Verificado em `scripts/check-governance_libs_test.sh`, sobre uma cópia do verificador: auxiliar ausente, ilegível (modo 000), auxiliar que é pasta ou link, biblioteca com erro de sintaxe, que sai com `return` ou que não define as funções → 2.
 
 ## Como é verificado
 

@@ -269,6 +269,39 @@ case_gate_reservado() {
   expect 0
 }
 
+# D05-90: gate só como palavra inteira; aggregate, delegate e gateway não.
+case_gate_palavra() {
+  local n
+  for n in aggregate 'delegate (linux)' gateway gate_x; do
+    new_fixture
+    w .github/workflows/outro.yml 'on: pull_request' 'jobs:' '  outro:' "    name: $n" \
+      '    runs-on: ubuntu-latest' '    steps:' '      - run: "true"'
+    pr_commit
+    sign operador
+    run_gov
+    expect 0 || { OUT="$n: $OUT"; return 1; }
+  done
+  gate_refused .github/workflows/outro.yml '  outro:' '    name: x-gate' '    runs-on: ubuntu-latest'
+}
+
+# name: de job com ${{ }} vira outro nome ao rodar: recusado em todo workflow.
+case_name_calculado() {
+  local wf
+  for wf in .github/workflows/outro.yml .github/workflows/ci.yml; do
+    new_fixture
+    if [ "$wf" = .github/workflows/ci.yml ]; then
+      sed -i "s/^    name: lint\$/    name: \${{ github.event.x }}/" "$REPO/$wf"
+    else
+      w "$wf" 'on: pull_request' 'jobs:' '  outro:' "    name: 'x \${{ matrix.n }}'" \
+        '    runs-on: ubuntu-latest'
+    fi
+    pr_commit
+    sign operador
+    run_gov
+    expect 1 job-homonimo && [[ "$OUT" == *"é calculado"* ]] || { OUT="$wf: $OUT"; return 1; }
+  done
+}
+
 # O ci.yml e o governance.yml reais passam no R4 (e o ci.yml alterado não
 # tem YAML que o leitor recusa).
 case_gate_ci_atual() {
@@ -343,6 +376,8 @@ case_yaml_aspas; report "R4 lê '' em aspas simples e recusa escape em aspas dup
 case_yaml_comum_e_base; report "R4 aceita workflow comum e workflow em fluxo intocado da base" $?
 case_name_fora_de_jobs; report "R4 ignora name: em defaults: ou env: do workflow" $?
 case_gate_reservado; report "D05-90 gate reservado fora do job gate do ci.yml" $?
+case_gate_palavra; report "D05-90 gate só como palavra inteira" $?
+case_name_calculado; report "R4 name: de job com \${{ }} é recusado" $?
 case_gate_ci_atual; report "D05-90 o ci.yml e o governance.yml reais passam no R4" $?
 case_domain; report "R5 internal/domain" $?
 case_pacote_de_topo_internal; report "R5 pacote de topo novo em internal/" $?

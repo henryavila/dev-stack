@@ -11,21 +11,6 @@ CHECK="$SCRIPT_DIR/check-governance.sh"
 # shellcheck source-path=SCRIPTDIR source=governance/test-fixture.sh
 source "$SCRIPT_DIR/governance/test-fixture.sh"
 
-# $1: edição do ci.yml (sed) que desliga um controle.
-r3_workflow() {
-  new_fixture
-  sed -i "$1" "$REPO/.github/workflows/ci.yml"
-  pr_commit
-  sign operador
-  run_gov
-  expect 1 controle-desligado || return 1
-  add_adr
-  pr_commit
-  sign operador
-  run_gov
-  expect 0
-}
-
 case_job_removido() { r3_workflow "/^  lint:/,\$d"; }
 case_job_if_false() { r3_workflow "s/^  test:\$/  test:\n    if: \${{ false }}/"; }
 case_job_continue_on_error() { r3_workflow "s/^  lint:\$/  lint:\n    continue-on-error: 'true'/"; }
@@ -274,30 +259,6 @@ case_shellcheck_permitido() {
   expect 0
 }
 
-# D05-95: shell: e defaults: novos ou alterados em workflow pedem ADR novo;
-# um shell: que já está na base e não muda não conta.
-case_shell_e_defaults() {
-  local ed
-  for ed in 's/^jobs:$/defaults:\n  run:\n    shell: true {0}\njobs:/' \
-    's/^jobs:$/defaults:\n  run:\n    working-directory: tmp\njobs:/' \
-    's/^  test:$/  test:\n    defaults:\n      run:\n        shell: true {0}/' \
-    's/^      - run: bash scripts\/gate.sh$/&\n        shell: bash/' \
-    's/^      - run: echo lint$/      - {run: echo lint, shell: bash}/'; do
-    r3_workflow "$ed" || { OUT="$ed: $OUT"; return 1; }
-  done
-  new_fixture
-  g switch -q main
-  sed -i 's/^      - run: echo lint$/&\n        shell: bash/' "$REPO/.github/workflows/ci.yml"
-  g commit -q -am 'shell na base'
-  BASE="$(g rev-parse HEAD)"
-  g switch -q -C pr
-  sed -i 's/^      - run: echo lint$/      - run: echo lint2/' "$REPO/.github/workflows/ci.yml"
-  pr_commit
-  sign operador
-  run_gov
-  expect 0
-}
-
 case_exclusao_golangci() {
   new_fixture
   sed -i 's/^        linters: \[dupl\]$/&\n      - path: novo.go\n        linters: [errcheck]/' \
@@ -327,7 +288,6 @@ case_hook_sem_execucao; report "R3 hook sem bit de execução" $?
 case_shellcheck_disable; report "R3 shellcheck disable novo" $?
 case_exclusao_golangci; report "R3 exclusão nova no .golangci.yml" $?
 case_shellcheck_permitido; report "D05-07 shellcheck disable da lista com motivo passa; sem motivo, fora da lista ou combinado não" $?
-case_shell_e_defaults; report "D05-95 shell: e defaults: novos em workflow pedem ADR" $?
 
 case_shell_como_o_gate; report "shell pela extensão em qualquer caixa, hooks ou shebang, como o gate" $?
 case_shell_em_testdata; report "shell disable e .shellcheckrc novos em testdata/ são pegos como nas outras pastas" $?

@@ -19,13 +19,13 @@ Vale ao mexer nos workflows, no verificador de governança, no programa de assin
 |---|---|
 | Rode os verificadores em `pull_request_target`, com o código da `main`; nunca execute o conteúdo do PR | [0017](../../docs/adr/0017-governanca-protegida.md) |
 | Não crie job com `id` ou `name:` `governance-verifier` ou `terms-verifier` fora do `governance.yml` | [0017](../../docs/adr/0017-governanca-protegida.md) |
-| Não use `gate` em `id` nem em `name:` de job, salvo no job `gate` do `ci.yml` | [0017](../../docs/adr/0017-governanca-protegida.md) |
+| Não use `gate` como `id` nem como palavra no `name:` de job, salvo no job `gate` do `ci.yml`; não calcule o `name:` de job com `${{ }}` | [0017](../../docs/adr/0017-governanca-protegida.md) |
 | Caminho de governança só entra com o head assinado por chave do `allowed_signers` da base | [0017](../../docs/adr/0017-governanca-protegida.md) |
-| Não desligue controle (job, `if:`, `shell:` ou `defaults:` de workflow, `continue-on-error`, hook, passo do gate, `//nolint`, `shellcheck disable`, exclusão de lint) sem ADR novo | [0017](../../docs/adr/0017-governanca-protegida.md) |
+| Não desligue controle (job, `if:`, `shell:`, `defaults:` ou `BASH_ENV` de workflow, `continue-on-error`, hook, passo do gate, `//nolint`, `shellcheck disable`, exclusão de lint) sem ADR novo | [0017](../../docs/adr/0017-governanca-protegida.md) |
 | `# shellcheck disable=` sem ADR só na forma `# shellcheck disable=<código> # <motivo>`, com um código da lista `scripts/governance/shellcheck-allowed.txt` (hoje só o `SC2329`) | [0017](../../docs/adr/0017-governanca-protegida.md) |
-| Mantenha o `gate.sh` na forma que o `gate-steps.awk` lê: passo é `run_step <nome>` no começo da linha; um nome que some é passo perdido | [0017](../../docs/adr/0017-governanca-protegida.md) |
-| O `check-governance.sh` sai 2 se um auxiliar de `scripts/governance/` falta, é link ou não carrega; auxiliar novo entra no `GOV_LIBS` ou `GOV_DATA` dele | [0021](../../docs/adr/0021-modos-de-script-e-auxiliares-do-gate.md) |
-| YAML que o verificador não lê falha fechado; não afrouxe essa recusa | [0017](../../docs/adr/0017-governanca-protegida.md) |
+| Mantenha o `gate.sh` na forma que o `gate-steps.awk` lê: passo é `run_step <nome>` no começo da linha; um nome que some é passo perdido; o resto do `gate.sh` fica com a revisão do operador | [0017](../../docs/adr/0017-governanca-protegida.md) |
+| O `check-governance.sh` sai 2 se um auxiliar de `scripts/governance/` falta, é ilegível, é link ou não carrega, e se uma regex da tabela do R3 não compila; auxiliar novo entra no `GOV_LIBS` ou `GOV_DATA` dele | [0021](../../docs/adr/0021-modos-de-script-e-auxiliares-do-gate.md) |
+| YAML que o verificador não lê falha fechado (inclusive chave com escape, tag, âncora, alias, `?` ou `<<`); não afrouxe essa recusa | [0017](../../docs/adr/0017-governanca-protegida.md) |
 | PR de fork é recusado | [0017](../../docs/adr/0017-governanca-protegida.md) |
 | Assine só pelo `ssh-keygen.exe` do OpenSSH fixado no `.versions`, com chave `ed25519-sk` e toque | [0018](../../docs/adr/0018-assinatura-de-commit-no-wsl.md) |
 | O programa de assinatura roda da cópia instalada fora do clone, nunca do clone | [0018](../../docs/adr/0018-assinatura-de-commit-no-wsl.md) |

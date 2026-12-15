@@ -45,11 +45,11 @@ case_copia_intacta() {
 
 case_auxiliar_ausente() {
   local f
-  for f in paths.sh controls.sh gate-steps.awk name-values.awk disabling-lines.tsv \
+  for f in paths.sh controls.sh names.sh gate-steps.awk name-values.awk disabling-lines.tsv \
     shellcheck-allowed.txt; do
     copy_verifier
     rm "$GOV/$f"
-    expect_incomplete "auxiliar ausente ou não é arquivo regular: scripts/governance/$f" ||
+    expect_incomplete "auxiliar ausente, ilegível ou não é arquivo regular: scripts/governance/$f" ||
       { OUT="$f: $OUT"; return 1; }
   done
 }
@@ -62,7 +62,12 @@ case_auxiliar_nao_regular() {
   copy_verifier
   rm "$GOV/paths.sh"
   ln -s "$SCRIPT_DIR/governance/paths.sh" "$GOV/paths.sh"
-  expect_incomplete "não é arquivo regular: scripts/governance/paths.sh"
+  expect_incomplete "não é arquivo regular: scripts/governance/paths.sh" || return 1
+  # F11: sem leitura, o auxiliar conta como ausente (o source e o awk não o
+  # leriam).
+  copy_verifier
+  chmod 000 "$GOV/names.sh"
+  expect_incomplete "ilegível ou não é arquivo regular: scripts/governance/names.sh"
 }
 
 case_biblioteca_nao_carrega() {
@@ -75,6 +80,21 @@ case_biblioteca_nao_carrega() {
   copy_verifier
   printf '%s\n' '# vazia' > "$GOV/controls.sh"
   expect_incomplete "não definem rule_controls"
+}
+
+# F5: regex da tabela que o grep não compila sai 2, nunca vira "não casa".
+case_regex_ilegivel() {
+  copy_verifier
+  printf 'workflow\t(\tregex quebrada\n' >> "$GOV/disabling-lines.tsv"
+  new_fixture
+  sed -i 's/^      - run: echo lint$/      - run: echo lint2/' "$REPO/.github/workflows/ci.yml"
+  pr_commit
+  run_gov
+  [ "$STATUS" -eq 2 ] && [ -z "$OUT" ] && [[ "$ERR" == *"regex que o grep não lê"* ]] || return 1
+  copy_verifier
+  printf 'workflow\tlint2\tx\t(\n' >> "$GOV/disabling-lines.tsv"
+  run_gov
+  [ "$STATUS" -eq 2 ] && [ -z "$OUT" ] && [[ "$ERR" == *"regex que o grep não lê"* ]]
 }
 
 # D05-07: a lista é da main; linha que não é um código só sai 2, e a lista
@@ -96,8 +116,9 @@ case_lista_shellcheck() {
 
 case_copia_intacta; report "a cópia intacta do verificador aceita um PR comum" $?
 case_auxiliar_ausente; report "D05-26 auxiliar ausente sai 2" $?
-case_auxiliar_nao_regular; report "D05-26 auxiliar que é pasta ou link sai 2" $?
+case_auxiliar_nao_regular; report "D05-26 auxiliar que é pasta, link ou ilegível sai 2" $?
 case_biblioteca_nao_carrega; report "D05-26 biblioteca que não carrega sai 2" $?
+case_regex_ilegivel; report "F5 regex ilegível na tabela do R3 sai 2" $?
 case_lista_shellcheck; report "D05-07 lista ilegível sai 2 e lista vazia não livra" $?
 
 finish

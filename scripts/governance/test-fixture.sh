@@ -153,6 +153,21 @@ report() {
 # git no repositório da fixture.
 g() { git -C "$REPO" "$@"; }
 
+# $1: edição do ci.yml (sed) que desliga um controle.
+r3_workflow() {
+  new_fixture
+  sed -i "$1" "$REPO/.github/workflows/ci.yml"
+  pr_commit
+  sign operador
+  run_gov
+  expect 1 controle-desligado || return 1
+  add_adr
+  pr_commit
+  sign operador
+  run_gov
+  expect 0
+}
+
 # Fim da suíte: 1 se algum caso falhou.
 finish() {
   [ "$FAILED" -eq 0 ] || exit 1
