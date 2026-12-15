@@ -23,7 +23,7 @@ cleanup() {
   rm -rf -- "$DIR"
 }
 trap cleanup EXIT
-cp "$ROOT/go.mod" "$ROOT/.golangci.yml" "$DIR/"
+cp "$ROOT/go.mod" "$ROOT/go.sum" "$ROOT/.golangci.yml" "$DIR/"
 FAILED=0
 OUT=""
 STATUS=0
@@ -40,6 +40,24 @@ go_file() { # <dir> <arquivo> <importação...>
     printf 'package %s\n\n' "$pkg"
     for i in "$@"; do
       printf 'import _ "%s/%s"\n' "$MOD" "$i"
+    done
+    [[ "$pkg" != main ]] || printf '\nfunc main() {}\n'
+  } > "$DIR/$dir/$file"
+}
+
+# Arquivo Go no pacote <dir> que importa os caminhos dados como estão (da
+# biblioteca padrão ou de outro módulo).
+std_file() { # <dir> <arquivo> <importação...>
+  local dir=$1 file=$2 pkg i
+  shift 2
+  pkg="$(basename "$dir")"
+  [[ "$file" != *_test.go ]] || pkg="${pkg}_test"
+  [[ "$dir" != gatelint ]] || pkg=main
+  mkdir -p "$DIR/$dir"
+  {
+    printf 'package %s\n\n' "$pkg"
+    for i in "$@"; do
+      printf 'import _ "%s"\n' "$i"
     done
     [[ "$pkg" != main ]] || printf '\nfunc main() {}\n'
   } > "$DIR/$dir/$file"
@@ -155,6 +173,56 @@ internal/testkit v.go internal/state testkit
 internal/novo v.go internal/host/real host-real-importers
 internal/novo v.go internal/testkit testkit-importers
 EOF
+
+# A lista de negação (ADR 0023, regras 4 e 6) e as regras do gatelint
+# (ADR 0024, item 3). Primeiro o que passa: a lista casa o caminho exato, e
+# o gatelint importa o golang.org/x/tools.
+std_file internal/provider/tool url.go net/url
+std_file internal/platform/wsl url_test.go net/url net/netip
+std_file internal/domain url.go net/url
+std_file internal/plan os_test.go os
+std_file gatelint main.go golang.org/x/tools/go/analysis
+lint
+[[ "$STATUS" -eq 0 ]]
+report "net/url em provider, platform e domain, os em teste de plan e x/tools no gatelint passam" $?
+if [[ "$STATUS" -ne 0 ]]; then
+  printf '%s\n' "$OUT"
+fi
+
+# Verdadeiro se a saída acusa a importação <imp> pela regra <regra>.
+std_denied_by() { # <importação> <regra>
+  [[ "$OUT" == *"'$1' is not allowed from list '$2'"* ]]
+}
+
+# <pacote> <arquivo> <importação proibida> <regra>
+while read -r d f imp rule; do
+  std_file "$d" "$f" "$imp"
+  lint
+  [[ "$STATUS" -eq 1 ]] && std_denied_by "$imp" "$rule"
+  report "$d/$f importando $imp falha ($rule)" $?
+  rm -f -- "${DIR:?}/${d:?}/${f:?}"
+done <<'EOF'
+internal/domain v.go os purity
+internal/domain v.go os/user purity
+internal/plan v.go os/exec purity
+internal/resolve v.go net/http/httptest purity
+internal/resolve v.go net/rpc/jsonrpc purity
+internal/provider v.go os ports
+internal/provider/tool v.go os ports
+internal/provider/tool v.go os/exec ports
+internal/provider/tool v_test.go os ports
+internal/platform/wsl v.go os ports
+internal/platform/wsl v.go os/exec ports
+internal/platform/wsl v_test.go syscall ports
+internal/app v.go golang.org/x/tools/go/analysis x-tools
+internal/app v_test.go golang.org/x/tools/go/packages x-tools
+EOF
+
+go_file gatelint m.go internal/domain
+sed -i 's/^package gatelint$/package main/' "$DIR/gatelint/m.go"
+lint
+[[ "$STATUS" -eq 1 ]] && denied_by internal/domain gatelint
+report "gatelint importando o módulo falha (gatelint)" $?
 
 if [[ "$FAILED" -ne 0 ]]; then
   exit 1

@@ -17,7 +17,7 @@ Uma operação que morre no meio precisa deixar rastro suficiente para a próxim
 
 **Dono único.** Só o pacote `internal/state` escreve nesse diretório, com escrita atômica. Os outros pacotes leem e pedem mudanças pela API dele. `state` importa só `domain` e as interfaces de `host`.
 - **O que o D06 entrega do `state`** (decidido pelo operador em 2026-12-15, D05-103, `state` no D06): só a interface, declarada no ADR 0023 com as outras assinaturas do D06. Nenhuma implementação até o D12, que traz registry, journal, origem e trava global (escopo). O cartão condicional do `state` sai da leva do D06.
-- **Lint do AP-14** (decidido pelo operador em 2026-12-15, D05-27): o lint que recusa escrita no diretório do estado fora de `state` entra num cartão de gate próprio, com fixtures negativas, na mesma leva do D06, junto com os outros lints do D01 ([ADR 0014](0014-gate-unico-e-ferramentas-fixadas.md)). **Ainda não implementado:** até esse cartão, o dono único depende só de revisão.
+- **Lint do AP-14** (decidido pelo operador em 2026-12-15, D05-27): o lint que recusa escrita no diretório do estado fora de `state` entra num cartão de gate próprio, com fixtures negativas, na mesma leva do D06, junto com os outros lints do D01 ([ADR 0014](0014-gate-unico-e-ferramentas-fixadas.md)). **Implementado** no cartão de lints do D06: o L-AP14 do `gatelint` ([ADR 0024](0024-analisador-proprio-do-gate.md)) recusa literal de texto que contém `.local/state` em `.go` que não é teste, fora de `internal/state`, de `cmd/devstack` (que monta a raiz padrão, D05-61) e do próprio `gatelint`. O lint vê o caminho, não a escrita: ler o diretório fora do `state` também é achado, e o caminho chega aos outros pacotes pela API do `state`. **O que deixa passar:** o caminho montado aos pedaços (`".local" + "/state"`) ou vindo de fora (variável de ambiente, argumento), e o literal num teste.
 
 **O que o `state` guarda:**
 
@@ -55,7 +55,7 @@ A trava global e a retomada pelo journal são do ADR 0010.
 ## Como é verificado
 
 - **Imports do `state`:** o `depguard` (regras `state` e `state-test` do `.golangci.yml`) já existe.
-- **Dono único (AP-14):** o lint que recusa escrita em `~/.local/state/devstack` fora de `state` ainda não existe. O escopo o põe no D01, e o gate da `main` não o tem: o `.golangci.yml` liga `depguard`, `dupl`, `funlen` e `nolintlint`, e nenhum deles recusa escrita no caminho do estado. Entra no cartão de lints com o D06 (D05-27).
+- **Dono único (AP-14):** o L-AP14 do `gatelint`, nos passos "gatelint" do gate. Existe (cartão de lints do D06). Os testes provam o literal recusado num pacote qualquer e aceito em `internal/state`, em `cmd/devstack`, no `gatelint` e em teste, e desligar a regra ou uma exceção derruba o teste.
 - **Origem e retomada:** testes de unidade sobre um journal de fixture, no D12; a prova A18 (M1) mata o processo entre aplicar e gravar.
 - **Remoção:** o harness de contrato do `testkit` (D06) recusa provider sem remoção testada nem declaração; as provas A8 (M4), A8b (M5) e A14 (M4, adoção).
 - **Lock do host:** a prova A13, itens 4 e 5 (M3).

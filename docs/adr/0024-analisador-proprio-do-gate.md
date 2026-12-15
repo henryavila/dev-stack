@@ -22,7 +22,7 @@ O D05-96 decidiu a biblioteca (`golang.org/x/tools/go/analysis`, em versão fixa
 
 ### Versão fixada
 
-6. `golang.org/x/tools` entra no `go.mod` da raiz numa versão exata, com as dependências dela no `go.sum`. A versão é a mais nova publicada que compila com o Go fixado em `scripts/tools.versions`; o cartão D06-LINT a escolhe, grava no `go.mod` e escreve o número nesta linha antes do aceite. Medido em 2026-12-15: a v0.54.0 é a mais nova publicada e compila com o Go 1.27.5, com o `checker` e o `go/packages` usados abaixo; o cartão confirma no dia. Mudar a versão muda o `go.mod`, e o verificador de governança já recusa isso sem ADR novo no PR (R5, [ADR 0017](0017-governanca-protegida.md)).
+6. `golang.org/x/tools` entra no `go.mod` da raiz numa versão exata, com as dependências dela no `go.sum`. A versão é a mais nova publicada que compila com o Go fixado em `scripts/tools.versions`; o cartão D06-LINT a escolhe, grava no `go.mod` e escreve o número nesta linha antes do aceite. Medido em 2026-12-15: a v0.54.0 é a mais nova publicada e compila com o Go 1.27.5, com o `checker` e o `go/packages` usados abaixo. Confirmado pelo cartão D06-LINT no mesmo dia (`go list -m -versions golang.org/x/tools` termina em v0.54.0): o `go.mod` traz `golang.org/x/tools v0.54.0`, e o `go mod tidy` acrescentou as indiretas `golang.org/x/mod v0.44.0` e `golang.org/x/sync v0.25.0`. Mudar a versão muda o `go.mod`, e o verificador de governança já recusa isso sem ADR novo no PR (R5, [ADR 0017](0017-governanca-protegida.md)).
 
 ### Como o gate o roda
 
