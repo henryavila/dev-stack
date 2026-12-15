@@ -2,7 +2,7 @@
 
 Leitura humana. As decisões completas, a arquitetura e os marcos estão no escopo vigente, indicado no `CLAUDE.md`. Este documento diz o que o produto é, o que ele não é e como a CI recusa o que ele não é.
 
-**Estado:** marco M0, a fundação. Nada do produto está implementado ainda; os objetivos abaixo descrevem o alvo. O que já roda é o gate, inclusive o verificador dos não-objetivos.
+**Estado:** marco M0, a fundação. Nada do produto está implementado ainda; os objetivos abaixo descrevem o alvo. O que já roda são os verificadores do gate, inclusive o dos não-objetivos.
 
 ## Objetivos
 
@@ -21,24 +21,26 @@ Cada não-objetivo tem um sinal que a CI recusa, conferido por `scripts/check-no
 ### O que o verificador lê
 
 - **Só o que está no índice do git.** Arquivo não rastreado não conta.
-- **Só o código que o Go compila.** Cada `go.mod` rastreado fora de `testdata/` é um módulo. O `go list` do Go fixado em `.tools/` diz, para GOOS `linux`, `darwin` e `windows`, os imports e os arquivos de cada pacote do repositório: segue symlink e inclui pacote de `testdata/` que algum código importa. Literais e nomes de framework são lidos também nos arquivos que nenhum dos três GOOS compila (build constraint); os imports desses arquivos, não. Um `replace` local leva o módulo apontado para a análise. Sem `go.mod` rastreado, nada compila e nada é lido.
-- **Imports** contam em todo arquivo, inclusive `_test.go`. No `go.mod`, contam o `require` e os dois lados do `replace`.
-- **Literais** são strings Go iguais a um nome da tabela, ou caminho absoluto com esse nome no fim (`"/usr/bin/docker"`). Contam fora de comentário, em qualquer lugar do arquivo, só em código que não é `_test.go`.
-- **Nome de framework** conta em `.go` sob `internal/` que não é `_test.go`, inclusive em comentário. Casa como palavra, ciente de camelCase e de sigla (`isLaravel`, `runHTTPLaravel`); `partisan` e `horizontal` não casam.
-- **Falha fechada:** erro do Go num pacote do repositório, como um import mal escrito, sai 2 (nada foi verificado).
+- **Todo `.go` rastreado é lido**, compilado ou não: pasta começada por `_` ou `.`, arquivo com build tag própria, `testdata/` que nada importa, `.go` sem `go.mod`. Um `.go` rastreado como symlink é lido pelo alvo.
+- **O que o Go compila diz os imports.** Cada `go.mod` rastreado fora de `testdata/` é um módulo. O `go list` do Go fixado em `.tools/` diz, para GOOS `linux`, `darwin` e `windows` com GOARCH `amd64` e `arm64`, e com cgo ligado, os imports e os arquivos de cada pacote do repositório: segue symlink e inclui pacote de `testdata/` que algum código importa. Um `replace` local leva o módulo apontado para a análise. Sem `go.mod` rastreado, nada compila e o Go não é exigido.
+- **Imports** contam em todo arquivo que compila, inclusive `_test.go`. Num `.go` que nenhum alvo compila, a string que casa uma regra de import vira achado `import "..." fora do build`. No `go.mod`, contam o `require`, o `tool` e os dois lados do `replace`.
+- **Literais** contam em toda string Go fora de comentário, inclusive em `_test.go`, depois de decodificar o escape (`"\x64ocker"` é `docker`). A string casa quando uma palavra dela, separada por espaço ou pontuação de shell, tem o nome da tabela como basename, com ou sem `.exe` (`"docker compose up"`, `"sh -c 'docker ps'"`, `"./bin/docker"`, `"docker.exe"`), ou quando contém `docker.sock` ou `containerd.sock`. Um vizinho como `dockerd` ou `mydocker` não casa. A string que é import do próprio pacote não conta como literal.
+- **Nome de framework** conta em todo `.go` fora de `testdata/` e de `_test.go`, inclusive em comentário. Casa como palavra, ciente de camelCase e de sigla (`isLaravel`, `runHTTPLaravel`); `partisan` e `horizontal` não casam.
+- **Estrutura que o verificador não analisa vira achado**, sem regra, e pede um ADR antes de entrar: pasta `vendor/` rastreada, `go.work` ou `go.work.sum` rastreado, submódulo e a diretiva `ignore` do `go.mod`. Sem eles, o Go roda com `GOWORK=off` e `-mod=readonly`.
+- **Falha fechada:** erro do Go num pacote do repositório (um import mal escrito, por exemplo), `.go` que não se lê e `.go` com caractere de controle no caminho saem 2 (nada foi verificado).
 
 ### Limites de todos os sinais
 
-O sinal pega a forma direta. Escapam, e ficam com a revisão: nome montado em tempo de execução ou lido de configuração; dependência transitiva de um módulo de terceiros (por exemplo, uma biblioteca de git que importa `golang.org/x/crypto/ssh`); arquivo que só compila com uma build tag própria; pasta que o Go não compila (nome começado por `_` ou `.`, caminho de import inválido).
+O sinal pega a forma direta. Escapam, e ficam com a revisão: nome montado em tempo de execução (`"dock" + "er"`) ou lido de configuração; dependência transitiva de um módulo de terceiros (por exemplo, uma biblioteca de git que importa `golang.org/x/crypto/ssh`); código que não é `.go` (script de shell, arquivo C de cgo). Num `.go` que nenhum alvo compila, o import é visto como string, não pelo Go: um import com caminho permitido que chama, por dentro, outro proibido não aparece.
 
 | Regra | Não-objetivo | Por quê | Sinal que a CI recusa |
 |---|---|---|---|
-| `NG-container` | Containers | Tudo roda no host; serviço que não coexiste é um por máquina, com faixa de versão. | Import de cliente de container (docker, moby, containers/podman, containerd, opencontainers, testcontainers, compose, Kubernetes); literal `docker`, `docker-compose`, `podman`, `nerdctl` ou `kubectl`. |
+| `NG-container` | Containers | Tudo roda no host; serviço que não coexiste é um por máquina, com faixa de versão. | Import de cliente de container (docker, moby, containers/podman, containerd, opencontainers, testcontainers, compose, Kubernetes); literal `docker`, `docker-compose`, `podman`, `nerdctl`, `kubectl`, `lxc`, `lxd`, `incus`, `limactl` ou `colima`; string com `docker.sock` ou `containerd.sock`. |
 | `NG-fleet` | Frota e comandos em várias máquinas | O `devstack` cuida da máquina onde roda; o preflight de produção roda no próprio servidor. | **Parcial:** import de cliente SSH, SFTP, SCP ou WinRM (`golang.org/x/crypto/ssh` e subpacotes, entre outros); literal `ssh`, `scp`, `sftp`, `rsync` ou `mosh`. Falar com outra máquina por HTTP não se separa, por sinal mecânico, do uso legítimo (baixar um binário fixado, por exemplo); fica com a revisão. |
 | `NG-sync` | Sincronização entre máquinas fora do cofre | O cofre é o único caminho de um dado entre máquinas; o resto vem do git de cada repositório. | **Parcial:** import de Syncthing. Sincronizar por git ou HTTP não se separa, por sinal mecânico, do uso legítimo dos dois; fica com a revisão. |
 | `NG-gui` | GUI | CLI primeiro; uma TUI só depois do M4. | Import de toolkit de GUI ou de bandeja (fyne, gio, webview, walk, wails, Qt, GTK, andlabs/ui, lorca, systray, GLFW). |
 | `NG-autoupdate` | Auto-update no login | O binário é fixado por versão e SHA-256; trocar de versão é um comando explícito. | **Parcial:** import de biblioteca que troca o próprio binário (go-update, selfupdate e afins). Pôr um gatilho no login (bloco no rc do shell, unit de usuário) não se separa, por sinal mecânico, dos blocos legítimos que o `devstack` grava; fica com a revisão. |
-| `NG-framework` | Lógica de framework no núcleo | O núcleo não conhece framework; os modelos de Laravel e WordPress são dados em `packs/` e no catálogo. | Nome `laravel`, `artisan`, `horizon` ou `wordpress` em `.go` sob `internal/` que não é `_test.go`, inclusive em comentário. Casa como palavra e em camelCase (`isLaravel`); `partisan` e `horizontal` não casam. |
+| `NG-framework` | Lógica de framework no núcleo | O núcleo não conhece framework; os modelos de Laravel e WordPress são dados em `packs/` e no catálogo. | Nome `laravel`, `artisan`, `horizon` ou `wordpress` em `.go` fora de `testdata/` e de `_test.go`, inclusive em comentário. Casa como palavra e em camelCase (`isLaravel`); `partisan` e `horizontal` não casam. |
 | — | Linux nativo como plataforma de desenvolvimento, e Mac antes do adaptador completo | O WSL é a primeira e única plataforma a provar; as outras esperam o contrato de plataforma e um consumidor. | **Sem sinal mecânico honesto neste verificador.** O escopo prevê que código de plataforma viva atrás de um contrato de plataforma, com um adaptador `macos` que responde "não suportado", e que testar o nome da plataforma fora de `platform/` seja recusado pelos lints de plataforma do gate. Nada disso existe ainda; até lá, fica com a revisão. |
 
 ## Exceções
