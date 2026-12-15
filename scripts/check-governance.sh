@@ -25,28 +25,8 @@
 #      qualquer pasta, pacote de topo, .go novo fora de internal/ e cmd/ ou em
 #      pasta _x/.x) sem ADR novo e sem mudança em .claude/rules/*.md.
 #
-# Detecção do R3, pelo diff, sem interpretar YAML de verdade:
-#   - job some: chave do primeiro nível sob "jobs:" de um workflow do base que
-#     falta no mesmo arquivo do merge (arquivo apagado ou renomeado conta);
-#   - linha nova ou alterada com "if:" em qualquer workflow (job ou passo), e
-#     linha nova "continue-on-error: true" (também com aspas ou ${{ }});
-#   - arquivo apagado em scripts/hooks/, ou hook que perde o bit de execução;
-#   - linha de comando (não vazia, não comentário) que sai do scripts/gate.sh
-#     e não volta idêntica no mesmo diff (editar uma linha conta como remover);
-#   - .golangci.* apagado; linha nova sob uma chave exclusions, exclude*,
-#     disable* ou skip* do .golangci.yml/.yaml;
-#   - linha nova da tabela governance/disabling-lines.tsv, em qualquer pasta:
-#     em .go, //nolint, cabeçalho de código gerado, //go:build ignore,
-#     .Skip/.SkipNow/.Skipf sem "#<n>" ou URL de issue na linha, #nosec e
-#     //lint:ignore; diretiva shellcheck com disable= em .sh/.bash (linha só
-#     de comentário); "disable=" no .shellcheckrc.
-# Não pega: continuação de um "if: >-" de várias linhas, passo apagado de
-# dentro de um job, "on:" ou paths-ignore que impedem o workflow de rodar,
-# "exit 0" novo no gate.sh, mudança nos scripts que o gate.sh chama, limites
-# afrouxados no .golangci, config de lint em outro formato (.toml/.json),
-# build tag que nunca é ligada além de "ignore", .go em testdata/ (o go
-# build e o lint não olham essa pasta), job criado por matrix ou workflow
-# reutilizável com nome calculado (R4).
+# A detecção do R3 e o que ela não pega estão no topo de governance/controls.sh;
+# as listas de caminhos do R2 e o R5, em governance/paths.sh.
 #
 # Segurança: todo git passa por git_ro, com hooks e fsmonitor desligados,
 # programa ssh fixo, gpg e x509 em false, e atributos lidos da árvore vazia
@@ -57,19 +37,15 @@ set -E
 unset CDPATH GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_EXTERNAL_DIFF GIT_PAGER
 export LC_ALL=C.UTF-8
 
-# Caminhos de governança (escopo v2, "Governança protegida (AP-9)"). Prefixo
-# terminado em / vale para a pasta; o resto é caminho exato. .golangci.* vale
-# para qualquer formato da config de lint. GOV_NAMES vale em qualquer pasta:
-# instruções de agente e configs que mudam o que as ferramentas veem.
-GOV_PATHS=(.github/ scripts/ .golangci.yml .claude/ .mcp.json docs/adr/ docs/consumers.md)
-GOV_NAMES=(CLAUDE.md AGENTS.md CLAUDE.local.md .shellcheckrc .gitattributes)
-GOV_GOLANGCI_RE='^\.golangci\.[^/]+$'
 VERIFIER_WORKFLOW=.github/workflows/governance.yml
 VERIFIER_CHECKS=(governance-verifier terms-verifier)
 ADR_RE='^docs/adr/[0-9]{4}-[^/]+\.md$'
 RULE_RE='^\.claude/rules/[^/]+\.md$'
-# O R3, os programas awk e a tabela do R3 ficam ao lado, no código da main.
+# O R3, o R5, os caminhos, os programas awk e a tabela ficam ao lado, no
+# código da main.
 GOV_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/governance"
+# shellcheck source-path=SCRIPTDIR source=governance/paths.sh
+source "$GOV_DIR/paths.sh"
 # shellcheck source-path=SCRIPTDIR source=governance/controls.sh
 source "$GOV_DIR/controls.sh"
 
@@ -232,21 +208,6 @@ rule_fork() {
   fi
 }
 
-is_gov_path() {
-  local p="$1" g
-  [[ "$p" =~ $GOV_GOLANGCI_RE ]] && return 0
-  for g in "${GOV_NAMES[@]}"; do
-    [ "${p##*/}" = "$g" ] && return 0
-  done
-  for g in "${GOV_PATHS[@]}"; do
-    case "$g" in
-      */) [[ "$p" == "$g"* ]] && return 0 ;;
-      *) [ "$p" = "$g" ] && return 0 ;;
-    esac
-  done
-  return 1
-}
-
 adr_added() {
   local i
   for i in "${!RAW_PATH[@]}"; do
@@ -317,51 +278,6 @@ rule_homonym() {
       fi
     done
   done <<< "$files"
-}
-
-# Pacote de topo novo: .go direto em internal/<x>/ ou cmd/<x>/ (ou na raiz de
-# internal/ ou cmd/) onde o base não tem .go direto.
-new_top_package() {
-  local p="$1" dir names
-  [[ "$p" =~ ^(internal|cmd)/([^/]+/)?[^/]+\.go$ ]] || return 1
-  dir="${p%/*}/"
-  names="$(git_ro ls-tree --name-only "$BASE" -- "$dir")"
-  ! printf '%s\n' "$names" | grep -E -c '\.go$' > /dev/null
-}
-
-# Estrutura que muda o que o go vê: módulo ou workspace (go.mod, go.work em
-# qualquer pasta) ou um .go novo fora de internal/ e cmd/, ou numa pasta que o
-# go ignora (_x, .x, também no nome do arquivo). testdata/ não conta: o build
-# e o lint não olham.
-structure_kind() { # <caminho> <status>
-  local p="$1"
-  case "${p##*/}" in
-    go.mod | go.work) return 0 ;;
-  esac
-  [ "$2" = A ] && [[ "$p" == *.go ]] || return 1
-  [[ "/$p" != */testdata/* ]] || return 1
-  [[ "$p" =~ ^(internal|cmd)/ ]] || return 0
-  [[ "/$p" == */[_.]* ]]
-}
-
-# R5 (escopo, "Governo do escopo"): estrutura nova exige ADR novo e regra
-# por caminho mudada no mesmo PR.
-rule_structure() {
-  local i p s hit="" rule=0
-  for i in "${!RAW_PATH[@]}"; do
-    p="${RAW_PATH[i]}" s="${RAW_STATUS[i]}"
-    [[ "$p" =~ $RULE_RE ]] && [[ "$s" == [AM] ]] && rule=1
-    [ -z "$hit" ] || continue
-    if [[ "$p" == internal/domain/* ]] || structure_kind "$p" "$s" ||
-      [[ "$p" =~ ^internal/(host|provider)/[^/]+\.go$ ]]; then
-      hit="$p"
-    elif [ "$s" = A ] && new_top_package "$p"; then
-      hit="$p (pacote de topo novo)"
-    fi
-  done
-  [ -n "$hit" ] || return 0
-  adr_added || refuse estrutura-sem-adr "$(show "$hit") exige um ADR novo em docs/adr/ no mesmo PR"
-  [ "$rule" -eq 1 ] || refuse estrutura-sem-regra "$(show "$hit") exige mudar ao menos um .claude/rules/*.md no mesmo PR"
 }
 
 main() {

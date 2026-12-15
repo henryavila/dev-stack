@@ -2,7 +2,29 @@
 # R3 do check-governance.sh: desligar controle só com ADR novo no mesmo PR.
 # Biblioteca carregada pelo check-governance.sh (código da main); só define
 # funções e usa o estado dele (REPO, BASE, HEAD, RAW_*, TMP_DIR, GOV_DIR).
-# A detecção e o que ela não pega estão documentados no topo dele.
+#
+# Detecção do R3, pelo diff, sem interpretar YAML de verdade:
+#   - job some: chave do primeiro nível sob "jobs:" de um workflow do base que
+#     falta no mesmo arquivo do merge (arquivo apagado ou renomeado conta);
+#   - linha nova ou alterada com "if:" em qualquer workflow (job ou passo), e
+#     linha nova "continue-on-error: true" (também com aspas ou ${{ }});
+#   - arquivo apagado em scripts/hooks/, ou hook que perde o bit de execução;
+#   - linha de comando (não vazia, não comentário) que sai do scripts/gate.sh
+#     e não volta idêntica no mesmo diff (editar uma linha conta como remover);
+#   - .golangci.* apagado; linha nova sob uma chave exclusions, exclude*,
+#     disable* ou skip* do .golangci.yml/.yaml;
+#   - linha nova da tabela governance/disabling-lines.tsv, em qualquer pasta:
+#     em .go, //nolint, cabeçalho de código gerado, //go:build ignore,
+#     .Skip/.SkipNow/.Skipf sem "#<n>" ou URL de issue na linha, #nosec e
+#     //lint:ignore; diretiva shellcheck com disable= em .sh/.bash (linha só
+#     de comentário); "disable=" no .shellcheckrc.
+# Não pega: continuação de um "if: >-" de várias linhas, passo apagado de
+# dentro de um job, "on:" ou paths-ignore que impedem o workflow de rodar,
+# "exit 0" novo no gate.sh, mudança nos scripts que o gate.sh chama, limites
+# afrouxados no .golangci, config de lint em outro formato (.toml/.json),
+# build tag que nunca é ligada além de "ignore", .go em testdata/ (o go
+# build e o lint não olham essa pasta), job criado por matrix ou workflow
+# reutilizável com nome calculado (R4).
 
 job_ids() {
   blob_of "$1" "$2" | awk -v q="'" -f "$GOV_DIR/job-ids.awk"
