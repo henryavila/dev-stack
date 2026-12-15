@@ -175,7 +175,11 @@ em arquivo; cole-o só no prompt do gh):
      conteúdo e pull requests, sem administração
   2. gh auth setup-git
   3. git clone https://github.com/henryavila/dev-stack ~/code/dev-stack
-  4. bash /usr/local/lib/devstack-agent/verify.sh   (a cópia de root; precisa sair 0)
+  4. saia da distro e, da SUA distro de trabalho, rode a cópia de root do
+     verify, sem shell de login e com o ambiente limpo (o .bashrc, o .profile
+     e o BASH_ENV daqui são do agente); precisa sair 0:
+     wsl.exe -d devstack-agent -u $AGENT_USER --exec /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin /bin/bash --noprofile --norc /usr/local/lib/devstack-agent/verify.sh
+     (troque devstack-agent pelo --name usado no create.sh, se outro)
 EOF
 }
 

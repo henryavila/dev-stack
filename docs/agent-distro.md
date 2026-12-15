@@ -17,7 +17,7 @@ Todo agente que trabalha neste repositório roda numa distro WSL própria, a `de
    - copia o `setup.sh` e o `verify.sh` para `/usr/local/lib/devstack-agent/`, como root;
    - roda o `setup.sh` como root;
    - termina a distro, para o `/etc/wsl.conf` valer;
-   - roda o `verify.sh` como o usuário `agent`.
+   - roda o `verify.sh` como o usuário `agent`, do jeito do passo 3.
 
    Ele recusa uma distro que já existe e nunca a apaga. Nessa primeira vez o `verify.sh` sai 2, porque o `gh` ainda não tem login.
 
@@ -31,11 +31,19 @@ Todo agente que trabalha neste repositório roda numa distro WSL própria, a `de
 
    No `gh auth login`, escolha colar um token. Use um token fino, só deste repositório, com escrita de conteúdo e de pull requests e **sem** administração. Cole-o só no prompt do `gh`, nunca num argumento nem num arquivo.
 
-3. Confira o teste negativo, que precisa sair 0. Rode a cópia de root, não a do clone, que o agente pode reescrever:
+3. Saia da distro dos agentes. Da **sua** distro de trabalho, confira o teste negativo, que precisa sair 0:
 
    ```bash
-   bash /usr/local/lib/devstack-agent/verify.sh
+   wsl.exe -d devstack-agent -u agent --exec /usr/bin/env -i \
+     PATH=/usr/sbin:/usr/bin:/sbin:/bin /bin/bash --noprofile --norc \
+     /usr/local/lib/devstack-agent/verify.sh
    ```
+
+   Rode sempre assim, nesta e em todas as vezes seguintes. Rode a cópia de root, não a do clone, que o agente pode reescrever.
+
+   **Por que não pelo shell da distro.** O ambiente do usuário `agent` é do agente: ele escreve o `.bashrc` e o `.profile`. Um shell de login ali pode definir um `BASH_ENV` que roda antes da primeira linha do `verify.sh`, uma função `bash` que nem chama o script, funções exportadas com o nome do `timeout` ou do `stat`, um `PATH` com ferramentas falsas, ou um `GH_TOKEN` fraco no lugar do token que o `git` usa. Com isso, o `verify.sh` sairia 0 com o `/mnt/c`, o `wsl.exe` e um token de administração presentes. O `--exec` não abre shell, e o `env -i` com o `bash --noprofile --norc` não deixa nada do agente entrar.
+
+   Dentro do script há uma segunda defesa. Ele se reexecuta com o ambiente limpo e roda o `stat`, o `timeout`, o `mktemp` e o `chmod` por caminho absoluto. O `gh` e o `sudo` só são procurados em `/usr/sbin:/usr/bin:/sbin:/bin`. Essa defesa não cobre o `BASH_ENV` nem uma função exportada com nome de builtin (`exec`, `[`), que agem antes do reexec. O marcador do reexec também pode ser forjado. Só a invocação acima fecha esses casos.
 
 ## O que o `verify.sh` confere
 
@@ -54,7 +62,10 @@ Cada item sai `ok`, `FALHA`, `não verificado` ou `AVISO`. O código é 1 se alg
 | sudo | `sudo -n true` funciona |
 | token do `gh` | `GET repos/henryavila/dev-stack/actions/permissions` responde 200 |
 
+Um diretório que existe e não pode ser listado (`/run/WSL`, `/mnt/wsl`, `/dev`, `/tmp/.X11-unix`) deixa o item em `não verificado`, a menos que outro achado já dê `FALHA`. Lá dentro pode haver o que o item procura.
+
 Notas sobre os itens:
+- **O `WSL_INTEROP` some na invocação do passo 3,** porque o `env -i` limpa o ambiente. Ali, as provas do canal são os sockets de sessão e a sonda MZ. O `/init` acha o socket subindo pela árvore de processos, mesmo sem a variável.
 - **O binfmt `WSLInterop` não é conferido.** O registro é global no kernel da VM: o init o grava para todas as distros, e o `[interop] enabled=false` não o tira. O que o interop desligado muda é a falta do canal: sem `WSL_INTEROP`, sem socket de sessão. Sem canal, o `/init` desiste do arquivo MZ em até 10 s. A sonda MZ só prova que nada rodou com sucesso: um MZ inválido também falha com o interop ligado. Quem prova o desligamento são o ambiente e os sockets.
 - **O item do token mede o token, não o papel do usuário.** O `permissions.admin` de `repos/<repo>` mostra o papel, e o dono do repositório tem `admin=true` com qualquer token. O GET de permissões do Actions exige a permissão Administration do token fino: 403 é ok. Um 404 também passa, porque significa que o token nem enxerga o repositório, então também não o administra. Mas o 404 é ambíguo: um token de outro repositório passa igual, e o clone vai falhar depois.
 
@@ -69,3 +80,9 @@ O usuário `agent` não tem sudo, nem com senha, e a senha dele fica bloqueada. 
 - **O `/mnt/wsl` é compartilhado** por todas as distros. O `verify.sh` acusa diretório atravessável ali, mas o agente ainda pode escrever arquivos que a sua distro de trabalho enxerga. Não execute nada vindo de `/mnt/wsl`.
 - **O que o operador põe lá dentro.** Um `wsl.exe --mount`, um segredo copiado para a distro ou um `/etc/wsl.conf` editado à mão desfazem o isolamento. Depois de qualquer mudança dessas, rode o `verify.sh` de novo.
 - **O ruleset, a aprovação assinada e o verificador de governança** são outras peças do D03 e não dependem desta distro.
+
+## Testes
+
+As suítes ficam em `scripts/agent-distro_test.sh` (create e setup), `scripts/agent-distro_verify_test.sh` (itens do verify, com raiz falsa) e `scripts/agent-distro_verify_env_test.sh` (ambiente hostil, cópia de root e sonda MZ). Nenhuma chama o WSL nem o GitHub: o `wsl.exe`, o `gh` e o `sudo` são falsos.
+
+A suíte do ambiente precisa de user namespace sem privilégio (`unshare -r`, `unshare -rmn`, `--map-user` e `--map-group`) e de `binfmt_misc` por namespace, que existe a partir do kernel 6.7. A sonda MZ roda num namespace sem rede, com um `binfmt_misc` próprio, e o `timeout`, o `gh` e o `sudo` do host ficam tapados por falsos. Ela nunca chega ao interop do Windows. Num host com `apparmor_restrict_unprivileged_userns=1`, como o Ubuntu 24.04 padrão, ou com kernel anterior ao 6.7, a suíte falha e diz o que falta: sem isso, não há como provar a sonda nem a cópia de root.

@@ -154,9 +154,13 @@ run_setup() {
   fi
 }
 
+# O verify roda sem shell de login e com o ambiente limpo: o .bashrc, o
+# .profile e o BASH_ENV são do agente (docs/agent-distro.md).
 run_verify() {
   local status=0
-  run - wsl.exe -d "$NAME" -u "$AGENT_USER" --exec bash "$INSTALL_DIR/verify.sh" || status=$?
+  run - wsl.exe -d "$NAME" -u "$AGENT_USER" --exec /usr/bin/env -i \
+    PATH=/usr/sbin:/usr/bin:/sbin:/bin /bin/bash --noprofile --norc \
+    "$INSTALL_DIR/verify.sh" || status=$?
   [ "$DRY_RUN" -eq 0 ] || return 0
   case "$status" in
     0) printf 'distro %s pronta; verify.sh ok\n' "$NAME" ;;

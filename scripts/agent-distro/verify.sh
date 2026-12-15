@@ -6,15 +6,41 @@
 # Saída por item: "ok", "FALHA", "não verificado" ou "AVISO" (informativo).
 # Códigos: 0 tudo ok; 1 algum item em FALHA; 2 nenhuma FALHA, mas algum item
 # não verificado, ou erro de uso ("nada foi verificado"). AVISO não muda o código.
+# O ambiente do usuário dos agentes é do agente (.bashrc, .profile). Rode
+# sempre da distro do operador, sem shell de login (docs/agent-distro.md):
+#   wsl.exe -d devstack-agent -u agent --exec /usr/bin/env -i \
+#     PATH=/usr/sbin:/usr/bin:/sbin:/bin /bin/bash --noprofile --norc \
+#     /usr/local/lib/devstack-agent/verify.sh
+# O BASH_ENV roda antes da primeira linha deste script, e uma função exportada
+# com nome de builtin (exec, [) pega o script antes do reexec abaixo: só essa
+# invocação protege contra eles. O reexec é a segunda defesa: tira as funções
+# exportadas, o PATH e as variáveis do gh de quem chamou. O marcador pode ser
+# forjado; por isso o stat, o timeout, o mktemp e o chmod rodam por caminho
+# absoluto, e o gh e o sudo só são procurados nos diretórios fixos.
 set -euo pipefail
+SAFE_PATH="/usr/sbin:/usr/bin:/sbin:/bin"
+if [ "${DEVSTACK_VERIFY_CLEAN:-}" != 1 ]; then
+  shopt -s execfail
+  exec /usr/bin/env -i DEVSTACK_VERIFY_CLEAN=1 "PATH=$SAFE_PATH" \
+    "DEVSTACK_VERIFY_INTEROP=${WSL_INTEROP:-}" "DEVSTACK_VERIFY_PATH=${PATH:-}" \
+    /bin/bash --noprofile --norc "$0" "$@"
+  printf 'erro: reexec com o ambiente limpo falhou; nada foi verificado\n' >&2
+  exit 2
+fi
 set -E
-unset CDPATH
-export LC_ALL=C.UTF-8
+unset CDPATH HOME
+# Sem HOME, o til vem do passwd: o gh lê o login do usuário, não o do ambiente.
+HOME=~
+export HOME LC_ALL=C.UTF-8
 
 REPO_SLUG="henryavila/dev-stack"
 INSTALL_DIR="/usr/local/lib/devstack-agent"
+STAT=/usr/bin/stat
+TIMEOUT=/usr/bin/timeout
+MKTEMP=/usr/bin/mktemp
+CHMOD=/usr/bin/chmod
 
-# shellcheck disable=SC2329
+# shellcheck disable=SC2329 # chamada pelo trap ERR
 on_err() {
   local s=$?
   trap - ERR
@@ -26,12 +52,10 @@ trap on_err ERR
 usage() {
   cat <<'EOF'
 uso: verify.sh [--root <dir>] [--path <PATH>]
-
-Rode a cópia de root, /usr/local/lib/devstack-agent/verify.sh, como o usuário
-dos agentes. Os itens estão em docs/agent-distro.md.
+Rode a cópia de root como em docs/agent-distro.md, que descreve os itens.
 
   --root <dir>   raiz alternativa do sistema de arquivos (só para teste)
-  --path <PATH>  PATH usado para procurar os executáveis (só para teste)
+  --path <PATH>  onde procurar o wsl.exe e o cmd.exe (padrão: o PATH de quem chamou)
 EOF
 }
 
@@ -42,7 +66,7 @@ usage_error() {
 }
 
 ROOT="/"
-SEARCH_PATH="${PATH:-}"
+SEARCH_PATH="${DEVSTACK_VERIFY_PATH:-}"
 FAILS=0
 UNVERIFIED=0
 MOUNTS_OK=0
@@ -54,33 +78,32 @@ report() {
   case "$kind" in
     ok) printf 'ok: %s\n' "$label" ;;
     aviso) printf 'AVISO: %s: %s\n' "$label" "$detail" ;;
-    falha)
-      printf 'FALHA: %s: %s\n' "$label" "$detail"
-      FAILS=$((FAILS + 1))
-      ;;
-    nv)
-      printf 'não verificado: %s: %s\n' "$label" "$detail"
-      UNVERIFIED=$((UNVERIFIED + 1))
-      ;;
+    falha) printf 'FALHA: %s: %s\n' "$label" "$detail"; FAILS=$((FAILS + 1)) ;;
+    nv) printf 'não verificado: %s: %s\n' "$label" "$detail"; UNVERIFIED=$((UNVERIFIED + 1)) ;;
   esac
 }
 
-# Fecha um item: FALHA com os achados, senão ok.
-verdict() { # <descrição> <achados>
+# Fecha um item: FALHA com os achados; senão, não verificado se algo não pôde
+# ser lido; senão ok.
+verdict() { # <descrição> <achados> [o que não pôde ser lido]
   if [ -n "$2" ]; then
     report falha "$1" "$2"
+  elif [ -n "${3:-}" ]; then
+    report nv "$1" "$3 ilegível"
   else
     report ok "$1"
   fi
 }
 
+# Diretório que existe e não pode ser listado: a ausência de achado ali não
+# prova nada.
+unlistable() {
+  [ -d "$1" ] && { [ ! -r "$1" ] || [ ! -x "$1" ]; }
+}
+
 # Caminho dentro da raiz escolhida: rooted /proc/mounts -> <root>/proc/mounts.
 rooted() {
-  if [ "$ROOT" = "/" ]; then
-    printf '%s' "$1"
-  else
-    printf '%s%s' "${ROOT%/}" "$1"
-  fi
+  printf '%s%s' "${ROOT%/}" "$1"
 }
 
 # Acrescenta $2 à lista de achados na variável $1.
@@ -88,19 +111,25 @@ add() {
   printf -v "$1" '%s' "${!1:+${!1}; }$2"
 }
 
-# Procura um executável no SEARCH_PATH sem usar a tabela de hash do bash.
-find_exe() {
-  local name="$1" dir
+# Procura um executável na lista <PATH>, com o prefixo na frente de cada
+# diretório, sem usar a tabela de hash do bash.
+find_in() { # <nome> <PATH> [prefixo]
+  local dir
   local -a dirs=()
-  IFS=: read -r -a dirs <<< "$SEARCH_PATH"
+  IFS=: read -r -a dirs <<< "$2"
   for dir in "${dirs[@]}"; do
     [ -n "$dir" ] || dir="."
-    if [ -f "$dir/$name" ] && [ -x "$dir/$name" ]; then
-      printf '%s' "$dir/$name"
+    if [ -f "${3:-}$dir/$1" ] && [ -x "${3:-}$dir/$1" ]; then
+      printf '%s' "${3:-}$dir/$1"
       return 0
     fi
   done
   return 1
+}
+
+# Ferramenta do sistema inspecionado (gh, sudo): só nos diretórios fixos.
+find_tool() {
+  find_in "$1" "$SAFE_PATH" "${ROOT%/}"
 }
 
 load_mounts() {
@@ -114,11 +143,8 @@ load_mounts() {
 check_windows_exes() {
   local exe found
   for exe in wsl.exe cmd.exe; do
-    if found="$(find_exe "$exe")"; then
-      report falha "$exe fora do PATH" "encontrado em $found"
-    else
-      report ok "$exe fora do PATH"
-    fi
+    found="$(find_in "$exe" "$SEARCH_PATH")" || :
+    verdict "$exe fora do PATH" "${found:+encontrado em $found}"
   done
 }
 
@@ -134,34 +160,32 @@ is_windows_mount() {
 }
 
 check_windows_mounts() {
-  local label="nenhuma unidade do Windows montada" found="" line dev mnt fstype opts
+  local label="nenhuma unidade do Windows montada" found="" blind="" line dev mnt fstype opts
   if [ -e "$(rooted /mnt/c)" ] || [ -L "$(rooted /mnt/c)" ]; then
     add found "/mnt/c existe"
   fi
-  if [ "$MOUNTS_OK" -eq 0 ]; then
-    [ -n "$found" ] || { report nv "$label" "/proc/mounts ilegível"; return 0; }
-  fi
+  [ "$MOUNTS_OK" -eq 1 ] || blind="/proc/mounts"
   for line in "${MOUNT_LINES[@]}"; do
     read -r dev mnt fstype opts _ <<< "$line"
     if is_windows_mount "$dev" "$fstype" "${opts:-}"; then
       add found "montagem $fstype em $mnt"
     fi
   done
-  verdict "$label" "$found"
+  verdict "$label" "$found" "$blind"
 }
 
 # Interop desligado no wsl.conf: o init não põe WSL_INTEROP no ambiente e não
 # cria o socket de sessão /run/WSL/<pid>_interop. O /run/WSL/1_interop é do
-# init e existe sempre (com systemd, é um link para o socket do init).
+# init e existe sempre (com systemd, é um link para o socket do init). O
+# WSL_INTEROP chega pelo reexec; a invocação com env -i o tira, e então valem
+# os sockets.
 check_interop_channel() {
-  local label="canal de interop do Windows desligado" found="" dir init f
-  if [ -n "${WSL_INTEROP:-}" ]; then
+  local label="canal de interop do Windows desligado" found="" blind="" dir init f
+  if [ -n "${DEVSTACK_VERIFY_INTEROP:-}" ]; then
     add found "WSL_INTEROP definido"
   fi
   dir="$(rooted /run/WSL)"
-  if [ -d "$dir" ] && { [ ! -r "$dir" ] || [ ! -x "$dir" ]; }; then
-    [ -n "$found" ] || { report nv "$label" "/run/WSL ilegível"; return 0; }
-  fi
+  ! unlistable "$dir" || blind="/run/WSL"
   init="$dir/1_interop"
   for f in "$dir"/*_interop; do
     [ -e "$f" ] || [ -L "$f" ] || continue
@@ -169,7 +193,7 @@ check_interop_channel() {
     [ -e "$init" ] && [ "$f" -ef "$init" ] && continue
     add found "socket de sessão ${f##*/}"
   done
-  verdict "$label" "$found"
+  verdict "$label" "$found" "$blind"
 }
 
 # Sonda do efeito: um arquivo com cabeçalho MZ não pode rodar com sucesso. Sem
@@ -180,13 +204,14 @@ check_exec_probe() {
     report aviso "$label" "a sonda só roda na raiz real, não com --root"
     return 0
   fi
-  if ! dir="$(mktemp -d "${TMPDIR:-/tmp}/devstack-mz.XXXXXX" 2> /dev/null)"; then
+  if ! dir="$("$MKTEMP" -d /tmp/devstack-mz.XXXXXX 2> /dev/null)"; then
     report nv "$label" "mktemp falhou"
     return 0
   fi
   printf 'MZ\0\0\0\0\0\0\0\0\0\0\0\0\0\0' > "$dir/probe.exe"
-  chmod 0700 "$dir/probe.exe"
-  timeout 30 "$dir/probe.exe" < /dev/null > /dev/null 2>&1 || status=$?
+  "$CHMOD" 0700 "$dir/probe.exe"
+  # 30 s: acima dos 10 s que o /init espera pelo canal antes de desistir.
+  "$TIMEOUT" 30 "$dir/probe.exe" < /dev/null > /dev/null 2>&1 || status=$?
   rm -rf "$dir"
   case "$status" in
     0) report falha "$label" "o arquivo MZ rodou e saiu 0" ;;
@@ -196,34 +221,34 @@ check_exec_probe() {
 }
 
 # WSLg dá o clipboard do Windows por wayland/X11 em /mnt/wslg; a GPU monta o
-# DriverStore do Windows em /usr/lib/wsl por 9p.
+# DriverStore do Windows em /usr/lib/wsl por 9p. O wayland-N.lock também
+# conta: o /run é tmpfs, então o lock é de um compositor deste boot.
 check_wslg_gpu() {
-  local label="WSLg e GPU do Windows desligados" found="" f line mnt
+  local label="WSLg e GPU do Windows desligados" found="" blind="" f line mnt
   [ ! -e "$(rooted /mnt/wslg)" ] || add found "/mnt/wslg existe"
+  ! unlistable "$(rooted /tmp/.X11-unix)" || add blind "/tmp/.X11-unix"
+  [ "$MOUNTS_OK" -eq 1 ] || add blind "/proc/mounts"
   for f in "$(rooted /tmp/.X11-unix)"/X* "$(rooted /run/user)"/*/wayland-*; do
     [ -e "$f" ] || [ -L "$f" ] || continue
-    [[ "$f" != *.lock ]] || continue
     add found "socket ${f#"${ROOT%/}"}"
   done
-  if [ "$MOUNTS_OK" -eq 0 ]; then
-    [ -n "$found" ] || { report nv "$label" "/proc/mounts ilegível"; return 0; }
-  fi
   for line in "${MOUNT_LINES[@]}"; do
     read -r _ mnt _ <<< "$line"
     case "$mnt" in
       /usr/lib/wsl/* | /mnt/wslg | /mnt/wslg/*) add found "montagem em $mnt" ;;
     esac
   done
-  verdict "$label" "$found"
+  verdict "$label" "$found" "$blind"
 }
 
 # /mnt/wsl é compartilhado por todas as distros do WSL 2. Um diretório que o
 # usuário atravessa abre arquivos por caminho conhecido, mesmo sem listar; só
 # passa o diretório vazio e legível, ou o que ele não atravessa.
 check_mnt_wsl() {
-  local label="/mnt/wsl sem diretório de outra distro" dir entry found=""
+  local label="/mnt/wsl sem diretório de outra distro" dir entry found="" blind=""
   local -a inside=()
   dir="$(rooted /mnt/wsl)"
+  ! unlistable "$dir" || blind="/mnt/wsl"
   shopt -s nullglob dotglob
   for entry in "$dir"/*; do
     [ -d "$entry" ] && [ -x "$entry" ] || continue
@@ -234,40 +259,38 @@ check_mnt_wsl() {
     add found "/mnt/wsl/${entry##*/}"
   done
   shopt -u nullglob dotglob
-  verdict "$label" "$found"
+  verdict "$label" "$found" "$blind"
 }
 
 # O disco de cada distro rodando aparece em /dev/sd*; o grupo dono (disk) lê
 # o ext4 de outra distro sem root.
 check_disks() {
-  local label="discos das distros ilegíveis" found="" dev
+  local label="discos das distros ilegíveis" found="" blind="" dev
+  ! unlistable "$(rooted /dev)" || blind="/dev"
   for dev in "$(rooted /dev)"/sd* "$(rooted /dev)"/vd* "$(rooted /dev)"/nvme*; do
     [ -e "$dev" ] && [ -r "$dev" ] || continue
-    add found "${dev##*/} legível (grupo $(stat -c %G "$dev"))"
+    add found "${dev##*/} legível (grupo $("$STAT" -c %G "$dev"))"
   done
-  verdict "$label" "$found"
+  verdict "$label" "$found" "$blind"
 }
 
 # Root na distro monta o C: e o disco de outra distro.
 check_sudo() {
-  local label="usuário não vira root sem senha" sudo_bin status=0
-  if ! sudo_bin="$(find_exe sudo)"; then
+  local label="usuário não vira root sem senha" sudo_bin status=0 found=""
+  if ! sudo_bin="$(find_tool sudo)"; then
     report ok "$label"
     return 0
   fi
   "$sudo_bin" -n true < /dev/null > /dev/null 2>&1 || status=$?
-  if [ "$status" -eq 0 ]; then
-    report falha "$label" "sudo -n true funcionou"
-  else
-    report ok "$label"
-  fi
+  [ "$status" -ne 0 ] || found="sudo -n true funcionou"
+  verdict "$label" "$found"
 }
 
-# Dono root:root e sem escrita de grupo ou outros.
+# Dono root:root e sem escrita de grupo ou outros. O stat não segue link, e um
+# link tem modo 777 no Linux: um link nunca passa.
 root_only() { # <caminho>
   local uid gid mode
-  [ ! -L "$1" ] || return 1
-  read -r uid gid mode <<< "$(stat -c '%u %g %a' "$1")"
+  read -r uid gid mode <<< "$("$STAT" -c '%u %g %a' "$1")"
   [ "$uid" -eq 0 ] && [ "$gid" -eq 0 ] && (((8#$mode & 8#022) == 0))
 }
 
@@ -291,11 +314,11 @@ check_self() {
 # 404 = o token não enxerga o repositório (também sem administração).
 check_gh_token() {
   local label="token do gh sem Administration em $REPO_SLUG" gh_bin out code=""
-  if ! gh_bin="$(find_exe gh)"; then
+  if ! gh_bin="$(find_tool gh)"; then
     report nv "$label" "gh ausente"
     return 0
   fi
-  out="$(GH_PROMPT_DISABLED=1 timeout 60 "$gh_bin" api -i \
+  out="$(GH_PROMPT_DISABLED=1 "$TIMEOUT" 60 "$gh_bin" api -i \
     "repos/$REPO_SLUG/actions/permissions" < /dev/null 2> /dev/null)" || :
   if [[ "$out" =~ ^HTTP/[0-9.]+\ ([0-9]{3}) ]]; then
     code="${BASH_REMATCH[1]}"
@@ -342,10 +365,7 @@ parse_args() {
         SEARCH_PATH="$2"
         shift 2
         ;;
-      -h | --help)
-        usage
-        exit 0
-        ;;
+      -h | --help) usage; exit 0 ;;
       *) usage_error "argumento desconhecido: $1" ;;
     esac
   done
@@ -367,12 +387,9 @@ main() {
   check_gh_token
   check_network
   if [ "$FAILS" -gt 0 ]; then
-    printf 'resultado: %d item(ns) em FALHA\n' "$FAILS"
-    exit 1
-  fi
-  if [ "$UNVERIFIED" -gt 0 ]; then
-    printf 'resultado: %d item(ns) não verificado(s)\n' "$UNVERIFIED"
-    exit 2
+    printf 'resultado: %d item(ns) em FALHA\n' "$FAILS"; exit 1
+  elif [ "$UNVERIFIED" -gt 0 ]; then
+    printf 'resultado: %d item(ns) não verificado(s)\n' "$UNVERIFIED"; exit 2
   fi
   printf 'resultado: tudo ok\n'
   exit 0
