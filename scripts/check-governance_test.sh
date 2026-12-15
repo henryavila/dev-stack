@@ -27,9 +27,9 @@ case_fork() {
   new_fixture
   w README.md '# fixture' 'mais texto'
   pr_commit
-  run_gov --event "$(event_file outro/devstack dono/devstack)"
+  run_gov_event "$(event_file outro/devstack dono/devstack)"
   expect 1 fork || return 1
-  run_gov --event "$(event_file dono/devstack dono/devstack)"
+  run_gov_event "$(event_file dono/devstack dono/devstack)"
   expect 0
 }
 
@@ -86,124 +86,6 @@ case_base_sem_allowed_signers() {
   sign operador
   run_gov
   expect 1 allowed-signers-ausente assinatura
-}
-
-# --- R3: desligar controle ----------------------------------------------
-
-# $1: edição do ci.yml (sed) que desliga um controle.
-r3_workflow() {
-  new_fixture
-  sed -i "$1" "$REPO/.github/workflows/ci.yml"
-  pr_commit
-  sign operador
-  run_gov
-  expect 1 controle-desligado || return 1
-  add_adr
-  pr_commit
-  sign operador
-  run_gov
-  expect 0
-}
-
-case_job_removido() { r3_workflow "/^  lint:/,\$d"; }
-case_job_if_false() { r3_workflow "s/^  test:\$/  test:\n    if: \${{ false }}/"; }
-case_job_continue_on_error() { r3_workflow "s/^  lint:\$/  lint:\n    continue-on-error: 'true'/"; }
-
-case_nolint() {
-  new_fixture
-  w internal/app/app.go 'package app' '' 'func Run() {} //nolint:unused'
-  pr_commit
-  run_gov
-  expect 1 controle-desligado || return 1
-  add_adr
-  pr_commit
-  sign operador
-  run_gov
-  expect 0
-}
-
-# Só um ADR novo (status A, docs/adr/NNNN-*.md) libera o R3: mudar um ADR
-# existente ou criar outro arquivo em docs/adr/ não basta.
-case_adr_que_nao_libera() {
-  local adr
-  for adr in docs/adr/0001-inicial.md docs/adr/notas.md; do
-    new_fixture
-    sed -i "/^  lint:/,\$d" "$REPO/.github/workflows/ci.yml"
-    w "$adr" '# texto novo'
-    pr_commit
-    sign operador
-    run_gov
-    expect 1 controle-desligado || return 1
-  done
-}
-
-case_hook_apagado() {
-  new_fixture
-  git -C "$REPO" rm -q scripts/hooks/pre-push
-  pr_commit
-  sign operador
-  run_gov
-  expect 1 controle-desligado || return 1
-  [[ "$OUT" == *"pre-push foi apagado"* ]]
-}
-
-case_hook_sem_execucao() {
-  new_fixture
-  chmod -x "$REPO/scripts/hooks/pre-push"
-  pr_commit
-  sign operador
-  run_gov
-  expect 1 controle-desligado
-}
-
-case_gate_perde_passo() {
-  new_fixture
-  w scripts/gate.sh '#!/usr/bin/env bash' 'set -euo pipefail' '  go test ./...' 'shellcheck x.sh'
-  pr_commit
-  sign operador
-  run_gov
-  expect 1 controle-desligado || return 1
-  [[ "$OUT" == *"golangci-lint run"* ]] || return 1
-  new_fixture
-  w scripts/gate.sh '#!/usr/bin/env bash' 'set -euo pipefail' '  go test ./...' \
-    '# lint' 'golangci-lint run' 'shellcheck x.sh'
-  pr_commit
-  sign operador
-  run_gov
-  expect 0
-}
-
-case_shellcheck_disable() {
-  new_fixture
-  w scripts/util.sh '#!/usr/bin/env bash' '# shellcheck disable=SC2086' 'echo util'
-  pr_commit
-  sign operador
-  run_gov
-  expect 1 controle-desligado || return 1
-  # Citar a diretiva num texto ou no meio de um comentário não a cria.
-  new_fixture
-  w scripts/util.sh '#!/usr/bin/env bash' '# o R3 recusa "# shellcheck disable" novo' \
-    "echo '# shellcheck disable=SC2086'"
-  pr_commit
-  sign operador
-  run_gov
-  expect 0
-}
-
-case_exclusao_golangci() {
-  new_fixture
-  sed -i 's/^        linters: \[dupl\]$/&\n      - path: novo.go\n        linters: [errcheck]/' \
-    "$REPO/.golangci.yml"
-  pr_commit
-  sign operador
-  run_gov
-  expect 1 controle-desligado || return 1
-  new_fixture
-  sed -i 's/^  enable: \[gofmt\]$/  enable: [gofmt, goimports]/' "$REPO/.golangci.yml"
-  pr_commit
-  sign operador
-  run_gov
-  expect 0
 }
 
 # --- R4: job homônimo ---------------------------------------------------
@@ -312,12 +194,12 @@ case_evento_invalido() {
   new_fixture
   f="$(new_tmp)/event.json"
   printf '{}\n' > "$f"
-  run_gov --event "$f"
+  run_gov_event "$f"
   expect 2 || return 1
   printf '{"pull_request":{"head":{"repo":{"full_name":"a/b"}}}}\n' > "$f"
-  run_gov --event "$f"
+  run_gov_event "$f"
   expect 2 || return 1
-  run_gov --event "$(dirname "$f")/ausente.json"
+  run_gov_event "$(dirname "$f")/ausente.json"
   expect 2 || return 1
   # Sem jq no PATH, o evento não pode ser lido.
   bin="$(new_tmp)"
@@ -359,7 +241,7 @@ new_fixture
 w scripts/util.sh '#!/usr/bin/env bash' 'echo util 2'
 pr_commit
 sign operador
-run_gov --event "$(event_file dono/devstack dono/devstack)"
+run_gov_event "$(event_file dono/devstack dono/devstack)"
 [ "$STATUS" -eq 0 ] || exit 1
 mark="$(new_tmp)/marcador"
 : > "$mark"
@@ -377,16 +259,6 @@ case_assinado_pela_intrusa; report "R2 assinado pela chave intrusa" $?
 case_intrusa_no_allowed_signers_do_pr; report "R2 allowed_signers lido do base" $?
 case_commit_depois_da_aprovacao; report "R2 commit novo depois do assinado" $?
 case_base_sem_allowed_signers; report "R2 base sem allowed_signers" $?
-case_job_removido; report "R3 job removido" $?
-case_job_if_false; report "R3 job com if: false" $?
-case_job_continue_on_error; report "R3 job com continue-on-error" $?
-case_nolint; report "R3 //nolint novo" $?
-case_adr_que_nao_libera; report "R3 ADR alterado ou fora do padrão não libera" $?
-case_hook_apagado; report "R3 hook apagado" $?
-case_hook_sem_execucao; report "R3 hook sem bit de execução" $?
-case_gate_perde_passo; report "R3 passo removido do gate.sh" $?
-case_shellcheck_disable; report "R3 shellcheck disable novo" $?
-case_exclusao_golangci; report "R3 exclusão nova no .golangci.yml" $?
 case_job_homonimo; report "R4 job governance-verifier em outro workflow" $?
 case_domain; report "R5 internal/domain" $?
 case_pacote_de_topo_internal; report "R5 pacote de topo novo em internal/" $?
@@ -399,7 +271,4 @@ case_evento_invalido; report "evento inválido ou jq ausente sai 2" $?
 case_falha_inesperada; report "falha inesperada sai 2 e limpa o temporário" $?
 case_temporarios_limpos; report "F04 fixture e verificador não deixam temporário" $?
 
-if [ "$FAILED" -ne 0 ]; then
-  exit 1
-fi
-exit 0
+finish

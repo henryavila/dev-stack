@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Fixture dos testes de scripts/check-governance.sh, carregada pelo
-# check-governance_test.sh: repositório git em mktemp -d com um commit base e
-# um PR por cima (branch pr), chaves ssh de teste e a captura da saída.
+# check-governance_test.sh e pelo governance/controls_test.sh: repositório
+# git em mktemp -d com um commit base e um PR por cima (branch pr), chaves
+# ssh de teste e a captura da saída.
 
 # A fixture não herda config do usuário nem do sistema (assinatura, hooks).
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
@@ -93,7 +94,11 @@ run_raw() {
 }
 
 run_gov() {
-  run_raw bash "$CHECK" --repo "$REPO" --base "$BASE" --head "$HEAD" "$@"
+  run_raw bash "$CHECK" --repo "$REPO" --base "$BASE" --head "$HEAD"
+}
+
+run_gov_event() { # <arquivo do evento>
+  run_raw bash "$CHECK" --repo "$REPO" --base "$BASE" --head "$HEAD" --event "$1"
 }
 
 has_reason() {
@@ -116,6 +121,12 @@ report() {
     printf '  | %s\n' "$OUT" "$ERR"
     FAILED=$((FAILED + 1))
   fi
+}
+
+# Fim da suíte: 1 se algum caso falhou.
+finish() {
+  [ "$FAILED" -eq 0 ] || exit 1
+  exit 0
 }
 
 event_file() { # <repo do head> <repo da base>
