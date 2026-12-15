@@ -51,11 +51,13 @@ func TestTextOnlyRecusa(t *testing.T) {
 	type comOpaco struct{ S opaco }
 	type comBytes struct{ B []byte }
 	type comMapa struct{ D map[string]any }
+	type textoOculto struct{ s string }
 	cases := []any{
 		opaco{v: []byte("x")},
 		comOpaco{S: opaco{v: nil}},
 		comBytes{B: nil},
 		comMapa{D: nil},
+		textoOculto{s: ""},
 		0,
 	}
 	for _, v := range cases {

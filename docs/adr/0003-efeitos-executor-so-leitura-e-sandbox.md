@@ -25,7 +25,7 @@ O devstack segue o ciclo desejado → observado → plano → aplicar. Duas cois
    | `rewrite` | muda um recurso que já existe | `ALTER USER` quando a senha do banco diverge |
    | `destructive` | remove recurso ou dado | remoção do que o devstack criou |
 
-   **Valor zero inválido** (decidido pelo operador em 2026-12-15, D05-38): o valor zero de `Effect` não é nenhum dos cinco, e o executor recusa a `Action` que o tem. Uma `Action` montada como literal sem `Effect` não passa. **Implementado no D06:** `domain.Effect` tem base `string` e os cinco valores; `Effect.Valid` é falso para `""`, e `Action.Validate` recusa a ação com o efeito zero com `ErrInvalidEffect` ([ADR 0023](0023-esqueleto-do-d06-assinaturas-go.md)). O executor que chama `Validate` antes do `Apply` nasce no D12.
+   **Valor zero inválido** (decidido pelo operador em 2026-12-15, D05-38): o valor zero de `Effect` não é nenhum dos cinco, e o executor recusa a `Action` que o tem. Uma `Action` montada como literal sem `Effect` não passa. **Implementado no D06:** `domain.Effect` tem base `string` e os cinco valores; `Effect.Valid` é falso para `""`, e `Action.Validate` recusa a ação com o efeito zero com `ErrInvalidEffect` ([ADR 0023](0023-esqueleto-do-d06-assinaturas-go.md)). Quem chama `Validate` antes de todo `Apply` são o harness do `testkit` (D06-KIT) e o executor (D12).
 
 2. `Apply` só é chamado pelo executor. O executor recebe o conjunto de efeitos que o comando permite e recusa a ação com efeito fora dele. O escopo fixa o conjunto só para o `doctor --fix` (item 3) e para o `check` (itens 5 e 6); os outros comandos estão em "Em aberto" 3.
 3. `doctor --fix` só aplica `start`. Nunca aplica `create`, `rewrite` nem `destructive`. Ampliar esse conjunto exige ADR novo.
