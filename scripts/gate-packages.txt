@@ -1,11 +1,13 @@
 # Pacotes Go permitidos, relativos à raiz do módulo, lidos por
 # scripts/gate.sh. Cada linha é um pacote exato (pasta com .go), sem glob e
-# sem prefixo: subpacote de uma linha não passa (árvore fechada, D05-28).
+# sem prefixo: subpacote de uma linha não passa (árvore fechada, D05-28). O
+# gate confere a pasta dos .go rastreados e o grafo do go list (testdata/
+# importado é pacote) e recusa symlink rastreado sob internal/ e cmd/.
 # Vem das tabelas de pacotes e de providers do ADR 0001, da árvore fechada
 # do ADR 0002 e dos adaptadores do ADR 0009.
 # Pacote novo, de topo ou subpacote, exige ADR: esta lista só muda no mesmo
-# commit do ADR. Linha com espaço, "./", "..", glob, barra no começo ou no
-# fim, ou repetida faz o passo sair 2.
+# commit do ADR. Linha com espaço, "./", "..", glob, acento, barra no começo
+# ou no fim, ou repetida, e byte NUL fazem o passo sair 2.
 cmd/devstack
 internal/domain
 internal/config

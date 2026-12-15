@@ -24,7 +24,7 @@ A devstack precisa de um modelo único, em que todo recurso do host passa pelo m
 **Pacotes.** A árvore de partida de `internal/` está abaixo. As regras de importação estão no [ADR 0002](0002-dependencias-nucleo-e-teto-por-pacote.md).
 - Pacote de topo novo pede ADR.
 - **Árvore fechada** (decidido pelo operador em 2026-12-15, D05-28): subpacote novo também pede ADR e uma linha em `scripts/gate-packages.txt`. Cada linha da lista vira pacote exato, e a lista nomeia os dez providers da tabela abaixo, os três adaptadores e `ui/cli`. O detalhe está no ADR 0002.
-- **Implementado** no cartão "gate-packages exato": o passo "pacotes permitidos" do `scripts/gate.sh` compara cada pasta com `.go` a uma linha da lista por igualdade, e a lista nomeia os pacotes da tabela abaixo, com os dez providers e os três adaptadores um a um (ver "Como é verificado").
+- **Implementado** no cartão "gate-packages exato": o passo "pacotes permitidos" do `scripts/gate.sh` compara a pasta de cada pacote do módulo (dos `.go` rastreados e do grafo do `go list`) a uma linha da lista por igualdade, e a lista nomeia os pacotes da tabela abaixo, com os dez providers e os três adaptadores um a um (ver "Como é verificado").
 
 | Pacote | Responsabilidade |
 |---|---|
@@ -66,7 +66,7 @@ A devstack precisa de um modelo único, em que todo recurso do host passa pelo m
 
 ## Como é verificado
 
-- **Pacotes:** o passo "pacotes permitidos" do `scripts/gate.sh` recusa pacote que não é exatamente uma linha de `scripts/gate-packages.txt`, de topo ou subpacote: um `internal/provider/phpfpm` ou um `internal/provider/tool/sub` é achado (código 1). Existe. Os casos estão em `scripts/gate_test.sh` (árvore fechada listada, subpacotes fora da lista, linha inválida da lista); o detalhe fica no ADR 0002.
+- **Pacotes:** o passo "pacotes permitidos" do `scripts/gate.sh` recusa pacote que não é exatamente uma linha de `scripts/gate-packages.txt`, de topo ou subpacote: um `internal/provider/phpfpm`, um `internal/provider/tool/sub` ou um pacote de `testdata/` importado é achado (código 1), e também todo symlink rastreado sob `internal/` ou `cmd/`. Existe. Os casos estão em `scripts/gate-packages_test.sh`; o detalhe fica no ADR 0002.
 - **Importações:** `depguard`, pelo [ADR 0002](0002-dependencias-nucleo-e-teto-por-pacote.md). Existe.
 - **Plano puro:** não há verificador. O `depguard` limita `plan` e `resolve` a importar `domain` dentro do módulo, mas a biblioteca padrão com IO passa (`os/exec` em `plan` dá 0 achados). Ver "Em aberto" 2. A cobertura ≥ 90% de `plan`, `resolve` e `config` (`scripts/check-coverage.sh`) mede teste, não pureza.
 - **Tipo ↔ provider um para um:** não há verificador hoje. Ver "Em aberto".

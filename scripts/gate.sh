@@ -38,6 +38,9 @@ test_files=()
 go_files=()
 step_names=()
 step_codes=()
+package_errors=()
+package_links=()
+declare -A allowed_packages=()
 
 err() {
   printf 'gate: erro: %s\n' "$1" >&2
@@ -149,50 +152,84 @@ test_steps() {
   done
 }
 
-# Pacote (pasta de .go rastreado, fora de testdata/) que não é exatamente uma
-# linha de scripts/gate-packages.txt é achado: pacote novo, de topo ou
-# subpacote, exige ADR (D05-28). Cada linha da lista é um pacote exato, sem
-# glob e sem prefixo; comentário (# depois de brancos opcionais) e linha só
-# de brancos ficam de fora. Linha que não é caminho exato (espaço, tab, CR,
-# ".", "..", glob, barra no começo, no fim ou dobrada, comentário no fim) ou
-# repetida é erro: a lista não é confiável e o passo sai 2 sem conferir os
-# pacotes. Do erro sai só o número da linha, nunca o conteúdo.
-# shellcheck disable=SC2329 # chamada por run_step, pelo nome
-packages_step() {
-  local f d line n=0 bad=0
-  local re='^[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)*$'
-  local -A dirs=() allowed=()
-  [[ "$tracked_status" -eq 0 ]] || return "$tracked_status"
-  if [[ ! -f "$PACKAGES" ]]; then
-    err "lista de pacotes ausente: scripts/gate-packages.txt"
-    return 2
-  fi
+# Lê scripts/gate-packages.txt em allowed_packages (pacote → linha): pacote
+# exato, sem glob nem prefixo; comentário e linha só de brancos ficam de fora.
+# Linha fora da regex, repetida, ou byte NUL vão para package_errors (o passo
+# sai 2), só com o número da linha. LC_ALL=C: em outro locale, [A-Za-z] casa é.
+load_packages() {
+  local LC_ALL=C line n=0
+  local re='^[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)*$' f=scripts/gate-packages.txt
+  [[ -f "$PACKAGES" ]] || { package_errors+=("lista de pacotes ausente: $f"); return 0; }
+  [[ "$(tr -d '\000' < "$PACKAGES" | wc -c)" == "$(wc -c < "$PACKAGES")" ]] ||
+    { package_errors+=("$f: byte NUL na lista"); return 0; }
   while IFS= read -r line || [[ -n "$line" ]]; do
     n=$((n + 1))
-    [[ ! "$line" =~ ^[[:space:]]*(#|$) ]] || continue
-    if [[ ! "$line" =~ $re ]]; then
-      err "scripts/gate-packages.txt:$n: linha que não é caminho exato de pacote (sem espaço, '.', '..', glob, comentário no fim nem barra no começo, no fim ou dobrada)"
-      bad=1
-    elif [[ -n "${allowed[$line]:-}" ]]; then
-      err "scripts/gate-packages.txt:$n: pacote repetido (já na linha ${allowed[$line]})"
-      bad=1
+    if [[ "$line" =~ ^[[:space:]]*(#|$) ]]; then
+      continue
+    elif [[ ! "$line" =~ $re ]]; then
+      package_errors+=("$f:$n: linha que não é caminho exato de pacote (sem espaço, '.', '..', glob, acento, comentário no fim nem barra no começo, no fim ou dobrada)")
+    elif [[ -n "${allowed_packages[$line]:-}" ]]; then
+      package_errors+=("$f:$n: pacote repetido (já na linha ${allowed_packages[$line]})")
     else
-      allowed["$line"]=$n
+      allowed_packages["$line"]=$n
     fi
   done < "$PACKAGES"
-  [[ "$bad" -eq 0 ]] || return 2
+}
+
+# Symlink rastreado sob internal/ ou cmd/ vai para package_links: ele cria um
+# caminho de pacote novo sem pasta nova (internal/provider/novo -> tool).
+load_links() {
+  local rec out
+  out="$(git ls-files -s -- internal cmd)" || {
+    err "git ls-files -s falhou; os symlinks rastreados não são confiáveis"
+    tracked_status=2
+    return 0
+  }
+  while IFS= read -r rec; do
+    [[ "$rec" != "120000 "* ]] || package_links+=("${rec#*$'\t'}")
+  done <<< "$out"
+}
+
+# Pacote do módulo fora de scripts/gate-packages.txt é achado (D05-28). Vem
+# da pasta de cada .go rastreado (fora de testdata/) e do grafo real, o
+# `go list -deps -test ./...` de cada GOOS no módulo principal, que pega o
+# importado de testdata/ ou por symlink; go list que falha dá 2.
+# shellcheck disable=SC2329 # chamada por run_step, pelo nome
+packages_step() {
+  local f d ip goos out n=0 incomplete=0
+  local t='{{if .Module}}{{if .Module.Main}}{{.ImportPath}}{{"\t"}}{{.Dir}}{{"\n"}}{{end}}{{end}}'
+  local -A dirs=()
+  [[ "$tracked_status" -eq 0 ]] || return "$tracked_status"
+  if [[ ${#package_errors[@]} -gt 0 ]]; then
+    for f in "${package_errors[@]}"; do err "$f"; done
+    return 2
+  fi
+  for f in "${package_links[@]}"; do
+    printf '%s: symlink rastreado sob internal/ ou cmd/ (cria caminho de pacote)\n' "$f"
+    n=$((n + 1))
+  done
   for f in "${go_files[@]}"; do
     d="${f%/*}"
     [[ "$d" != "$f" ]] || d="."
     dirs["$d"]=1
   done
-  n=0
+  incomplete=$go_status
+  for goos in "${GOOSES[@]}"; do
+    [[ "$incomplete" -eq 0 ]] || break
+    out="$(go_list "$goos" -mod=readonly -deps -test -f "$t" ./...)" || incomplete=2
+    while IFS=$'\t' read -r ip d; do
+      [[ -n "$ip" ]] || continue
+      [[ "$d" != "$root" ]] || d="."
+      dirs["${d#"$root"/}"]=1
+    done <<< "$out"
+  done
   for d in "${!dirs[@]}"; do
-    [[ -z "${allowed[$d]:-}" ]] || continue
+    [[ -z "${allowed_packages[$d]:-}" ]] || continue
     printf '%s: pacote fora de scripts/gate-packages.txt (pacote novo exige ADR)\n' "$d"
     n=$((n + 1))
   done
   printf 'total: %d achado(s)\n' "$n"
+  [[ "$incomplete" -eq 0 ]] || return "$incomplete"
   [[ "$n" -eq 0 ]] || return 1
 }
 
@@ -339,10 +376,12 @@ main() {
 
   checks
   load_tracked
+  load_links
+  load_packages
   run_step shellcheck shellcheck_step
   test_steps
-  run_step "pacotes permitidos" packages_step
   prepare_go
+  run_step "pacotes permitidos" packages_step
   run_step "arquivos Go fora do build" orphans_step
   for goos in "${GOOSES[@]}"; do
     run_step "go vet ($goos)" go_step "$goos" go vet ./...

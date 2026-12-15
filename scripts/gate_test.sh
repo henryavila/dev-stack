@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Testes de comportamento de scripts/gate.sh: verificadores, --ci, shellcheck,
-# testes de scripts/ e pacotes permitidos (pacote exato). Cada caso monta um
-# repositório git temporário com uma cópia do gate e verificadores falsos
-# (gate_testlib.sh).
-# Os casos de Go ficam em gate-go_test.sh; os de hooks, em hooks_test.sh.
+# Testes de comportamento de scripts/gate.sh: verificadores, --ci, shellcheck
+# e testes de scripts/. Cada caso monta um repositório git temporário com uma
+# cópia do gate e verificadores falsos (gate_testlib.sh).
+# Os casos de Go ficam em gate-go_test.sh; os de pacotes permitidos, em
+# gate-packages_test.sh; os de hooks, em hooks_test.sh.
 set -uo pipefail
 unset CDPATH
 
@@ -198,99 +198,6 @@ case_shellcheck_outro_shebang() {
   [[ "$STATUS" -eq 0 ]] && step_is shellcheck 0
 }
 
-# Pacote em <pasta> (arquivo .go rastreado) tem o resultado dado no passo.
-package_is() { # <pasta> <código>
-  local pkg="${1##*/}"
-  new_repo
-  [[ "$1" != "." ]] || pkg=raiz
-  go_file "$1/p.go" "${pkg//[^a-z]/}" ""
-  git -C "$REPO" add -- "$1/p.go"
-  run_gate
-  step_is "pacotes permitidos" "$2" || return 1
-  [[ "$2" -eq 0 || "$OUT" == *$'\n'"$1: pacote fora de scripts/gate-packages.txt"* ]]
-}
-
-case_pacotes_permitidos() {
-  local d
-  for d in internal/domain internal/host/real internal/provider/vault \
-    internal/platform/wsl internal/ui/cli cmd/devstack; do
-    package_is "$d" 0 || return 1
-  done
-}
-
-case_pacotes_fora_da_lista() {
-  local d
-  for d in internal/domainx internal/ui pkg/novo cmd/outro . internal/novo \
-    internal/provider/novo internal/provider/vault/sub; do
-    package_is "$d" 1 || return 1
-  done
-}
-
-# Repositório com um p.go rastreado em cada <pasta>.
-packages_repo() { # <pasta...>
-  local d
-  new_repo
-  for d in "$@"; do
-    go_file "$d/p.go" p ""
-    git -C "$REPO" add -- "$d/p.go"
-  done
-}
-
-# Árvore fechada (D05-28): o núcleo, os dez providers, os três adaptadores e
-# ui/cli passam; testdata/ não é pacote; comentário recuado e linha só de
-# brancos na lista são ignorados.
-case_arvore_fechada_listada() {
-  packages_repo cmd/devstack internal/{domain,config,resolve,plan,state,app} \
-    internal/host internal/host/real internal/provider internal/testkit \
-    internal/provider/{package,tool,php,service,worker,site,ca,file,vault,step} \
-    internal/platform/{linux,wsl,macos} internal/ui/cli \
-    internal/provider/tool/testdata
-  printf '  # comentário recuado\n \t \n\n' >> "$REPO/scripts/gate-packages.txt"
-  run_gate
-  step_is "pacotes permitidos" 0 && [[ "$OUT" == *$'\n'"total: 0 achado(s)"$'\n'* ]]
-}
-
-# Pacote exato: subpacote de pacote listado é achado, e e2e/ não está na lista.
-case_arvore_fechada_subpacotes() {
-  local d
-  local -a dirs=(internal/provider/tool/sub internal/domain/sub
-    internal/host/real/sub internal/platform/wsl/sub internal/ui/tui
-    internal/testkit/sub cmd/devstack/sub e2e/linux)
-  packages_repo "${dirs[@]}"
-  run_gate
-  step_is "pacotes permitidos" 1 || return 1
-  for d in "${dirs[@]}"; do
-    [[ "$OUT" == *$'\n'"$d: pacote fora de scripts/gate-packages.txt"* ]] || return 1
-  done
-  [[ "$OUT" == *$'\n'"total: ${#dirs[@]} achado(s)"$'\n'* ]]
-}
-
-# Linha que não é caminho exato de pacote, ou repetida: a lista não é
-# confiável e o passo dá 2, com o número de cada linha ruim.
-case_lista_de_pacotes_invalida() {
-  local i n
-  local -a bad=('internal/provider/tool/' './internal/app' 'internal/app '
-    ' internal/app' $'internal/app\t' 'internal/app # x' $'internal/app\r'
-    'internal/provider/*' 'internal/provider/t?ol' 'internal//app'
-    '/internal/app' 'internal/../app' 'internal/domain')
-  packages_repo internal/domain
-  n="$(wc -l < "$REPO/scripts/gate-packages.txt")"
-  printf '%s\n' "${bad[@]}" >> "$REPO/scripts/gate-packages.txt"
-  run_gate
-  [[ "$STATUS" -eq 2 ]] && step_is "pacotes permitidos" 2 || return 1
-  for ((i = 1; i <= ${#bad[@]}; i++)); do
-    [[ "$ERR" == *"scripts/gate-packages.txt:$((n + i)): "* ]] || return 1
-  done
-  [[ "$ERR" == *"scripts/gate-packages.txt:$((n + ${#bad[@]})): pacote repetido"* ]]
-}
-
-case_lista_de_pacotes_ausente() {
-  new_repo
-  rm "$REPO/scripts/gate-packages.txt"
-  run_gate
-  [[ "$STATUS" -eq 2 ]] && step_is "pacotes permitidos" 2
-}
-
 case_todos_zero; report "verificadores 0 dão 0" $?
 case_um_achado; report "um verificador 1 dá 1" $?
 case_um_incompleto; report "um verificador 2 dá 2" $?
@@ -309,10 +216,4 @@ case_shellcheck_norc; report "shellcheck ignora .shellcheckrc rastreado" $?
 case_shellcheck_hook; report "shellcheck pega hook sem extensão" $?
 case_shellcheck_shebang; report "shellcheck pega shebang de sh e bash" $?
 case_shellcheck_outro_shebang; report "shellcheck ignora outro shebang" $?
-case_pacotes_permitidos; report "pacotes da lista passam" $?
-case_pacotes_fora_da_lista; report "pacote fora da lista é achado" $?
-case_lista_de_pacotes_ausente; report "lista de pacotes ausente dá 2" $?
-case_arvore_fechada_listada; report "árvore fechada: pacotes da lista passam" $?
-case_arvore_fechada_subpacotes; report "árvore fechada: subpacote fora da lista é achado" $?
-case_lista_de_pacotes_invalida; report "linha da lista que não é pacote exato dá 2" $?
 finish

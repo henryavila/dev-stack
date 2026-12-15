@@ -10,7 +10,7 @@ O motor antigo cresceu como arquivos-deus (AP-3: `site/sync.sh` com 1.600 linhas
 
 ## Decisão
 
-**Ferramenta.** As regras de importação são conferidas pelo `depguard`, dentro do `golangci-lint` fixado em `scripts/tools.versions`, com a configuração em `.golangci.yml`. O `go-arch-lint` não é usado. O `depguard` compara o caminho absoluto do arquivo e não se ancora na raiz do módulo; por isso o passo "pacotes permitidos" do `scripts/gate.sh` complementa o lint. Ele recusa a pasta com `.go` que não é exatamente uma linha de `scripts/gate-packages.txt` (ver "Árvore fechada", abaixo).
+**Ferramenta.** As regras de importação são conferidas pelo `depguard`, dentro do `golangci-lint` fixado em `scripts/tools.versions`, com a configuração em `.golangci.yml`. O `go-arch-lint` não é usado. O `depguard` compara o caminho absoluto do arquivo e não se ancora na raiz do módulo; por isso o passo "pacotes permitidos" do `scripts/gate.sh` complementa o lint. Ele recusa o pacote do módulo que não é exatamente uma linha de `scripts/gate-packages.txt`, achado pela pasta dos `.go` rastreados e pelo grafo do `go list` (ver "Árvore fechada", abaixo).
 
 **Tabela de importação** (código que não é teste). "`host`" é só a raiz `internal/host`; "`provider`" é só a raiz `internal/provider`.
 
@@ -38,11 +38,14 @@ O motor antigo cresceu como arquivos-deus (AP-3: `site/sync.sh` com 1.600 linhas
 - subpacote novo, como pacote de topo novo, pede ADR e uma linha na lista no mesmo commit.
 
 **Implementado** no cartão "gate-packages exato":
-- O passo "pacotes permitidos" do `scripts/gate.sh` junta as pastas dos `.go` rastreados e recusa (código 1) cada uma que não é igual, caractere a caractere, a uma linha da lista. Não há glob nem prefixo: `internal/provider/phpfpm`, `internal/provider/tool/sub`, `internal/domain/sub` e `cmd/devstack/sub` são achados.
+- O passo "pacotes permitidos" do `scripts/gate.sh` junta os pacotes de duas fontes e recusa (código 1) cada um cuja pasta, relativa à raiz, não é igual, caractere a caractere, a uma linha da lista. Não há glob nem prefixo: `internal/provider/phpfpm`, `internal/provider/tool/sub`, `internal/domain/sub` e `cmd/devstack/sub` são achados.
+  - **Pasta dos `.go` rastreados**, fora de `testdata/`.
+  - **Grafo real:** `go list -mod=readonly -deps -test ./...` em cada GOOS do gate (`linux`, `darwin`, `windows`), no ambiente Go fixo do gate, filtrado pelos pacotes do módulo principal, pela pasta (`Dir`) de cada um. Pega o pacote que só existe porque alguém o importa: um pacote sob `testdata/` importado pelo `cmd/devstack` ou por um `_test.go`, ou um caminho criado por symlink. Se o `go list` falha, o passo sai 2.
+- **Symlink:** todo symlink rastreado sob `internal/` ou `cmd/` é achado, importado ou não (o `./...` do `go` não segue symlink).
 - A lista tem os pacotes do núcleo do ADR 0001, os dez providers um a um, os três adaptadores e `ui/cli`. As raízes `internal/platform` e `internal/ui` não são pacotes.
-- `.go` sob uma pasta `testdata/` não conta como pacote, como no `go`. Pasta sem `.go` não é pacote, e linha da lista sem `.go` ainda (os providers de hoje) não é achado.
+- Pasta `testdata/` que ninguém importa não é pacote, como no `go`; importada, é pacote do grafo e é achado. Pasta sem `.go` não é pacote, e linha da lista sem `.go` ainda (os providers de hoje) não é achado.
 - `cmd/` segue a mesma regra: só `cmd/devstack`. `e2e/` não está na lista; o harness Go do e2e (D05-74, ADR 0012) entra com o ADR dele e uma linha por pacote.
-- Formato da lista: comentário (`#` depois de brancos opcionais) e linha só de brancos são ignorados. Qualquer outra linha tem que casar `^[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)*$`. Linha com espaço ou tab (inclusive no fim ou no começo), CR, `./`, `..`, glob, barra no começo, no fim ou dobrada, ou comentário no fim da linha não é normalizada: é erro, e a linha repetida também. Com erro na lista o passo sai 2 sem conferir os pacotes e imprime só o número de cada linha ruim.
+- Formato da lista: comentário (`#` depois de brancos opcionais) e linha só de brancos são ignorados. Qualquer outra linha tem que casar `^[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)*$`, conferida com `LC_ALL=C` (em outro locale, `[A-Za-z]` casaria letra acentuada). A última linha vale mesmo sem `\n`. Linha com espaço ou tab (inclusive no fim ou no começo), CR, `./`, `..`, glob, acento, barra no começo, no fim ou dobrada, ou comentário no fim da linha não é normalizada: é erro, e a linha repetida também. Byte NUL no arquivo é erro. Com erro na lista o passo sai 2 sem conferir os pacotes e imprime só o número de cada linha ruim.
 
 **Núcleo.** É o Go de `internal/`, sem `_test.go`, sem `internal/testkit/` e sem código gerado. Gerado é o `.go` cuja primeira linha que não é vazia nem `//go:build` casa com `^// Code generated .* DO NOT EDIT\.$`. `cmd/` fica fora. Conta-se a linha do arquivo, com comentários e brancos.
 - **Teto total:** 15.000 linhas (decisão 19). Mudar o número exige ADR.
@@ -64,7 +67,7 @@ O motor antigo cresceu como arquivos-deus (AP-3: `site/sync.sh` com 1.600 linhas
 | Tabela de importação | `depguard` no `golangci-lint`, para GOOS `linux`, `darwin` e `windows` | existe |
 | Fixtures da tabela | `scripts/depguard_test.sh`: o grafo permitido passa e cada importação proibida falha pela regra certa | existe |
 | Pacote de topo novo | passo "pacotes permitidos" do `scripts/gate.sh` | existe |
-| Subpacote novo (árvore fechada, D05-28) | o mesmo passo, com pacote exato; casos em `scripts/gate_test.sh`: árvore listada passa, subpacote fora da lista é achado, linha inválida da lista dá 2 | existe |
+| Subpacote novo (árvore fechada, D05-28) | o mesmo passo, com pacote exato, grafo do `go list` e symlink; casos em `scripts/gate-packages_test.sh`: árvore listada passa, subpacote e raiz fora da lista são achados, `testdata/` importado (no `cmd`, só no `windows` e por `_test.go`) é achado, `go list` que falha dá 2, symlink é achado, linha inválida, acento em todo locale e NUL dão 2, última linha sem `\n` vale | existe |
 | Teto total do núcleo | `scripts/check-limits.sh` (`MAX_CORE=15000`) | existe |
 | Teto por pacote | — | não existe; entra com a decisão em aberto |
 | AP-2, AP-5, motor atrás de `tee` | lint com fixture negativa | não existe; entra no cartão de lints com o D06 (D05-27) |
