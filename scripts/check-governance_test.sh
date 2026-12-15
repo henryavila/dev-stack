@@ -79,7 +79,8 @@ case_config_de_outros_agentes() {
     tools/.opencode/agent.md .codex/config.toml GEMINI.md internal/app/GEMINI.md \
     .gemini/settings.json .cursor/rules/x.mdc internal/.cursor/mcp.json .cursorrules \
     internal/.cursorrules .windsurfrules .github/copilot-instructions.md \
-    internal/.claude/settings.json; do
+    internal/.claude/settings.json .CLAUDE/settings.json Scripts/gate.sh CLAUDE.MD \
+    internal/Agents.md .GitHub/workflows/x.yml; do
     new_fixture
     w "$p" 'conteúdo novo'
     pr_commit
@@ -363,7 +364,7 @@ case_fork; report "R1 PR de fork é recusado" $?
 case_scripts_assinado; report "R2 scripts/ com head assinado pela chave do base" $?
 case_scripts_sem_assinatura; report "R2 scripts/ sem assinatura" $?
 case_governanca_em_qualquer_pasta; report "F07 CLAUDE/AGENTS/.mcp.json/.shellcheckrc/.gitattributes em qualquer pasta" $?
-case_config_de_outros_agentes; report "opencode, codex, gemini, cursor, windsurf e .claude aninhado" $?
+case_config_de_outros_agentes; report "config de outros agentes e caminhos em outra caixa" $?
 case_assinado_pela_intrusa; report "R2 assinado pela chave intrusa" $?
 case_intrusa_no_allowed_signers_do_pr; report "R2 allowed_signers lido do base" $?
 case_commit_depois_da_aprovacao; report "R2 commit novo depois do assinado" $?
