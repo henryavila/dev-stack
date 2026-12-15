@@ -20,6 +20,43 @@ case_funlen() {
   [[ "$STATUS" -eq 0 ]] && lint_is 0
 }
 
+# Comentário conta no funlen como linha de código: <n> linhas de corpo, das
+# quais 6 são comentários "//".
+go_func_comentada() { # <nome> <n>
+  go_func "$1" $(($2 - 6)) | sed '2a\
+\t// um\
+\t// dois\
+\t// três\
+\t// quatro\
+\t// cinco\
+\t// seis'
+}
+
+# 55 instruções e 6 comentários (61 linhas) falha; 54 e 6 (60) passa.
+case_funlen_comentarios() {
+  new_repo
+  go_file internal/domain/f.go domain "$(go_func_comentada Longa 61)"
+  run_gate
+  [[ "$STATUS" -eq 1 && "$OUT" == *"(funlen)"* ]] && lint_is 1 || return 1
+  go_file internal/domain/f.go domain "$(go_func_comentada Longa 60)"
+  run_gate
+  [[ "$STATUS" -eq 0 ]] && lint_is 0
+}
+
+# nolint sem linter específico ou sem explicação é achado do nolintlint.
+nolint_is() { # <diretiva> <código>
+  new_repo
+  go_file internal/domain/f.go domain "$(go_func Longa 61 | sed "1s|\$| $1|")"
+  run_gate
+  lint_is "$2" || return 1
+  [[ "$2" -eq 0 || "$OUT" == *"(nolintlint)"* ]]
+}
+
+case_nolint() {
+  nolint_is '//nolint' 1 && nolint_is '//nolint:funlen' 1 &&
+    nolint_is '//nolint:funlen // fixture do teste' 0
+}
+
 # Dois blocos iguais de 43 linhas (o limiar de 150 do dupl), sem passar
 # do funlen: só o dupl pode acusar.
 case_dupl() {
@@ -202,6 +239,8 @@ case_sem_teto() {
 }
 
 case_funlen; report "funlen: 61 linhas falha, 60 passa" $?
+case_funlen_comentarios; report "funlen conta comentários" $?
+case_nolint; report "nolint exige linter específico e explicação" $?
 case_dupl; report "dupl: blocos duplicados falham" $?
 case_depguard; report "depguard: domain importando config falha" $?
 case_gerado; report "código gerado fica fora só pelo cabeçalho" $?

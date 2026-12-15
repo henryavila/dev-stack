@@ -95,13 +95,27 @@ case_raiz_invalida() {
 case_ci_sem_lista() {
   new_repo
   cp "$SCRIPT_DIR/check-terms.sh" "$REPO/scripts/check-terms.sh"
-  gate_env -u FORBIDDEN_TERMS DEVSTACK_FORBIDDEN_TERMS="$MARKS/sem-lista.txt"
+  gate_env -u FORBIDDEN_TERMS DEVSTACK_FORBIDDEN_TERMS="$MARKS/sem-lista.txt" \
+    GITHUB_ACTIONS=true
   run_gate
   [[ "$STATUS" -eq 2 ]] && step_is check-terms.sh 2 || return 1
   run_gate --ci
   [[ "$STATUS" -eq 0 ]] && step_is check-limits.sh 0 && called check-limits.sh &&
     [[ "$OUT" == *$'\n'"check-terms: SKIP (roda no job terms-verifier, pull_request_target)"$'\n'* ]] &&
     ! step_is check-terms.sh 2
+}
+
+# --ci fora da CI sai 2 sem rodar nenhum passo.
+case_ci_fora_da_ci() {
+  local v
+  new_repo
+  for v in "-u GITHUB_ACTIONS" GITHUB_ACTIONS=false GITHUB_ACTIONS=; do
+    # shellcheck disable=SC2086 # "-u GITHUB_ACTIONS" são dois argumentos do env
+    gate_env $v
+    run_gate --ci
+    [[ "$STATUS" -eq 2 && "$OUT" != *"== "* ]] || return 1
+    [[ "$ERR" == *"--ci só roda na CI (GITHUB_ACTIONS=true)"* ]] || return 1
+  done
 }
 
 case_flag_desconhecida() {
@@ -116,7 +130,8 @@ case_flag_desconhecida() {
 case_ci_sem_segredo() {
   local yml
   yml="$(<"$ROOT/.github/workflows/ci.yml")" || return 1
-  [[ "$yml" != *FORBIDDEN_TERMS* && "$yml" != *"secrets."* ]]
+  local re='(^|[^[:alnum:]_])secrets([^[:alnum:]_]|$)'
+  [[ "$yml" != *FORBIDDEN_TERMS* && ! "$yml" =~ $re ]]
 }
 
 case_testes_de_scripts() {
@@ -129,14 +144,27 @@ case_testes_de_scripts() {
     step_is "teste scripts/passa_test.sh" 0
 }
 
-# O passo do shellcheck acha o arquivo; <arquivo> <conteúdo>.
-shellcheck_finds() {
-  new_repo
+add_file() { # <arquivo> <conteúdo, com escapes de printf %b>
   mkdir -p "$REPO/$(dirname "$1")"
   printf '%b' "$2" > "$REPO/$1"
   git -C "$REPO" add -- "$1"
+}
+
+# O passo do shellcheck acha o arquivo; <arquivo> <conteúdo>.
+shellcheck_finds() {
+  new_repo
+  add_file "$1" "$2"
   run_gate
   [[ "$STATUS" -eq 1 ]] && step_is shellcheck 1 && [[ "$OUT" == *"In $1 line"* ]]
+}
+
+# Um .shellcheckrc rastreado não desliga o shellcheck do gate.
+case_shellcheck_norc() {
+  new_repo
+  add_file .shellcheckrc 'disable=all\n'
+  add_file outro/ruim.sh "echo \$1\\n"
+  run_gate
+  [[ "$STATUS" -eq 1 ]] && step_is shellcheck 1 && [[ "$OUT" == *"In outro/ruim.sh line"* ]]
 }
 
 # Sem shebang: só a extensão .sh o leva ao shellcheck.
@@ -151,19 +179,20 @@ case_shellcheck_hook() {
 
 case_shellcheck_shebang() {
   local s n=0
-  for s in '/bin/sh' '/bin/bash' '/usr/bin/env bash' '/usr/bin/env sh'; do
+  for s in '/bin/sh' '/bin/bash' '/usr/bin/env bash' '/usr/bin/env sh' \
+    '/usr/bin/bash' ' /bin/bash' '/usr/bin/env -S bash -eu' '/bin/dash' '/bin/ksh'; do
     n=$((n + 1))
     shellcheck_finds "bin/ferramenta$n" "#!$s\\necho \$1\\n" || return 1
   done
 }
 
-# Arquivo com shebang de outra linguagem não vai para o shellcheck.
+# Shebang de outra linguagem (e zsh, que o shellcheck não suporta) não vai
+# para o shellcheck.
 case_shellcheck_outro_shebang() {
   new_repo
-  mkdir -p "$REPO/bin"
-  printf '#!/usr/bin/env python3\nprint("x")\n' > "$REPO/bin/ferramenta"
-  printf 'texto sem shebang\n' > "$REPO/LEIA"
-  git -C "$REPO" add bin/ferramenta LEIA
+  add_file bin/ferramenta '#!/usr/bin/env python3\nprint("x")\n'
+  add_file bin/z "#!/bin/zsh\\necho \$1\\n"
+  add_file LEIA 'texto sem shebang\n'
   run_gate
   [[ "$STATUS" -eq 0 ]] && step_is shellcheck 0
 }
@@ -211,10 +240,12 @@ case_sem_pacote_go; report "módulo sem pacote Go passa" $?
 case_ferramenta_ausente; report "ferramenta ausente dá 2" $?
 case_raiz_invalida; report "raiz que não é de repositório git dá 2" $?
 case_ci_sem_lista; report "--ci pula só o check-terms; sem --ci, sem lista dá 2" $?
+case_ci_fora_da_ci; report "--ci fora da CI dá 2" $?
 case_flag_desconhecida; report "flag desconhecida dá 2" $?
-case_ci_sem_segredo; report "ci.yml sem FORBIDDEN_TERMS nem secrets." $?
+case_ci_sem_segredo; report "ci.yml sem FORBIDDEN_TERMS nem o token secrets" $?
 case_testes_de_scripts; report "testes de scripts rodam" $?
 case_shellcheck_sh_fora_de_scripts; report "shellcheck pega .sh fora de scripts/" $?
+case_shellcheck_norc; report "shellcheck ignora .shellcheckrc rastreado" $?
 case_shellcheck_hook; report "shellcheck pega hook sem extensão" $?
 case_shellcheck_shebang; report "shellcheck pega shebang de sh e bash" $?
 case_shellcheck_outro_shebang; report "shellcheck ignora outro shebang" $?
