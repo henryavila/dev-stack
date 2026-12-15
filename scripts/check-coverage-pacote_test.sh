@@ -229,6 +229,34 @@ case_host_nao_linux() {
   [ "$STATUS" -eq 2 ] && [ -z "$OUT" ] && [[ "$ERR" == *"host linux"* ]]
 }
 
+# F07 da revisão: com o cgo ligado e sem compilador C no PATH, um pacote que
+# importa net não compila. É falha de ambiente, não do pacote: sai 2 e diz
+# que falta o compilador. Um pacote sem cgo continua medido.
+case_sem_compilador_c() {
+  local nocc f b
+  nocc="$(mktemp -d)"
+  TMPDIRS+=("$nocc")
+  for f in /usr/bin/* /bin/*; do
+    b="${f##*/}"
+    case "$b" in
+      gcc* | cc | c89* | c99* | *-gcc* | clang* | tcc | cpp* | *-cpp*) continue ;;
+    esac
+    [ -e "$nocc/$b" ] || ln -s "$f" "$nocc/$b"
+  done
+  new_repo
+  mkdir -p "$REPO/internal/config"
+  printf 'package config\n\nimport "net"\n\nfunc F0() int { return net.IPv4len - 4 }\n' > "$REPO/internal/config/f.go"
+  write_test internal/config/f_test.go config
+  run_check_env "" PATH="$nocc"
+  [ "$STATUS" -eq 2 ] && [ -z "$OUT" ] && [[ "$ERR" == *"compilador C"* ]] ||
+    { printf '  sem compilador, com net: código %s, saída %q\n' "$STATUS" "$OUT"; return 1; }
+  new_repo
+  write_funcs internal/config/f.go config 2 0
+  write_test internal/config/f_test.go config
+  run_check_env "" PATH="$nocc"
+  expect 1 "internal/config: cobertura 50,0% (mínimo 90,0%)"$'\n'"$REST"$'\n'"total: 1 achado(s)"
+}
+
 case_espaco_no_nome; report "F01 .go com espaço no nome entra na conta" $?
 case_linha_fora_do_formato; report "F01 linha do perfil fora do formato sai 2" $?
 case_cgo; report "F03 pacote só com cgo é medido" $?
@@ -236,6 +264,7 @@ case_cgo_testmain; report "F03 instruções do cgo contam com TestMain sem m.Run
 case_excluido_no_linux; report "F03 pacote que o build exclui no linux é achado" $?
 case_alvo_fixo; report "GOOS, GOARCH e CGO_ENABLED do ambiente não mudam a medida" $?
 case_host_nao_linux; report "host que não é linux sai 2" $?
+case_sem_compilador_c; report "F07 sem compilador C com o cgo ligado sai 2" $?
 
 if [ "$FAILED" -ne 0 ]; then
   exit 1
