@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Fixture dos testes de scripts/check-governance.sh, carregada pelo
-# check-governance_test.sh e pelo governance/controls_test.sh: repositório
+# check-governance_test.sh e pelos governance/*_test.sh: repositório
 # git em mktemp -d com um commit base e um PR por cima (branch pr), chaves
 # ssh de teste e a captura da saída.
 
@@ -122,6 +122,9 @@ report() {
     FAILED=$((FAILED + 1))
   fi
 }
+
+# git no repositório da fixture.
+g() { git -C "$REPO" "$@"; }
 
 # Fim da suíte: 1 se algum caso falhou.
 finish() {
