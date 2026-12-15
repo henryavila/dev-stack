@@ -15,6 +15,8 @@
 #     ela contém um texto da tabela (docker.sock). Vale em _test.go.
 # Num arquivo cgo, o comentário (onde mora o preâmbulo C) é lido como
 # código; a linha //go:generate é lida como uma string.
+# A diretiva #cgo pkg-config conta num arquivo cgo e num .go que o Go não
+# compila: o pacote de toolkit de GUI da tabela vira achado.
 # Fora de _test.go e de testdata/, o nome de framework conta no caminho e
 # na linha inteira, inclusive em comentário.
 
@@ -135,6 +137,21 @@ function check_literal(rel, ln, s,   k, n, t, b) {
   }
 }
 
+# Linha de diretiva #cgo pkg-config, com ou sem build constraint: o pacote
+# que começa com um prefixo da tabela vira achado (flag começa com -).
+function check_pkgconfig(rel, ln, line, cmp,   n, t, k, j, p, m) {
+  sub(/^[^:]*pkg-config:/, "", line)
+  n = split(line, t, /[ \t"]+/)
+  for (k = 1; k <= n; k++) {
+    p = tolower(t[k])
+    for (j = 1; j <= npc; j++)
+      if (index(p, pc_val[j]) == 1) {
+        m = "pkg-config \"" clean(t[k]) "\""
+        emit(rel, ln, pc_rule[j], cmp ? m : m " fora do build")
+      }
+  }
+}
+
 function check_strings(rel, dir, cmp,   k, s, r, ln) {
   for (k = 1; k <= nstr; k++) {
     s = strs[k]; ln = sln[k]
@@ -168,6 +185,8 @@ function scan_file(rel,   dir, path, line, r, ln, cmp, cg, words, k, g) {
     ln++
     strings_of(line, ln, cg)
     check_strings(rel, dir, cmp)
+    if ((cg || !cmp) && line ~ /^[ \t]*(\/\/)?[ \t]*#cgo[ \t]+([^:]*[ \t])?pkg-config:/)
+      check_pkgconfig(rel, ln, line, cmp)
     if (line ~ /^\/\/go:generate[ \t]/) {
       g = line; sub(/^\/\/go:generate[ \t]+/, "", g)
       nstr = 0; add_str(g, ln, 0); check_strings(rel, dir, cmp)
