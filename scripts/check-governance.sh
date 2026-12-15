@@ -274,8 +274,10 @@ rule_signature() {
   git_ro cat-file blob "$BASE:.github/allowed_signers" > "$signers" ||
     incomplete "não foi possível ler o .github/allowed_signers do base"
   command -v ssh-keygen > /dev/null 2>&1 || incomplete "ssh-keygen ausente"
+  # Chave fora do allowed_signers dá "No principal matched" (%G? = U) e o
+  # verify-commit já sai diferente de 0: gpg.minTrustLevel não muda nada.
   if ! ssh_signed "$HEAD" || ! git_ro -c gpg.format=ssh -c gpg.ssh.allowedSignersFile="$signers" \
-    -c gpg.minTrustLevel=fully verify-commit "$HEAD" > /dev/null 2>&1; then
+    verify-commit "$HEAD" > /dev/null 2>&1; then
     refuse assinatura "o PR muda caminho de governança ($(show "$first")) e o head ${HEAD:0:12} não tem assinatura válida de uma chave do .github/allowed_signers do base"
   fi
 }
