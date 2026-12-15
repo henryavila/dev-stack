@@ -1,0 +1,122 @@
+#!/usr/bin/env bash
+# Testes de comportamento de scripts/check-governance.sh para o R4 (job
+# homônimo de um check dos verificadores) e o R5 (estrutura nova). Mesma
+# fixture do check-governance_test.sh.
+set -uo pipefail
+unset CDPATH
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+CHECK="$SCRIPT_DIR/check-governance.sh"
+
+# shellcheck source-path=SCRIPTDIR source=governance/test-fixture.sh
+source "$SCRIPT_DIR/governance/test-fixture.sh"
+
+# --- R4: job homônimo ---------------------------------------------------
+
+case_job_homonimo() {
+  local wf name
+  for wf in '  governance-verifier:' "  'governance-verifier':" '  outro:' '  Terms-Verifier:'; do
+    name='    name: Governance-Verifier'
+    [ "$wf" != '  Terms-Verifier:' ] || name='    name: outro'
+    new_fixture
+    w .github/workflows/outro.yml 'on: pull_request' 'jobs:' "$wf" \
+      "$name" '    runs-on: ubuntu-latest' '    steps:' '      - run: "true"'
+    pr_commit
+    sign operador
+    run_gov
+    expect 1 job-homonimo || return 1
+  done
+}
+
+# F12: citar o nome num comentário ou num comando não é job homônimo.
+# Rodada 2, F10: só o name: do job vira check. O do workflow, o de passo
+# (também em sequência compacta) e o de uma chave dentro do job não contam;
+# o do job conta em qualquer indentação do corpo, também diferente da do job
+# anterior.
+case_homonimo_so_name_de_job() {
+  new_fixture
+  w .github/workflows/outro.yml 'name: governance-verifier' 'on: pull_request' 'jobs:' \
+    '  outro:' '    runs-on: ubuntu-latest' '    environment:' '      name: terms-verifier' \
+    '    steps:' '      - name: governance-verifier' '        run: "true"' \
+    '  segundo:' '    steps:' '    - name: Terms-Verifier' '      run: "true"'
+  pr_commit
+  sign operador
+  run_gov
+  expect 0 || return 1
+  new_fixture
+  w .github/workflows/outro.yml 'on: pull_request' 'jobs:' '  antes:' '    runs-on: ubuntu-latest' \
+    '    steps:' '      - run: "true"' '  outro:' \
+    '      runs-on: ubuntu-latest' '      "name": "Terms-Verifier"  # x' '      steps:' '        - run: "true"'
+  pr_commit
+  sign operador
+  run_gov
+  expect 1 job-homonimo
+}
+
+case_homonimo_so_id_e_name() {
+  new_fixture
+  w .github/workflows/outro.yml 'on: pull_request' \
+    '# roda depois do governance-verifier e do Terms-Verifier' 'jobs:' \
+    '  outro:  # não é o governance-verifier' '    name: outro # terms-verifier' \
+    '    runs-on: ubuntu-latest' '    steps:' '      - run: echo governance-verifier'
+  pr_commit
+  sign operador
+  run_gov
+  expect 0
+}
+
+# --- R5: estrutura nova -------------------------------------------------
+
+# $1: arquivo .go novo que conta como estrutura.
+r5_estrutura() {
+  new_fixture
+  w "$1" 'package x'
+  pr_commit
+  run_gov
+  expect 1 estrutura-sem-adr || return 1
+  add_adr
+  pr_commit
+  sign operador
+  run_gov
+  expect 1 estrutura-sem-regra estrutura-sem-adr || return 1
+  w .claude/rules/keeping-rules-current.md '# regra' 'atualizada'
+  pr_commit
+  run_gov
+  expect 1 assinatura estrutura-sem-regra || return 1
+  sign operador
+  run_gov
+  expect 0
+}
+
+case_domain() { r5_estrutura internal/domain/novo.go; }
+case_pacote_de_topo_internal() { r5_estrutura internal/novo/novo.go; }
+case_pacote_de_topo_cmd() { r5_estrutura cmd/outro/main.go; }
+
+# F06: módulo ou workspace novo e .go fora de internal/ e cmd/ (raiz, outra
+# pasta de topo, pasta com _ ou . que o go ignora) são estrutura.
+case_estrutura_fora_do_lugar() {
+  local p
+  for p in go.work internal/app/go.mod internal/_impl/x.go internal/app/.gen/x.go \
+    novo.go pkg/novo/novo.go tools/gen/main.go; do
+    r5_estrutura "$p" || { OUT="$p: $OUT"; return 1; }
+  done
+}
+
+case_pacote_existente() {
+  new_fixture
+  w internal/app/extra.go 'package app'
+  pr_commit
+  run_gov
+  expect 0
+}
+
+case_job_homonimo; report "R4 job governance-verifier em outro workflow" $?
+case_homonimo_so_name_de_job; report "R4 só olha o name: do job" $?
+case_homonimo_so_id_e_name; report "F12 R4 ignora o nome citado em comentário ou comando" $?
+case_domain; report "R5 internal/domain" $?
+case_pacote_de_topo_internal; report "R5 pacote de topo novo em internal/" $?
+case_pacote_de_topo_cmd; report "R5 pacote de topo novo em cmd/" $?
+case_estrutura_fora_do_lugar; report "F06 go.work, go.mod aninhado e .go fora de internal/ e cmd/" $?
+case_pacote_existente; report "R5 arquivo novo em pacote existente" $?
+
+finish
