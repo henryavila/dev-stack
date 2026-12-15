@@ -29,7 +29,7 @@ Este ADR registra, depois do fato, o gate que já está na `main`.
 
 **Códigos de saída.** Cada passo sai 0 (passou), 1 (achou violação) ou outro código (incompleto). O gate sai 2 se algum passo saiu com código fora de 0 e 1, ou se faltou verificador, ferramenta, `go.mod` ou `.golangci.yml`; senão 1 se algum achou violação; senão 0. Fora da raiz de um repositório git, sai 2 sem verificar nada. O gate não escreve no repositório.
 
-**Ambiente fixo.** O gate apaga `GOOS` e `GOARCH` do chamador e exporta `GOTOOLCHAIN=local`, `GOFLAGS=''`, `GOENV=off`, `GOWORK=off`, com `.tools/bin` na frente do `PATH`. Também apaga as variáveis `GIT_*` que o git exporta dentro de um hook, para os testes de `scripts/` não agirem sobre o repositório.
+**Ambiente fixo.** O gate apaga `GOOS` e `GOARCH` do chamador e exporta `GOTOOLCHAIN=local`, `GOFLAGS=''`, `GOENV=off`, `GOWORK=off`, com `.tools/bin` na frente do `PATH`. Também apaga oito variáveis do git (`GIT_DIR`, `GIT_INDEX_FILE`, `GIT_WORK_TREE`, `GIT_COMMON_DIR`, `GIT_OBJECT_DIRECTORY`, `GIT_ALTERNATE_OBJECT_DIRECTORIES`, `GIT_PREFIX`, `GIT_NAMESPACE`), que o git exporta dentro de um hook, para os testes de `scripts/` não agirem sobre o repositório. Outra `GIT_*` do ambiente passa.
 
 **Ferramentas fixadas.** `scripts/tools.versions` é a única fonte, com versão, arquivo, URL e SHA-256 de cada uma, para `linux-amd64`:
 
@@ -40,7 +40,7 @@ Este ADR registra, depois do fato, o gate que já está na `main`.
 | shellcheck | 0.12.0 | lint de shell |
 | shfmt | 3.15.0 | parser de `.sh` do `check-limits` (não formata nada) |
 
-O `scripts/tools.sh` baixa para `.tools/` (fora do git) e confere o SHA-256 de cada arquivo antes de extrair, inclusive o que já estava no cache. Hash diferente apaga o arquivo e sai 1. Host que não é Linux x86_64, arquivo de versões ausente ou declaração incompleta saem 2, antes de qualquer efeito. Variáveis do ambiente com os mesmos nomes das chaves são apagadas antes de ler o arquivo. As actions da CI são fixadas por SHA de commit.
+O `scripts/tools.sh` baixa para `.tools/` (fora do git) e confere o SHA-256 de cada arquivo antes de extrair, inclusive o que já estava no cache. Hash diferente apaga o arquivo e sai 1. Host que não é Linux x86_64 e arquivo de versões ausente saem 2 antes de qualquer efeito. Declaração incompleta também sai 2, mas depois de criar pastas: sem `TOOLS`, o destino já foi criado; sem uma chave de uma ferramenta, o destino, o `cache/` e o `bin/` já existem, e as ferramentas anteriores da lista já foram baixadas e instaladas (melhoria em "Em aberto"). Variáveis do ambiente com os mesmos nomes das chaves são apagadas antes de ler o arquivo. As actions da CI são fixadas por SHA de commit.
 
 **Lint de Go.** `.golangci.yml` no formato v2: o conjunto `standard` mais `depguard`, `dupl` (limiar 150), `funlen` (ADR 0015) e `nolintlint` com `require-specific` e `require-explanation`. Todo `//nolint` nomeia o linter e diz o motivo; a exigência de ADR para cada um fica com o verificador de governança (ADR 0017). Só o cabeçalho canônico de gerado exclui um arquivo (`generated: strict`). Sem teto de achados (`max-issues-per-linter: 0`, `max-same-issues: 0`). As regras do `depguard` e a lista de pacotes permitidos seguem a tabela de dependência do ADR 0002; um pacote novo muda `scripts/gate-packages.txt` no mesmo commit do ADR que o cria.
 
@@ -50,7 +50,7 @@ O `scripts/tools.sh` baixa para `.tools/` (fora do git) e confere o SHA-256 de c
 
 - `scripts/gate_test.sh`: códigos 0, 1 e 2, verificador ou ferramenta ausente, falha que não para os outros passos, `--ci` só na CI e só sem o `check-terms`, `ci.yml` sem o segredo, shellcheck com `--norc`, hook sem extensão e shebang, pacotes permitidos.
 - `scripts/gate-go_test.sh`: `funlen`, `nolintlint`, `dupl`, `depguard`, gerado, `GOFLAGS`, `GOENV` e `go.work` do chamador ignorados, os três GOOS, `.go` fora do build, `go.mod` e `.golangci.yml` ausentes, `go list` que falha, sem teto de achados.
-- `scripts/tools_test.sh` (hash errado, cache adulterado, plataforma, declaração incompleta, link quebrado) e `scripts/hooks_test.sh` (os hooks chamam o gate sem argumento e sem `GIT_*`).
+- `scripts/tools_test.sh` (hash errado, cache adulterado, plataforma, declaração incompleta, link quebrado) e `scripts/hooks_test.sh` (os hooks chamam o gate sem argumento e sem `GIT_DIR` nem `GIT_INDEX_FILE`).
 - O verificador de governança (ADR 0017) recusa PR que tire uma linha de comando do `gate.sh`, apague um hook ou um job, ou acrescente exclusão ao `.golangci.yml` sem ADR novo.
 
 ## Consequências
@@ -73,6 +73,9 @@ O `scripts/tools.sh` baixa para `.tools/` (fora do git) e confere o SHA-256 de c
 1. **Imagem do runner sem versão.** O job `gate` usa `runs-on: ubuntu-latest`, que muda sozinha; os jobs do `governance.yml` fixam `ubuntu-24.04`. O git, o bash, o awk e o compilador C do gate vêm dessa imagem.
    - Opção A, fixar `ubuntu-24.04` no `ci.yml` (recomendada): custo de uma linha; o risco é a imagem envelhecer e a troca virar PR explícito.
    - Opção B, manter `ubuntu-latest`: sem custo agora; o risco é a CI mudar de resultado sem commit.
-2. **Lints do D01 que ainda não existem.** O escopo pede no gate os lints de plataforma, caminho absoluto, segredo, AP-2, AP-5, AP-14 e assert de texto. Nenhum está no `.golangci.yml` nem em `scripts/`.
+2. **Lints do D01 que ainda não existem.** O escopo pede no gate os lints de plataforma, caminho absoluto, segredo, AP-2, AP-5, AP-14 e assert de texto, e as regras portadas do mesh: sem `eval`, sem `grep -q` em pipe e sem caminho de outro repositório. Nenhum está no `.golangci.yml` nem em `scripts/`.
    - Opção A, um cartão próprio que os entrega com fixtures negativas junto com o esqueleto do D06 (recomendada): o código Go nasce já sob os lints; custa um cartão a mais no M0.
    - Opção B, cada lint chega com o primeiro código que ele vigia: menos trabalho agora; o risco é o código nascer fora da regra e o lint chegar com dívida.
+3. **Declaração incompleta descoberta tarde.** O `tools.sh` só nota a chave que falta quando chega à ferramenta dela.
+   - Opção A, validar a declaração inteira (`TOOLS` e as quatro chaves de cada ferramenta) logo depois de ler o arquivo, antes de criar qualquer pasta ou baixar qualquer coisa (recomendada): poucas linhas e um caso de teste.
+   - Opção B, manter: o erro sai 2 do mesmo jeito; o custo é um download inútil e pastas criadas à toa.
