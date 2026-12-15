@@ -18,9 +18,11 @@
 # do D05).
 #
 # Linhas: as do arquivo da árvore de trabalho; a última conta mesmo sem \n;
-# BOM UTF-8 e CR do fim da linha são tirados. Symlink e submódulo não são
-# medidos; arquivo rastreado que sumiu da árvore de trabalho também não (não
-# há o que medir).
+# BOM UTF-8 e CR do fim da linha são tirados. CR sem LF (o arquivo viraria
+# uma linha só e fugiria dos limites) é achado "fim de linha CR sem LF" na
+# primeira linha onde aparece, em .go, .sh e PowerShell. Symlink e submódulo
+# não são medidos; arquivo rastreado que sumiu da árvore de trabalho também
+# não (não há o que medir).
 #
 # Função .sh: a contagem vem do shfmt (.tools/bin/shfmt, versão fixada em
 # scripts/tools.versions), que lê o arquivo como bash (`-ln bash --to-json`).
@@ -59,15 +61,17 @@ export LC_ALL=C
 readonly MAX_FILE=400 MAX_FUNC=60 MAX_HOOK=150 MAX_CORE=15000
 
 # Programa awk: lê o arquivo no stdin e escreve um registro por linha,
-# separado por tab: L<n> (linhas), G (gerado), F<linha><corpo><nome>,
+# separado por tab: L<n> (linhas), R<linha> (primeira com CR sem LF), G
+# (gerado), F<linha><corpo><nome>,
 # N<linha> (forma não reconhecida) e, no PowerShell, S<linha> ($( em string),
 # Q<linha> (aspas tipográficas), B<linha> (chave sem par) e C<linha> (class,
 # workflow ou configuration).
 read -r -d '' MEASURE_AWK << 'AWK' || :
   NR == 1 { sub(/^\357\273\277/, "") }
-  { sub(/\r$/, ""); line[NR] = $0 }
+  { sub(/\r$/, ""); if (!cr && index($0, "\r")) cr = NR; line[NR] = $0 }
   END {
     printf "L\t%d\n", NR
+    if (cr) printf "R\t%d\n", cr
     n = "[A-Za-z_][A-Za-z0-9_:.@-]*"
     if (KIND == "sh") exit
     if (KIND == "go") {
@@ -287,6 +291,7 @@ check_file() {
       S) finding "$label:$a: subexpressão em string não analisável" ;;
       Q) finding "$label:$a: aspas tipográficas não analisáveis" ;;
       B) finding "$label:$a: chaves desbalanceadas (forma não reconhecida)" ;;
+      R) finding "$label:$a: fim de linha CR sem LF" ;;
       C) finding "$label:$a: forma não reconhecida (class/workflow/configuration)" ;;
       N) finding "$label:$a: definição de função em forma não reconhecida" ;;
       X) fail_closed "saída inesperada do shfmt ao medir $label" ;;
