@@ -144,10 +144,11 @@ run_probe() { # <registro do binfmt, ou vazio> [env...]
   make_fake_root
   [ "$PROBE_124" -eq 0 ] || : > "$FAKE/timeout-124"
   printf '#!/bin/sh\nexit 1\n' > "$FAKE/nada"
-  cat > "$FAKE/timeout" <<'EOF'
-#!/bin/sh
-printf '%s\n' "$*" >> "${0%/timeout}/timeout.log"
-[ ! -e "${0%/timeout}/timeout-124" ] || exit 124
+  # O falso fica montado sobre /usr/bin/timeout: o $0 dele não diz onde está.
+  printf '#!/bin/sh\nfake=%q\n' "$FAKE" > "$FAKE/timeout"
+  cat >> "$FAKE/timeout" <<'EOF'
+printf '%s\n' "$*" >> "$fake/timeout.log"
+[ ! -e "$fake/timeout-124" ] || exit 124
 shift
 exec "$@"
 EOF

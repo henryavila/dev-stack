@@ -22,6 +22,9 @@ case_exe_no_path() {
     fake_exit "$FAKE/bin/$exe" FAKE_EXE_RC 0
     expect 1 "FALHA: $exe fora do PATH" run_verify || return 1
   done
+  # Sem --path vale o PATH de quem chamou, que o reexec leva adiante.
+  run env -u WSL_INTEROP PATH="$FAKE/bin:$PATH" bash "$VERIFY" --root "$ROOT"
+  [ "$STATUS" -eq 1 ] && [[ "$OUT" == *"FALHA: cmd.exe fora do PATH"* ]]
 }
 
 # /mnt/c como diretório, arquivo ou link sem destino.
