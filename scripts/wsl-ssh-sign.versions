@@ -1,0 +1,19 @@
+# Versão fixada do Win32-OpenSSH (github.com/PowerShell/Win32-OpenSSH), com
+# suporte a FIDO2, que assina pelo token USB a partir do WSL.
+# Lido por scripts/wsl-ssh-sign.sh linha a linha, sem `source`; o MSI e o
+# SHA-256 servem a quem instala (docs/signing.md). Só atribuições, sem lógica.
+#
+# 10.4.0.0p1 é a release que o GitHub marca como "Latest". O projeto chama
+# todas as releases desde a 9.8 de "Preview"; nenhuma é marcada estável.
+
+openssh_version="10.4.0.0p1-Preview"
+openssh_file="OpenSSH-Win64-v10.4.0.0.msi"
+openssh_url="https://github.com/PowerShell/Win32-OpenSSH/releases/download/10.4.0.0p1-Preview/"
+openssh_sha256="788d8643464a01eb63640a2fd746f9ed23d106b5a901a35f88dc8cd40e446ac9"
+
+# Primeiro campo de `ssh.exe -V` desta versão (SSH_RELEASE do version.h na tag
+# v10.4.0.0 de PowerShell/openssh-portable).
+openssh_banner="OpenSSH_for_Windows_10.4p1 Win32-OpenSSH-GitHub"
+
+# Pasta onde o MSI instala, em caminho do Windows.
+openssh_dir="C:\Program Files\OpenSSH"
