@@ -1,0 +1,99 @@
+# Experimento D04 (cartão M0-D04): mede, no runner do GitHub, o host da CI
+# (U1–U4), o bwrap direto no runner (B0–B11) e o container do e2e Linux com o
+# bwrap dentro (C0–C9, B0–B11). Vive só na branch exp/d04-ci, que nunca é
+# integrada; o operador a apaga no fim. Cópia de evidência em
+# .ai/research/2026-12-15-d04-container-bwrap/d04-experimento.yml.
+#
+# Sem segredo e com o token só de leitura. Cada passo registra o próprio
+# código e segue: o resultado está nas linhas RESULTADO do log, não no
+# verde do job.
+name: d04-experimento
+
+on:
+  push:
+    branches: [exp/d04-ci]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  EXP: .ai/research/2026-12-15-d04-container-bwrap
+
+jobs:
+  d04-host:
+    name: d04-host (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-26.04, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      ROT: H1-${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: U1-U3 antes do ci-userns
+        run: |
+          rc=0; D04_HOST="$ROT-antes" bash "$EXP/host-probe.sh" --sudo || rc=$?; echo "código: $rc"
+      - name: U4 antes do ci-userns
+        run: |
+          rc=0; D04_HOST="$ROT-antes" bash "$EXP/u4-suites.sh" || rc=$?; echo "código: $rc"
+      - name: bubblewrap e polkitd no runner
+        run: |
+          rc=0
+          sudo apt-get update -qq > /dev/null && sudo apt-get install -y -qq bubblewrap polkitd > /dev/null || rc=$?
+          echo "código: $rc"; dpkg-query -W bubblewrap polkitd || true
+      - name: fixtures como root
+        run: |
+          rc=0; sudo env D04_HOST="$ROT" bash "$EXP/fixtures-root.sh" --polkit-user "$(id -un)" || rc=$?; echo "código: $rc"
+      - name: B0-B11 no runner antes do ci-userns
+        run: |
+          rc=0; D04_HOST="$ROT-antes" bash "$EXP/bwrap-probe.sh" || rc=$?; echo "código: $rc"
+      - name: ci-userns
+        run: |
+          rc=0; bash scripts/ci-userns.sh || rc=$?; echo "código: $rc"
+      - name: U1-U3 depois do ci-userns
+        run: |
+          rc=0; D04_HOST="$ROT-depois" bash "$EXP/host-probe.sh" --sudo || rc=$?; echo "código: $rc"
+      - name: U4 depois do ci-userns
+        run: |
+          rc=0; D04_HOST="$ROT-depois" bash "$EXP/u4-suites.sh" || rc=$?; echo "código: $rc"
+      - name: B0-B11 no runner depois do ci-userns
+        run: |
+          rc=0; D04_HOST="$ROT-depois" bash "$EXP/bwrap-probe.sh" || rc=$?; echo "código: $rc"
+
+  d04-container:
+    name: d04-container (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-26.04, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    env:
+      ROT: H1-${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: U1-U3 do host do container
+        run: |
+          rc=0; D04_HOST="$ROT-antes" bash "$EXP/host-probe.sh" --sudo || rc=$?; echo "código: $rc"
+      - name: Docker antes do ci-userns (com C9)
+        run: |
+          rc=0; D04_HOST="$ROT-docker-antes" bash "$EXP/container-probe.sh" docker --c9 || rc=$?; echo "código: $rc"
+      - name: Podman sem root antes do ci-userns
+        run: |
+          rc=0; D04_HOST="$ROT-podman-antes" bash "$EXP/container-probe.sh" podman || rc=$?; echo "código: $rc"
+      - name: ci-userns
+        run: |
+          rc=0; bash scripts/ci-userns.sh || rc=$?; echo "código: $rc"
+      - name: Docker depois do ci-userns
+        run: |
+          rc=0; D04_HOST="$ROT-docker-depois" bash "$EXP/container-probe.sh" docker || rc=$?; echo "código: $rc"
+      - name: Podman sem root depois do ci-userns
+        run: |
+          rc=0; D04_HOST="$ROT-podman-depois" bash "$EXP/container-probe.sh" podman || rc=$?; echo "código: $rc"
