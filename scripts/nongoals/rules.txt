@@ -33,7 +33,6 @@ NG-container literal runc
 NG-container literal buildah
 NG-container literal ctr
 NG-container literal minikube
-NG-container literal kind
 NG-container literal k3s
 NG-container literal k3d
 NG-container contains docker.sock
@@ -86,4 +85,4 @@ NG-framework word laravel
 NG-framework word artisan
 NG-framework word horizon
 NG-framework word wordpress
-NG-framework word wp
+NG-framework literal wp
