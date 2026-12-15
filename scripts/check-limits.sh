@@ -46,11 +46,20 @@
 #     duplas ou here-string @"..."@ ("subexpressão em string"), aspas
 #     tipográficas “ ” ‘ ’ „ ‚ ‛ fora de comentário ("aspas tipográficas");
 #   - `class`, `workflow` e `configuration` (sem caixa) no começo de instrução
-#     são achado "forma não reconhecida": os métodos de class e o corpo de
-#     workflow e configuration não são medidos (escolhida a opção mais
-#     simples; medir métodos pede parser).
-#   Limite conhecido: `#` colado no meio de um token (`a#b`) é lido como
-#   comentário.
+#     ou depois de atributo (`[DscResource()] class X {`) são achado "forma
+#     não reconhecida": os métodos de class e o corpo de workflow e
+#     configuration não são medidos (escolhida a opção mais simples; medir
+#     métodos pede parser);
+#   - `#` ou `<#` só abre comentário no começo da linha ou depois de branco,
+#     ; , = | & ( ) { }; colado no fim de outro token (`a#b` não é
+#     comentário, `$a#b` é) é achado "# colado em token": a tokenização não
+#     sabe qual dos dois e a chave seguinte poderia sumir da conta;
+#   - drive function: `$function:Nome = {` e `${function:Nome} = {` (a `{` na
+#     mesma linha) são função, medida como as outras; ler `$function:Nome`
+#     não define nada; outro uso de `function:` em código (atribuição sem
+#     `{`, `Set-Item function:Nome`) é "forma não reconhecida".
+#   Limite conhecido: `function:` dentro de string (`Set-Item "function:X"`)
+#   não é visto.
 #
 # Saída: `caminho:linha: mensagem` ou `caminho: mensagem` em stdout e, no fim,
 # `total: N achado(s)`. Código 0 sem achado, 1 com achado, 2 incompleto.
@@ -195,6 +204,7 @@ check_file() {
       S) finding "$label:$a: subexpressão em string não analisável" ;;
       Q) finding "$label:$a: aspas tipográficas não analisáveis" ;;
       B) finding "$label:$a: chaves desbalanceadas (forma não reconhecida)" ;;
+      H) finding "$label:$a: # colado em token (forma não reconhecida)" ;;
       R) finding "$label:$a: fim de linha CR sem LF" ;;
       C) finding "$label:$a: forma não reconhecida (class/workflow/configuration)" ;;
       N) finding "$label:$a: definição de função em forma não reconhecida" ;;

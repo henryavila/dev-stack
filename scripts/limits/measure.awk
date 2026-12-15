@@ -4,8 +4,8 @@
 # linha, separado por tab: L<n> (linhas), R<linha> (primeira com CR sem
 # LF), G (gerado), F<linha><corpo><nome>, N<linha> (forma não
 # reconhecida) e, no PowerShell, S<linha> ($( em string), Q<linha> (aspas
-# tipográficas), B<linha> (chave sem par) e C<linha> (class, workflow ou
-# configuration). As regras estão no cabeçalho do check-limits.sh.
+# tipográficas), B<linha> (chave sem par), H<linha> (# colado em token) e
+# C<linha> (class, workflow ou configuration). As regras estão no cabeçalho do check-limits.sh.
 NR == 1 { sub(/^\357\273\277/, "") }
 { sub(/\r$/, ""); if (!cr && index($0, "\r")) cr = NR; line[NR] = $0 }
 END {
@@ -44,6 +44,9 @@ END {
           if (c == "\"") st = 0
           out = out " "; j++; continue
         }
+        # `#` só abre comentário no começo de um token; colado no fim de
+        # outro (`a#b`, `$a#b`, `'x'#`) a tokenização não sabe e acusa.
+        if ((c == "#" || c2 == "<#") && j > 1 && substr(s, j - 1, 1) !~ /[ \t;,=|&(){}]/) hc[i] = 1
         if (c2 == "<#") { st = 3; out = out "  "; j += 2; continue }
         if (c == "#") break
         if ((c2 == "@'" || c2 == "@\"") && substr(s, j + 2) ~ /^[ \t]*$/) { st = (c2 == "@'") ? 4 : 5; break }
@@ -70,8 +73,9 @@ END {
       if (i in subx) printf "S\t%d\n", i
       if (i in tq) printf "Q\t%d\n", i
       if (i in unb) printf "B\t%d\n", i
+      if (i in hc) printf "H\t%d\n", i
       low = tolower(code[i]); off = 0
-      if (low ~ /(^|[;{}|&(])[ \t]*(class|workflow|configuration)([ \t]|$)/) printf "C\t%d\n", i
+      if (low ~ /(^|[];{}|&(])[ \t]*(class|workflow|configuration)([ \t]|$)/) printf "C\t%d\n", i
       while (match(substr(low, off + 1), /(^|[;{}|&(])[ \t]*(function|filter)([ \t]|$)/)) {
         p = off + RSTART + RLENGTH
         off = p - 1
@@ -94,6 +98,23 @@ END {
         if (substr(code[i], p, 1) != "{") { printf "N\t%d\n", i; continue }
         if (!((i, p) in shut)) continue
         if (shut[i, p] - i - 1 > MAXF) printf "F\t%d\t%d\t%s\n", i, shut[i, p] - i - 1, name
+      }
+      # Drive function:. `$function:Nome = {` e `${function:Nome} = {` são
+      # função; ler `$function:Nome` não define nada; outra escrita
+      # (atribuição sem `{`, Set-Item function:Nome) é forma não reconhecida.
+      off = 0
+      while (match(substr(low, off + 1), /function:/)) {
+        p = off + RSTART; off = p + 8
+        if (p > 1 && substr(low, p - 1, 1) ~ /[a-z0-9_-]/) continue
+        r = substr(code[i], p + 9)
+        if (p > 2 && substr(low, p - 2, 2) == "${" && match(r, /^[^}]+}/)) name = substr(r, 1, RLENGTH - 1)
+        else if (p > 1 && substr(low, p - 1, 1) == "$" && match(r, "^" n)) name = substr(r, 1, RLENGTH)
+        else { printf "N\t%d\n", i; continue }
+        q = p + 9 + RLENGTH; r = substr(code[i], q)
+        if (!match(r, /^[ \t]*[-+*\/%]?=/)) continue
+        if (!match(r, /^[ \t]*=[ \t]*[{]/)) { printf "N\t%d\n", i; continue }
+        q += RLENGTH - 1
+        if ((i, q) in shut && shut[i, q] - i - 1 > MAXF) printf "F\t%d\t%d\t%s\n", i, shut[i, q] - i - 1, name
       }
     }
   }
