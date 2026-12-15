@@ -1,0 +1,19 @@
+# Raízes de pacote Go permitidas, relativas à raiz do módulo, lidas por
+# scripts/gate.sh. Um pacote passa quando é uma raiz ou fica abaixo dela;
+# "*" casa qualquer nome. Vem da árvore e da tabela "Dependência entre
+# pacotes" do escopo (.ai/plans/2026-12-14-devstack-escopo.md).
+# Pacote de topo novo exige ADR: esta lista só muda no mesmo commit do ADR.
+cmd/devstack
+internal/domain
+internal/config
+internal/resolve
+internal/plan
+internal/host
+internal/host/real
+internal/state
+internal/provider
+internal/provider/*
+internal/platform/*
+internal/app
+internal/ui/*
+internal/testkit

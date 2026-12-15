@@ -1,0 +1,77 @@
+# Sinais dos não-objetivos de docs/SPEC.md, lidos por scripts/check-nongoals.sh.
+# Mudar esta tabela é mudar o SPEC: os dois andam no mesmo commit.
+#
+# <regra> goal <texto do não-objetivo>
+# <regra> import <prefixo>   caminho igual ao prefixo ou abaixo dele (import, require, replace, tool)
+# <regra> literal <nome>     palavra de uma string Go com esse basename (sem .exe)
+# <regra> contains <texto>   string Go que contém o texto
+# <regra> word <nome>        nome de framework fora de testdata/ e de _test.go, como palavra
+
+NG-container goal containers
+NG-container import github.com/docker
+NG-container import github.com/moby
+NG-container import github.com/containers
+NG-container import github.com/containerd
+NG-container import github.com/opencontainers
+NG-container import github.com/fsouza/go-dockerclient
+NG-container import github.com/testcontainers
+NG-container import github.com/compose-spec
+NG-container import k8s.io
+NG-container import sigs.k8s.io
+NG-container literal docker
+NG-container literal docker-compose
+NG-container literal podman
+NG-container literal nerdctl
+NG-container literal kubectl
+NG-container literal lxc
+NG-container literal lxd
+NG-container literal incus
+NG-container literal limactl
+NG-container literal colima
+NG-container contains docker.sock
+NG-container contains containerd.sock
+
+NG-fleet goal frota e comandos em várias máquinas
+NG-fleet import golang.org/x/crypto/ssh
+NG-fleet import github.com/pkg/sftp
+NG-fleet import github.com/melbahja/goph
+NG-fleet import github.com/bramvdbogaerde/go-scp
+NG-fleet import github.com/povsister/scp
+NG-fleet import github.com/gliderlabs/ssh
+NG-fleet import github.com/masterzen/winrm
+NG-fleet literal ssh
+NG-fleet literal scp
+NG-fleet literal sftp
+NG-fleet literal rsync
+NG-fleet literal mosh
+
+NG-sync goal sincronização entre máquinas fora do cofre
+NG-sync import github.com/syncthing
+
+NG-gui goal GUI
+NG-gui import fyne.io
+NG-gui import gioui.org
+NG-gui import github.com/webview
+NG-gui import github.com/lxn/walk
+NG-gui import github.com/wailsapp
+NG-gui import github.com/therecipe/qt
+NG-gui import github.com/gotk3
+NG-gui import github.com/andlabs/ui
+NG-gui import github.com/zserge/lorca
+NG-gui import github.com/getlantern/systray
+NG-gui import github.com/go-gl/glfw
+
+NG-autoupdate goal auto-update no login
+NG-autoupdate import github.com/inconshreveable/go-update
+NG-autoupdate import github.com/minio/selfupdate
+NG-autoupdate import github.com/fynelabs/selfupdate
+NG-autoupdate import github.com/rhysd/go-github-selfupdate
+NG-autoupdate import github.com/creativeprojects/go-selfupdate
+NG-autoupdate import github.com/sanbornm/go-selfupdate
+NG-autoupdate import github.com/jpillora/overseer
+
+NG-framework goal lógica de framework no núcleo
+NG-framework word laravel
+NG-framework word artisan
+NG-framework word horizon
+NG-framework word wordpress

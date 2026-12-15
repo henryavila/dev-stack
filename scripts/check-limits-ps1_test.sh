@@ -1,0 +1,131 @@
+#!/usr/bin/env bash
+# Testes de comportamento de scripts/check-limits.sh sobre o que a
+# tokenização do PowerShell não sabe medir e por isso vira achado: chaves
+# sem par, subexpressão em string, aspas tipográficas, class, workflow e
+# configuration, e fim de linha CR sem LF. Cada caso monta um repositório
+# git temporário e gera as fixtures; nenhuma é versionada.
+# shellcheck disable=SC2016 # as fixtures são PowerShell literal: $ não expande
+set -uo pipefail
+unset CDPATH
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+CHECK="$SCRIPT_DIR/check-limits.sh"
+
+REPO=""
+TMPDIRS=()
+OUT=""
+STATUS=0
+FAILED=0
+
+# shellcheck disable=SC2329 # chamada pelo trap
+cleanup() {
+  local d
+  if [ ${#TMPDIRS[@]} -gt 0 ]; then
+    for d in "${TMPDIRS[@]}"; do
+      rm -rf "$d"
+    done
+  fi
+}
+trap cleanup EXIT
+
+new_repo() {
+  REPO="$(mktemp -d)"
+  TMPDIRS+=("$REPO")
+  git -C "$REPO" init -q
+  git -C "$REPO" config core.autocrlf false
+}
+
+run_check() {
+  git -C "$REPO" add -A
+  STATUS=0
+  OUT="$(cd "$REPO" && bash "$CHECK" 2>/dev/null)" || STATUS=$?
+}
+
+# Escreve $1 linhas de corpo indentado no stdout.
+body() {
+  awk -v n="$1" 'BEGIN { for (i = 1; i <= n; i++) print "  " i }'
+}
+
+expect() {
+  [ "$STATUS" -eq "$1" ] || { printf '  código esperado %s, obtido %s\n' "$1" "$STATUS"; return 1; }
+  [ "$OUT" = "$2" ] || { printf '  esperado: %q\n  obtido:   %q\n' "$2" "$OUT"; return 1; }
+}
+
+report() {
+  if [ "$2" -eq 0 ]; then
+    echo "ok $1"
+  else
+    echo "FAIL $1"
+    FAILED=$((FAILED + 1))
+  fi
+}
+
+# F02a: } sem par e { que sobra no fim do arquivo são achado, na linha da
+# chave; chaves equilibradas, não.
+case_chaves_desbalanceadas() {
+  new_repo
+  printf '}\nfunction Get-A {\n  1\n}\n' > "$REPO/a.ps1"
+  printf 'function Get-B {\n  1\n' > "$REPO/b.ps1"
+  printf '$x = @{\n  a = 1\n}\n$y = @{\n' > "$REPO/c.ps1"
+  printf 'function Get-D { @{ a = 1 } }\n$z = @{ b = @{ c = 2 } }\n' > "$REPO/d.ps1"
+  run_check
+  expect 1 "a.ps1:1: chaves desbalanceadas (forma não reconhecida)"$'\n'"b.ps1:1: chaves desbalanceadas (forma não reconhecida)"$'\n'"c.ps1:4: chaves desbalanceadas (forma não reconhecida)"$'\n'"total: 3 achado(s)"
+}
+
+# F02b: string de aspas duplas ou here-string @"..."@ com $( é achado na
+# linha dela; $ sem parêntese, $( escapado por crase e $( em aspas simples,
+# não.
+case_subexpressao() {
+  new_repo
+  printf 'function Get-A {\n  "$(" } ")"\n}\n' > "$REPO/a.ps1"
+  printf '$t = @"\nvalor $(1 + 1)\n"@\n' > "$REPO/b.ps1"
+  printf 'function Get-C {\n  "custo: $a (b)"\n  "`$(nada)"\n  '"'"'$(literal)'"'"'\n}\n' > "$REPO/c.ps1"
+  run_check
+  expect 1 "a.ps1:2: subexpressão em string não analisável"$'\n'"a.ps1:3: chaves desbalanceadas (forma não reconhecida)"$'\n'"b.ps1:2: subexpressão em string não analisável"$'\n'"total: 3 achado(s)"
+}
+
+# F02c: aspas tipográficas fora de comentário são achado (em código, em
+# string e em here-string); em comentário, não.
+case_aspas_tipograficas() {
+  new_repo
+  printf 'function Get-A {\n  Write-Output \342\200\234}\342\200\235\n}\n' > "$REPO/a.ps1"
+  printf "\$b = 'x\342\200\231y'\n\$c = \"\342\200\236\"\n\$d = @'\n\342\200\230\n'@\n" > "$REPO/b.ps1"
+  printf '# \342\200\234}\342\200\235\n<# \342\200\230 #>\nfunction Get-C {\n  1 # \342\200\231\n}\n' > "$REPO/c.ps1"
+  run_check
+  expect 1 "a.ps1:2: aspas tipográficas não analisáveis"$'\n'"a.ps1:3: chaves desbalanceadas (forma não reconhecida)"$'\n'"b.ps1:1: aspas tipográficas não analisáveis"$'\n'"b.ps1:2: aspas tipográficas não analisáveis"$'\n'"b.ps1:4: aspas tipográficas não analisáveis"$'\n'"total: 5 achado(s)"
+}
+
+# F04: class, workflow e configuration (sem caixa) no começo de instrução são
+# forma não reconhecida; a palavra em variável, comando ou argumento, não.
+case_class_workflow_configuration() {
+  new_repo
+  printf 'class Foo {\n  [int] Bar() {\n    return 1\n  }\n}\n' > "$REPO/a.ps1"
+  printf 'Workflow W {\n  1\n}\n; CONFIGURATION Cfg {\n  1\n}\n' > "$REPO/b.ps1"
+  { printf '$class = 1\nGet-Class\nWrite-Output class workflow\nfunction Get-C {\n'; body 60; printf '}\n'; } > "$REPO/c.ps1"
+  run_check
+  expect 1 "a.ps1:1: forma não reconhecida (class/workflow/configuration)"$'\n'"b.ps1:1: forma não reconhecida (class/workflow/configuration)"$'\n'"b.ps1:4: forma não reconhecida (class/workflow/configuration)"$'\n'"total: 3 achado(s)"
+}
+
+# CR sem LF: o arquivo inteiro vira uma linha e escaparia dos limites; é
+# achado na primeira linha com CR que não é o do fim (CRLF não é), em .ps1 e
+# em .go.
+case_cr_sem_lf() {
+  new_repo
+  { printf 'function Get-A {\r'; awk 'BEGIN { for (i = 1; i <= 500; i++) printf "  %d\r", i }'; printf '}\r'; } > "$REPO/a.ps1"
+  printf '1\n2\r3\n' > "$REPO/b.ps1"
+  printf 'package a\r\rfunc A() {}\r' > "$REPO/a.go"
+  { printf 'function Get-D {\r\n'; body 60 | sed 's/$/\r/'; printf '}\r\n'; } > "$REPO/d.ps1"
+  run_check
+  expect 1 "a.go:1: fim de linha CR sem LF"$'\n'"a.ps1:1: fim de linha CR sem LF"$'\n'"b.ps1:2: fim de linha CR sem LF"$'\n'"total: 3 achado(s)"
+}
+
+case_chaves_desbalanceadas; report "F02a chaves desbalanceadas no .ps1" $?
+case_subexpressao; report "F02b subexpressão em string do .ps1" $?
+case_aspas_tipograficas; report "F02c aspas tipográficas no .ps1" $?
+case_class_workflow_configuration; report "F04 class, workflow e configuration no .ps1" $?
+case_cr_sem_lf; report "CR sem LF no .ps1 e no .go" $?
+
+if [ "$FAILED" -ne 0 ]; then
+  exit 1
+fi
+exit 0

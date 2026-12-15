@@ -2,6 +2,13 @@
 # Testes de comportamento de scripts/tools.sh.
 set -uo pipefail
 
+# Nenhum git da suíte roda hook de quem a executa (core.hooksPath global ou
+# do sistema, hooks do repositório): a configuração por ambiente acrescenta
+# core.hooksPath=/dev/null sem apagar a que o chamador já passou assim.
+git_cfg_n="${GIT_CONFIG_COUNT:-0}"
+export "GIT_CONFIG_KEY_$git_cfg_n=core.hooksPath" "GIT_CONFIG_VALUE_$git_cfg_n=/dev/null"
+export GIT_CONFIG_COUNT=$((git_cfg_n + 1))
+
 root="$(git rev-parse --show-toplevel)"
 cd "$root" || exit 1
 tools_sh="$root/scripts/tools.sh"
@@ -268,18 +275,19 @@ esac
 EOF
   chmod +x "$fakebin/uname"
   write_versions "$dir/versions" shellcheck
-  : >"$dir/arquivo"
-  PATH="$fakebin:$PATH" "$tools_sh" --versions "$dir/versions" --dest "$dir/arquivo/x" \
+  # --dest num pai que ainda não existe e que o mkdir -p criaria sem erro: se
+  # o mkdir rodar antes da checagem de plataforma, o pai aparece no disco.
+  PATH="$fakebin:$PATH" "$tools_sh" --versions "$dir/versions" --dest "$dir/novo/x" \
     >"$dir/out" 2>"$dir/err" || rc=$?
   [[ $rc -eq 2 ]] || { echo "código $rc, esperado 2"; return 1; }
   grep -F "plataforma não suportada" "$dir/err" >/dev/null ||
     { echo "stderr não fala de plataforma"; cat "$dir/err"; return 1; }
-  [[ ! -e "$dir/arquivo/x" ]] || { echo "mkdir rodou antes da checagem"; return 1; }
+  [[ ! -e "$dir/novo" ]] || { echo "mkdir rodou antes da checagem"; return 1; }
 }
 
 case_link_quebrado() { # <dir>
   local dir=$1
-  local pkg="$dir/pkg" fakebin="$dir/fakebin" sha rc=0
+  local pkg="$dir/pkg" fakebin="$dir/fakebin" sha bin_real rc=0
   fake_curl "$fakebin"
   mkdir -p "$pkg/bin"
   printf '#!/usr/bin/env bash\necho fixture-v1\n' >"$pkg/bin/shellcheck"
@@ -293,8 +301,35 @@ case_link_quebrado() { # <dir>
   PATH="$fakebin:$PATH" "$tools_sh" --versions "$dir/versions" --dest "$dir/dest" \
     >"$dir/out" 2>"$dir/err" || rc=$?
   [[ $rc -eq 1 ]] || { echo "código $rc, esperado 1"; return 1; }
-  grep -F "quebrado" "$dir/err" >/dev/null ||
-    { echo "stderr não cita o link quebrado"; cat "$dir/err"; return 1; }
+  # O texto fixo da mensagem já diz "quebrado"; o que prova é o caminho do link.
+  bin_real="$(cd "$dir/dest/bin" && pwd -P)" || return 1
+  grep -F -- "$bin_real/quebrado" "$dir/err" >/dev/null ||
+    { echo "stderr não cita o caminho do link quebrado"; cat "$dir/err"; return 1; }
+}
+
+# Binário solto (ELF, sem pacote): instala como a própria ferramenta; arquivo
+# que não é ELF nem pacote conhecido é formato desconhecido.
+case_binario_solto() { # <dir>
+  local dir=$1
+  local fakebin="$dir/fakebin" name sha rc
+  fake_curl "$fakebin"
+  for name in elf_linux_amd64 texto_linux_amd64; do
+    if [[ $name == elf_* ]]; then printf '\177ELF fixture\n' >"$dir/$name"; else printf 'texto\n' >"$dir/$name"; fi
+    sha="$(sha_of_file "$dir/$name")"
+    printf '%s\n' 'TOOLS="shellcheck"' 'shellcheck_version="1.0.0"' "shellcheck_file=\"$name\"" \
+      "shellcheck_url=\"file://$dir/\"" "shellcheck_sha256=\"$sha\"" >"$dir/versions"
+    rc=0
+    PATH="$fakebin:$PATH" "$tools_sh" --versions "$dir/versions" --dest "$dir/dest-$name" \
+      >"$dir/out" 2>"$dir/err" || rc=$?
+    if [[ $name == elf_* ]]; then
+      [[ $rc -eq 0 ]] || { cat "$dir/err"; return 1; }
+      [[ -x "$dir/dest-$name/bin/shellcheck" ]] || { echo "binário solto não ligado"; return 1; }
+      cmp -s "$dir/dest-$name/bin/shellcheck" "$dir/$name" || { echo "conteúdo diferente"; return 1; }
+    else
+      [[ $rc -eq 1 ]] || { echo "código $rc, esperado 1"; return 1; }
+      grep -F "formato desconhecido" "$dir/err" >/dev/null || { cat "$dir/err"; return 1; }
+    fi
+  done
 }
 
 run_case() { # <nome> <código>
@@ -343,5 +378,8 @@ run_case "plataforma é checada antes de criar --dest" $?
 tmp="$(mktemp -d)"
 ( trap 'rm -rf "$tmp"' EXIT; case_link_quebrado "$tmp" )
 run_case "link quebrado em bin/ falha no fim" $?
+tmp="$(mktemp -d)"
+( trap 'rm -rf "$tmp"' EXIT; case_binario_solto "$tmp" )
+run_case "binário solto instala; texto é formato desconhecido" $?
 
 exit $((failures > 0))

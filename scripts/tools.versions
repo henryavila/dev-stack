@@ -2,7 +2,7 @@
 # Lido por `source` apenas por scripts/tools.sh; só atribuições, sem lógica.
 # TOOLS lista as ferramentas que o tools.sh instala: só o que está aqui.
 
-TOOLS="go golangci-lint shellcheck"
+TOOLS="go golangci-lint shellcheck shfmt"
 
 go_version="1.27.5"
 go_file="go1.27.5.linux-amd64.tar.gz"
@@ -18,3 +18,8 @@ shellcheck_version="0.12.0"
 shellcheck_file="shellcheck-v0.12.0.linux.x86_64.tar.xz"
 shellcheck_url="https://github.com/koalaman/shellcheck/releases/download/v0.12.0/"
 shellcheck_sha256="28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754"
+
+shfmt_version="3.15.0"
+shfmt_file="shfmt_v3.15.0_linux_amd64"
+shfmt_url="https://github.com/mvdan/sh/releases/download/v3.15.0/"
+shfmt_sha256="f2492d84c0608cccadabf7b1f94f0b669352f17c5d19ecac5f1418b6835f5e41"

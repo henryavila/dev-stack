@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Hook do git (core.hooksPath = scripts/hooks, por scripts/install-hooks.sh).
+# Só chama o gate: o mesmo comando que a CI roda (a CI acrescenta --ci).
+set -euo pipefail
+unset CDPATH
+# O índice que vira o commit (commit -a, -- <caminho>, -i usam um temporário)
+# vai só para o check-terms, pelo gate; caminho absoluto, porque o gate muda
+# de pasta.
+if [[ -n "${GIT_INDEX_FILE:-}" ]]; then
+  case "$GIT_INDEX_FILE" in
+    /*) DEVSTACK_HOOK_INDEX="$GIT_INDEX_FILE" ;;
+    *) DEVSTACK_HOOK_INDEX="$PWD/$GIT_INDEX_FILE" ;;
+  esac
+  export DEVSTACK_HOOK_INDEX
+fi
+# O git exporta GIT_DIR e GIT_INDEX_FILE para o hook (absolutos numa worktree
+# ligada); os testes que o gate roda criam repositórios próprios e não podem
+# herdá-los.
+unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY \
+  GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_PREFIX GIT_NAMESPACE
+
+hooks_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+exec bash "$hooks_dir/../gate.sh"
