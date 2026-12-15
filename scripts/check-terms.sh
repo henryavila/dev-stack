@@ -69,11 +69,15 @@ load_terms() {
   done
 }
 
-count=0 entry=0
+main() {
+  local terms_file root rec mode sha rest path label hits line_match
+  local status count=0 entry=0 path_has=0 source_label=""
+  local -a records=()
 
-# Carrega a lista de termos em $terms_tmp, a partir da variável ou do arquivo.
-load_list() {
-  local terms_file source_label=""
+  new_tmp terms_tmp
+  new_tmp list_tmp
+  new_tmp blob_tmp
+
   # F14: a mensagem diz a fonte da lista e se ela faltou ou veio sem termo.
   if [ -n "${FORBIDDEN_TERMS:-}" ]; then
     source_label="variável FORBIDDEN_TERMS"
@@ -90,11 +94,7 @@ load_list() {
   if [ ! -s "$terms_tmp" ]; then
     fail_closed "$source_label: nenhum termo válido na lista de termos proibidos"
   fi
-}
 
-# Entra na raiz do repositório e grava a lista do índice em $list_tmp.
-enter_repo() {
-  local root status
   if ! git rev-parse --is-inside-work-tree > /dev/null 2>&1; then
     fail_closed "não é um repositório git; não há arquivos rastreados para verificar"
   fi
@@ -113,61 +113,6 @@ enter_repo() {
   if [ "$status" -ne 0 ]; then
     fail_closed "git ls-files falhou (código $status); a lista de arquivos rastreados não é confiável"
   fi
-}
-
-# Verifica o caminho de uma entrada; devolve em $label o rótulo de impressão.
-check_path() {
-  local path="$1" hits status=0 path_has=0
-  # O caminho vai ao grep por stdin, nunca como argumento.
-  hits="$(grep -F -i -f "$terms_tmp" <<< "$path")" || status=$?
-  case "$status" in
-    0) path_has=1 ;;
-    1) path_has=0 ;;
-    *) fail_closed "não foi possível verificar o caminho da entrada $entry" ;;
-  esac
-
-  # F17: controle no caminho aparece como ?, para não confundir dois nomes.
-  label="${path//[[:cntrl:]]/?}"
-  if [ "$path_has" -eq 1 ]; then
-    # Nada do caminho é impresso, nem em parte: só a posição na lista.
-    printf 'caminho oculto (entrada %d de git ls-files): caminho contém termo proibido\n' "$entry"
-    label="caminho oculto (entrada $entry)"
-    count=$((count + 1))
-  fi
-}
-
-# Verifica o conteúdo do blob $1, impresso com o rótulo $2.
-check_blob() {
-  local sha="$1" label="$2" hits line_match status=0
-  git cat-file blob "$sha" > "$blob_tmp" 2>/dev/null || status=$?
-  if [ "$status" -ne 0 ]; then
-    fail_closed "git cat-file falhou (código $status) na entrada $entry"
-  fi
-
-  status=0
-  hits="$(grep -a -F -i -n -o -f "$terms_tmp" < "$blob_tmp")" || status=$?
-  case "$status" in
-    0 | 1) ;;
-    *) fail_closed "não foi possível verificar o conteúdo da entrada $entry" ;;
-  esac
-  if [ "$status" -eq 0 ]; then
-    while IFS= read -r line_match; do
-      printf '%s:%s: termo proibido\n' "$label" "${line_match%%:*}"
-      count=$((count + 1))
-    done <<< "$hits"
-  fi
-}
-
-main() {
-  local rec mode sha rest path label
-  local -a records=()
-
-  new_tmp terms_tmp
-  new_tmp list_tmp
-  new_tmp blob_tmp
-
-  load_list
-  enter_repo
   mapfile -d '' -t records < "$list_tmp"
 
   for rec in "${records[@]}"; do
@@ -183,7 +128,23 @@ main() {
     rest="${rest#* }"
     path="${rest#*$'\t'}"
 
-    check_path "$path"
+    # O caminho vai ao grep por stdin, nunca como argumento.
+    status=0
+    hits="$(grep -F -i -f "$terms_tmp" <<< "$path")" || status=$?
+    case "$status" in
+      0) path_has=1 ;;
+      1) path_has=0 ;;
+      *) fail_closed "não foi possível verificar o caminho da entrada $entry" ;;
+    esac
+
+    # F17: controle no caminho aparece como ?, para não confundir dois nomes.
+    label="${path//[[:cntrl:]]/?}"
+    if [ "$path_has" -eq 1 ]; then
+      # Nada do caminho é impresso, nem em parte: só a posição na lista.
+      printf 'caminho oculto (entrada %d de git ls-files): caminho contém termo proibido\n' "$entry"
+      label="caminho oculto (entrada $entry)"
+      count=$((count + 1))
+    fi
 
     case "$mode" in
       160000) continue ;; # submódulo: só o caminho é verificado
@@ -191,7 +152,24 @@ main() {
       *) fail_closed "modo git inesperado na entrada $entry" ;;
     esac
 
-    check_blob "$sha" "$label"
+    status=0
+    git cat-file blob "$sha" > "$blob_tmp" 2>/dev/null || status=$?
+    if [ "$status" -ne 0 ]; then
+      fail_closed "git cat-file falhou (código $status) na entrada $entry"
+    fi
+
+    status=0
+    hits="$(grep -a -F -i -n -o -f "$terms_tmp" < "$blob_tmp")" || status=$?
+    case "$status" in
+      0 | 1) ;;
+      *) fail_closed "não foi possível verificar o conteúdo da entrada $entry" ;;
+    esac
+    if [ "$status" -eq 0 ]; then
+      while IFS= read -r line_match; do
+        printf '%s:%s: termo proibido\n' "$label" "${line_match%%:*}"
+        count=$((count + 1))
+      done <<< "$hits"
+    fi
   done
 
   printf 'total: %d ocorrência(s)\n' "$count" >&2
