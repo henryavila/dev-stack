@@ -102,6 +102,34 @@ case_atributos_no_merge() {
   done
 }
 
+# PR feito sobre uma base antiga: o que vale é a árvore do merge, não o head.
+# (a) a main já tem o //nolint (com ADR) e o PR repete a linha: o patch do
+# merge não a tem. (b) a main ganhou o job extra: o head não o tem, o merge
+# tem. (c) a main apagou um workflow antigo com job homônimo.
+case_base_antiga_avalia_o_merge() {
+  local mb
+  new_fixture
+  g switch -q main
+  w internal/app/app.go 'package app' '' 'func A() {}' '' '// meio' '' 'func B() {}'
+  w .github/workflows/legado.yml 'on: push' 'jobs:' '  governance-verifier:' \
+    '    runs-on: ubuntu-latest' '    steps:' '      - run: "true"'
+  pr_commit
+  mb="$HEAD"
+  w internal/app/app.go 'package app' '' 'func A() {} //nolint:unused' '' '// meio' '' 'func B() {}'
+  add_adr
+  sed -i 's/^  lint:$/  extra:\n    runs-on: ubuntu-latest\n    steps:\n      - run: "true"\n  lint:/' \
+    "$REPO/.github/workflows/ci.yml"
+  g rm -q .github/workflows/legado.yml
+  pr_commit
+  sign operador
+  BASE="$HEAD"
+  g switch -q -c atk "$mb"
+  w internal/app/app.go 'package app' '' 'func A() {} //nolint:unused' '' '// meio' '' 'func B() { A() }'
+  pr_commit
+  run_gov
+  expect 0
+}
+
 # Sem ancestral comum não há merge a avaliar: incompleto.
 case_sem_ancestral_comum() {
   new_fixture
@@ -116,6 +144,7 @@ case_criss_cross; report "F02 criss-cross (duas merge-bases) é recusado" $?
 case_renomeacao_na_base; report "F03 edição levada a scripts/ por renomeação da base" $?
 case_conflito_com_a_base; report "conflito com a base é recusado" $?
 case_atributos_no_merge; report "F01 merge=union do PR ou do config não desfaz o conflito" $?
+case_base_antiga_avalia_o_merge; report "PR sobre base antiga: nolint, job e workflow vêm do merge" $?
 case_sem_ancestral_comum; report "base e head sem ancestral comum saem 2" $?
 
 finish
