@@ -3,8 +3,8 @@
 #
 #   - arquivo .go, .sh ou PowerShell com mais de 400 linhas;
 #   - função .sh ou PowerShell com mais de 60 linhas de corpo (em Go é o
-#     funlen do golangci); o corpo, como no funlen, não conta a linha da
-#     definição nem a da `}` que a fecha;
+#     funlen do golangci): as linhas entre a linha da definição e a da `}`
+#     final, sem as duas, com comentários e brancos;
 #   - hook bash (.sh sob catalog/ ou packs/) com mais de 150 linhas;
 #   - núcleo com mais de 15.000 linhas de Go: .go sob internal/, sem _test.go,
 #     sem internal/testkit/ e sem gerado.
@@ -24,9 +24,8 @@
 #
 # Função .sh: a contagem vem do shfmt (.tools/bin/shfmt, versão fixada em
 # scripts/tools.versions), que lê o arquivo como bash (`-ln bash --to-json`).
-# Cada nó FuncDecl dá a linha da definição (Pos), a da abertura do corpo
-# (Body.Pos) e a do fim (End); o corpo são as linhas entre a abertura e o fim,
-# excluídas as duas, como no funlen. Heredoc, string, grupo interno, nome
+# Cada nó FuncDecl dá a linha da definição (Pos) e a do fim (End); o corpo
+# é End - Pos - 1, e uma `{` na linha seguinte à definição conta. Heredoc, string, grupo interno, nome
 # com qualquer caractere e definição no meio da linha ficam a cargo do
 # parser. Um .sh que o shfmt não lê é achado "não analisável pelo shfmt" na
 # linha 1. Sem .tools/bin/shfmt, com algum .sh rastreado, a saída é 2.
@@ -155,7 +154,6 @@ read -r -d '' FUNC_AWK << 'AWK' || :
     v = s; gsub(/[^0-9]/, "", v)
     if (key[d - 1] == "Pos") pos[d - 1] = v
     if (key[d - 1] == "End") fin[d - 1] = v
-    if (key[d - 1] == "Pos" && d >= 2 && key[d - 2] == "Body") body[d - 2] = v
     next
   }
   s ~ /^"Value": ".*",?$/ && key[d - 1] == "Name" {
@@ -166,13 +164,13 @@ read -r -d '' FUNC_AWK << 'AWK' || :
   s ~ /^[]}],?$/ {
     c = d + 1
     if (type[c] == "FuncDecl") {
-      if (pos[c] == "" || fin[c] == "" || body[c] == "" || name[c] == "") bad = 1
-      else if (fin[c] - body[c] - 1 > MAXF) {
-        out[pos[c]] = out[pos[c]] sprintf("F\t%d\t%d\t%s\n", pos[c], fin[c] - body[c] - 1, name[c])
+      if (pos[c] == "" || fin[c] == "" || name[c] == "") bad = 1
+      else if (fin[c] - pos[c] - 1 > MAXF) {
+        out[pos[c]] = out[pos[c]] sprintf("F\t%d\t%d\t%s\n", pos[c], fin[c] - pos[c] - 1, name[c])
         if (pos[c] + 0 > last) last = pos[c] + 0
       }
     }
-    delete type[c]; delete pos[c]; delete fin[c]; delete body[c]; delete name[c]
+    delete type[c]; delete pos[c]; delete fin[c]; delete name[c]
   }
   END {
     if (bad || !file) { print "X"; exit }
