@@ -9,7 +9,9 @@ unset CDPATH
 # shellcheck source=/dev/null # biblioteca dos testes do gate, ao lado deste arquivo
 source "$(dirname -- "${BASH_SOURCE[0]}")/gate_testlib.sh"
 
-TERM_X=zebra-secreta
+# Termo inventado, montado em tempo de execução: o literal não fica no
+# arquivo, que o próprio check-terms confere.
+TERM_X="$(printf 'termo-%s-%s' inventado hooks)"
 BARE=""
 
 # Repositório com o gate, os hooks e o check-terms reais e os outros
