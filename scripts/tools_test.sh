@@ -307,6 +307,31 @@ case_link_quebrado() { # <dir>
     { echo "stderr não cita o caminho do link quebrado"; cat "$dir/err"; return 1; }
 }
 
+# Binário solto (ELF, sem pacote): instala como a própria ferramenta; arquivo
+# que não é ELF nem pacote conhecido é formato desconhecido.
+case_binario_solto() { # <dir>
+  local dir=$1
+  local fakebin="$dir/fakebin" name sha rc
+  fake_curl "$fakebin"
+  for name in elf_linux_amd64 texto_linux_amd64; do
+    if [[ $name == elf_* ]]; then printf '\177ELF fixture\n' >"$dir/$name"; else printf 'texto\n' >"$dir/$name"; fi
+    sha="$(sha_of_file "$dir/$name")"
+    printf '%s\n' 'TOOLS="shellcheck"' 'shellcheck_version="1.0.0"' "shellcheck_file=\"$name\"" \
+      "shellcheck_url=\"file://$dir/\"" "shellcheck_sha256=\"$sha\"" >"$dir/versions"
+    rc=0
+    PATH="$fakebin:$PATH" "$tools_sh" --versions "$dir/versions" --dest "$dir/dest-$name" \
+      >"$dir/out" 2>"$dir/err" || rc=$?
+    if [[ $name == elf_* ]]; then
+      [[ $rc -eq 0 ]] || { cat "$dir/err"; return 1; }
+      [[ -x "$dir/dest-$name/bin/shellcheck" ]] || { echo "binário solto não ligado"; return 1; }
+      cmp -s "$dir/dest-$name/bin/shellcheck" "$dir/$name" || { echo "conteúdo diferente"; return 1; }
+    else
+      [[ $rc -eq 1 ]] || { echo "código $rc, esperado 1"; return 1; }
+      grep -F "formato desconhecido" "$dir/err" >/dev/null || { cat "$dir/err"; return 1; }
+    fi
+  done
+}
+
 run_case() { # <nome> <código>
   local name=$1 rc=$2
   if [[ $rc -eq 0 ]]; then
@@ -353,5 +378,8 @@ run_case "plataforma é checada antes de criar --dest" $?
 tmp="$(mktemp -d)"
 ( trap 'rm -rf "$tmp"' EXIT; case_link_quebrado "$tmp" )
 run_case "link quebrado em bin/ falha no fim" $?
+tmp="$(mktemp -d)"
+( trap 'rm -rf "$tmp"' EXIT; case_binario_solto "$tmp" )
+run_case "binário solto instala; texto é formato desconhecido" $?
 
 exit $((failures > 0))

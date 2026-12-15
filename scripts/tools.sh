@@ -105,6 +105,12 @@ link() { # <dir instalado> <nome do binário>
   mv -Tf "$bin/.$2.$$" "$bin/$2"
 }
 
+is_elf() { # <arquivo>
+  local magic=""
+  IFS= read -r -n 4 -d '' magic <"$1" || :
+  [[ "$magic" == $'\x7fELF' ]]
+}
+
 install() { # <ferramenta> <versão> <arquivo>
   local tool=$1 version=$2 archive="$cache/$3"
   local dir="$dest/$tool-$version"
@@ -116,7 +122,14 @@ install() { # <ferramenta> <versão> <arquivo>
     case "$archive" in
       *.tar.gz) tar -xzf "$archive" -C "$tmp_extract" ;;
       *.tar.xz) tar -xJf "$archive" -C "$tmp_extract" ;;
-      *) echo "tools.sh: formato desconhecido: $archive" >&2; exit 1 ;;
+      *)
+        # Binário solto (ex.: shfmt): só ELF; o resto é formato desconhecido.
+        if ! is_elf "$archive"; then
+          echo "tools.sh: formato desconhecido: $archive" >&2; exit 1
+        fi
+        cp "$archive" "$tmp_extract/$tool"
+        chmod 0755 "$tmp_extract/$tool"
+        ;;
     esac
     rm -rf "$dir"
     mv "$tmp_extract" "$dir"
