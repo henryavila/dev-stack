@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Fixture dos testes de scripts/check-governance.sh, carregada pelo
-# check-governance_test.sh e pelos governance/*_test.sh: repositório
-# git em mktemp -d com um commit base e um PR por cima (branch pr), chaves
-# ssh de teste e a captura da saída.
+# Fixture dos testes de scripts/check-governance.sh, carregada pelos
+# scripts/check-governance*_test.sh: repositório git em mktemp -d com um
+# commit base e um PR por cima (branch pr), chaves ssh de teste e a captura
+# da saída.
 
 # A fixture não herda config do usuário nem do sistema (assinatura, hooks).
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1

@@ -6,10 +6,10 @@ set -uo pipefail
 unset CDPATH
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-CHECK="$(dirname "$SCRIPT_DIR")/check-governance.sh"
+CHECK="$SCRIPT_DIR/check-governance.sh"
 
-# shellcheck source-path=SCRIPTDIR source=test-fixture.sh
-source "$SCRIPT_DIR/test-fixture.sh"
+# shellcheck source-path=SCRIPTDIR source=governance/test-fixture.sh
+source "$SCRIPT_DIR/governance/test-fixture.sh"
 
 # F02: com duas merge-bases, base...head não é o que entra. A main recebeu
 # outro PR (P) e depois o do operador (OP, que muda o gate); o atacante
