@@ -22,6 +22,10 @@ jobs:
           path: .tools/cache
           key: tools-${{ runner.os }}-${{ hashFiles('scripts/tools.versions') }}
       - run: bash scripts/tools.sh
+      # O runner traz kernel.apparmor_restrict_unprivileged_userns=1; as
+      # suítes da distro dos agentes precisam de user namespace sem
+      # privilégio (ADR 0019, D05-82). Libera e prova antes do gate.
+      - run: bash scripts/ci-userns.sh
       # Roda código do PR: nenhum segredo entra aqui. Os termos proibidos
       # são conferidos pelo job terms-verifier (pull_request_target), com o
       # verificador da base; por isso o --ci pula só o check-terms.

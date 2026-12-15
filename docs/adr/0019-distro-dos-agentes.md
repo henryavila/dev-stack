@@ -51,11 +51,15 @@ A rede só gera AVISO: as portas TCP em escuta no loopback e se o modo parece es
 - Se conectar de verdade, o desenho da distro muda, por exemplo para rodar os agentes noutra VM, num ADR novo que substitui este.
 - **Ainda não implementado:** o `verify.sh` atual não tem a sonda, e o item não está na tabela acima até o cartão "sonda vsock (antes do ruleset)".
 
+**User namespace sem privilégio no host da CI** (decidido pelo operador em 2026-12-15, D05-82). A suíte do ambiente (`scripts/agent-distro_verify_env_test.sh`) precisa de user namespace sem privilégio (`unshare -r`, `unshare -rmn`, `--map-user`, `--map-group`) e de `binfmt_misc` por namespace (kernel 6.7 ou mais novo). Num host sem isso, ela falha dizendo o que falta, e a falha fica: marcar os casos como "não verificado" deixaria a prova da sonda MZ e da cópia de root sem rodar.
+- O runner do GitHub traz `kernel.apparmor_restrict_unprivileged_userns=1`. O job `gate` da CI libera o user namespace antes do gate, com `scripts/ci-userns.sh` ([ADR 0014](0014-gate-unico-e-ferramentas-fixadas.md)).
+- Num host do operador com a mesma restrição, a suíte continua falhando até ele liberar o user namespace; o gate não faz isso por ele.
+
 ## Como é verificado
 
 - `scripts/agent-distro_test.sh`: `create.sh` e `setup.sh` com `wsl.exe`, `apt-get` e `useradd` falsos (ordem, flags, recusas, `wsl.conf`, idempotência, código do verify).
 - `scripts/agent-distro_verify_test.sh`: cada item do verify sobre uma raiz falsa (`--root`), e que ele não chama nenhum `gh`.
-- `scripts/agent-distro_verify_env_test.sh`: ambiente hostil (`BASH_ENV`, funções exportadas, `PATH` falso, marcador forjado, reexec que falha), cópia de root e sonda MZ, em namespace de usuário.
+- `scripts/agent-distro_verify_env_test.sh`: ambiente hostil (`BASH_ENV`, funções exportadas, `PATH` falso, marcador forjado, reexec que falha), cópia de root e sonda MZ, em namespace de usuário. Na CI, o `scripts/ci-userns.sh` libera e prova o user namespace antes do gate; o `scripts/ci-userns_test.sh` confere o script, com `sudo`, `sysctl` e `unshare` falsos, e que o passo está no job `gate`, antes do `gate.sh --ci` (D05-82).
 - Nenhuma suíte chama o WSL nem o GitHub. O gate roda as três (ADR 0014). O aceite real (de dentro da distro, `wsl.exe` e `/mnt/c` não existem) é o `verify.sh` saindo 0 na distro criada, conferido pelo operador.
 - O item do aceite do D03 "nenhum arquivo do operador é legível" é coberto **de forma indireta**. Nenhum item tenta ler um arquivo do operador. O `verify.sh` prova que os caminhos conhecidos até esses arquivos estão fechados: sem unidade do Windows montada nem `/mnt/c`; sem canal de interop (nada roda no Windows); discos das outras distros ilegíveis; `/mnt/wsl` sem diretório atravessável; e sem sudo (root montaria o `C:` e os discos). O vsock até o 9P ainda não é provado; a sonda decidida (D05-16) é que o cobre. O que fica fora desses caminhos está em "Não provado", no Em aberto.
 
@@ -74,6 +78,7 @@ A rede só gera AVISO: as portas TCP em escuta no loopback e se o modo parece es
 - **Sudo com senha para o agente:** root na distro desfaz o isolamento.
 - **Medir o token de dentro da distro:** o agente controla a configuração do `gh` e a resposta.
 - **Aceitar o vsock até o 9P como limite, sem prova** (D05-16): a revisão apontou o caminho como possível falha de desenho; se a falha existir, os agentes leem arquivos do operador.
+- **Marcar os casos de `unshare -r` como "não verificado" (código 2) num host sem user namespace livre** (D05-82): a CI ficaria verde sem nunca rodar a prova da sonda MZ e da cópia de root.
 
 ## Em aberto
 
@@ -84,5 +89,4 @@ A rede só gera AVISO: as portas TCP em escuta no loopback e se o modo parece es
    - **OSC 52:** um processo com terminal pode mandar ao Windows Terminal a sequência que escreve no clipboard do Windows; não foi medido;
    - **OOBE do Ubuntu:** não foi provado como o assistente da primeira abertura da imagem se comporta numa distro criada com `--no-launch` e preparada pelo `setup.sh`.
    - **Recomendação:** registrar estes itens como limite aceito, por exporem menos (leitura direta, rede local, NAT, escrita no clipboard, configuração da primeira abertura). O vsock até o 9P saiu desta lista: foi decidido (D05-16, na Decisão).
-2. **Dependência das suítes de `unshare -r`.** A suíte do ambiente precisa de user namespace sem privilégio (`unshare -r`, `unshare -rmn`, `--map-user`, `--map-group`) e de `binfmt_misc` por namespace (kernel 6.7 ou mais novo). Num host com `apparmor_restrict_unprivileged_userns=1`, como o Ubuntu 24.04 padrão, ou com kernel mais velho, ela falha dizendo o que falta. (a) manter a falha, que é honesta, e garantir esse ambiente no host da CI; (b) marcar esses casos como "não verificado" (código 2) fora desse ambiente. **Recomendação:** (a), com o ambiente da CI definido junto com as opções de namespace do D04 (ADR 0003 e ADR 0012). O custo é configurar o runner; o risco de (b) é a prova da sonda e da cópia de root nunca rodar.
-3. **Onde o `verify.sh` procura o `wsl.exe` e o `cmd.exe`.** Hoje só no `PATH` de quem chamou. Com `PATH` vazio nada é procurado e o item sai `ok`; chamado com um `PATH` sem os diretórios fixos, um `wsl.exe` em `/usr/bin` passaria. A invocação documentada passa o `PATH` fixo, então o caso só aparece fora dela. (a) manter; (b) procurar sempre na união do `PATH` de quem chamou com `/usr/sbin:/usr/bin:/sbin:/bin`, com `PATH` vazio contando como só os fixos. **Recomendação:** (b): custa poucas linhas e um caso de teste, e o item passa a valer em qualquer invocação. Não há risco novo, porque só aumenta o que é procurado.
+2. **Onde o `verify.sh` procura o `wsl.exe` e o `cmd.exe`.** Hoje só no `PATH` de quem chamou. Com `PATH` vazio nada é procurado e o item sai `ok`; chamado com um `PATH` sem os diretórios fixos, um `wsl.exe` em `/usr/bin` passaria. A invocação documentada passa o `PATH` fixo, então o caso só aparece fora dela. (a) manter; (b) procurar sempre na união do `PATH` de quem chamou com `/usr/sbin:/usr/bin:/sbin:/bin`, com `PATH` vazio contando como só os fixos. **Recomendação:** (b): custa poucas linhas e um caso de teste, e o item passa a valer em qualquer invocação. Não há risco novo, porque só aumenta o que é procurado.
