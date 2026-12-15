@@ -12,7 +12,7 @@ c1() {
   local failed
   step "C1: systemd como PID 1"
   failed=$(cx systemctl --failed --no-legend --plain 2> /dev/null | awk '{print $1}' | tr '\n' ' ')
-  printf '    estado: %s em %s s; units falhas: %s\n' "$C1_STATE" "${C1_SECS:-?}" "${failed:-nenhuma}"
+  say "estado: $C1_STATE em ${C1_SECS:-?} s; units falhas: ${failed:-nenhuma}"
   case "$C1_STATE" in
     running) res C1 passou "running em ${C1_SECS} s" ;;
     degraded) res C1 passou "degraded em ${C1_SECS} s; units falhas: $failed" ;;
@@ -29,8 +29,8 @@ c2() {
   cgns=$("$RT" inspect --format '{{.HostConfig.CgroupnsMode}}' "$NAME" 2>&1)
   mounts=$("$RT" inspect --format '{{range .Mounts}}{{.Destination}}:{{.RW}} {{end}}' "$NAME" 2>&1)
   capeff=$(cx grep CapEff /proc/1/status 2>&1)
-  printf '    Privileged=%s CapAdd=%s SecurityOpt=%s CgroupnsMode=%s\n' "$priv" "$caps" "$sec" "$cgns"
-  printf '    montagens: %s\n    PID 1 %s\n' "${mounts:-nenhuma}" "$capeff"
+  say "Privileged=$priv CapAdd=$caps SecurityOpt=$sec CgroupnsMode=$cgns"
+  say "montagens: ${mounts:-nenhuma}; PID 1 $capeff"
   if [ "$priv" = false ] && { [ "$caps" = null ] || [ "$caps" = "[]" ]; }; then
     res C2 passou "Privileged=false; CapAdd=$caps; SecurityOpt=$sec; montagens: ${mounts:-nenhuma}"
   else
@@ -38,23 +38,41 @@ c2() {
   fi
 }
 
+# O /sys/fs/cgroup é o do namespace próprio, não a árvore do host: nenhum
+# bind de /sys/fs/cgroup no inspect e nenhum escopo de container do host
+# (docker-*.scope, libpod-*.scope) visível de dentro.
+c3_own() {
+  local p1 binds scopes
+  p1=$(cx cat /proc/1/cgroup 2>&1)
+  binds=$("$RT" inspect --format '{{range .Mounts}}{{.Destination}} {{end}}' "$NAME" 2>&1)
+  scopes=$(cx find /sys/fs/cgroup -maxdepth 6 \( -name 'docker-*.scope' -o -name 'libpod-*.scope' \) 2> /dev/null | wc -l)
+  say "/proc/1/cgroup: $p1; escopos de container do host visíveis: $scopes"
+  C3BAD=""
+  # O systemd como PID 1 se põe em /init.scope do namespace próprio.
+  [ "$p1" = "0::/" ] || [ "$p1" = "0::/init.scope" ] || C3BAD+=" /proc/1/cgroup=$p1"
+  [[ " $binds " != *" /sys/fs/cgroup "* ]] || C3BAD+=" bind-de-/sys/fs/cgroup"
+  [ "$scopes" -eq 0 ] || C3BAD+=" árvore-do-host($scopes escopos)"
+}
+
 c3() {
   local ctl mnt cg max uctl
   step "C3: cgroup próprio e v2 delegado"
+  c3_own
   ctl=$(cx cat /sys/fs/cgroup/cgroup.controllers 2>&1)
   mnt=$(cx findmnt -n -o FSTYPE,OPTIONS /sys/fs/cgroup 2>&1)
-  printf '    controllers: %s\n    montagem: %s\n    /proc/1/cgroup: %s\n' \
-    "$ctl" "$mnt" "$(cx cat /proc/1/cgroup 2>&1)"
+  say "controllers: $ctl; montagem: $mnt"
   uctl=$(cx cat "/sys/fs/cgroup/user.slice/user-$UID_T.slice/user@$UID_T.service/cgroup.controllers" 2>&1)
-  printf '    controllers no user@<uid>: %s\n' "$uctl"
+  say "controllers no user@<uid>: $uctl"
   cmdline systemd-run --user --unit d04-mem -p MemoryMax=64M sleep 300
   ux systemd-run --user --unit d04-mem -p MemoryMax=64M sleep 300 > /dev/null 2>&1
   cg=$(ux systemctl --user show d04-mem -p ControlGroup --value 2>&1)
   max=$(cx cat "/sys/fs/cgroup$cg/memory.max" 2>&1)
   ux systemctl --user stop d04-mem > /dev/null 2>&1
-  printf '    memory.max da unit: %s\n' "$max"
-  if [ "$max" = 67108864 ] && [[ "$mnt" == cgroup2* ]]; then
-    res C3 passou "cgroup2 ($mnt); unit de usuário com MemoryMax=64M tem memory.max=$max"
+  say "memory.max da unit: $max"
+  if [ -n "$C3BAD" ]; then
+    res C3 falhou "cgroup não é o do namespace próprio:$C3BAD"
+  elif [ "$max" = 67108864 ] && [[ "$mnt" == cgroup2* ]]; then
+    res C3 passou "namespace próprio; cgroup2 ($mnt); unit de usuário com MemoryMax=64M tem memory.max=$max"
   else
     res C3 falhou "montagem: $mnt; memory.max da unit: $max; controllers do user@: $uctl"
   fi
@@ -65,7 +83,7 @@ c4() {
   step "C4: tmpfs em /run e /tmp"
   run=$(cx findmnt -n -o FSTYPE /run 2>&1)
   tmp=$(cx findmnt -n -o FSTYPE /tmp 2>&1)
-  printf '    /run: %s; /tmp: %s\n' "$run" "$tmp"
+  say "/run: $run; /tmp: $tmp"
   if [ "$run" = tmpfs ] && [ "$tmp" = tmpfs ]; then
     res C4 passou "/run e /tmp são tmpfs"
   else
@@ -93,7 +111,7 @@ c6() {
   d_rc=$RC
   d_st=$(cx systemctl is-active d04-denied.service 2>&1)
   cx systemctl stop d04-allowed.service > /dev/null 2>&1
-  printf '    d04-allowed: código %s, %s; d04-denied: código %s, %s\n' "$a_rc" "$a_st" "$d_rc" "$d_st"
+  say "d04-allowed: código $a_rc, $a_st; d04-denied: código $d_rc, $d_st"
   if [ "$a_rc" -eq 0 ] && [ "$a_st" = active ] && [ "$d_rc" -ne 0 ] && [ "$d_st" != active ]; then
     res C6 passou "a regra subiu d04-allowed e negou d04-denied, que ficou $d_st"
   else
@@ -105,9 +123,9 @@ c7() {
   local mgr st
   step "C7: linger e unit de usuário"
   mgr=$(cx systemctl is-active "user@$UID_T.service" 2>&1)
-  printf '    user@<uid>.service: %s\n' "$mgr"
+  say "user@<uid>.service: $mgr"
   show "$RT" exec -u dstest "$NAME" systemctl --user is-active default.target
-  printf '    (acima: sem XDG_RUNTIME_DIR nem DBUS_SESSION_BUS_ADDRESS)\n'
+  say "(acima: sem XDG_RUNTIME_DIR nem DBUS_SESSION_BUS_ADDRESS)"
   show ux systemd-run --user --unit d04-c7 sleep 300
   st=$(ux systemctl --user is-active d04-c7 2>&1)
   ux systemctl --user stop d04-c7 > /dev/null 2>&1
@@ -126,7 +144,7 @@ c8() {
   out=${out//$'\r'/}
   ev "$out"
   show "$RT" exec -u dstest "$NAME" sh -c 'exec 3<>/dev/tty && echo dev-tty-abre'
-  printf '    controle sem -t: código %s\n' "$RC"
+  say "controle sem -t: código $RC"
   if [[ "$out" == *stdin-tty* && "$out" == *dev-tty-abre* ]]; then
     res C8 passou "exec -t: stdin é TTY e /dev/tty abre para dstest"
   else

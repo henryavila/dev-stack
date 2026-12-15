@@ -9,7 +9,8 @@
 #
 # Uso: host-probe.sh [--sudo]
 #   --sudo  lê o aa-status com "sudo -n" (runner; distro descartável depois
-#           de "sudo -v"). Sem a flag, nada chama sudo (H3).
+#           de "sudo -v"). Sem a flag, nada chama sudo (H3). No WSL, com
+#           --sudo e sem o marcador /etc/d04-descartavel, sai 2.
 # Só lê: não grava sysctl nem instala nada. Código: 0; 2 com uso errado.
 set -uo pipefail
 unset CDPATH
@@ -33,11 +34,11 @@ u1() {
   summary="kernel $(uname -r); $os"
   for k in "${KEYS[@]}"; do
     v=$(sysctl -n "$k" 2> /dev/null) || v=ausente
-    printf '    %s = %s\n' "$k" "$v"
+    say "$k = $v"
     summary+="; $k=$v"
   done
   v=$(cat /sys/module/apparmor/parameters/enabled 2> /dev/null) || v=ausente
-  printf '    apparmor enabled = %s\n' "$v"
+  say "apparmor enabled = $v"
   res U1 info "$summary; apparmor=$v"
 }
 
@@ -46,7 +47,7 @@ aa_counts() { # <saída do aa-status>
   local line
   while IFS= read -r line; do
     case "$line" in
-      *"profiles are"* | *"processes are"* | *"processes have"*) printf '    | %s\n' "$line" ;;
+      *"profiles are"* | *"processes are"* | *"processes have"*) say "| $line" ;;
     esac
   done <<< "$1"
 }
@@ -64,7 +65,7 @@ u2() {
   local en names
   step "U2: AppArmor"
   en=$(aa-enabled 2>&1) || true
-  printf '    aa-enabled: %s\n' "$en"
+  say "aa-enabled: $en"
   if [ "$USE_SUDO" -ne 1 ]; then
     res U2 info "aa-enabled: $en; aa-status não lido (sem --sudo)"
     return 0
@@ -109,12 +110,16 @@ u3() {
 main() {
   case "${1:-}" in
     "") ;;
-    --sudo) USE_SUDO=1 ;;
+    --sudo)
+      USE_SUDO=1
+      guard_wsl
+      ;;
     *)
       echo "uso: host-probe.sh [--sudo]" >&2
       exit 2
       ;;
   esac
+  mask_stderr
   u1
   u2
   u3

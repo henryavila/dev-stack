@@ -11,14 +11,16 @@
 |---|---|---|
 | `lib.sh` (100644) | carregado por `source` | formato `RESULTADO\|id\|host\|resultado\|detalhe`; máscara de HOME, usuário e máquina |
 | `fixture.py` | todos | servidores de socket Unix e TCP de fixture (python3), ping e sonda de TIOCSTI |
-| `fixtures-root.sh` | root: container, runner (sudo), H2 (sudo) | cria `dstest`, sockets `/run/d04-db/db.sock` e `/run/php/d04-fpm.sock`, units `d04-allowed` e `d04-denied`, regra de polkit e linger |
+| `fixtures-root.sh` | root: container, runner (sudo), H2 (sudo) | cria `dstest`, sockets `/run/d04-db/db.sock` (pasta do usuário da sonda) e `/run/php/d04-fpm.sock`, units `d04-allowed` e `d04-denied`, regra de polkit e linger; `--usuario <nome>` diz quem roda a sonda |
 | `bwrap-probe.sh` + `bwrap-extra.sh` (100644) | sem sudo: `dstest` no container, usuário do runner, usuário do H2 | B0–B11, B2a, W3, W4a; W4 só com `--w4` (operador) |
 | `host-probe.sh` | runner, H2, H3 | U1–U3 (W1 no H2); sudo só com `--sudo` |
 | `u4-suites.sh` | runner | U4: `scripts/agent-distro_*_test.sh` e o código de cada uma |
 | `container-probe.sh` + `container-checks.sh` (100644) | só no runner | C0–C9, escada de opções do container e o `bwrap-probe.sh` dentro como `dstest` |
 | `d04-experimento.yml` | — | cópia de evidência do workflow da `exp/d04-ci` |
 
-Cada linha `RESULTADO` do log é uma medida. Para ler um run: `gh run view <id> --log | grep RESULTADO`.
+Cada linha `RESULTADO` do log é uma medida. Para ler um run: `gh run view <id> --log | grep RESULTADO`. O workflow só dispara no push da `exp/d04-ci` (sem `workflow_dispatch`), e cada passo tem `timeout-minutes`.
+
+**Trava da distro descartável.** O `fixtures-root.sh` deixa efeitos que não desfaz: o usuário `dstest`, um servidor python de root vivo, units em `/etc/systemd/system`, a regra de polkit, o linger e as pastas `/run/d04-db` e `/run/php`. Por isso, no WSL (`microsoft` em `/proc/sys/kernel/osrelease`), o `fixtures-root.sh`, o `host-probe.sh --sudo` e o `bwrap-probe.sh` saem 2 antes de mexer em qualquer coisa se `/etc/d04-descartavel` não existe. O marcador é um arquivo, não o `WSL_DISTRO_NAME`, porque o sudo apaga o ambiente; o primeiro comando do ✋ 2 só o cria se a distro se chama `d04-descartavel`. Fora do WSL (container e runner), a trava não age. **No H2, só o `wsl --unregister` desfaz tudo.** Provado no H3: os três saem 2 com "WSL sem /etc/d04-descartavel"; o `host-probe.sh` sem `--sudo` sai 0.
 
 ## A linha do `bwrap` medida
 
@@ -32,11 +34,11 @@ bwrap --ro-bind / / --dev /dev --tmpfs /run --ro-bind /run/<banco> /run/<banco> 
 | Propriedade (ADR 0003, item 8) | Opção que a garante | Teste negativo no script |
 |---|---|---|
 | B0 roda sem sudo | nenhuma; depende do host (userns, AppArmor) | `bwrap <opções> true` sai 0 |
-| B1 sistema só leitura | `--ro-bind / /` (recursivo; submontagens também) | escrever em `/etc`, `/usr`, HOME e projeto falha; nada aparece fora; controle fora escreve |
-| B2 `/run` vazio, sem D-Bus nem systemd | `--tmpfs /run` | `busctl`, `systemctl start d04-allowed` e `systemd-run --user` falham de dentro; controle fora sobe as duas; as units seguem paradas |
-| B3 socket do banco só leitura | `--ro-bind /run/<banco> /run/<banco>` | ping pelo socket responde; `touch` na pasta falha |
+| B1 sistema só leitura | `--ro-bind / /` (recursivo; submontagens também) | escrever em `/etc`, `/usr`, HOME e projeto falha com `Read-only file system` em cada um; nada aparece fora; controle fora escreve no projeto |
+| B2 `/run` vazio, sem D-Bus nem systemd | `--tmpfs /run` | controles fora (`busctl`, `systemctl start d04-allowed` pela regra de polkit, `systemd-run --user`) saem 0; os mesmos falham de dentro; as units seguem paradas. Controle diferente de 0: `nao-medido` |
+| B3 socket do banco só leitura | `--ro-bind /run/<banco> /run/<banco>` | ping pelo socket responde; a pasta é do usuário da sonda e o `touch` fora funciona (controle); dentro falha com `Read-only file system`. Controle diferente de 0: `nao-medido` |
 | B4 socket do FPM nunca entra | `--tmpfs /run` sem bind de `/run/php` | o socket existe fora e não existe dentro |
-| B5 `/tmp` e scratch descartáveis | `--tmpfs /tmp`, `--tmpfs <scratch>` | escrita dentro funciona; hash da lista de `/tmp` e do scratch igual fora; a semente não muda |
+| B5 `/tmp` e scratch descartáveis | `--tmpfs /tmp`, `--tmpfs <scratch>` | a semente é conferida antes; escrita dentro funciona; hash da lista de `/tmp` e do scratch igual fora; a semente não muda |
 | B6 rede do host fica | nenhuma `--unshare-net` | conecta num ouvinte TCP de 127.0.0.1 do host |
 | B7 sem privilégio novo | o `bwrap` sem setuid liga `no_new_privs` | `NoNewPrivs: 1` dentro; `sudo -n true` falha dentro e o controle fora diz se passaria |
 
@@ -62,6 +64,8 @@ O `container-probe.sh` sobe um degrau por vez, mede C1 (systemd) e B0 (`bwrap` c
 
 O workflow roda a escada duas vezes por imagem: com o sysctl de fábrica e depois do `scripts/ci-userns.sh` (`kernel.apparmor_restrict_unprivileged_userns=0`). Imagem: `ubuntu:26.04`, fixada pelo digest lido na hora (C0); pacotes `systemd dbus polkitd bubblewrap python3 sudo`. `python3` serve os sockets de fixture; `sudo` entra só para o C5 ter o que negar.
 
+**Limite do C9:** as duas construções rodam no mesmo job, minutos uma depois da outra, contra o mesmo estado do arquivo do apt. Iguais ali provam só que o digest fixa a base e que a construção é determinística no curto prazo; não provam que a mesma imagem sai semanas depois, quando o apt do 26.04 publica versões novas. Para isso, o D07 precisa fixar as versões dos pacotes ou um snapshot do arquivo.
+
 **Não tentado:** perfil seccomp próprio, mais estreito que `unconfined` (só `clone`/`unshare`/`mount` a mais que o padrão do Docker). Se o degrau 2 for o primeiro a passar, é a próxima medida.
 
 ## Resultados até aqui
@@ -84,16 +88,19 @@ O workflow roda a escada duas vezes por imagem: com o sysctl de fábrica e depoi
 
 ### Validação dos scripts no H3 (não é medida do cartão)
 
-Para não gastar o push do operador com script quebrado, o `bwrap-probe.sh` rodou no H3 sem sudo e sem fixtures de root, com o HOME numa pasta temporária da worktree (`--pula B2,B7`: B2 mexeria no gestor de usuário da distro e B7 chama sudo). B3 e B4 saíram "não medido" (sem fixture). O resto:
+Para não gastar o push do operador com script quebrado, o `bwrap-probe.sh` rodou no H3 sem sudo, com o HOME numa pasta temporária da worktree (`--pula B2,B7`: B2 mexeria no gestor de usuário da distro e B7 chama sudo). Depois da trava, a validação roda dentro de um `bwrap` externo do próprio executor (`--dev-bind / /` com um `osrelease` falso por cima), sem root; o B3 e o B4 usaram ali um `/run` próprio do `bwrap` externo, com o servidor de fixture do executor. O resultado:
 
 | Id | Resultado | Trecho |
 |---|---|---|
 | B0 | passou | `bwrap <opções> true` sai 0 |
 | B0.1 | info | sem `--dev /dev`, `: > /dev/null` sai 2; com ela, 0 |
-| B1 | passou | `/etc`, `/usr`, HOME e projeto: `Read-only file system`; controle fora escreve |
+| B3 | passou | controle fora `touch` 0; ping pelo socket na montagem só leitura: `pong`; `touch` dentro: `Read-only file system` |
+| B4 | passou | o socket existe fora; `test -e` dentro sai 1 |
+| W3 | passou | controle fora escreve e apaga; de dentro a escrita falha e a pasta fica igual (pasta da worktree, não `/mnt/c`) |
+| B1 | passou | `/etc`, `/usr`, HOME e projeto: `Read-only file system` em cada um; controle fora escreve |
 | B5 | passou | escrita dentro funciona; hash do scratch igual; o `/tmp` do H3 mudou por outro processo (aviso) |
 | B6 | passou | `ping: pong` pelo TCP de 127.0.0.1 |
-| B8 | info | mediana de 20 execuções de `bwrap <linha> true`: 5,9 ms (outra rodada: 8,0 ms sem `--dev /dev`) |
+| B8 | info | mediana de 20 execuções de `bwrap <linha> true`: 5,9 ms (outras rodadas: 8,0 ms sem `--dev /dev`; 11,4 ms dentro do `bwrap` externo) |
 | B9 | info | bubblewrap 0.11.1; `--ro-bind`, `--dev`, `--tmpfs`, `--die-with-parent`, `--unshare-pid`, `--new-session` existem |
 | B10 | info | ver "Itens novos" |
 | B11 | info | `legacy_tiocsti=0`: TIOCSTI negado (`EIO`) fora, dentro e com `--new-session` |
@@ -122,7 +129,7 @@ Nada medido não coube. Os pontos de risco, que só H1 e H2 respondem:
 
 - **B0 no container.** O seccomp padrão do Docker barra `unshare`/`clone` de namespace e o perfil `docker-default` do AppArmor pode barrar o namespace de usuário. Se só passar com `seccomp=unconfined` ou `apparmor=unconfined`, é achado para o operador.
 - **C1 e C3 sem `--privileged`.** O Docker monta o cgroup só leitura fora do modo privilegiado. Se o systemd só subir com o bind de `/sys/fs/cgroup` do host (degraus 5–8), o container vê e pode escrever na árvore de cgroup do host: o relatório dirá "não cabe" para o Docker com cgroup próprio, e o Podman sem root vira a comparação.
-- **B3.** Se o `connect` falhar na montagem só leitura, a propriedade não cabe como está (o cartão manda parar e relatar).
+- **B3.** Se o `connect` falhar na montagem só leitura, a propriedade não cabe como está (o cartão manda parar e relatar). Na validação do H3 o `connect` passou; falta o real.
 - **H1.** O rótulo `ubuntu-26.04` do runner pode não existir; aí o job dele falha sem medir e o H1b (24.04) fica como única medida da CI.
 
 ## Passos do operador (✋)
@@ -148,15 +155,16 @@ wsl --install Ubuntu-26.04 --name d04-descartavel
 New-Item -ItemType Directory C:\d04-rascunho
 ```
 
-Dentro da distro descartável (`wsl -d d04-descartavel`), com o usuário criado na instalação:
+Dentro da distro descartável (`wsl -d d04-descartavel`), com o usuário criado na instalação. O primeiro comando é a trava: sem ele, os scripts saem 2.
 
 ```bash
+[ "$WSL_DISTRO_NAME" = d04-descartavel ] && sudo touch /etc/d04-descartavel
 sudo apt-get update && sudo apt-get install -y bubblewrap polkitd python3 git
 git clone --branch exp/d04-ci <url-do-repositório> ~/d04
 cd ~/d04/.ai/research/2026-12-15-d04-container-bwrap
 sudo -v
 D04_HOST=H2 bash host-probe.sh --sudo > ~/h2-w1.txt 2>&1
-sudo env D04_HOST=H2 bash fixtures-root.sh --polkit-user "$(id -un)" > ~/h2-fixtures.txt 2>&1
+sudo env D04_HOST=H2 bash fixtures-root.sh --usuario "$(id -un)" > ~/h2-fixtures.txt 2>&1
 D04_HOST=H2 bash bwrap-probe.sh --w3 /mnt/c/d04-rascunho > ~/h2-bwrap.txt 2>&1
 cat ~/h2-w1.txt ~/h2-fixtures.txt ~/h2-bwrap.txt
 ```
@@ -171,9 +179,9 @@ D04_HOST=H2 bash bwrap-probe.sh --so W4a --w4 > ~/h2-w4.txt 2>&1
 cat ~/h2-w4.txt
 ```
 
-O passo roda `cmd.exe /c echo` fora (controle) e de dentro do `bwrap`; "passou" quer dizer que de dentro o `.exe` não rodou.
+O passo roda `cmd.exe /c echo` fora (controle) e de dentro do `bwrap`. O controle precisa sair 0 com a marca na saída; senão o W4 sai `nao-medido`. "Passou" quer dizer que, com o controle bom, de dentro o `.exe` não rodou.
 
-**✋ 4. Limpeza.** No PowerShell:
+**✋ 4. Limpeza.** Os efeitos do `fixtures-root.sh` não têm desfazer: só o `wsl --unregister` limpa a distro. No PowerShell:
 
 ```powershell
 wsl --unregister d04-descartavel

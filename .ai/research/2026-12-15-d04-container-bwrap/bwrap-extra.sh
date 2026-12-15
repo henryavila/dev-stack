@@ -27,7 +27,7 @@ b9() {
     opts+=("$o")
     [[ "$help" == *"$o "* || "$help" == *"$o"$'\n'* ]] || missing+=" $o"
   done
-  printf '    %s; opções conferidas: %s\n' "$ver" "${opts[*]}"
+  say "$ver; opções conferidas: ${opts[*]}"
   if [ -n "$missing" ]; then
     res B9 falhou "$ver; ausentes no --help:$missing"
   else
@@ -48,14 +48,25 @@ find_sleep() { # <n>
   return 1
 }
 
+# Espera o pid acabar por até <s> segundos; depois o mata. Nunca trava.
+wait_upto() { # <pid> <s>
+  local _i
+  for ((_i = 0; _i < $2 * 10; _i++)); do
+    kill -0 "$1" 2> /dev/null || break
+    sleep 0.1
+  done
+  kill -KILL "$1" 2> /dev/null
+  wait "$1" 2> /dev/null
+}
+
 # Deixa um sleep em segundo plano, com a saída do bwrap num pipe (como um
 # chamador que lê a saída), e mede em até 5 s: o bwrap voltou? O pipe fechou?
-# O sleep vive depois? No fim, mata o que sobrou.
+# O sleep vive depois? No fim, mata o que sobrou; o timeout limita o bwrap.
 b10_case() { # <n> <opções extras...>
   local n=$1 cp back=não closed=não pid alive=não rcf=$D04_WORK/b10-$1
   shift
   {
-    bwrap "${BW[@]}" "$@" sh -c "nohup sleep $n > /dev/null 2>&1 &"
+    timeout -s KILL 15 bwrap "${BW[@]}" "$@" sh -c "nohup sleep $n > /dev/null 2>&1 &"
     echo $? > "$rcf"
   } 2>&1 | cat > /dev/null &
   cp=$!
@@ -71,9 +82,8 @@ b10_case() { # <n> <opções extras...>
     alive=sim
     kill "$pid" 2> /dev/null
   fi
-  wait "$cp" 2> /dev/null
-  printf '    extras [%s]: bwrap voltou=%s; pipe fechou=%s; filho vivo=%s\n' \
-    "$*" "$back" "$closed" "$alive"
+  wait_upto "$cp" 5
+  say "extras [$*]: bwrap voltou=$back; pipe fechou=$closed; filho vivo=$alive"
   B10_SUM+="[${*:-nenhuma}] bwrap voltou=$back, pipe fechou=$closed, filho vivo=$alive; "
 }
 
@@ -92,7 +102,7 @@ b10() {
 in_pty() { # <comando...>
   local c line all
   c=$(printf '%q ' "$@")
-  cap script -qec "$c" /dev/null < /dev/null
+  cap timeout -s KILL 20 script -qec "$c" /dev/null < /dev/null
   all=${OUT//$'\r'/}
   OUT="sem resposta (código $RC)"
   while IFS= read -r line; do
@@ -107,7 +117,7 @@ b11() {
   local legacy fora dentro novo
   step "B11: TIOCSTI no terminal de quem chamou"
   legacy=$(cat /proc/sys/dev/tty/legacy_tiocsti 2> /dev/null) || legacy=ausente
-  printf '    dev.tty.legacy_tiocsti = %s\n' "$legacy"
+  say "dev.tty.legacy_tiocsti = $legacy"
   in_pty python3 "$FIX" tiocsti
   fora=$OUT
   cmdline script -qec "bwrap <opções> python3 fixture.py tiocsti" /dev/null
@@ -115,7 +125,9 @@ b11() {
   dentro=$OUT
   in_pty bwrap "${BW[@]}" --new-session python3 "$FIX" tiocsti
   novo=$OUT
-  printf '    fora: %s\n    dentro: %s\n    dentro com --new-session: %s\n' "$fora" "$dentro" "$novo"
+  say "fora: $fora"
+  say "dentro: $dentro"
+  say "dentro com --new-session: $novo"
   res B11 info "legacy_tiocsti=$legacy; fora: $fora; dentro: $dentro; --new-session: $novo"
 }
 
@@ -144,6 +156,13 @@ w3() { # <pasta vazia em /mnt/c>
     res W3 nao-medido "a pasta de rascunho não existe"
     return 0
   fi
+  # Controle: fora, escrever e apagar na pasta funciona.
+  cap sh -c 'echo x > "$1/d04-w3-controle" && rm "$1/d04-w3-controle"' sh "$d"
+  say "controle fora (escreve e apaga): código $RC"
+  if [ "$RC" -ne 0 ]; then
+    res W3 nao-medido "o controle fora não escreveu na pasta (código $RC)"
+    return 0
+  fi
   before=$(ls -A "$d")
   show sb sh -c 'echo x > "$1/d04-w3"' sh "$d"
   [ "$RC" -ne 0 ] || bad+=" escrita-passou"
@@ -165,10 +184,14 @@ w4() {
     res W4 nao-medido "cmd.exe não encontrado em /mnt/c"
     return 0
   fi
-  cap "$exe" /c echo d04-fora
+  cap timeout 30 "$exe" /c echo d04-fora
   fora=$RC
-  printf '    controle fora: código %s\n' "$fora"
-  show sb "$exe" /c echo d04-dentro
+  say "controle fora: código $fora; marca: $([[ "$OUT" == *d04-fora* ]] && echo sim || echo não)"
+  if [ "$fora" -ne 0 ] || [[ "$OUT" != *d04-fora* ]]; then
+    res W4 nao-medido "o controle fora não rodou o .exe (código $fora): o interop está desligado?"
+    return 0
+  fi
+  show sb timeout 30 "$exe" /c echo d04-dentro
   if [ "$RC" -ne 0 ] && [[ "$OUT" != *d04-dentro* ]]; then
     res W4 passou "fora saiu $fora; de dentro o .exe não rodou (código $RC)"
   else

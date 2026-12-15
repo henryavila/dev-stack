@@ -33,11 +33,36 @@ mask() { # <texto>
   if [ -n "$u" ] && [ "$u" != root ] && [ "$u" != dstest ]; then
     s=${s//"$u"/<usuario>}
   fi
+  # Sob sudo, o usuário de quem chamou vem em SUDO_USER.
+  u=${SUDO_USER:-}
+  if [ -n "$u" ] && [ "$u" != root ] && [ "$u" != dstest ]; then
+    s=${s//"$u"/<usuario>}
+  fi
   h=$(uname -n 2> /dev/null) || h=""
   if [ -n "$h" ]; then
     s=${s//"$h"/<maquina>}
   fi
   printf '%s' "$s"
+}
+
+# Linha de texto livre, mascarada.
+say() { printf '    %s\n' "$(mask "$*")"; }
+
+# Passa o stderr do script pela máscara (sudo, useradd, systemctl...).
+mask_stderr() {
+  exec 2> >(while IFS= read -r l; do printf '%s\n' "$(mask "$l")"; done >&2)
+}
+
+# Trava da distro descartável: no WSL, sem o marcador /etc/d04-descartavel,
+# sai 2 antes de mexer em qualquer coisa. O marcador existe porque o sudo
+# apaga o WSL_DISTRO_NAME. Fora do WSL (container, runner) não age.
+guard_wsl() {
+  local r
+  r=$(cat /proc/sys/kernel/osrelease 2> /dev/null) || r=""
+  if [[ "${r,,}" == *microsoft* ]] && [ ! -e /etc/d04-descartavel ]; then
+    echo "WSL sem /etc/d04-descartavel: este script só roda na distro descartável do D04" >&2
+    exit 2
+  fi
 }
 
 step() { printf '\n== %s [%s]\n' "$*" "$D04_HOST"; }

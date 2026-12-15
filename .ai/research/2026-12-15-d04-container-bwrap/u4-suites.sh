@@ -15,6 +15,7 @@ source "$D04_DIR/lib.sh"
 
 main() {
   local t log
+  mask_stderr
   log=$(mktemp)
   step "U4: suítes que pedem unshare -r"
   for t in scripts/agent-distro_*_test.sh; do

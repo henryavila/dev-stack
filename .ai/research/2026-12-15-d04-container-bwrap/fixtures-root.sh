@@ -1,17 +1,25 @@
 #!/usr/bin/env bash
 # Experimento D04: prepara, como root, as fixtures que o bwrap-probe.sh e o
 # container-checks.sh medem. Roda no container, no runner (sudo) e na distro
-# descartável do H2 (sudo do operador). Nunca na distro de trabalho.
+# descartável do H2 (sudo do operador). Nunca na distro de trabalho: no WSL,
+# sem o marcador /etc/d04-descartavel, sai 2 antes de mexer em nada.
+#
+# Os efeitos não são desfeitos: usuário dstest, servidor python de root vivo,
+# units em /etc/systemd/system, regra de polkit, linger e as pastas em /run.
+# No container e no runner, somem com eles; no H2, só o wsl --unregister.
 #
 #   1. cria o usuário de teste dstest (sem sudo), se não existe;
 #   2. sobe um servidor de fixture com dois sockets Unix: /run/d04-db/db.sock
-#      (o "banco") e /run/php/d04-fpm.sock (o "FPM");
+#      (o "banco") e /run/php/d04-fpm.sock (o "FPM"); a pasta /run/d04-db é
+#      do usuário indicado, para o controle de fora do B3 escrever nela;
 #   3. cria as units de sistema d04-allowed e d04-denied (sleep);
 #   4. grava a regra de polkit que deixa o usuário indicado subir só a
 #      d04-allowed;
 #   5. liga o linger do usuário indicado e espera o user@<uid>.service.
 #
-# Uso: fixtures-root.sh [--polkit-user <nome>]   (padrão: dstest)
+# Uso: fixtures-root.sh [--usuario <nome>]   (padrão: dstest)
+#   o usuário que roda o bwrap-probe.sh: dono de /run/d04-db, sujeito da
+#   regra de polkit e dono do linger.
 # Não imprime o nome do usuário indicado. Código: 0 tudo pronto; 1 algum
 # passo falhou (as medidas que dependem dele dizem "não medido"); 2 uso.
 set -uo pipefail
@@ -22,11 +30,11 @@ D04_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 # shellcheck source-path=SCRIPTDIR source=lib.sh
 source "$D04_DIR/lib.sh"
 
-PK_USER=dstest
+PROBE_USER=dstest
 RULE=/etc/polkit-1/rules.d/49-d04-experimento.rules
 
 usage() {
-  echo "uso: fixtures-root.sh [--polkit-user <nome>]" >&2
+  echo "uso: fixtures-root.sh [--usuario <nome>]" >&2
   exit 2
 }
 
@@ -45,6 +53,7 @@ make_user() {
 start_sockets() {
   mkdir -p /run/d04-db /run/php
   chmod 0755 /run/d04-db /run/php
+  chown "$PROBE_USER" /run/d04-db
   setsid python3 "$D04_DIR/fixture.py" serve-unix /run/d04-db/db.sock \
     /run/php/d04-fpm.sock < /dev/null > /dev/null 2>&1 &
   for _ in $(seq 50); do
@@ -81,7 +90,7 @@ write_rule() {
 polkit.addRule(function(action, subject) {
   if (action.id == "org.freedesktop.systemd1.manage-units" &&
       action.lookup("unit") == "d04-allowed.service" &&
-      subject.user == "$PK_USER") {
+      subject.user == "$PROBE_USER") {
     return polkit.Result.YES;
   }
 });
@@ -94,11 +103,11 @@ EOF
 
 enable_linger() {
   local uid state=""
-  uid=$(id -u "$PK_USER") || {
+  uid=$(id -u "$PROBE_USER") || {
     res F5 falhou "usuário indicado não existe"
     return 0
   }
-  if ! loginctl enable-linger "$PK_USER"; then
+  if ! loginctl enable-linger "$PROBE_USER"; then
     res F5 falhou "loginctl enable-linger falhou"
     return 0
   fi
@@ -117,12 +126,14 @@ enable_linger() {
 main() {
   case "${1:-}" in
     "") ;;
-    --polkit-user)
+    --usuario)
       [ $# -eq 2 ] || usage
-      PK_USER=$2
+      PROBE_USER=$2
       ;;
     *) usage ;;
   esac
+  guard_wsl
+  mask_stderr
   if [ "$(id -u)" -ne 0 ]; then
     echo "fixtures-root.sh roda como root" >&2
     exit 2

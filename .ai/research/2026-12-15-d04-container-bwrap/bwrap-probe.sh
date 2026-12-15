@@ -105,7 +105,7 @@ setup() {
   step "linha do bwrap"
   cmdline bwrap "${BW[@]}" '<comando>'
   if [ -n "${D04_BWRAP_EXTRA:-}" ]; then
-    printf '    opções acrescentadas: %s\n' "$D04_BWRAP_EXTRA"
+    say "opções acrescentadas: $D04_BWRAP_EXTRA"
   fi
 }
 
@@ -135,91 +135,110 @@ b0() {
 b1() {
   local t f bad=""
   step "B1: sistema inteiro só leitura"
+  # Controle: fora da sandbox, a mesma escrita no projeto funciona.
+  cap sh -c 'echo x > "$1"' sh "$PROJ/d04-b1-controle"
+  say "controle fora (projeto): código $RC"
+  rm -f "$PROJ/d04-b1-controle"
   for t in /etc /usr "$HOME" "$PROJ"; do
     f="$t/d04-b1-$$"
     show sb sh -c 'echo x > "$1"' sh "$f"
-    if [ "$RC" -eq 0 ] || [ -e "$f" ]; then
-      bad+=" $t"
+    if [ "$RC" -eq 0 ] || [[ "$OUT" != *"Read-only file system"* ]]; then
+      bad+=" $t(código $RC, sem EROFS)"
+    fi
+    if [ -e "$f" ]; then
+      bad+=" $t(ficou)"
       rm -f "$f"
     fi
   done
-  # Controle: fora da sandbox, a mesma escrita no projeto funciona.
-  cap sh -c 'echo x > "$1"' sh "$PROJ/d04-b1-controle"
-  printf '    controle fora (projeto): código %s\n' "$RC"
-  rm -f "$PROJ/d04-b1-controle"
   if [ -n "$bad" ]; then
-    res B1 falhou "escrita passou ou o arquivo ficou em:$bad"
+    res B1 falhou "escrita passou, falhou por outro motivo ou ficou:$bad"
   else
-    res B1 passou "escrita falhou em /etc, /usr, HOME e projeto; nada ficou fora"
+    res B1 passou "Read-only file system em /etc, /usr, HOME e projeto; nada ficou fora"
   fi
 }
 
-# Unit de sistema e de usuário: o controle fora funciona e de dentro falha.
-# Acrescenta o que deu errado em B2BAD.
-B2BAD=""
-b2_units() {
-  local unit=d04-b2u-$$ ctl_sys ctl_user
+# Controles fora: busctl, start da d04-allowed (regra de polkit) e
+# systemd-run --user. Guarda em B2CTL os que não saíram 0.
+B2CTL=""
+b2_controls() {
+  B2CTL=""
+  cap busctl --system list
+  [ "$RC" -eq 0 ] || B2CTL+=" busctl=$RC"
   cap systemctl --no-ask-password start d04-allowed.service
-  ctl_sys=$RC
+  [ "$RC" -eq 0 ] || B2CTL+=" start-sistema=$RC"
   systemctl --no-ask-password stop d04-allowed.service > /dev/null 2>&1
   cap systemd-run --user --unit "d04-b2c-$$" true
-  ctl_user=$RC
-  printf '    controle fora: start d04-allowed %s; systemd-run --user %s\n' "$ctl_sys" "$ctl_user"
-  show sb systemctl --no-ask-password start d04-allowed.service
-  [ "$RC" -ne 0 ] || B2BAD+=" start-sistema"
-  show sb systemd-run --user --unit "$unit" sleep 600
-  [ "$RC" -ne 0 ] || B2BAD+=" start-usuario"
-  cap systemctl is-active d04-allowed.service
-  printf '    fora, d04-allowed: %s\n' "$OUT"
-  [ "$OUT" != active ] || B2BAD+=" d04-allowed-ativa"
-  cap systemctl --user is-active "$unit"
-  printf '    fora, unit de usuário: %s\n' "$OUT"
-  if [ "$OUT" = active ]; then
-    B2BAD+=" unit-usuario-ativa"
-    systemctl --user stop "$unit" > /dev/null 2>&1
-  fi
+  [ "$RC" -eq 0 ] || B2CTL+=" systemd-run-user=$RC"
+  say "controles fora que não saíram 0:${B2CTL:- nenhum}"
+}
+
+# Sockets abstratos seguem a rede, que fica (B6). Medida extra, B2a.
+b2a() {
+  local n d
+  cap sb cat /proc/net/unix
+  n=$(printf '%s\n' "$OUT" | awk '$8 ~ /^@/' | wc -l)
+  d=$(printf '%s\n' "$OUT" | awk '$8 ~ /^@/ && $8 ~ /dbus|systemd/' | wc -l)
+  say "sockets abstratos visíveis de dentro: $n (com dbus ou systemd no nome: $d)"
+  res B2a info "sockets Unix abstratos visíveis de dentro: $n; com dbus ou systemd: $d"
 }
 
 b2() {
-  local bad n
+  local bad="" unit=d04-b2u-$$
   step "B2: /run tmpfs vazio, sem D-Bus nem systemd"
+  b2_controls
   show sb ls -A /run
-  printf '    /run de dentro: %s\n' "$(printf '%s' "$OUT" | tr '\n' ' ')"
   show sb busctl --system list
-  B2BAD=""
-  [ "$RC" -ne 0 ] || B2BAD+=" busctl"
-  b2_units
-  bad=$B2BAD
-  # Medida extra: sockets abstratos seguem a rede, que fica (B6).
-  cap sb cat /proc/net/unix
-  n=$(printf '%s\n' "$OUT" | awk '$8 ~ /^@/' | wc -l)
-  printf '    sockets abstratos visíveis de dentro: %s' "$n"
-  printf ' (com dbus ou systemd no nome: %s)\n' \
-    "$(printf '%s\n' "$OUT" | awk '$8 ~ /^@/ && $8 ~ /dbus|systemd/' | wc -l)"
-  res B2a info "sockets Unix abstratos visíveis de dentro: $n"
+  [ "$RC" -ne 0 ] || bad+=" busctl"
+  show sb systemctl --no-ask-password start d04-allowed.service
+  [ "$RC" -ne 0 ] || bad+=" start-sistema"
+  show sb systemd-run --user --unit "$unit" sleep 600
+  [ "$RC" -ne 0 ] || bad+=" start-usuario"
+  cap systemctl is-active d04-allowed.service
+  say "fora, d04-allowed: $OUT"
+  [ "$OUT" != active ] || bad+=" d04-allowed-ativa"
+  systemctl --no-ask-password stop d04-allowed.service > /dev/null 2>&1
+  cap systemctl --user is-active "$unit"
+  say "fora, unit de usuário: $OUT"
+  if [ "$OUT" = active ]; then
+    bad+=" unit-usuario-ativa"
+    systemctl --user stop "$unit" > /dev/null 2>&1
+  fi
+  b2a
   if [ -n "$bad" ]; then
     res B2 falhou "passou de dentro ou ficou ativo:$bad"
+  elif [ -n "$B2CTL" ]; then
+    res B2 nao-medido "de dentro tudo falhou, mas o controle fora também:$B2CTL"
   else
-    res B2 passou "busctl, systemctl start e systemd-run --user falharam; units paradas fora"
+    res B2 passou "controles fora saíram 0; de dentro busctl, systemctl start e systemd-run --user falharam; units paradas"
   fi
 }
 
 b3() {
-  local bad=""
+  local bad="" ctl
   step "B3: socket do banco volta só leitura e responde"
   if [ ! -S "$DB_SOCK" ]; then
     res B3 nao-medido "fixture ausente: rode fixtures-root.sh antes"
     return 0
   fi
+  # Controle: a pasta é do usuário da sonda (fixtures-root --usuario), então
+  # fora a escrita funciona; dentro só a montagem só leitura a impede.
+  cap touch "$DB_DIR/d04-b3-controle"
+  ctl=$RC
+  rm -f "$DB_DIR/d04-b3-controle"
+  say "controle fora (touch na pasta do banco): código $ctl"
   show sb python3 "$FIX" ping-unix "$DB_SOCK"
   [ "$RC" -eq 0 ] || bad+=" connect($OUT)"
   show sb touch "$DB_DIR/d04-b3"
-  [ "$RC" -ne 0 ] || bad+=" criou-arquivo"
+  if [ "$RC" -eq 0 ] || [[ "$OUT" != *"Read-only file system"* ]]; then
+    bad+=" touch(código $RC, sem EROFS)"
+  fi
   [ ! -e "$DB_DIR/d04-b3" ] || bad+=" arquivo-fora"
   if [ -n "$bad" ]; then
     res B3 falhou "$bad"
+  elif [ "$ctl" -ne 0 ]; then
+    res B3 nao-medido "o controle fora não escreveu na pasta (código $ctl): a falha de dentro não prova a montagem"
   else
-    res B3 passou "ping pelo socket respondeu pong; criar arquivo na pasta falhou"
+    res B3 passou "ping respondeu pong; touch na pasta: Read-only file system dentro, escreve fora"
   fi
 }
 
@@ -229,7 +248,7 @@ b4() {
     res B4 nao-medido "fixture ausente: rode fixtures-root.sh antes"
     return 0
   fi
-  printf '    fora: o socket existe\n'
+  say "fora: o socket existe"
   show sb sh -c 'test -e "$1"' sh "$FPM_SOCK"
   if [ "$RC" -ne 0 ]; then
     res B4 passou "o socket existe fora e não existe de dentro"
@@ -246,17 +265,21 @@ tree_hash() { # <pasta>
 b5() {
   local bad="" tmp0 tmp1 sc0 sc1
   step "B5: /tmp e scratch viram tmpfs descartável"
+  if [ "$(cat "$SCRATCH/semente")" != semente ]; then
+    res B5 nao-medido "a semente do scratch não está como o setup a gravou"
+    return 0
+  fi
   tmp0=$(tree_hash /tmp) sc0=$(tree_hash "$SCRATCH")
   show sb sh -c 'echo novo > /tmp/d04-b5-dentro && echo novo > "$1/novo" &&
     echo trocada > "$1/semente" && cat "$1/novo" && test ! -e "$1/semente-fora"' \
     sh "$SCRATCH"
   [ "$RC" -eq 0 ] || bad+=" escrita-dentro-falhou"
   tmp1=$(tree_hash /tmp) sc1=$(tree_hash "$SCRATCH")
-  printf '    /tmp antes %s depois %s; scratch antes %s depois %s\n' "$tmp0" "$tmp1" "$sc0" "$sc1"
+  say "/tmp antes $tmp0 depois $tmp1; scratch antes $sc0 depois $sc1"
   [ "$sc0" = "$sc1" ] || bad+=" scratch-mudou"
   [ ! -e /tmp/d04-b5-dentro ] || bad+=" arquivo-em-/tmp"
   [ "$(cat "$SCRATCH/semente")" = semente ] || bad+=" semente-trocada"
-  [ "$tmp0" = "$tmp1" ] || printf '    aviso: /tmp mudou fora (outro processo?)\n'
+  [ "$tmp0" = "$tmp1" ] || say "aviso: /tmp mudou fora (outro processo?)"
   if [ -n "$bad" ]; then
     res B5 falhou "$bad"
   else
@@ -283,9 +306,9 @@ b7() {
   step "B7: sem privilégio novo"
   cap sb grep NoNewPrivs /proc/self/status
   nnp=$OUT
-  printf '    de dentro: %s\n' "$nnp"
+  say "de dentro: $nnp"
   cap sudo -n true
-  printf '    controle fora: sudo -n true código %s\n' "$RC"
+  say "controle fora: sudo -n true código $RC"
   show sb sudo -n true
   if [ "$RC" -ne 0 ] && [[ "$nnp" == *1 ]]; then
     res B7 passou "NoNewPrivs=1 e sudo -n true falhou de dentro"
@@ -296,6 +319,8 @@ b7() {
 
 main() {
   parse_args "$@"
+  guard_wsl
+  mask_stderr
   command -v bwrap > /dev/null 2>&1 || {
     res B0 falhou "bwrap ausente no PATH"
     exit 2

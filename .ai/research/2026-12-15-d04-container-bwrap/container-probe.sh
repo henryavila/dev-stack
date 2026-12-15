@@ -15,6 +15,7 @@
 # Uso: container-probe.sh <docker|podman> [--c9]
 # D04_SETS: lista de degraus a tentar (por exemplo "S1,S2"); padrão: todos.
 # Código: 0 sem falha; 1 com falha; 2 com uso errado ou runtime ausente.
+# pull, build e exec têm timeout; o workflow também limita cada passo.
 set -uo pipefail
 unset CDPATH
 export LC_ALL=C.UTF-8
@@ -79,7 +80,7 @@ cleanup() {
 pull_digest() {
   local d
   step "C0: imagem base"
-  show "$RT" pull "$REF"
+  show timeout 900 "$RT" pull "$REF"
   d=$("$RT" image inspect --format '{{index .RepoDigests 0}}' "$REF" 2> /dev/null) || d=""
   if [[ "$d" != *@sha256:* ]]; then
     res C0 falhou "digest de ubuntu:26.04 ilegível: $d"
@@ -102,7 +103,7 @@ STOPSIGNAL SIGRTMIN+3
 CMD ["/usr/lib/systemd/systemd"]
 EOF
   cmdline "$RT" build "$@" -t "$tag" '<Dockerfile acima>'
-  "$RT" build "$@" -t "$tag" "$WORK/ctx" > "$WORK/build.log" 2>&1 || {
+  timeout 1800 "$RT" build "$@" -t "$tag" "$WORK/ctx" > "$WORK/build.log" 2>&1 || {
     ev "$(tail -n 6 "$WORK/build.log")"
     return 1
   }
@@ -153,7 +154,7 @@ rung() { # <id>
   step "escada $id: ${SETS[$id]}"
   if start "d04-$id" "${opts[@]}"; then
     prep > /dev/null 2>&1
-    cap "$RT" exec -u dstest -w /home/dstest "${UENV[@]}" -e D04_HOST="$D04_HOST-$id" \
+    cap timeout 300 "$RT" exec -u dstest -w /home/dstest "${UENV[@]}" -e D04_HOST="$D04_HOST-$id" \
       "$NAME" bash /opt/d04/bwrap-probe.sh --so B0
     b0="código $RC"
     ev "$(printf '%s\n' "$OUT" | grep -E '^RESULTADO|código|^    \|')"
@@ -199,7 +200,7 @@ full() {
   c7
   c8
   step "bwrap no container como dstest"
-  "$RT" exec -t -u dstest -w /home/dstest "${UENV[@]}" -e D04_HOST="$D04_HOST-$CHOSEN" \
+  timeout 1200 "$RT" exec -t -u dstest -w /home/dstest "${UENV[@]}" -e D04_HOST="$D04_HOST-$CHOSEN" \
     "$NAME" bash /opt/d04/bwrap-probe.sh | tr -d '\r'
 }
 
@@ -214,6 +215,7 @@ main() {
   }
   WORK=$(mktemp -d)
   trap cleanup EXIT
+  mask_stderr
   define_sets
   pull_digest || exit 1
   step "imagem"
