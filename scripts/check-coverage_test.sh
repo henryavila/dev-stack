@@ -309,6 +309,19 @@ case_go_list_erro() {
   [ "$STATUS" -eq 2 ] && [[ "$ERR" == *"go list"* ]] && [[ "$ERR" == *"main module"* ]]
 }
 
+# Teste externo (package x_test) conta como teste; pasta só com teste não é
+# pacote a medir.
+case_teste_externo() {
+  new_repo
+  write_pkg internal/config 2 -1
+  printf 'package config_test\n\nimport (\n\t"testing"\n\n\tc "example.test/fixture/internal/config"\n)\n\nfunc TestF(t *testing.T) {\n\tif c.F0()+c.F1() != 1 {\n\t\tt.Fatal("F")\n\t}\n}\n' \
+    > "$REPO/internal/config/f_test.go"
+  mkdir -p "$REPO/internal/config/integra"
+  printf 'package integra\n\nimport "testing"\n\nfunc TestI(t *testing.T) {}\n' > "$REPO/internal/config/integra/i_test.go"
+  run_check
+  expect 0 $'internal/resolve: ainda não existe\ninternal/plan: ainda não existe\ntotal: 0 achado(s)'
+}
+
 case_subpasta() {
   new_repo
   write_pkg internal/config 10 8
@@ -356,6 +369,7 @@ case_go_work; report "F07 go.work acima é ignorado" $?
 case_symlink; report "F08 pasta da lista como symlink" $?
 case_gotoolchain; report "F11 GOTOOLCHAIN=local" $?
 case_go_list_erro; report "go list com erro sai 2" $?
+case_teste_externo; report "teste externo conta; pasta só de teste não" $?
 case_fora_de_repo; report "fora de repositório sai 2" $?
 case_argumento; report "argumento sai 2" $?
 case_falha_de_escrita; report "falha de escrita sai 2" $?
