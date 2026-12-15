@@ -283,8 +283,8 @@ ssh_signed() {
 }
 
 # R4: nenhum workflow fora do governance.yml tem job com o id de um check dos
-# verificadores, nem chave name: cujo valor contenha esse nome (sem caixa).
-# Comentário e comando que citam o nome não contam.
+# verificadores, nem name: de job cujo valor contenha esse nome (sem caixa).
+# Comentário, comando e o name: do workflow ou de passo não contam.
 rule_homonym() {
   local files f c ids names
   files="$(workflows_at "$MERGED")"
