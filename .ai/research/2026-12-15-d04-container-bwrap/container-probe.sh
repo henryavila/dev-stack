@@ -12,6 +12,11 @@
 #   4. com as opções desse degrau, mede C1–C8 e B0–B11 como dstest;
 #   5. com --c9, constrói a imagem de novo, sem cache, e compara (C9).
 #
+# Docker: os degraus S9 e S10 são só diagnóstico (run 2: S1–S8 não sobem o
+# systemd). S9 abre tudo menos o --privileged, com a árvore de cgroup do host
+# (C3 falha por construção); S10 é o --privileged (C2 falha por construção).
+# Servem para dizer o que o Docker precisa, não são candidatos.
+#
 # Uso: container-probe.sh <docker|podman> [--c9]
 # D04_SETS: lista de degraus a tentar (por exemplo "S1,S2"); padrão: todos.
 # Código: 0 sem falha; 1 com falha; 2 com uso errado ou runtime ausente.
@@ -53,7 +58,9 @@ define_sets() {
     SETS[S6]="$base ${cg[*]} ${sc[*]}"
     SETS[S7]="$base ${cg[*]} ${aa[*]}"
     SETS[S8]="$base ${cg[*]} ${sc[*]} ${aa[*]}"
-    ORDER=(S1 S2 S3 S4 S5 S6 S7 S8)
+    SETS[S9]="--cgroupns=host --tmpfs /run --tmpfs /run/lock --tmpfs /tmp ${cg[*]} ${sc[*]} ${aa[*]}"
+    SETS[S10]="$base --privileged"
+    ORDER=(S1 S2 S3 S4 S5 S6 S7 S8 S9 S10)
   else
     # Podman: com o systemd como comando, o modo systemd padrão já monta
     # tmpfs em /run e /tmp e o cgroup gravável; o degrau não os repete.
@@ -98,7 +105,9 @@ build() { # <tag> [--no-cache]
 FROM $BASE
 ENV container=docker DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends $PKGS \\
- && apt-get clean && rm -rf /var/lib/apt/lists/*
+ && apt-get clean && rm -rf /var/lib/apt/lists/* \\
+ && (getent passwd polkitd | cut -d: -f3) > /etc/d04-polkitd-apt \\
+ && (systemd-sysusers > /etc/d04-sysusers.log 2>&1 || true)
 STOPSIGNAL SIGRTMIN+3
 CMD ["/usr/lib/systemd/systemd"]
 EOF
@@ -107,6 +116,16 @@ EOF
     ev "$(tail -n 6 "$WORK/build.log")"
     return 1
   }
+}
+
+# C0.3: o polkit.service sai com 217/USER no run 2. A imagem grava o uid do
+# polkitd logo depois do apt, antes do systemd-sysusers, para separar
+# "usuário ausente na imagem" de "o runtime não deixa trocar de usuário".
+polkit_user() {
+  local apt now
+  apt=$("$RT" run --rm --entrypoint cat "$TAG" /etc/d04-polkitd-apt 2>&1)
+  now=$("$RT" run --rm --entrypoint sh "$TAG" -c 'getent passwd polkitd | cut -d: -f3' 2>&1)
+  res C0.3 info "uid do polkitd depois do apt: ${apt:-ausente}; depois do systemd-sysusers: ${now:-ausente}"
 }
 
 versions() { # <tag>
@@ -133,7 +152,9 @@ start() { # <nome> <opções...>
   wait_systemd "$t0"
   C1_SECS=$(($(date +%s) - t0))
   if [ "$C1_STATE" != running ] && [ "$C1_STATE" != degraded ]; then
-    ev "$("$RT" logs "$NAME" 2>&1 | tr -d '\r' | tail -n 6)"
+    # Sem as cores e sem a linha OSC 3008 do systemd (ids de boot e máquina).
+    ev "$("$RT" logs "$NAME" 2>&1 | tr -d '\r' |
+      sed -e 's/\x1b\[[0-9;]*m//g' -e '/\x1b\]3008;/d' | tail -n 6)"
     return 1
   fi
 }
@@ -200,7 +221,10 @@ ladder() {
     fi
     if rung "$id"; then
       CHOSEN=$id
-      res ESCADA info "primeiro degrau com C1 e B0: $id"
+      case "$id" in
+        S9 | S10) res ESCADA info "primeiro degrau com C1 e B0: $id (só diagnóstico: fere o C2 ou o C3 por construção)" ;;
+        *) res ESCADA info "primeiro degrau com C1 e B0: $id" ;;
+      esac
       return 0
     fi
   done
@@ -256,6 +280,7 @@ main() {
     exit 1
   }
   ev "$(versions "$TAG")"
+  polkit_user
   [ "$C9" -eq 0 ] || c9
   ladder
   full
