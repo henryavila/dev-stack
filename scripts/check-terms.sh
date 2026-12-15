@@ -82,12 +82,21 @@ main() {
   new_tmp blob_tmp
 
   # F14: a mensagem diz a fonte da lista e se ela faltou ou veio sem termo.
+  # F21: diz a fonte, nunca o valor da variável, que pode conter o termo.
   if [ -n "${FORBIDDEN_TERMS:-}" ]; then
     source_label="variável FORBIDDEN_TERMS"
     load_terms "$terms_tmp" <<< "$FORBIDDEN_TERMS"
   else
-    terms_file="${DEVSTACK_FORBIDDEN_TERMS:-${HOME:-}/.config/devstack-dev/forbidden-terms.txt}"
-    source_label="arquivo $terms_file"
+    if [ -n "${DEVSTACK_FORBIDDEN_TERMS:-}" ]; then
+      terms_file="$DEVSTACK_FORBIDDEN_TERMS"
+      source_label="arquivo de DEVSTACK_FORBIDDEN_TERMS"
+    else
+      terms_file="${HOME:-}/.config/devstack-dev/forbidden-terms.txt"
+      source_label="arquivo padrão ~/.config/devstack-dev/forbidden-terms.txt"
+    fi
+    if [ ! -e "$terms_file" ]; then
+      fail_closed "$source_label: lista de termos proibidos ausente"
+    fi
     if [ ! -f "$terms_file" ] || [ ! -r "$terms_file" ]; then
       fail_closed "$source_label: lista de termos proibidos ilegível"
     fi
