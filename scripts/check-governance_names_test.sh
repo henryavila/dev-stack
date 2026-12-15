@@ -65,6 +65,25 @@ case_homonimo_so_id_e_name() {
   expect 0
 }
 
+# Mutante vivo da rodada 2 (!injobs): um name: no nível do workflow, em
+# defaults: ou env:, antes ou depois de jobs:, não é name: de job. Depois de
+# jobs: os níveis do último job ainda estão guardados.
+case_name_fora_de_jobs() {
+  local top
+  local -a parts jobs=('jobs:' '  outro:' '    runs-on: ubuntu-latest' '    steps:' '      - run: "true"')
+  for top in 'defaults:|  run:|env:|  X:' 'env:|  X:|defaults:|  run:'; do
+    IFS='|' read -r -a parts <<< "$top"
+    new_fixture
+    w .github/workflows/outro.yml 'on: pull_request' "${parts[0]}" "${parts[1]}" \
+      '    name: governance-verifier' "${jobs[@]}" "${parts[2]}" "${parts[3]}" \
+      '    name: terms-verifier'
+    pr_commit
+    sign operador
+    run_gov
+    expect 0 || { OUT="$top: $OUT"; return 1; }
+  done
+}
+
 # --- R5: estrutura nova -------------------------------------------------
 
 # $1: arquivo .go novo que conta como estrutura.
@@ -113,6 +132,7 @@ case_pacote_existente() {
 case_job_homonimo; report "R4 job governance-verifier em outro workflow" $?
 case_homonimo_so_name_de_job; report "R4 só olha o name: do job" $?
 case_homonimo_so_id_e_name; report "F12 R4 ignora o nome citado em comentário ou comando" $?
+case_name_fora_de_jobs; report "R4 ignora name: em defaults: ou env: do workflow" $?
 case_domain; report "R5 internal/domain" $?
 case_pacote_de_topo_internal; report "R5 pacote de topo novo em internal/" $?
 case_pacote_de_topo_cmd; report "R5 pacote de topo novo em cmd/" $?
