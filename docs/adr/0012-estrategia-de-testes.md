@@ -20,7 +20,7 @@ O devstack mexe no host: apt, systemd, polkit, CA, hosts e firewall do Windows. 
 | Contrato de provider | O fake se comporta como o real | A mesma suíte roda contra o fake (sempre) e contra o real: Linux no container, toda noite e em todo PR que mexe no provider; partes Windows do `wsl` (certutil, tarefa SYSTEM, Root store, hosts, firewall) na VM, toda noite e em todo PR que mexe nelas ou nos fakes delas. Fake que diverge quebra a CI. |
 | E2E Linux | Critérios de aceite sem a parte Windows | `devstack` de verdade sobre projetos-fixture, no container, em todo PR. |
 | E2E WSL | Critérios com Windows: CA, hosts, firewall, `wsl --shutdown` | Na VM, com distro WSL descartável, em todo PR cujo conjunto afetado (pacotes mudados + quem os importa) toca o caminho WSL, e antes de cada release. O seletor tem teste próprio. |
-| Lints | As classes de bug já conhecidas | Regras do mesh portadas e os lints do gate (ADR 0014). |
+| Lints | As classes de bug já conhecidas | Regras do mesh portadas (sem `eval`, sem `grep -q` em pipe, sem caminho de outro repositório), mais tamanho, `dupl`, dependências, plataforma, caminho absoluto, segredo, AP-2, AP-5, AP-14 e assert de texto. O gate que os roda é o do ADR 0014. |
 
 **Fakes.** Vivem só em `internal/testkit`, um por ferramenta, compartilhados. `testkit` é importado só por `_test.go`.
 

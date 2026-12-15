@@ -22,7 +22,7 @@ Vale ao escrever teste, fake, harness de contrato ou e2e.
 | E2E de PR usa o binário do próprio job, nunca a release | [0012](../../docs/adr/0012-estrategia-de-testes.md) |
 | Check obrigatório condicional decide dentro do job; nunca por `paths:` | [0012](../../docs/adr/0012-estrategia-de-testes.md) |
 | Cartão fecha com o check da área `success` no SHA final; fake sozinho não fecha (AP-10) | [0012](../../docs/adr/0012-estrategia-de-testes.md) |
-| Sem `t.Skip` sem issue | [0012](../../docs/adr/0012-estrategia-de-testes.md) |
+| Sem `t.Skip` sem issue (HARD GATE) | [CLAUDE.md](../../CLAUDE.md) |
 
 ## Antes de mudar
 
