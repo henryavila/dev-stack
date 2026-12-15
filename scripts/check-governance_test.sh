@@ -203,6 +203,19 @@ case_job_homonimo() {
   done
 }
 
+# F12: citar o nome num comentário ou num comando não é job homônimo.
+case_homonimo_so_id_e_name() {
+  new_fixture
+  w .github/workflows/outro.yml 'on: pull_request' \
+    '# roda depois do governance-verifier e do Terms-Verifier' 'jobs:' \
+    '  outro:  # não é o governance-verifier' '    name: outro # terms-verifier' \
+    '    runs-on: ubuntu-latest' '    steps:' '      - run: echo governance-verifier'
+  pr_commit
+  sign operador
+  run_gov
+  expect 0
+}
+
 # --- R5: estrutura nova -------------------------------------------------
 
 # $1: arquivo .go novo que conta como estrutura.
@@ -386,6 +399,7 @@ case_intrusa_no_allowed_signers_do_pr; report "R2 allowed_signers lido do base" 
 case_commit_depois_da_aprovacao; report "R2 commit novo depois do assinado" $?
 case_base_sem_allowed_signers; report "R2 base sem allowed_signers" $?
 case_job_homonimo; report "R4 job governance-verifier em outro workflow" $?
+case_homonimo_so_id_e_name; report "F12 R4 ignora o nome citado em comentário ou comando" $?
 case_domain; report "R5 internal/domain" $?
 case_pacote_de_topo_internal; report "R5 pacote de topo novo em internal/" $?
 case_pacote_de_topo_cmd; report "R5 pacote de topo novo em cmd/" $?
