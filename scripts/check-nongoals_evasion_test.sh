@@ -200,6 +200,15 @@ case_ordem() {
   expect_hits "$(hit a/a.go:5 NG-container literal docker)" "$(hit z/z.go:3 NG-container literal podman)"
 }
 
+# Import com escape no texto: o Go o resolve, a linha não se acha; o
+# achado sai na pasta, sem linha.
+case_import_sem_linha() {
+  new_module
+  printf 'package q\n\nimport _ "github.com/docker/docker\\x2fclient"\n' | put q/q.go
+  run_check
+  expect_hits "$(hit q NG-container import github.com/docker/docker/client)"
+}
+
 case_framework_palavra; report "framework como palavra, camelCase e sigla (F08)" $?
 case_import_formas_raras; report "F03 formas raras de import" $?
 case_testdata_compilado; report "F01 testdata compilado" $?
@@ -213,6 +222,7 @@ case_testdata_solto; report "módulo de testdata/ solto não conta" $?
 case_erro_tolerado; report "erro de build constraint não sai 2" $?
 case_repeticao_e_controle; report "achado repetido sai uma vez; controle vira ?" $?
 case_ordem; report "saída em ordem de caminho" $?
+case_import_sem_linha; report "import sem linha achável sai na pasta" $?
 
 if [ "$FAILED" -ne 0 ]; then
   exit 1
