@@ -25,8 +25,9 @@
 # ou paths-ignore que impedem o workflow de rodar, "exit 0" novo no gate.sh,
 # mudança nos scripts que o gate.sh chama, limites afrouxados no .golangci,
 # config de lint em outro formato (.toml/.json), build tag que nunca é
-# ligada além de "ignore", .go em testdata/ (o go build e o lint não olham
-# essa pasta), job criado por matrix ou workflow reutilizável com nome
+# ligada além de "ignore", .go em testdata/ que nenhum pacote importa (o go
+# build e o lint não olham essa pasta; importado, o passo "pacotes
+# permitidos" o acusa, ADR 0002), job criado por matrix ou workflow reutilizável com nome
 # calculado (R4).
 
 job_ids() {
