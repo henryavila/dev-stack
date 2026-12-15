@@ -284,18 +284,18 @@ rule_signature() {
 
 # Todo cabeçalho gpgsig do commit tem de ser uma assinatura SSH: com PGP ou
 # X.509 o verify-commit nem roda (e o git_ro fixa os programas deles em false).
-# Linhas de continuação (" ...") pertencem ao cabeçalho anterior.
+# Linhas de continuação (" ...") pertencem ao cabeçalho anterior. Commit sem
+# assinatura passa aqui e cai no verify-commit.
 ssh_signed() {
-  local line found=1
+  local line
   git_ro cat-file commit "$1" > "$TMP_DIR/commit" || incomplete "git cat-file falhou no head"
   while IFS= read -r line; do
     [ -n "$line" ] || break
     case "$line" in
-      'gpgsig -----BEGIN SSH SIGNATURE-----' | 'gpgsig-sha256 -----BEGIN SSH SIGNATURE-----') found=0 ;;
+      'gpgsig -----BEGIN SSH SIGNATURE-----' | 'gpgsig-sha256 -----BEGIN SSH SIGNATURE-----') ;;
       gpgsig*) return 1 ;;
     esac
   done < "$TMP_DIR/commit"
-  return "$found"
 }
 
 # R4: nenhum workflow fora do governance.yml tem job com o id de um check dos
