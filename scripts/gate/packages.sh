@@ -9,9 +9,11 @@
 #   - o grafo real: `go list -deps -test ./...` de cada GOOS do gate. Conta
 #     todo pacote cuja pasta fica dentro da raiz do repositório, venha do
 #     módulo principal, de um módulo aninhado ligado por replace local ou de
-#     um symlink; ficam fora a biblioteca padrão e o cache de módulos.
-# Symlink rastreado sob internal/ ou cmd/ também é achado. go list que falha
-# dá 2.
+#     um symlink; ficam fora a biblioteca padrão e o cache de módulos, desde
+#     que GOROOT e GOMODCACHE não cubram arquivo rastreado.
+# Symlink rastreado sob internal/ ou cmd/ também é achado. go list ou realpath
+# que falha, pacote sem pasta e GOROOT ou GOMODCACHE sobre arquivo rastreado
+# dão 2.
 
 PACKAGES_FILE="scripts/gate-packages.txt"
 package_errors=()
@@ -62,16 +64,52 @@ load_links() {
   done <<< "$out"
 }
 
+# Pasta física de <caminho>, sem -m (o realpath do BSD não o tem). Falha ou
+# saída vazia devolvem 2: a pasta ficaria vazia, fora da raiz, e o pacote
+# sairia da conta calado.
+resolve_dir() { # <caminho>
+  local r
+  if ! r="$(realpath -- "$1")" || [[ -z "$r" ]]; then
+    err "realpath não resolveu $1; nada foi verificado"
+    return 2
+  fi
+  printf '%s\n' "$r"
+}
+
+# GOMODCACHE e GOROOT ficam fora da conta. Se um deles, resolvido, fica na
+# raiz e cobre arquivo rastreado, esconderia pacotes do repositório: devolve 2.
+tracked_under() { # <raiz> <variável> <pasta resolvida>
+  local root=$1 rel out
+  if [[ "$3" == "$root" ]]; then
+    rel=.
+  elif [[ "$3" == "$root"/* ]]; then
+    rel="${3#"$root"/}"
+  else
+    return 0
+  fi
+  out="$(GIT_LITERAL_PATHSPECS=1 git -C "$root" ls-files -- "$rel")" || return 2
+  [[ -n "$out" ]] || return 0
+  err "$2 ($3) fica no repositório e cobre arquivo rastreado; os pacotes dali sairiam da conta"
+  return 2
+}
+
 # Põe em dirs (do chamador) a pasta, relativa à raiz, de cada pacote do grafo
 # que fica dentro do repositório. A pasta que sai da raiz pelo caminho dado
-# (ou que tem "/." no caminho) é resolvida com realpath: um caminho de fora
-# que é symlink para dentro do repositório conta. Pacote no cache de módulos
-# fica fora. Pacote sem pasta ou go list que falha: devolve 2.
+# (ou que tem componente "." ou "..") é resolvida com realpath: um caminho de
+# fora que é symlink para dentro do repositório conta. Biblioteca padrão e
+# cache de módulos ficam fora. Pacote sem pasta, realpath que falha ou
+# go list que falha: devolve 2.
 graph_dirs() { # <raiz>
-  local root=$1 goos out ip d cache
+  local root=$1 goos out ip d cache goroot
   local t='{{if not .Standard}}{{.ImportPath}}{{"\t"}}{{.Dir}}{{"\n"}}{{end}}'
-  cache="$(go env GOMODCACHE)" || return 2
-  [[ -z "$cache" ]] || cache="$(realpath -m -- "$cache")"
+  cache="$(go env GOMODCACHE)" && goroot="$(go env GOROOT)" || return 2
+  [[ -d "$goroot" ]] || { err "go env GOROOT: $goroot não é pasta"; return 2; }
+  goroot="$(resolve_dir "$goroot")" && tracked_under "$root" GOROOT "$goroot" || return 2
+  if [[ -n "$cache" && -d "$cache" ]]; then
+    cache="$(resolve_dir "$cache")" && tracked_under "$root" GOMODCACHE "$cache" || return 2
+  else
+    cache=""
+  fi
   for goos in "${GOOSES[@]}"; do
     out="$(go_list "$goos" -mod=readonly -deps -test -f "$t" ./...)" || return 2
     while IFS=$'\t' read -r ip d; do
@@ -80,8 +118,9 @@ graph_dirs() { # <raiz>
         err "go list: o pacote $ip não tem pasta"
         return 2
       fi
-      if [[ "$d" == *"/."* || ("$d" != "$root" && "$d" != "$root"/*) ]]; then
-        d="$(realpath -m -- "$d")"
+      if [[ "$d" == */./* || "$d" == */../* || "$d" == */. || "$d" == */.. ||
+        ("$d" != "$root" && "$d" != "$root"/*) ]]; then
+        d="$(resolve_dir "$d")" || return 2
       fi
       [[ -z "$cache" || ("$d" != "$cache" && "$d" != "$cache"/*) ]] || continue
       if [[ "$d" == "$root" ]]; then
