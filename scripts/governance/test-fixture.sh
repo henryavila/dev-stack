@@ -8,16 +8,16 @@ export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 export GIT_AUTHOR_NAME=fixture GIT_AUTHOR_EMAIL=fixture@example.invalid
 export GIT_COMMITTER_NAME=fixture GIT_COMMITTER_EMAIL=fixture@example.invalid
 
-TMPDIRS=()
 REPO="" BASE="" HEAD="" OUT="" ERR="" STATUS=0 FAILED=0
 
-trap 'rm -rf "${TMPDIRS[@]}"' EXIT
+# Uma raiz por suíte, criada aqui (fora de subshell) e apagada pelo trap.
+# O new_tmp cria subpastas nela e pode ser chamado dentro de $(...): nada
+# depende de estado que o subshell perderia.
+SUITE_TMP="$(mktemp -d)"
+trap 'rm -rf "$SUITE_TMP"' EXIT
 
 new_tmp() {
-  local d
-  d="$(mktemp -d)"
-  TMPDIRS+=("$d")
-  printf '%s' "$d"
+  mktemp -d "$SUITE_TMP/d.XXXXXX"
 }
 
 # Chaves ssh de teste: a do operador vai no allowed_signers do base.
