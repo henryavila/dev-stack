@@ -43,21 +43,31 @@ file_kind() {
     return 0
   fi
   case "$1" in
+    testdata/* | */testdata/*) ;;
     *.go) printf go ;;
     *.sh | *.bash) printf shell ;;
     .shellcheckrc | */.shellcheckrc) printf shellcheckrc ;;
   esac
 }
 
+# Linhas novas que casam a regex e não casam a "a menos que" (se houver).
+matching_lines() { # <linhas> <regex> [<a menos que>]
+  if [ -z "${3:-}" ]; then
+    printf '%s\n' "$1" | grep -a -E -i -e "$2"
+  else
+    printf '%s\n' "$1" | grep -a -E -i -e "$2" | grep -a -E -i -v -e "$3"
+  fi
+}
+
 # Linha nova que desliga controle, pela tabela governance/disabling-lines.tsv.
 check_added_patterns() {
-  local p="$1" kind lines k re what
+  local p="$1" kind lines k re what unless
   kind="$(file_kind "$p")"
   [ -n "$kind" ] || return 0
   lines="$(patch_of "$p" | awk -v want=+ -f "$GOV_DIR/patch-lines.awk")"
-  while IFS=$'\t' read -r k re what; do
+  while IFS=$'\t' read -r k re what unless; do
     [ "$k" = "$kind" ] || continue
-    if printf '%s\n' "$lines" | grep -a -E -i -c -e "$re" > /dev/null; then
+    if matching_lines "$lines" "$re" "$unless" > /dev/null; then
       refuse controle-desligado "$(show "$p") $what"
     fi
   done < "$GOV_DIR/disabling-lines.tsv"

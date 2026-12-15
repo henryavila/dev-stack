@@ -27,26 +27,30 @@
 # Detecção do R3, pelo diff, sem interpretar YAML de verdade:
 #   - job some: chave do primeiro nível sob "jobs:" de um workflow do base que
 #     falta no mesmo arquivo do merge (arquivo apagado ou renomeado conta);
-#   - linha nova "if: false" ou "continue-on-error: true" (também com aspas ou
-#     ${{ }}) em qualquer workflow, seja no job, seja num passo;
+#   - linha nova ou alterada com "if:" em qualquer workflow (job ou passo), e
+#     linha nova "continue-on-error: true" (também com aspas ou ${{ }});
 #   - arquivo apagado em scripts/hooks/, ou hook que perde o bit de execução;
 #   - linha de comando (não vazia, não comentário) que sai do scripts/gate.sh
 #     e não volta idêntica no mesmo diff (editar uma linha conta como remover);
 #   - .golangci.* apagado; linha nova sob uma chave exclusions, exclude*,
 #     disable* ou skip* do .golangci.yml/.yaml;
-#   - linha nova da tabela governance/disabling-lines.tsv: //nolint em .go,
-#     diretiva shellcheck com disable= em .sh/.bash (linha só de comentário),
-#     "disable=" no .shellcheckrc.
-# Não pega: if com outra expressão sempre falsa, passo apagado de dentro de um
-# job, "on:" ou paths-ignore que impedem o workflow de rodar, "exit 0" novo no
-# gate.sh, mudança nos scripts que o gate.sh chama, limites afrouxados no
-# .golangci, config de lint em outro formato (.toml/.json), job criado por
-# matrix ou workflow reutilizável com nome calculado (R4).
+#   - linha nova da tabela governance/disabling-lines.tsv, em qualquer pasta:
+#     em .go, //nolint, cabeçalho de código gerado, //go:build ignore,
+#     .Skip/.SkipNow/.Skipf sem "#<n>" ou URL de issue na linha, #nosec e
+#     //lint:ignore; diretiva shellcheck com disable= em .sh/.bash (linha só
+#     de comentário); "disable=" no .shellcheckrc.
+# Não pega: continuação de um "if: >-" de várias linhas, passo apagado de
+# dentro de um job, "on:" ou paths-ignore que impedem o workflow de rodar,
+# "exit 0" novo no gate.sh, mudança nos scripts que o gate.sh chama, limites
+# afrouxados no .golangci, config de lint em outro formato (.toml/.json),
+# build tag que nunca é ligada além de "ignore", .go em testdata/ (o go
+# build e o lint não olham essa pasta), job criado por matrix ou workflow
+# reutilizável com nome calculado (R4).
 #
 # Segurança: todo git passa por git_ro, com hooks e fsmonitor desligados,
-# programa ssh fixo, gpg e x509 em false, e atributos lidos da árvore vazia (o .gitattributes do PR
-# não vale); diff sempre como texto, sem driver externo e sem textconv, e
-# leitura de blob por cat-file (sem filtros).
+# programa ssh fixo, gpg e x509 em false, e atributos lidos da árvore vazia
+# (o .gitattributes do PR não vale); diff sempre como texto, sem driver
+# externo e sem textconv, e leitura de blob por cat-file (sem filtros).
 set -euo pipefail
 set -E
 unset CDPATH GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_EXTERNAL_DIFF GIT_PAGER
