@@ -21,7 +21,7 @@ Este ADR registra, depois do fato, o gate que já está na `main`.
 | `check-terms`, `check-limits`, `check-coverage`, `check-nongoals` | os verificadores de `scripts/` (ADRs 0016, 0015 e 0020) |
 | `shellcheck` | com `--norc`, sobre todo `.sh` rastreado, todo `scripts/hooks/*` e todo arquivo com shebang de `sh`, `bash`, `dash` ou `ksh` |
 | testes de scripts | cada `scripts/*_test.sh` da raiz de `scripts/` |
-| pacotes permitidos | a pasta de cada `.go` rastreado (fora de `testdata/`) precisa ser uma raiz de `scripts/gate-packages.txt` ou ficar abaixo dela; `*` casa qualquer nome |
+| pacotes permitidos | a pasta de cada `.go` rastreado (fora de `testdata/`) precisa ser exatamente uma linha de `scripts/gate-packages.txt`, sem glob nem prefixo; linha inválida ou repetida na lista dá 2 (árvore fechada, ADR 0002, D05-28) |
 | arquivos Go fora do build | `.go` rastreado (fora de `testdata/`) que não entra em `GoFiles`, `CgoFiles`, `TestGoFiles` nem `XTestGoFiles` do `go list` de nenhum GOOS é achado |
 | `go vet` | para GOOS `linux`, `darwin` e `windows` |
 | `go test ./...` | só no sistema nativo |

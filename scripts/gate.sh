@@ -149,31 +149,46 @@ test_steps() {
   done
 }
 
-# Pacote (pasta de .go rastreado) fora das raízes de scripts/gate-packages.txt
-# é achado: pacote novo exige ADR.
+# Pacote (pasta de .go rastreado, fora de testdata/) que não é exatamente uma
+# linha de scripts/gate-packages.txt é achado: pacote novo, de topo ou
+# subpacote, exige ADR (D05-28). Cada linha da lista é um pacote exato, sem
+# glob e sem prefixo; comentário (# depois de brancos opcionais) e linha só
+# de brancos ficam de fora. Linha que não é caminho exato (espaço, tab, CR,
+# ".", "..", glob, barra no começo, no fim ou dobrada, comentário no fim) ou
+# repetida é erro: a lista não é confiável e o passo sai 2 sem conferir os
+# pacotes. Do erro sai só o número da linha, nunca o conteúdo.
 # shellcheck disable=SC2329 # chamada por run_step, pelo nome
 packages_step() {
-  local f d e ok n=0
-  local -a roots=()
-  local -A dirs=()
+  local f d line n=0 bad=0
+  local re='^[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)*$'
+  local -A dirs=() allowed=()
   [[ "$tracked_status" -eq 0 ]] || return "$tracked_status"
   if [[ ! -f "$PACKAGES" ]]; then
     err "lista de pacotes ausente: scripts/gate-packages.txt"
     return 2
   fi
-  mapfile -t roots < <(grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$' "$PACKAGES")
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    n=$((n + 1))
+    [[ ! "$line" =~ ^[[:space:]]*(#|$) ]] || continue
+    if [[ ! "$line" =~ $re ]]; then
+      err "scripts/gate-packages.txt:$n: linha que não é caminho exato de pacote (sem espaço, '.', '..', glob, comentário no fim nem barra no começo, no fim ou dobrada)"
+      bad=1
+    elif [[ -n "${allowed[$line]:-}" ]]; then
+      err "scripts/gate-packages.txt:$n: pacote repetido (já na linha ${allowed[$line]})"
+      bad=1
+    else
+      allowed["$line"]=$n
+    fi
+  done < "$PACKAGES"
+  [[ "$bad" -eq 0 ]] || return 2
   for f in "${go_files[@]}"; do
     d="${f%/*}"
     [[ "$d" != "$f" ]] || d="."
     dirs["$d"]=1
   done
+  n=0
   for d in "${!dirs[@]}"; do
-    ok=0
-    for e in "${roots[@]}"; do
-      # shellcheck disable=SC2053 # a raiz é um padrão de glob (provider/*)
-      [[ "$d" == $e || "$d" == $e/* ]] && ok=1
-    done
-    [[ "$ok" -eq 1 ]] && continue
+    [[ -z "${allowed[$d]:-}" ]] || continue
     printf '%s: pacote fora de scripts/gate-packages.txt (pacote novo exige ADR)\n' "$d"
     n=$((n + 1))
   done
