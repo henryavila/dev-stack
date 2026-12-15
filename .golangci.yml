@@ -10,11 +10,19 @@ linters:
     - depguard
     - dupl
     - funlen
+    - nolintlint
   settings:
+    # Conta as linhas entre a da definição e a da } final, com comentários e
+    # brancos: a mesma regra do check-limits para .sh e .ps1.
     funlen:
       lines: 60
       statements: -1
       ignore-comments: false
+    # Todo //nolint diz o linter e o motivo. A exigência de ADR para cada um
+    # fica com o gate de governança (D03A).
+    nolintlint:
+      require-specific: true
+      require-explanation: true
     dupl:
       threshold: 150
     # Tabela "Dependência entre pacotes" do escopo. Cada pacote tem a regra do
