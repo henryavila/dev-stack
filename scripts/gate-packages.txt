@@ -1,8 +1,13 @@
-# Raízes de pacote Go permitidas, relativas à raiz do módulo, lidas por
-# scripts/gate.sh. Um pacote passa quando é uma raiz ou fica abaixo dela;
-# "*" casa qualquer nome. Vem da árvore e da tabela "Dependência entre
-# pacotes" do escopo (.ai/plans/2026-12-14-devstack-escopo.md).
-# Pacote de topo novo exige ADR: esta lista só muda no mesmo commit do ADR.
+# Pacotes Go permitidos, relativos à raiz do módulo, lidos por
+# scripts/gate.sh. Cada linha é um pacote exato (pasta com .go), sem glob e
+# sem prefixo: subpacote de uma linha não passa (árvore fechada, D05-28). O
+# gate confere a pasta dos .go rastreados e o grafo do go list (testdata/
+# importado é pacote) e recusa symlink rastreado sob internal/ e cmd/.
+# Vem das tabelas de pacotes e de providers do ADR 0001, da árvore fechada
+# do ADR 0002 e dos adaptadores do ADR 0009.
+# Pacote novo, de topo ou subpacote, exige ADR: esta lista só muda no mesmo
+# commit do ADR. Linha com espaço, "./", "..", glob, acento, barra no começo
+# ou no fim, ou repetida, e byte NUL fazem o passo sair 2.
 cmd/devstack
 internal/domain
 internal/config
@@ -12,8 +17,19 @@ internal/host
 internal/host/real
 internal/state
 internal/provider
-internal/provider/*
-internal/platform/*
+internal/provider/package
+internal/provider/tool
+internal/provider/php
+internal/provider/service
+internal/provider/worker
+internal/provider/site
+internal/provider/ca
+internal/provider/file
+internal/provider/vault
+internal/provider/step
+internal/platform/linux
+internal/platform/wsl
+internal/platform/macos
 internal/app
-internal/ui/*
+internal/ui/cli
 internal/testkit

@@ -24,7 +24,7 @@ A devstack precisa de um modelo único, em que todo recurso do host passa pelo m
 **Pacotes.** A árvore de partida de `internal/` está abaixo. As regras de importação estão no [ADR 0002](0002-dependencias-nucleo-e-teto-por-pacote.md).
 - Pacote de topo novo pede ADR.
 - **Árvore fechada** (decidido pelo operador em 2026-12-15, D05-28): subpacote novo também pede ADR e uma linha em `scripts/gate-packages.txt`. Cada linha da lista vira pacote exato, e a lista nomeia os dez providers da tabela abaixo, os três adaptadores e `ui/cli`. O detalhe está no ADR 0002.
-- **Ainda não implementado.** Até o cartão "gate-packages exato", o gate ainda aceita qualquer subpacote abaixo de uma raiz listada (ver "Como é verificado").
+- **Implementado** no cartão "gate-packages exato": o passo "pacotes permitidos" do `scripts/gate.sh` compara a pasta de cada pacote com pasta no repositório (dos `.go` rastreados e do grafo do `go list`) a uma linha da lista por igualdade, e a lista nomeia os pacotes da tabela abaixo, com os dez providers e os três adaptadores um a um (ver "Como é verificado").
 
 | Pacote | Responsabilidade |
 |---|---|
@@ -66,7 +66,7 @@ A devstack precisa de um modelo único, em que todo recurso do host passa pelo m
 
 ## Como é verificado
 
-- **Pacotes:** o passo "pacotes permitidos" do `scripts/gate.sh` recusa pacote de topo novo. Existe. Subpacote novo abaixo de uma raiz listada ainda passa: um `internal/provider/phpfpm` entra sem achado. A árvore fechada (D05-28) só é verificada depois do cartão "gate-packages exato".
+- **Pacotes:** o passo "pacotes permitidos" do `scripts/gate.sh` recusa pacote que não é exatamente uma linha de `scripts/gate-packages.txt`, de topo ou subpacote: um `internal/provider/phpfpm`, um `internal/provider/tool/sub` ou qualquer pacote com pasta no repositório que o grafo do `go list` alcança (inclusive um módulo aninhado em `testdata/` ligado por `replace`) é achado (código 1), e também todo symlink rastreado sob `internal/` ou `cmd/`. Existe. Os casos estão em `scripts/gate-packages_test.sh` e `scripts/gate-packages-grafo_test.sh`; o detalhe fica no ADR 0002.
 - **Importações:** `depguard`, pelo [ADR 0002](0002-dependencias-nucleo-e-teto-por-pacote.md). Existe.
 - **Plano puro:** não há verificador. O `depguard` limita `plan` e `resolve` a importar `domain` dentro do módulo, mas a biblioteca padrão com IO passa (`os/exec` em `plan` dá 0 achados). Ver "Em aberto" 2. A cobertura ≥ 90% de `plan`, `resolve` e `config` (`scripts/check-coverage.sh`) mede teste, não pureza.
 - **Tipo ↔ provider um para um:** não há verificador hoje. Ver "Em aberto".
@@ -77,7 +77,7 @@ A devstack precisa de um modelo único, em que todo recurso do host passa pelo m
 - Todo recurso novo cabe num dos dez tipos ou pede um ADR que crie o tipo e o provider.
 - O plano é testado por tabela e golden, sem máquina; os providers concentram todo o IO.
 - Um tipo a mais custa um ADR, um subpacote e um fake no `testkit`. É o preço de não repetir o AP-8.
-- Com a árvore fechada (D05-28), todo subpacote novo de `internal/` custa um ADR e uma linha no `scripts/gate-packages.txt`, inclusive os internos legítimos. Enquanto o cartão não entra, essa regra depende só de revisão.
+- Com a árvore fechada (D05-28), todo subpacote novo de `internal/` custa um ADR e uma linha no `scripts/gate-packages.txt`, inclusive os internos legítimos. O gate recusa o subpacote que não está na lista.
 - `catalog/` e `packs/` crescem sem Go: framework fica fora do núcleo (não-objetivo `NG-framework` do `docs/SPEC.md`).
 
 ## Alternativas descartadas

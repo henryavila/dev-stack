@@ -43,6 +43,15 @@ err() {
   printf 'gate: erro: %s\n' "$1" >&2
 }
 
+# O passo "pacotes permitidos" mora em scripts/gate/packages.sh (ADR 0021).
+# Sem ele, nada é verificado.
+if [[ ! -f "$script_dir/gate/packages.sh" ]]; then
+  err "auxiliar ausente: scripts/gate/packages.sh; nada foi verificado"
+  exit 2
+fi
+# shellcheck source=/dev/null # biblioteca do gate, ao lado dele
+source "$script_dir/gate/packages.sh"
+
 usage() {
   echo "uso: gate.sh [--ci]" >&2
 }
@@ -147,38 +156,6 @@ test_steps() {
   for f in "${test_files[@]}"; do
     run_step "teste $f" bash "$f"
   done
-}
-
-# Pacote (pasta de .go rastreado) fora das raízes de scripts/gate-packages.txt
-# é achado: pacote novo exige ADR.
-# shellcheck disable=SC2329 # chamada por run_step, pelo nome
-packages_step() {
-  local f d e ok n=0
-  local -a roots=()
-  local -A dirs=()
-  [[ "$tracked_status" -eq 0 ]] || return "$tracked_status"
-  if [[ ! -f "$PACKAGES" ]]; then
-    err "lista de pacotes ausente: scripts/gate-packages.txt"
-    return 2
-  fi
-  mapfile -t roots < <(grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$' "$PACKAGES")
-  for f in "${go_files[@]}"; do
-    d="${f%/*}"
-    [[ "$d" != "$f" ]] || d="."
-    dirs["$d"]=1
-  done
-  for d in "${!dirs[@]}"; do
-    ok=0
-    for e in "${roots[@]}"; do
-      # shellcheck disable=SC2053 # a raiz é um padrão de glob (provider/*)
-      [[ "$d" == $e || "$d" == $e/* ]] && ok=1
-    done
-    [[ "$ok" -eq 1 ]] && continue
-    printf '%s: pacote fora de scripts/gate-packages.txt (pacote novo exige ADR)\n' "$d"
-    n=$((n + 1))
-  done
-  printf 'total: %d achado(s)\n' "$n"
-  [[ "$n" -eq 0 ]] || return 1
 }
 
 # Confere uma vez o ambiente Go; os passos Go usam o resultado.
@@ -324,10 +301,13 @@ main() {
 
   checks
   load_tracked
+  load_links || tracked_status=2
+  load_packages "$PACKAGES"
   run_step shellcheck shellcheck_step
   test_steps
-  run_step "pacotes permitidos" packages_step
   prepare_go
+  run_step "pacotes permitidos" packages_step "$root" "$tracked_status" "$go_status" \
+    "${go_files[@]}"
   run_step "arquivos Go fora do build" orphans_step
   for goos in "${GOOSES[@]}"; do
     run_step "go vet ($goos)" go_step "$goos" go vet ./...

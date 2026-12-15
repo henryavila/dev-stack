@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Testes de comportamento de scripts/gate.sh: verificadores, --ci, shellcheck,
-# testes de scripts/ e pacotes permitidos. Cada caso monta um repositório git
-# temporário com uma cópia do gate e verificadores falsos (gate_testlib.sh).
-# Os casos de Go ficam em gate-go_test.sh; os de hooks, em hooks_test.sh.
+# Testes de comportamento de scripts/gate.sh: verificadores, --ci, shellcheck
+# e testes de scripts/. Cada caso monta um repositório git temporário com uma
+# cópia do gate e verificadores falsos (gate_testlib.sh).
+# Os casos de Go ficam em gate-go_test.sh; os de pacotes permitidos, em
+# gate-packages_test.sh; os de hooks, em hooks_test.sh.
 set -uo pipefail
 unset CDPATH
 
@@ -197,40 +198,6 @@ case_shellcheck_outro_shebang() {
   [[ "$STATUS" -eq 0 ]] && step_is shellcheck 0
 }
 
-# Pacote em <pasta> (arquivo .go rastreado) tem o resultado dado no passo.
-package_is() { # <pasta> <código>
-  local pkg="${1##*/}"
-  new_repo
-  [[ "$1" != "." ]] || pkg=raiz
-  go_file "$1/p.go" "${pkg//[^a-z]/}" ""
-  git -C "$REPO" add -- "$1/p.go"
-  run_gate
-  step_is "pacotes permitidos" "$2" || return 1
-  [[ "$2" -eq 0 || "$OUT" == *$'\n'"$1: pacote fora de scripts/gate-packages.txt"* ]]
-}
-
-case_pacotes_permitidos() {
-  local d
-  for d in internal/domain internal/domain/sub internal/host/real \
-    internal/provider/tool internal/platform/wsl internal/ui/cli cmd/devstack; do
-    package_is "$d" 0 || return 1
-  done
-}
-
-case_pacotes_fora_da_lista() {
-  local d
-  for d in internal/domainx internal/ui pkg/novo cmd/outro . internal/novo; do
-    package_is "$d" 1 || return 1
-  done
-}
-
-case_lista_de_pacotes_ausente() {
-  new_repo
-  rm "$REPO/scripts/gate-packages.txt"
-  run_gate
-  [[ "$STATUS" -eq 2 ]] && step_is "pacotes permitidos" 2
-}
-
 case_todos_zero; report "verificadores 0 dão 0" $?
 case_um_achado; report "um verificador 1 dá 1" $?
 case_um_incompleto; report "um verificador 2 dá 2" $?
@@ -249,7 +216,4 @@ case_shellcheck_norc; report "shellcheck ignora .shellcheckrc rastreado" $?
 case_shellcheck_hook; report "shellcheck pega hook sem extensão" $?
 case_shellcheck_shebang; report "shellcheck pega shebang de sh e bash" $?
 case_shellcheck_outro_shebang; report "shellcheck ignora outro shebang" $?
-case_pacotes_permitidos; report "pacotes da lista passam" $?
-case_pacotes_fora_da_lista; report "pacote fora da lista é achado" $?
-case_lista_de_pacotes_ausente; report "lista de pacotes ausente dá 2" $?
 finish

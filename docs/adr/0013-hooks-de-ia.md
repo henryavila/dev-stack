@@ -58,7 +58,7 @@ A regra por caminho destes hooks nasce com o código, no D08.
 
 ## Em aberto
 
-1. **Linguagem e lugar.** Opções: (a) bash em `scripts/`, chamado pelo `gate.sh` como os `check-*`; (b) Go, num binário de ferramenta. Recomendação: (a), porque o gate e os hooks já são bash e os verificadores leem texto. Custo: limite de 400 linhas e testes em `scripts/*_test.sh`. Risco de (b): uma raiz de pacote nova no `gate-packages.txt` e um ADR.
+1. **Linguagem e lugar.** Opções: (a) bash em `scripts/`, chamado pelo `gate.sh` como os `check-*`; (b) Go, num binário de ferramenta. Recomendação: (a), porque o gate e os hooks já são bash e os verificadores leem texto. Custo: limite de 400 linhas e testes em `scripts/*_test.sh`. Risco de (b): uma linha por pacote no `gate-packages.txt` e um ADR.
 2. **Exceção legítima.** Um `//nolint` com ADR no mesmo diff é aceito pelo verificador de governança. Recomendação: o `adversarial-review` aceita a mesma exceção, pelo mesmo critério (ADR novo no diff), para os dois não divergirem. Custo: reler a regra do R3. Risco de não aceitar: o agente aprende a contornar o hook.
 3. **Hook do Claude Code.** O repositório ainda não tem `.claude/settings.json`. Recomendação: hook pós-edição que chama o mesmo script com o arquivo editado; o caminho do hook entra como caminho de governança (já é: `.claude/`).
 4. **Saída para humano.** Schema 1 é JSON. Recomendação: os dois aceitam `--json` e, sem ele, imprimem `caminho: mensagem` como os `check-*`, para o gate ficar legível.
