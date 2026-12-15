@@ -65,6 +65,23 @@ case_homonimo_so_id_e_name() {
   expect 0
 }
 
+# Rodada 3: a chave jobs entre aspas simples ou duplas também abre os jobs,
+# para o name: e para o id.
+case_jobs_entre_aspas() {
+  local key job
+  for key in "'jobs':" '"jobs":'; do
+    for job in '  outro:|    name: terms-verifier' '  terms-verifier:|    name: outro'; do
+      new_fixture
+      w .github/workflows/outro.yml 'on: pull_request' "$key" "${job%%|*}" "${job#*|}" \
+        '    runs-on: ubuntu-latest' '    steps:' '      - run: "true"'
+      pr_commit
+      sign operador
+      run_gov
+      expect 1 job-homonimo || { OUT="$key $job: $OUT"; return 1; }
+    done
+  done
+}
+
 # Mutante vivo da rodada 2 (!injobs): um name: no nível do workflow, em
 # defaults: ou env:, antes ou depois de jobs:, não é name: de job. Depois de
 # jobs: os níveis do último job ainda estão guardados.
@@ -132,6 +149,7 @@ case_pacote_existente() {
 case_job_homonimo; report "R4 job governance-verifier em outro workflow" $?
 case_homonimo_so_name_de_job; report "R4 só olha o name: do job" $?
 case_homonimo_so_id_e_name; report "F12 R4 ignora o nome citado em comentário ou comando" $?
+case_jobs_entre_aspas; report "R4 com 'jobs': ou \"jobs\": entre aspas" $?
 case_name_fora_de_jobs; report "R4 ignora name: em defaults: ou env: do workflow" $?
 case_domain; report "R5 internal/domain" $?
 case_pacote_de_topo_internal; report "R5 pacote de topo novo em internal/" $?
