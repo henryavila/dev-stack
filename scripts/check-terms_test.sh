@@ -236,6 +236,18 @@ case_termos_fora_do_repo() {
   done
 }
 
+# Um objeto de refs/replace/ não troca o blob que o índice aponta.
+case_replace_blob() {
+  local limpo
+  new_repo
+  printf '%s\n' "$T_A" > "$REPO/arquivo.txt"
+  git -C "$REPO" add arquivo.txt
+  limpo="$(echo limpo | git -C "$REPO" hash-object -w --stdin)" || return 1
+  git -C "$REPO" replace "$(git -C "$REPO" rev-parse :arquivo.txt)" "$limpo" || return 1
+  run_check env FORBIDDEN_TERMS="$T_A" bash "$CHECK"
+  [ "$STATUS" -eq 1 ] && [ "$OUT" = "arquivo.txt:1: termo proibido" ]
+}
+
 case_sem_lista; report "sem lista falha fechado" $?
 case_lista_sem_termo; report "lista só com comentários falha fechado" $?
 case_fonte_sem_valor; report "F21 falha fechada sem o valor da variável" $?
@@ -255,5 +267,6 @@ case_bom_cr; report "F08 BOM e CR na lista" $?
 case_tmpdir_invalido; report "F09 TMPDIR inválido sai 2" $?
 case_tmpdir_limpo; report "F10 TMPDIR termina limpo" $?
 case_termos_fora_do_repo; report "F11 termos da suíte fora do repositório" $?
+case_replace_blob; report "git replace não troca o blob lido" $?
 
 finish

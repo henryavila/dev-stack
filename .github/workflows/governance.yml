@@ -64,8 +64,22 @@ jobs:
           path: pr
           persist-credentials: false
           fetch-depth: 0
+      # Cada commit de base..head (árvore, cabeçalhos e mensagem), o nome da
+      # branch do head e o título e a descrição do PR, que o GitHub põe na
+      # mensagem do merge commit (ADR 0016). O nome, o título e a descrição
+      # saem do arquivo do evento direto para o stdin do check-terms, sem
+      # passar pelo env do passo nem pelo argv.
       - name: Verificar termos proibidos
         working-directory: pr
+        shell: bash
         env:
           FORBIDDEN_TERMS: ${{ secrets.FORBIDDEN_TERMS }}
-        run: bash ../verifier/scripts/check-terms.sh
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: >-
+          { printf 'range %s %s\nref ' "$BASE_SHA" "$HEAD_SHA";
+          jq -er .pull_request.head.ref "$GITHUB_EVENT_PATH";
+          echo text;
+          jq -r '.pull_request.title // error("sem title"), .pull_request.body // ""'
+          "$GITHUB_EVENT_PATH"; }
+          | bash ../verifier/scripts/check-terms.sh --objects

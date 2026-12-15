@@ -1,11 +1,19 @@
 #!/usr/bin/env bash
 # Hook do git (core.hooksPath = scripts/hooks, por scripts/install-hooks.sh).
-# Confere os termos proibidos em cada commit novo do push (o gate só vê o
-# índice atual, e um commit de correção por cima esconderia o termo que o
-# histórico leva ao remoto) e chama o gate, o mesmo comando que a CI roda (a
-# CI acrescenta --ci). Sai com o pior código: 2, depois 1, depois 0.
+# Confere os termos proibidos no que o push leva ao remoto: a árvore, os
+# cabeçalhos e a mensagem de cada commit novo (o gate só vê o índice atual, e
+# um commit de correção por cima esconderia o termo que o histórico leva), os
+# de cada tag anotada e o nome de cada ref (ADR 0016). Depois chama o gate, o
+# mesmo comando que a CI roda (a CI acrescenta --ci). Sai com o pior código:
+# 2, depois 1, depois 0.
+# Antes de tudo: o xtrace herdado (SHELLOPTS) mostraria o nome da ref, que
+# pode conter o termo.
+set +xv
 set -euo pipefail
 unset CDPATH
+# Um objeto de refs/replace/ (git replace, --graft) não muda a lista de
+# commits do push: o push leva os objetos reais.
+export GIT_NO_REPLACE_OBJECTS=1
 # O git exporta GIT_DIR e GIT_INDEX_FILE para o hook (absolutos numa worktree
 # ligada); os testes que o gate roda criam repositórios próprios e não podem
 # herdá-los.
@@ -36,7 +44,9 @@ is_remote() { # <nome>
   return 1
 }
 
-# Commits que o push leva, lidos do stdin do git:
+# Registros do check-terms --objects para o que o push leva, lidos do stdin
+# do git: o nome da ref remota (`ref`), a tag anotada (`tag`) e cada commit
+# novo (`commit`). Formato do stdin:
 # <ref local> <sha local> <ref remota> <sha remoto>. Com o sha remoto
 # conhecido, o intervalo a partir dele. Sem ele (ref nova, ou o destino andou
 # e o clone não tem o sha), exclui só o que o destino já tem: as refs
@@ -44,9 +54,10 @@ is_remote() { # <nome>
 # configurado; num push por URL, nada (confere todos os commits alcançáveis).
 # As refs de outro remoto não contam: o que só ele tem ainda não foi para o
 # destino. Um sha local que não é commit nem tag que leve a commit (blob,
-# árvore) não tem o que conferir: é recusado com achado.
-new_commits() { # <remoto ou URL>
-  local rref lsha rsha kind st=0
+# árvore) não tem o que conferir: é recusado com achado, que diz o objeto e o
+# tipo. Uma remoção não leva nada.
+push_records() { # <remoto ou URL>
+  local rref lsha rsha kind c st=0
   local -a not=()
   is_remote "$1" || st=$?
   case "$st" in
@@ -56,52 +67,53 @@ new_commits() { # <remoto ou URL>
   esac
   while read -r _ lsha rref rsha; do
     [[ -n "$lsha" && ! "$lsha" =~ ^0+$ ]] || continue
+    printf 'ref %s\n' "$rref"
     if ! git rev-parse -q --verify "$lsha^{commit}" > /dev/null; then
       kind="$(git cat-file -t "$lsha")" || return 2
       [[ "$kind" != tag ]] || kind="tag de $(git cat-file -t "$lsha^{}")" || return 2
-      echo "pre-push: $rref: ${lsha:0:7} não é commit ($kind); o push foi recusado" >&2
+      # O nome da ref não é impresso: pode conter o termo.
+      echo "pre-push: ${lsha:0:7} não é commit ($kind); o push foi recusado" >&2
       note 1
       continue
     fi
+    kind="$(git cat-file -t "$lsha")" || return 2
+    [[ "$kind" != tag ]] || echo "tag $lsha"
     if [[ -n "$rsha" && ! "$rsha" =~ ^0+$ ]] &&
       git cat-file -e "$rsha^{commit}" 2> /dev/null; then
-      git rev-list "$lsha" "^$rsha" || return 2
+      git rev-list "$lsha" "^$rsha" > "$tmp/list" || return 2
     else
-      git rev-list "$lsha" "${not[@]}" || return 2
+      git rev-list "$lsha" "${not[@]}" > "$tmp/list" || return 2
     fi
+    while IFS= read -r c; do
+      echo "commit $c"
+    done < "$tmp/list"
   done
 }
 
-# Roda o check-terms com o índice montado da árvore de cada commit.
-check_commits() {
-  local c short status
-  while IFS= read -r c; do
-    short="$(git rev-parse --short "$c")" || return 2
-    rm -f -- "$tmp/index"
-    GIT_INDEX_FILE="$tmp/index" git read-tree "$c" || return 2
-    status=0
-    GIT_INDEX_FILE="$tmp/index" bash "$check_terms" || status=$?
-    case "$status" in
-      0) ;;
-      1) echo "pre-push: commit $short tem termo proibido; o push foi recusado" >&2 ;;
-      *)
-        echo "pre-push: commit $short: check-terms não verificou (código $status)" >&2
-        return 2
-        ;;
-    esac
-    note "$status"
-  done < "$tmp/commits"
+# Roda o check-terms nos registros do push.
+check_records() {
+  local status=0
+  bash "$check_terms" --objects < "$tmp/records" || status=$?
+  case "$status" in
+    0) ;;
+    1) echo "pre-push: o push leva termo proibido; o push foi recusado" >&2 ;;
+    *)
+      echo "pre-push: check-terms não verificou o push (código $status)" >&2
+      return 2
+      ;;
+  esac
+  note "$status"
 }
 
 status=0
 if [[ ! -f "$check_terms" ]]; then
   echo "pre-push: erro: verificador ausente: scripts/check-terms.sh" >&2
   status=2
-elif ! new_commits "${1:-}" > "$tmp/commits"; then
-  echo "pre-push: erro: não foi possível listar os commits do push" >&2
+elif ! push_records "${1:-}" > "$tmp/records"; then
+  echo "pre-push: erro: não foi possível listar o que o push leva" >&2
   status=2
 else
-  check_commits || status=$?
+  check_records || status=$?
 fi
 note "$status"
 

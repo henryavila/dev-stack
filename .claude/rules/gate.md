@@ -23,6 +23,8 @@ Vale ao mexer no gate, num verificador `check-*`, num hook, na CI ou na configur
 | Não crie exclusão de medida além do cabeçalho canônico de gerado em `.go` | [0015](../../docs/adr/0015-limites-e-cobertura.md) |
 | Nunca imprima um termo proibido nem o ponha no argv; sem lista, saia 2 | [0016](../../docs/adr/0016-termos-proibidos.md) |
 | Não versione a lista de termos nem um termo de teste literal | [0016](../../docs/adr/0016-termos-proibidos.md) |
+| Confira, no `pre-push` e em cada commit de `base..head` do PR, a árvore, os cabeçalhos e a mensagem do commit, os da tag anotada, o nome da ref e, no PR, o título e a descrição, pelo `check-terms --objects` | [0016](../../docs/adr/0016-termos-proibidos.md) |
+| Leia commit e tag com `GIT_NO_REPLACE_OBJECTS=1`, e ponha `set +xv` antes de qualquer uso de nome de ref | [0016](../../docs/adr/0016-termos-proibidos.md) |
 | Mude `scripts/nongoals/rules.txt` e `docs/SPEC.md` no mesmo commit; exceção a sinal pede ADR | [0020](../../docs/adr/0020-nao-objetivos-e-sinais.md) |
 | Não tire nem estreite um sinal sem ADR, com o motivo no SPEC | [0020](../../docs/adr/0020-nao-objetivos-e-sinais.md) |
 | Ponha hook e script de entrada em 100755 e `*_testlib.sh` em 100644 | [0021](../../docs/adr/0021-modos-de-script-e-auxiliares-do-gate.md) |

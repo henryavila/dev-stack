@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Testes dos termos proibidos pelos hooks reais: o pre-commit confere o índice
 # que vai virar o commit (commit -a, commit -- <caminho>, commit -i) e o
-# pre-push confere cada commit novo do push, não só o índice atual. Usa o
+# pre-push confere a árvore e a mensagem de cada commit novo do push, a
+# mensagem de tag anotada e o nome da ref, não só o índice atual. Usa o
 # check-terms.sh real, com um termo inventado, em repositórios temporários.
 set -uo pipefail
 unset CDPATH
@@ -22,6 +23,7 @@ terms_repo() { # [sem-hooks]
   new_repo
   cp -R "$SCRIPT_DIR/hooks" "$REPO/scripts/hooks"
   cp "$SCRIPT_DIR/install-hooks.sh" "$SCRIPT_DIR/check-terms.sh" "$REPO/scripts/"
+  cp -R "$SCRIPT_DIR/terms" "$REPO/scripts/terms"
   echo limpo > "$REPO/LEIA"
   commit_all base > /dev/null || return 1
   new_dir BARE
@@ -116,7 +118,8 @@ case_push_historico() {
   install_hooks || return 1
   tgit push -q "$BARE" HEAD:refs/heads/main
   [[ "$STATUS" -eq 1 && "$OUT" != *"$TERM_X"* ]] &&
-    [[ "$OUT" == *"pre-push: commit $ruim tem termo proibido"* ]] &&
+    [[ "$OUT" == *"commit $ruim: LEIA:2: termo proibido"* ]] &&
+    [[ "$OUT" == *"pre-push: o push leva termo proibido"* ]] &&
     [[ -z "$(git -C "$BARE" for-each-ref)" ]]
 }
 
@@ -176,10 +179,12 @@ priv_repo() {
   [[ "$STATUS" -eq 0 ]]
 }
 
-# Push recusado pelo termo do commit RUIM; nada chegou ao BARE.
-push_refused() {
-  [[ "$STATUS" -eq 1 && "$OUT" != *"$TERM_X"* ]] &&
-    [[ "$OUT" == *"pre-push: commit $RUIM tem termo proibido"* ]] &&
+# Push recusado pelo achado $1 (padrão: o termo na árvore do commit RUIM);
+# nada chegou ao BARE.
+push_refused() { # [achado]
+  [[ "$STATUS" -eq 1 && "${OUT,,}" != *"${TERM_X,,}"* ]] &&
+    [[ "$OUT" == *"${1:-"commit $RUIM: LEIA:2: termo proibido"}"* ]] &&
+    [[ "$OUT" == *"pre-push: o push leva termo proibido"* ]] &&
     [[ -z "$(git -C "$BARE" for-each-ref)" ]]
 }
 
@@ -242,7 +247,7 @@ case_push_force_clone() {
   STATUS=0
   OUT="$(cd "$c" && FORBIDDEN_TERMS="$TERM_X" "${GIT[@]}" push -q --force origin HEAD:main 2>&1)" ||
     STATUS=$?
-  [[ "$STATUS" -eq 1 && "$OUT" == *"pre-push: commit $RUIM tem termo proibido"* ]] &&
+  [[ "$STATUS" -eq 1 && "$OUT" == *"commit $RUIM: LEIA:3: termo proibido"* ]] &&
     [[ "$(git -C "$BARE" rev-parse main)" == "$h" ]]
 }
 
@@ -253,15 +258,15 @@ case_push_nao_commit() {
   terms_repo || return 1
   blob="$(echo dado | git -C "$REPO" hash-object -w --stdin)" || return 1
   tgit push -q "$BARE" "$blob:refs/tags/x"
-  [[ "$STATUS" -eq 1 && "$OUT" == *"pre-push: refs/tags/x: ${blob:0:7}"*"não é commit (blob)"* ]] ||
+  [[ "$STATUS" -eq 1 && "$OUT" == *"pre-push: ${blob:0:7} não é commit (blob)"* ]] ||
     return 1
   tree="$(git -C "$REPO" rev-parse "HEAD^{tree}")"
   tgit push -q "$BARE" "$tree:refs/tags/t"
-  [[ "$STATUS" -eq 1 && "$OUT" == *"pre-push: refs/tags/t: ${tree:0:7}"*"não é commit (tree)"* ]] ||
+  [[ "$STATUS" -eq 1 && "$OUT" == *"pre-push: ${tree:0:7} não é commit (tree)"* ]] ||
     return 1
   "${GIT[@]}" -C "$REPO" tag -a -m arvore ta "$tree" || return 1
   tgit push -q "$BARE" refs/tags/ta
-  [[ "$STATUS" -eq 1 && "$OUT" == *"pre-push: refs/tags/ta: "*"não é commit (tag de tree)"* ]] &&
+  [[ "$STATUS" -eq 1 && "$OUT" == *"pre-push: "*"não é commit (tag de tree)"* ]] &&
     [[ -z "$(git -C "$BARE" for-each-ref)" ]]
 }
 
@@ -283,6 +288,75 @@ case_push_tag_anotada() {
   [[ "$STATUS" -eq 0 && "$(git -C "$BARE" rev-parse 'v0^{commit}')" == "$(git -C "$REPO" rev-parse 'v0^{commit}')" ]]
 }
 
+# D05-05: termo só na mensagem de um commit novo (aqui com outra caixa); a
+# árvore está limpa.
+case_push_mensagem() {
+  terms_repo || return 1
+  echo outro >> "$REPO/LEIA"
+  tgit commit -q -a -m "assunto ${TERM_X^^}"
+  [[ "$STATUS" -eq 0 ]] || return 1
+  RUIM="$(git -C "$REPO" rev-parse --short HEAD)"
+  tgit push -q "$BARE" HEAD:refs/heads/main
+  push_refused "commit $RUIM (mensagem):1: termo proibido"
+}
+
+# D05-05: termo só no nome da ref remota; o commit está limpo.
+case_push_nome_ref() {
+  terms_repo || return 1
+  tgit push -q "$BARE" "HEAD:refs/heads/x-$TERM_X"
+  push_refused "nome de ref oculto (registro 1): nome contém termo proibido"
+}
+
+# D05-05: termo só na mensagem de tag anotada de um commit limpo.
+case_push_mensagem_tag() {
+  local t
+  terms_repo || return 1
+  "${GIT[@]}" -C "$REPO" tag -a -m "nota $TERM_X" v1 || return 1
+  t="$(git -C "$REPO" rev-parse --short v1)"
+  tgit push -q "$BARE" refs/tags/v1
+  push_refused "tag $t (mensagem):1: termo proibido"
+}
+
+# Re-revisão F1: um marcador de assinatura falso na mensagem da tag não
+# esconde o termo que vem depois, em PGP e em SSH.
+case_push_tag_assinatura_falsa() {
+  local kind t
+  terms_repo || return 1
+  for kind in PGP SSH; do
+    printf 'nota\n-----BEGIN %s SIGNATURE-----\n%s\n' "$kind" "$TERM_X" > "$REPO/.git/msg-tag"
+    "${GIT[@]}" -C "$REPO" tag -a -F "$REPO/.git/msg-tag" "v-$kind" || return 1
+    t="$(git -C "$REPO" rev-parse --short "v-$kind")"
+    tgit push -q "$BARE" "refs/tags/v-$kind"
+    push_refused "tag $t (mensagem):3: termo proibido" || return 1
+  done
+}
+
+# F4: o xtrace herdado pelo SHELLOPTS não mostra o nome da ref.
+case_push_xtrace() {
+  terms_repo || return 1
+  STATUS=0
+  OUT="$(cd "$REPO" && env SHELLOPTS=xtrace FORBIDDEN_TERMS="$TERM_X" \
+    "${GIT[@]}" push -q "$BARE" "HEAD:refs/heads/x-$TERM_X" 2>&1)" || STATUS=$?
+  # O xtrace estava ligado: o hook mostra a própria primeira linha.
+  [[ "$OUT" == *"+ set +"* ]] &&
+    push_refused "nome de ref oculto (registro 1): nome contém termo proibido"
+}
+
+# F5: um enxerto (git replace --graft) que pula o commit com termo não o tira
+# do push: o push leva o histórico real.
+case_push_graft() {
+  terms_repo sem-hooks || return 1
+  echo "$TERM_X" >> "$REPO/LEIA"
+  commit_all ruim > /dev/null || return 1
+  RUIM="$(git -C "$REPO" rev-parse --short HEAD)"
+  echo limpo > "$REPO/LEIA"
+  commit_all correcao > /dev/null || return 1
+  git -C "$REPO" replace --graft HEAD HEAD~2 || return 1
+  install_hooks || return 1
+  tgit push -q "$BARE" HEAD:refs/heads/main
+  push_refused
+}
+
 case_commit_a; report "pre-commit recusa termo que entra por commit -a" $?
 case_commit_caminho; report "pre-commit recusa termo que entra por commit -- <caminho>" $?
 case_commit_i; report "pre-commit recusa termo que entra por commit -i" $?
@@ -296,4 +370,10 @@ case_push_url; report "pre-push por URL confere todos os commits alcançáveis" 
 case_push_force_clone; report "pre-push com sha remoto desconhecido exclui só o destino" $?
 case_push_nao_commit; report "pre-push recusa blob, árvore e tag de árvore" $?
 case_push_tag_anotada; report "pre-push confere tag anotada pelo commit" $?
+case_push_mensagem; report "pre-push recusa termo só na mensagem de commit, com outra caixa" $?
+case_push_nome_ref; report "pre-push recusa termo só no nome da ref" $?
+case_push_mensagem_tag; report "pre-push recusa termo só na mensagem de tag anotada" $?
+case_push_tag_assinatura_falsa; report "pre-push recusa termo depois de marcador de assinatura falso na tag" $?
+case_push_xtrace; report "pre-push com SHELLOPTS=xtrace não mostra o nome da ref" $?
+case_push_graft; report "pre-push confere o commit que um enxerto esconde" $?
 finish
