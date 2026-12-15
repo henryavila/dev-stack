@@ -91,6 +91,49 @@ case_config_de_outros_agentes() {
   done
 }
 
+# D05-06: .ai/memory/ inteira é governança (criar, alterar, apagar, renomear
+# para dentro ou para fora, mudar modo, symlink); a aprovação assinada a libera.
+memory_change() { # <caso>
+  case "$1" in
+    novo) w .ai/memory/novo.md '# novo' ;;
+    indice) w .ai/memory/MEMORY.md '# Memória' '- [x](x.md)' '- [novo](novo.md)' ;;
+    apagado) g rm -q .ai/memory/x.md ;;
+    para-fora) mkdir -p "$REPO/.ai/plans" && g mv .ai/memory/x.md .ai/plans/x.md ;;
+    para-dentro) g mv README.md .ai/memory/README.md ;;
+    modo) chmod +x "$REPO/.ai/memory/x.md" ;;
+    symlink) ln -s ../../README.md "$REPO/.ai/memory/link.md" ;;
+    caixa) w .AI/Memory/novo.md '# novo' ;;
+  esac
+}
+
+case_memoria_sem_aprovacao() {
+  local c
+  for c in novo indice apagado para-fora para-dentro modo symlink caixa; do
+    new_fixture
+    memory_change "$c"
+    pr_commit
+    run_gov
+    expect 1 assinatura || { OUT="$c: $OUT"; return 1; }
+    sign operador
+    run_gov
+    expect 0 || { OUT="$c assinado: $OUT"; return 1; }
+  done
+}
+
+case_memoria_nome_parecido() {
+  new_fixture
+  w .ai/memoryx/a.md 'nota'
+  w .ai/plans/memory.md 'nota'
+  w .ai/memory.md 'nota'
+  pr_commit
+  run_gov
+  expect 0 || return 1
+  w .ai/memory/a.md 'nota'
+  pr_commit
+  run_gov
+  expect 1 assinatura
+}
+
 case_assinado_pela_intrusa() {
   new_fixture
   w scripts/util.sh '#!/usr/bin/env bash' 'echo util 2'
@@ -319,6 +362,8 @@ case_scripts_assinado; report "R2 scripts/ com head assinado pela chave do base"
 case_scripts_sem_assinatura; report "R2 scripts/ sem assinatura" $?
 case_governanca_em_qualquer_pasta; report "F07 CLAUDE/AGENTS/.mcp.json/.shellcheckrc/.gitattributes em qualquer pasta" $?
 case_config_de_outros_agentes; report "config de outros agentes e caminhos em outra caixa" $?
+case_memoria_sem_aprovacao; report "D05-06 .ai/memory/ pede aprovação: novo, índice, apagado, rename, modo, symlink" $?
+case_memoria_nome_parecido; report "D05-06 caminho parecido com .ai/memory/ não é governança" $?
 case_assinado_pela_intrusa; report "R2 assinado pela chave intrusa" $?
 case_intrusa_no_allowed_signers_do_pr; report "R2 allowed_signers lido do base" $?
 case_commit_depois_da_aprovacao; report "R2 commit novo depois do assinado" $?

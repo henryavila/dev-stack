@@ -31,7 +31,7 @@ Este ADR registra, depois do fato, o verificador que já está na `main`: `scrip
 **Caminhos de governança (R2), sem diferença de caixa** (`scripts/governance/paths.sh`):
 - pastas e arquivos na raiz: `.github/`, `scripts/`, `docs/adr/`, `docs/consumers.md`, `.mcp.json`, `.golangci.*`;
 - em qualquer pasta: `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `GEMINI.md`, `opencode.json`, `opencode.jsonc`, `.cursorrules`, `.windsurfrules`, `.shellcheckrc`, `.gitattributes`, e as pastas `.claude/`, `.opencode/`, `.codex/`, `.gemini/`, `.cursor/`.
-- **`.ai/memory/` inteira** (decidido pelo operador em 2026-12-15, D05-06): o harness carrega a memória em toda sessão, e o `antipatterns.md` é consultado pelas regras. **Ainda não implementado:** o `scripts/governance/paths.sh` não tem a pasta, e a memória continua mudando sem assinatura até o cartão "check-governance".
+- **`.ai/memory/` inteira**, na raiz (decidido pelo operador em 2026-12-15, D05-06): o harness carrega a memória em toda sessão, e o `antipatterns.md` é consultado pelas regras. Entra no `GOV_PATHS` do `scripts/governance/paths.sh` como os outros prefixos da raiz, sem diferença de caixa. Como o diff não detecta renomeação, criar, alterar, apagar, renomear para dentro ou para fora, mudar o modo e criar symlink caem todos no R2. `.ai/memoryx/`, `.ai/memory.md` e `.ai/plans/memory.md` não são a pasta e não contam.
 
 **Aprovação assinada (R2).** Todo cabeçalho `gpgsig` do head tem de ser assinatura SSH (PGP e X.509 não valem), e o head passa em `git verify-commit` contra o `.github/allowed_signers` lido do commit **base**, nunca do PR. Um commit empurrado depois da aprovação muda o head e a invalida. O operador aprova com um commit vazio assinado no topo da branch (fluxo em `docs/signing.md` e no ADR 0018); o merge é merge commit e leva esse commit à `main` como está. O verificador confere a assinatura do head, não que ele seja vazio.
 
@@ -54,14 +54,14 @@ Quem liga é o operador, e só depois que a sonda do vsock passar ([ADR 0019](00
 
 ## Como é verificado
 
-- Quatro suítes rodam o verificador de verdade sobre repositórios de fixture em `mktemp -d`: `scripts/check-governance_test.sh` (R1, R2, conteúdo hostil, saídas 2), `_controls_test.sh` (R3), `_names_test.sh` (R4, R5) e `_merge_test.sh` (criss-cross, renomeação na base, conflito, base antiga). São o teste negativo do AP-9 que o D03 pede. O `scripts/gate.sh` roda todo `scripts/*_test.sh` (ADR 0014).
+- Quatro suítes rodam o verificador de verdade sobre repositórios de fixture em `mktemp -d`: `scripts/check-governance_test.sh` (R1, R2 com a `.ai/memory/` da D05-06, conteúdo hostil, saídas 2), `_controls_test.sh` (R3), `_names_test.sh` (R4, R5) e `_merge_test.sh` (criss-cross, renomeação na base, conflito, base antiga). São o teste negativo do AP-9 que o D03 pede. O `scripts/gate.sh` roda todo `scripts/*_test.sh` (ADR 0014).
 - A regra do e2e WSL (um job por rótulo `wsl-e2e-<run_id>-<attempt>`, sem matriz) ainda não existe no verificador; entra com o orquestrador da VM no D11.
 
 ## Consequências
 
 - Um agente sem admin não consegue pôr na `main` mudança de governança nem afrouxar controle: falta a assinatura, que só o token de hardware do operador produz. Isso só vale depois que o operador gravar o `.github/allowed_signers` e ligar o ruleset (D05-01); até lá, o verificador roda e não bloqueia.
 - Toda mudança em `scripts/` pede aprovação assinada, inclusive as que não mexem no gate. É o preço de uma lista simples.
-- Com `.ai/memory/` na lista (D05-06), cada atualização de status pede uma aprovação assinada. O status muda uma vez por fase, e as levas já pedem assinatura por tocarem `scripts/`.
+- Com `.ai/memory/` na lista (D05-06), toda mudança na memória pede uma aprovação assinada: o custo é uma assinatura por atualização de status. O status muda uma vez por fase, e as levas já pedem assinatura por tocarem `scripts/`.
 - O R3 lê o diff, não interpreta YAML nem shell. Não pega: continuação de `if: >-` de várias linhas, `.SkipNow` passado como valor, passo apagado de dentro de um job, `on:` ou `paths-ignore` que impedem o workflow de rodar, `exit 0` novo no `gate.sh`, mudança nos scripts que o `gate.sh` chama, limite afrouxado no `.golangci`, config de lint em `.toml`/`.json`, build tag nunca ligada além de `ignore`, `.go` em `testdata/`, e job criado por matriz ou workflow reutilizável com nome calculado. Quase tudo isso fica em `scripts/` ou `.github/` e cai no R2.
 - O resultado vale para a base do momento do check. Sem branch atualizada no ruleset, um PR verde contra uma base velha entra numa `main` que já mudou.
 - O primeiro `.github/allowed_signers` não tem como ser conferido: a confiança vem de ser o operador quem o grava, antes do ruleset.
