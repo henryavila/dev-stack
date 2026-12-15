@@ -22,8 +22,10 @@ const secretMask = "[segredo]"
 // Format de um campo não exportado e imprime o campo por reflexão: o ponteiro
 // sai como endereço, e uma função também, em todo verbo. Um percorredor por
 // reflexão (que segue Elem em cada nível) chega à função e não aos bytes que
-// ela guarda, e o reflect.DeepEqual de duas funções é sempre falso: não serve
-// de oráculo de igualdade de valor.
+// ela guarda. O reflect.DeepEqual de dois Secret criados por NewSecret com o
+// mesmo valor é falso: como o ==, ele compara por identidade (dois valores
+// zero, ou um Secret e uma cópia dele, dão verdadeiro) e não diz nada sobre o
+// valor.
 //
 // O ponteiro deixa o Secret comparável (cabe como chave de mapa), mas a
 // comparação é por identidade: NewSecret(x) == NewSecret(x) é falso, e

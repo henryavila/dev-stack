@@ -46,18 +46,28 @@ type secretHidden struct {
 
 func sentinelSecret() Secret { return NewSecret([]byte(secretSentinel)) }
 
-// secretLeaks diz se out traz o valor em alguma forma: texto, bytes em
-// decimal (como o %v de um []byte), hexadecimal ou base64.
+// secretByteForm escreve os cinco primeiros bytes do sentinela na base dada,
+// cada um com o prefixo e separados por sep.
+func secretByteForm(prefix string, base int, sep string) string {
+	digits := make([]string, 5)
+	for i, b := range []byte(secretSentinel)[:5] {
+		digits[i] = prefix + strconv.FormatUint(uint64(b), base)
+	}
+	return strings.Join(digits, sep)
+}
+
+// secretLeaks diz se out traz o valor em alguma forma: texto; bytes em
+// decimal (o %v de um []byte), em octal (o %o, o %#o e o %O) e na forma do
+// %#v (0x6f, 0x72, ...); hexadecimal ou base64.
 func secretLeaks(out string) bool {
 	raw := []byte(secretSentinel)
-	digits := make([]string, 5)
-	for i, b := range raw[:5] {
-		digits[i] = strconv.Itoa(int(b))
-	}
-	decimal := strings.Join(digits, " ")
 	forms := []string{
 		secretSentinel,
-		decimal,
+		secretByteForm("", 10, " "),
+		secretByteForm("", 8, " "),
+		secretByteForm("0", 8, " "),
+		secretByteForm("0o", 8, " "),
+		secretByteForm("0x", 16, ", "),
 		hex.EncodeToString(raw),
 		strings.ToUpper(hex.EncodeToString(raw)),
 		base64.StdEncoding.EncodeToString(raw),
@@ -382,6 +392,6 @@ func TestSecretReflectionWalk(t *testing.T) {
 		checkNoLeak(t, "percorredor "+name, out.String())
 	}
 	if reflect.DeepEqual(sentinelSecret(), sentinelSecret()) {
-		t.Errorf("reflect.DeepEqual de dois Secret com o mesmo valor deu verdadeiro: serve de oráculo")
+		t.Errorf("reflect.DeepEqual de dois Secret criados por NewSecret com o mesmo valor deu verdadeiro: compara o valor")
 	}
 }
