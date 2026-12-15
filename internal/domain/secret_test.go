@@ -86,7 +86,7 @@ func checkMasked(t *testing.T, name, out string) {
 		return
 	}
 	if !strings.Contains(out, wantSecretMask) {
-		t.Errorf("%s: a saída %q não traz a máscara %q", name, out, wantSecretMask)
+		t.Errorf("%s: a saída (%d bytes) não traz a máscara", name, len(out))
 	}
 }
 
@@ -94,16 +94,12 @@ func TestSecretFmtVerbs(t *testing.T) {
 	s := sentinelSecret()
 	formats := []string{
 		"%v", "%+v", "%#v", "%s", "%q", "%x", "%X", "%d",
-		"%10v", "%-v", "%-12s", "%08x", "% x", "%#q", "%.3s",
+		"%o", "%O", "%b", "%c", "%U", "%e",
+		"%10v", "%-v", "%-12s", "%08x", "% x", "%#q", "%.3s", "%#o",
 	}
 	for _, f := range formats {
-		out := fmt.Sprintf(f, s)
-		if secretLeaks(out) {
-			t.Errorf("Sprintf(%q): a saída traz o valor do segredo", f)
-			continue
-		}
-		if out != wantSecretMask {
-			t.Errorf("Sprintf(%q) = %q, quero a máscara fixa %q", f, out, wantSecretMask)
+		if out := fmt.Sprintf(f, s); out != wantSecretMask {
+			t.Errorf("Sprintf(%q) difere da máscara fixa (%d bytes, quero %d)", f, len(out), len(wantSecretMask))
 		}
 	}
 	checkMasked(t, "Sprint", fmt.Sprint(s))
@@ -181,7 +177,7 @@ func TestSecretStdLog(t *testing.T) {
 	out := buf.String()
 	checkMasked(t, "log", out)
 	if n := strings.Count(out, wantSecretMask); n != 4 {
-		t.Errorf("log: %d máscaras na saída %q, quero 4", n, out)
+		t.Errorf("log: %d máscaras na saída, quero 4", n)
 	}
 }
 
@@ -261,9 +257,12 @@ func TestSecretOtherEncoders(t *testing.T) {
 			t.Errorf("xml.Marshal(%s): quero erro, veio nil", name)
 		}
 		checkNoLeak(t, "xml "+name, string(out))
+		// O gob não chama MarshalText: recusa o Secret por não ter campo
+		// exportado.
 		var buf bytes.Buffer
-		if err := gob.NewEncoder(&buf).Encode(v); err == nil {
-			t.Errorf("gob Encode(%s): quero erro, veio nil", name)
+		err = gob.NewEncoder(&buf).Encode(v)
+		if err == nil || !strings.Contains(err.Error(), "has no exported fields") {
+			t.Errorf("gob Encode(%s): quero o erro de tipo sem campo exportado, veio %v", name, err)
 		}
 		checkNoLeak(t, "gob "+name, buf.String())
 	}
@@ -272,10 +271,9 @@ func TestSecretOtherEncoders(t *testing.T) {
 	if err := tmpl.Execute(&buf, s); err != nil {
 		t.Fatalf("template: %v", err)
 	}
-	if want := wantSecretMask + "|" + wantSecretMask; buf.String() != want && !secretLeaks(buf.String()) {
-		t.Errorf("template = %q, quero %q", buf.String(), want)
+	if want := wantSecretMask + "|" + wantSecretMask; buf.String() != want {
+		t.Errorf("template difere de %q (%d bytes)", want, buf.Len())
 	}
-	checkMasked(t, "template", buf.String())
 }
 
 func TestSecretMaskIsFixed(t *testing.T) {
@@ -287,15 +285,14 @@ func TestSecretMaskIsFixed(t *testing.T) {
 		"valor zero": {},
 	}
 	for name, s := range cases {
-		if out := fmt.Sprintf("%v", s); out != wantSecretMask {
-			t.Errorf("%s: %%v = %q, quero %q", name, out, wantSecretMask)
-		}
-		if out := fmt.Sprintf("%10x", s); out != wantSecretMask {
-			t.Errorf("%s: %%10x = %q, quero %q", name, out, wantSecretMask)
+		for _, f := range []string{"%v", "%10x"} {
+			if out := fmt.Sprintf(f, s); out != wantSecretMask {
+				t.Errorf("%s: %s difere da máscara (%d bytes, quero %d)", name, f, len(out), len(wantSecretMask))
+			}
 		}
 		v := s.LogValue()
 		if v.Kind() != slog.KindString || v.String() != wantSecretMask {
-			t.Errorf("%s: LogValue = %v %q, quero texto %q", name, v.Kind(), v.String(), wantSecretMask)
+			t.Errorf("%s: LogValue (%v, %d bytes) difere da máscara", name, v.Kind(), len(v.String()))
 		}
 	}
 }
@@ -340,9 +337,51 @@ func TestSecretReveal(t *testing.T) {
 	if !bytes.Equal(s.Reveal(), []byte(secretSentinel)) {
 		t.Errorf("mudar o slice dado a NewSecret mudou o Secret: NewSecret não guarda cópia")
 	}
-	for name, e := range map[string]Secret{"valor zero": {}, "NewSecret(nil)": NewSecret(nil)} {
-		if n := len(e.Reveal()); n != 0 {
-			t.Errorf("%s: Reveal devolve %d bytes, quero um slice vazio", name, n)
+	empty := map[string]Secret{"valor zero": {}, "NewSecret(nil)": NewSecret(nil), "NewSecret(vazio)": NewSecret([]byte{})}
+	for name, e := range empty {
+		if r := e.Reveal(); r == nil || len(r) != 0 {
+			t.Errorf("%s: Reveal devolve nil ou %d bytes, quero um slice vazio, não nil", name, len(r))
 		}
+	}
+}
+
+// secretWalk percorre v por reflexão, como os impressores que seguem Elem em
+// cada nível e leem a folha sem chamar método (spew, pretty): junta o texto
+// e os bytes que alcança.
+func secretWalk(v reflect.Value, depth int, out *strings.Builder) {
+	if depth > 16 || !v.IsValid() {
+		return
+	}
+	switch v.Kind() {
+	case reflect.Pointer, reflect.Interface:
+		if !v.IsNil() {
+			secretWalk(v.Elem(), depth+1, out)
+		}
+	case reflect.Struct:
+		for i := range v.NumField() {
+			secretWalk(v.Field(i), depth+1, out)
+		}
+	case reflect.Slice, reflect.Array:
+		for i := range v.Len() {
+			secretWalk(v.Index(i), depth+1, out)
+		}
+	case reflect.Uint8:
+		out.WriteByte(byte(v.Uint()))
+	case reflect.String:
+		out.WriteString(v.String())
+	default:
+		out.WriteString(v.Kind().String())
+	}
+}
+
+func TestSecretReflectionWalk(t *testing.T) {
+	s := sentinelSecret()
+	for name, v := range map[string]any{"Secret": s, "ponteiro": &s, "campo não exportado": secretHidden{s: s}} {
+		var out strings.Builder
+		secretWalk(reflect.ValueOf(v), 0, &out)
+		checkNoLeak(t, "percorredor "+name, out.String())
+	}
+	if reflect.DeepEqual(sentinelSecret(), sentinelSecret()) {
+		t.Errorf("reflect.DeepEqual de dois Secret com o mesmo valor deu verdadeiro: serve de oráculo")
 	}
 }

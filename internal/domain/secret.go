@@ -18,36 +18,44 @@ const secretMask = "[segredo]"
 // Secret vira a máscara fixa; MarshalJSON e MarshalText falham. Quem pode
 // chamar Reveal é o lint L-SEC (ADR 0024; D05-98).
 //
-// O valor fica atrás de dois ponteiros. O fmt não chama o Format de um campo
-// não exportado e imprime o campo por reflexão. Um ponteiro abaixo do
-// primeiro nível sai como endereço; mas um verbo que não serve a ponteiro
-// (%s, %q) faz o fmt reimprimir o campo como se fosse o primeiro nível, onde
-// o ponteiro para slice sai com o conteúdo (&[...]). Um ponteiro para
-// ponteiro sai como endereço nos dois casos. Os ponteiros também deixam o
-// Secret comparável (cabe como chave de mapa). O valor zero é um segredo
-// vazio.
+// O valor só vive num closure, atrás de um ponteiro. O fmt não chama o
+// Format de um campo não exportado e imprime o campo por reflexão: o ponteiro
+// sai como endereço, e uma função também, em todo verbo. Um percorredor por
+// reflexão (que segue Elem em cada nível) chega à função e não aos bytes que
+// ela guarda, e o reflect.DeepEqual de duas funções é sempre falso: não serve
+// de oráculo de igualdade de valor.
+//
+// O ponteiro deixa o Secret comparável (cabe como chave de mapa), mas a
+// comparação é por identidade: NewSecret(x) == NewSecret(x) é falso, e
+// NewSecret(nil) != Secret{}. O == não quer dizer "mesmo segredo" nem
+// "vazio". O valor zero é um segredo vazio.
 type Secret struct {
-	value **[]byte
+	box *secretBox
+}
+
+// secretBox guarda o closure que devolve uma cópia do valor.
+type secretBox struct {
+	get func() []byte
 }
 
 // NewSecret devolve um Secret com uma cópia de value: mudar value depois da
 // chamada não muda o Secret.
 func NewSecret(value []byte) Secret {
 	c := bytes.Clone(value)
-	p := &c
-	return Secret{value: &p}
+	return Secret{box: &secretBox{get: func() []byte { return append([]byte{}, c...) }}}
 }
 
 // Reveal devolve uma cópia do valor; é o único caminho dele (D05-97). O valor
-// zero devolve um slice vazio.
+// zero devolve um slice vazio, não nil.
 func (s Secret) Reveal() []byte {
-	if s.value == nil {
+	if s.box == nil {
 		return []byte{}
 	}
-	return append([]byte{}, **s.value...)
+	return s.box.get()
 }
 
-// Format escreve a máscara fixa em todo verbo, largura e flag.
+// Format escreve a máscara fixa em todo verbo que chega a ele, com qualquer
+// largura e flag. O %T e o %p o fmt resolve antes, com o tipo e um endereço.
 func (s Secret) Format(f fmt.State, _ rune) {
 	_, _ = f.Write([]byte(secretMask))
 }
@@ -64,7 +72,8 @@ func (s Secret) MarshalJSON() ([]byte, error) {
 }
 
 // MarshalText sempre falha, pela mesma razão do MarshalJSON; cobre também o
-// encoding/xml, o encoding/gob e a chave de mapa em JSON.
+// encoding/xml e a chave de mapa em JSON. O encoding/gob não chama
+// MarshalText: ele recusa o Secret porque o tipo não tem campo exportado.
 func (s Secret) MarshalText() ([]byte, error) {
 	return nil, errors.New("domain: Secret não vira texto; o valor só sai por Reveal")
 }
