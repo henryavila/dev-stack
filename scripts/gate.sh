@@ -7,7 +7,8 @@
 #   0 se todos passaram.
 # Não escreve nada no repositório.
 # Uso: gate.sh [--ci]. Com --ci, pula só o check-terms, que na CI roda no job
-# terms-verifier (pull_request_target), com o verificador da base.
+# terms-verifier (pull_request_target), com o verificador da base. --ci só é
+# aceito com GITHUB_ACTIONS=true.
 set -euo pipefail
 unset CDPATH
 # Dentro de um hook o git exporta GIT_DIR e GIT_INDEX_FILE (absolutos numa
@@ -90,12 +91,14 @@ check_step() { # <verificador>
   bash "$path"
 }
 
-# Verdadeiro quando a primeira linha é um shebang de sh ou bash.
+# Verdadeiro quando a primeira linha é um shebang de sh, bash, dash ou ksh
+# (os shells que o shellcheck suporta), direto ou por env [-S]. zsh fica fora.
 shell_shebang() { # <arquivo>
   local first
+  local re='^#![[:space:]]*(/usr(/local)?)?/bin/(env[[:space:]]+(-S[[:space:]]+)?)?(sh|bash|dash|ksh)([[:space:]]|$)'
   [[ -f "$1" && ! -L "$1" ]] || return 1
   first="$(head -c 64 -- "$1" 2>/dev/null | head -n 1)" || return 1
-  [[ "$first" =~ ^#!(/bin/(ba)?sh|/usr/bin/env[[:space:]]+(ba)?sh)([[:space:]]|$) ]]
+  [[ "$first" =~ $re ]]
 }
 
 # Lê uma vez os arquivos rastreados e separa shell, testes e Go.
@@ -131,7 +134,8 @@ shellcheck_step() {
     echo "nenhum arquivo shell rastreado"
     return 0
   fi
-  "$tools/shellcheck" -- "${sh_files[@]}"
+  # --norc: um .shellcheckrc do repositório ou do usuário não muda o gate.
+  "$tools/shellcheck" --norc -- "${sh_files[@]}"
 }
 
 test_steps() {
@@ -276,7 +280,13 @@ summary() {
 parse_args() {
   while [[ $# -gt 0 ]]; do
     case "$1" in
-      --ci) ci=1 ;;
+      --ci)
+        if [[ "${GITHUB_ACTIONS:-}" != true ]]; then
+          err "--ci só roda na CI (GITHUB_ACTIONS=true)"
+          exit 2
+        fi
+        ci=1
+        ;;
       -h | --help) usage; exit 0 ;;
       *) usage; exit 2 ;;
     esac
