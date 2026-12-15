@@ -1,0 +1,196 @@
+#!/usr/bin/env bash
+# Testes de comportamento de scripts/check-nongoals.sh: literais (palavra,
+# basename, escape, estados do leitor, código fora do build, cgo e
+# go:generate). Mesmo esquema de scripts/check-nongoals_test.sh.
+set -uo pipefail
+unset CDPATH
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source-path=SCRIPTDIR source=nongoals/test-helpers.sh
+source "$SCRIPT_DIR/nongoals/test-helpers.sh"
+
+# F04 e F06: literal em qualquer lugar fora de comentário, inclusive com
+# declaração indentada e por caminho absoluto.
+case_literal() {
+  new_module
+  put internal/app/x.go <<'EOF'
+package x
+
+	func f() { run("docker", "ssh") }
+func g() { run(`scp`, "rsync", "/usr/bin/docker", "mosh") }
+func run(s ...string) {}
+EOF
+  run_check
+  expect_hits "$(hit internal/app/x.go:3 NG-container literal docker)" \
+    "$(hit internal/app/x.go:3 NG-fleet literal ssh)" \
+    "$(hit internal/app/x.go:4 NG-fleet literal scp)" \
+    "$(hit internal/app/x.go:4 NG-fleet literal rsync)" \
+    "$(hit internal/app/x.go:4 NG-container literal docker /usr/bin/docker)" \
+    "$(hit internal/app/x.go:4 NG-fleet literal mosh)"
+}
+
+case_literal_vizinhos() {
+  new_module
+  put internal/app/x.go <<'EOF'
+package x
+
+// run("docker") só em comentário
+/* run("podman")
+   run("kubectl") */ func h() { run(/* "nerdctl" */ "x") }
+func f() { run("sshd", "dockerd", "/usr/sbin/sshd", "Docker") } // "podman"
+func g() { run("dockerfile-lint", "mydocker", "docker-composer", "sshfs.sh") }
+func run(s ...string) {}
+EOF
+  run_check
+  expect_clean
+}
+
+# F04: cada palavra da string conta (espaço ou pontuação de shell), pelo
+# basename e sem .exe; .sock de container conta em qualquer lugar; escape
+# é decodificado antes.
+case_literal_palavras() {
+  new_module
+  put a/a.go <<'EOF'
+package a
+
+var a = []string{"docker compose up -d", "sh -c 'docker ps'", "docker.exe", "ssh.exe"}
+var b = []string{"./bin/docker", "C:\\tools\\podman.EXE", "--runtime=nerdctl"}
+var c = []string{"lxc", "lxd", "incus", "limactl", "colima"}
+var d = []string{"/var/run/docker.sock", "unix:///run/containerd/containerd.sock"}
+var e = []string{"\x64ocker", "\u0070odman", "\156erdctl", "\U0000006Bubectl", "a\tssh"}
+EOF
+  run_check
+  expect_hits "$(hit a/a.go:3 NG-container literal docker 'docker compose up -d')" \
+    "$(hit a/a.go:3 NG-container literal docker "sh -c 'docker ps'")" \
+    "$(hit a/a.go:3 NG-container literal docker docker.exe)" \
+    "$(hit a/a.go:3 NG-fleet literal ssh ssh.exe)" \
+    "$(hit a/a.go:4 NG-container literal docker ./bin/docker)" \
+    "$(hit a/a.go:4 NG-container literal podman 'C:\tools\podman.EXE')" \
+    "$(hit a/a.go:4 NG-container literal nerdctl --runtime=nerdctl)" \
+    "$(hit a/a.go:5 NG-container literal lxc)" \
+    "$(hit a/a.go:5 NG-container literal lxd)" \
+    "$(hit a/a.go:5 NG-container literal incus)" \
+    "$(hit a/a.go:5 NG-container literal limactl)" \
+    "$(hit a/a.go:5 NG-container literal colima)" \
+    "$(hit a/a.go:6 NG-container literal docker.sock /var/run/docker.sock)" \
+    "$(hit a/a.go:6 NG-container literal containerd.sock unix:///run/containerd/containerd.sock)" \
+    "$(hit a/a.go:7 NG-container literal docker)" \
+    "$(hit a/a.go:7 NG-container literal podman)" \
+    "$(hit a/a.go:7 NG-container literal nerdctl)" \
+    "$(hit a/a.go:7 NG-container literal kubectl)" \
+    "$(hit a/a.go:7 NG-fleet literal ssh 'a ssh')"
+}
+
+# O preâmbulo cgo é código C dentro de comentário: num arquivo cgo, o
+# comentário é lido como código. //go:generate é um comando, lido como
+# string.
+case_cgo_e_generate() {
+  new_module
+  put a/c.go <<'EOF'
+package a
+
+// #include <stdlib.h>
+// void f(void) { system("docker ps"); }
+/*
+void g(void) { system("podman ps"); }
+*/
+import "C"
+
+// system("kubectl") fora do preâmbulo também conta.
+EOF
+  printf 'package g\n\n//go:generate sh -c "nerdctl build ."\n// go:generate kubectl\n' | put g/g.go
+  run_check
+  expect_hits "$(hit a/c.go:4 NG-container literal docker 'docker ps')" \
+    "$(hit a/c.go:6 NG-container literal podman 'podman ps')" \
+    "$(hit a/c.go:10 NG-container literal kubectl)" \
+    "$(hit g/g.go:3 NG-container literal nerdctl 'sh -c "nerdctl build ."')"
+}
+
+# Go inválido fora do build: string sem fim na linha e string crua sem
+# fim no arquivo são lidas assim mesmo.
+case_string_sem_fim() {
+  new_module
+  put _x/u.go <<'EOF'
+package u
+
+var a = "docker
+var b = `
+podman
+EOF
+  run_check
+  expect_hits "$(hit _x/u.go:3 NG-container literal docker)" \
+    "$(hit _x/u.go:4 NG-container literal podman '?podman?')"
+}
+
+# Um import sem barra ("docker") não isenta a string igual dele.
+case_import_sem_barra() {
+  new_module
+  printf 'package a\n\nimport _ "docker"\n\nvar s = "docker"\n' | put a/a.go
+  run_check
+  expect_hits "$(hit a/a.go:3 NG-container literal docker)" "$(hit a/a.go:5 NG-container literal docker)"
+}
+
+# F09: literal conta também em _test.go; o nome de framework, não.
+case_literal_em_teste() {
+  new_module
+  printf 'package x\n\n// laravel\nvar s = "docker"\n' | put internal/app/x_test.go
+  run_check
+  expect_hits "$(hit internal/app/x_test.go:4 NG-container literal docker)"
+}
+
+# F07: código fora do build (pasta _x ou .x, build tag própria, testdata/
+# solto) é lido: import vira achado "fora do build", literal e framework
+# contam; string crua de várias linhas também.
+case_fora_do_build() {
+  new_module
+  printf 'package x\n\nimport _ "fyne.io/fyne"\n\nvar s = "docker"\n' | put _x/x.go
+  printf 'package y\n\n// artisan\nvar s = "podman"\n' | put .y/y.go
+  printf '//go:build mytag\n\npackage p\n\nimport _ "github.com/moby/moby"\n' | put p/t.go
+  put p/p.go <<'EOF'
+package p
+
+var s = `
+set -e
+kubectl apply
+`
+EOF
+  run_check
+  expect_hits "$(hit .y/y.go:3 NG-framework word artisan)" \
+    "$(hit .y/y.go:4 NG-container literal podman)" \
+    "$(hit _x/x.go:3 NG-gui fora fyne.io/fyne)" \
+    "$(hit _x/x.go:5 NG-container literal docker)" \
+    "$(hit p/p.go:3 NG-container literal kubectl '?set -e?kubectl apply?')" \
+    "$(hit p/t.go:5 NG-container fora github.com/moby/moby)"
+}
+
+# F07: estados do leitor (rune, escape, string crua) não escondem literal.
+case_estados_do_leitor() {
+  new_module
+  put s/s.go <<'EOF'
+package s
+
+func a() { c := '"'; run("docker", string(c)) }
+func b() { run("a\"b", "podman") }
+func c() { p := `/*`; run(p, "kubectl") }
+func run(s ...string) {}
+EOF
+  run_check
+  expect_hits "$(hit s/s.go:3 NG-container literal docker)" \
+    "$(hit s/s.go:4 NG-container literal podman)" \
+    "$(hit s/s.go:5 NG-container literal kubectl)"
+}
+
+case_literal; report "F04/F06 literal, basename e declaração indentada" $?
+case_literal_vizinhos; report "literal em comentário ou vizinho passa" $?
+case_literal_palavras; report "F04 palavra, basename, .exe, .sock e escape" $?
+case_cgo_e_generate; report "preâmbulo cgo e go:generate são lidos" $?
+case_string_sem_fim; report "string sem fim é lida" $?
+case_import_sem_barra; report "import sem barra não isenta literal" $?
+case_literal_em_teste; report "F09 literal conta em _test.go" $?
+case_fora_do_build; report "F07 código fora do build é lido" $?
+case_estados_do_leitor; report "F07 rune, escape e string crua" $?
+
+if [ "$FAILED" -ne 0 ]; then
+  exit 1
+fi
+exit 0
