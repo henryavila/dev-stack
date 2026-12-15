@@ -41,7 +41,11 @@
 #   - o que a tokenização não sabe medir é achado, nunca passa: `}` sem par e
 #     `{` que sobra no fim ("chaves desbalanceadas"), `$(` em string de aspas
 #     duplas ou here-string @"..."@ ("subexpressão em string"), aspas
-#     tipográficas “ ” ‘ ’ „ ‚ ‛ fora de comentário ("aspas tipográficas").
+#     tipográficas “ ” ‘ ’ „ ‚ ‛ fora de comentário ("aspas tipográficas");
+#   - `class`, `workflow` e `configuration` (sem caixa) no começo de instrução
+#     são achado "forma não reconhecida": os métodos de class e o corpo de
+#     workflow e configuration não são medidos (escolhida a opção mais
+#     simples; medir métodos pede parser).
 #   Limite conhecido: `#` colado no meio de um token (`a#b`) é lido como
 #   comentário.
 #
@@ -57,7 +61,8 @@ readonly MAX_FILE=400 MAX_FUNC=60 MAX_HOOK=150 MAX_CORE=15000
 # Programa awk: lê o arquivo no stdin e escreve um registro por linha,
 # separado por tab: L<n> (linhas), G (gerado), F<linha><corpo><nome>,
 # N<linha> (forma não reconhecida) e, no PowerShell, S<linha> ($( em string),
-# Q<linha> (aspas tipográficas) e B<linha> (chave sem par).
+# Q<linha> (aspas tipográficas), B<linha> (chave sem par) e C<linha> (class,
+# workflow ou configuration).
 read -r -d '' MEASURE_AWK << 'AWK' || :
   NR == 1 { sub(/^\357\273\277/, "") }
   { sub(/\r$/, ""); line[NR] = $0 }
@@ -123,6 +128,7 @@ read -r -d '' MEASURE_AWK << 'AWK' || :
         if (i in tq) printf "Q\t%d\n", i
         if (i in unb) printf "B\t%d\n", i
         low = tolower(code[i]); off = 0
+        if (low ~ /(^|[;{}|&(])[ \t]*(class|workflow|configuration)([ \t]|$)/) printf "C\t%d\n", i
         while (match(substr(low, off + 1), /(^|[;{}|&(])[ \t]*(function|filter)([ \t]|$)/)) {
           p = off + RSTART + RLENGTH
           off = p - 1
@@ -281,6 +287,7 @@ check_file() {
       S) finding "$label:$a: subexpressão em string não analisável" ;;
       Q) finding "$label:$a: aspas tipográficas não analisáveis" ;;
       B) finding "$label:$a: chaves desbalanceadas (forma não reconhecida)" ;;
+      C) finding "$label:$a: forma não reconhecida (class/workflow/configuration)" ;;
       N) finding "$label:$a: definição de função em forma não reconhecida" ;;
       X) fail_closed "saída inesperada do shfmt ao medir $label" ;;
       *) fail_closed "saída inesperada do awk ao medir $label" ;;
