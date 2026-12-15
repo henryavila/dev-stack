@@ -1,4 +1,4 @@
-# Gate da CI: o mesmo scripts/gate.sh que os hooks chamam.
+# Gate da CI: o mesmo scripts/gate.sh que os hooks chamam, com --ci.
 name: ci
 
 on:
@@ -22,6 +22,7 @@ jobs:
           path: .tools/cache
           key: tools-${{ runner.os }}-${{ hashFiles('scripts/tools.versions') }}
       - run: bash scripts/tools.sh
-      - run: bash scripts/gate.sh
-        env:
-          FORBIDDEN_TERMS: ${{ secrets.FORBIDDEN_TERMS }}
+      # Roda código do PR: nenhum segredo entra aqui. Os termos proibidos
+      # são conferidos pelo job terms-verifier (pull_request_target), com o
+      # verificador da base; por isso o --ci pula só o check-terms.
+      - run: bash scripts/gate.sh --ci

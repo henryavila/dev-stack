@@ -39,7 +39,7 @@ As regras por caminho do código nascem junto com o ADR de cada uma: as transver
 ## Comandos
 
 - `bash scripts/tools.sh`: instala em `.tools/` as ferramentas do gate, nas versões de `scripts/tools.versions`.
-- `bash scripts/gate.sh`: o gate inteiro (verificadores `check-*`, shellcheck, testes de `scripts/`, `go vet`, `go test`, `golangci-lint`); sai 0, 1 (achado) ou 2 (incompleto).
+- `bash scripts/gate.sh`: o gate inteiro (verificadores `check-*`, shellcheck, testes de `scripts/`, pacotes permitidos de `scripts/gate-packages.txt`, arquivos `.go` fora de todo build, `go vet` e `golangci-lint` para linux, darwin e windows, `go test` nativo); sai 0, 1 (achado) ou 2 (incompleto). `--ci` pula só o `check-terms`.
 - `bash scripts/install-hooks.sh`: aponta o `core.hooksPath` do clone para `scripts/hooks`.
 
-Os hooks (pre-commit e pre-push) e a CI (`.github/workflows/ci.yml`) chamam o mesmo `scripts/gate.sh`, sem passo próprio.
+Os hooks (pre-commit e pre-push) e a CI (`.github/workflows/ci.yml`) chamam o mesmo `scripts/gate.sh`, sem passo próprio. A CI passa `--ci`: roda código do PR, então não recebe segredo, e os termos proibidos ficam com o job terms-verifier (pull_request_target, verificador da base). Os hooks nunca passam `--ci`.

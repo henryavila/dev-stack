@@ -6,6 +6,8 @@
 #   1 se algum passo achou violação;
 #   0 se todos passaram.
 # Não escreve nada no repositório.
+# Uso: gate.sh [--ci]. Com --ci, pula só o check-terms, que na CI roda no job
+# terms-verifier (pull_request_target), com o verificador da base.
 set -euo pipefail
 unset CDPATH
 # Dentro de um hook o git exporta GIT_DIR e GIT_INDEX_FILE (absolutos numa
@@ -14,20 +16,30 @@ unset CDPATH
 unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY \
   GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_PREFIX GIT_NAMESPACE
 
-# Os verificadores ficam ao lado deste script: os testes copiam o gate.sh
-# para um repositório temporário com verificadores falsos.
+# A raiz sai do caminho do próprio script: os testes copiam o gate.sh para um
+# repositório temporário com verificadores falsos ao lado dele.
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+root="$(cd -- "$script_dir/.." && pwd -P)"
+tools="$root/.tools/bin"
 CHECKS=(check-terms.sh check-limits.sh check-coverage.sh check-nongoals.sh)
+GOOSES=(linux darwin windows)
+PACKAGES="$script_dir/gate-packages.txt"
 
-root=""
-tools=""
-go_pkgs=""
+ci=0
 go_status=0
+tracked_status=0
+sh_files=()
+test_files=()
+go_files=()
 step_names=()
 step_codes=()
 
 err() {
   printf 'gate: erro: %s\n' "$1" >&2
+}
+
+usage() {
+  echo "uso: gate.sh [--ci]" >&2
 }
 
 # Passo que já se sabe incompleto: só devolve o código.
@@ -66,95 +78,171 @@ check_step() { # <verificador>
   bash "$path"
 }
 
-# Lista, separada por NUL, os arquivos rastreados que casam com os pathspecs.
-tracked() { # <arquivo de saída> <pathspec...>
-  local out=$1
-  shift
-  if ! git ls-files -z -- "$@" > "$out"; then
+# Verdadeiro quando a primeira linha é um shebang de sh ou bash.
+shell_shebang() { # <arquivo>
+  local first
+  [[ -f "$1" && ! -L "$1" ]] || return 1
+  first="$(head -c 64 -- "$1" 2>/dev/null | head -n 1)" || return 1
+  [[ "$first" =~ ^#!(/bin/(ba)?sh|/usr/bin/env[[:space:]]+(ba)?sh)([[:space:]]|$) ]]
+}
+
+# Lê uma vez os arquivos rastreados e separa shell, testes e Go.
+load_tracked() {
+  local list f
+  local -a all=()
+  list="$(mktemp)" || { tracked_status=2; return 0; }
+  if ! git ls-files -z > "$list"; then
     err "git ls-files falhou; a lista de arquivos rastreados não é confiável"
-    return 2
+    rm -f "$list"
+    tracked_status=2
+    return 0
   fi
+  mapfile -d '' -t all < "$list"
+  rm -f "$list"
+  for f in "${all[@]}"; do
+    case "$f" in
+      *.sh | scripts/hooks/*) sh_files+=("$f") ;;
+      *.go) [[ "/$f" == */testdata/* ]] || go_files+=("$f") ;;
+      *) ! shell_shebang "$f" || sh_files+=("$f") ;;
+    esac
+    if [[ "$f" == scripts/*_test.sh && "$f" != scripts/*/* ]]; then
+      test_files+=("$f")
+    fi
+  done
 }
 
 # shellcheck disable=SC2329 # chamada por run_step, pelo nome
 shellcheck_step() {
-  local list status=0
-  local -a files=()
+  [[ "$tracked_status" -eq 0 ]] || return "$tracked_status"
   need_tool shellcheck || return 2
-  list="$(mktemp)"
-  tracked "$list" ':(glob)**/*.sh' ':(glob)scripts/hooks/*' || status=$?
-  if [[ "$status" -eq 0 ]]; then
-    mapfile -d '' -t files < <(sort -zu "$list")
-  fi
-  rm -f "$list"
-  [[ "$status" -eq 0 ]] || return "$status"
-  if [[ ${#files[@]} -eq 0 ]]; then
+  if [[ ${#sh_files[@]} -eq 0 ]]; then
     echo "nenhum arquivo shell rastreado"
     return 0
   fi
-  "$tools/shellcheck" -- "${files[@]}"
+  "$tools/shellcheck" -- "${sh_files[@]}"
 }
 
 test_steps() {
-  local list f status=0
-  local -a files=()
-  list="$(mktemp)"
-  tracked "$list" ':(glob)scripts/*_test.sh' || status=$?
-  if [[ "$status" -eq 0 ]]; then
-    mapfile -d '' -t files < "$list"
-  fi
-  rm -f "$list"
-  if [[ "$status" -ne 0 ]]; then
-    run_step "testes de scripts" failed "$status"
+  local f
+  if [[ "$tracked_status" -ne 0 ]]; then
+    run_step "testes de scripts" failed "$tracked_status"
     return 0
   fi
-  for f in "${files[@]}"; do
+  for f in "${test_files[@]}"; do
     run_step "teste $f" bash "$f"
   done
 }
 
-# Descobre uma vez os pacotes Go do módulo; os três passos Go usam o resultado.
-list_go_packages() {
-  local errfile
+# Pacote (pasta de .go rastreado) fora das raízes de scripts/gate-packages.txt
+# é achado: pacote novo exige ADR.
+# shellcheck disable=SC2329 # chamada por run_step, pelo nome
+packages_step() {
+  local f d e ok n=0
+  local -a roots=()
+  local -A dirs=()
+  [[ "$tracked_status" -eq 0 ]] || return "$tracked_status"
+  if [[ ! -f "$PACKAGES" ]]; then
+    err "lista de pacotes ausente: scripts/gate-packages.txt"
+    return 2
+  fi
+  mapfile -t roots < <(grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$' "$PACKAGES")
+  for f in "${go_files[@]}"; do
+    d="${f%/*}"
+    [[ "$d" != "$f" ]] || d="."
+    dirs["$d"]=1
+  done
+  for d in "${!dirs[@]}"; do
+    ok=0
+    for e in "${roots[@]}"; do
+      # shellcheck disable=SC2053 # a raiz é um padrão de glob (provider/*)
+      [[ "$d" == $e || "$d" == $e/* ]] && ok=1
+    done
+    [[ "$ok" -eq 1 ]] && continue
+    printf '%s: pacote fora de scripts/gate-packages.txt (pacote novo exige ADR)\n' "$d"
+    n=$((n + 1))
+  done
+  printf 'total: %d achado(s)\n' "$n"
+  [[ "$n" -eq 0 ]] || return 1
+}
+
+# Confere uma vez o ambiente Go; os passos Go usam o resultado.
+prepare_go() {
   if ! need_tool go; then
     go_status=2
-    return 0
-  fi
-  if [[ ! -f "$root/go.mod" ]]; then
+  elif [[ ! -f "$root/go.mod" ]]; then
     err "go.mod ausente na raiz do repositório"
     go_status=2
-    return 0
   fi
-  errfile="$(mktemp)"
-  go_pkgs="$("$tools/go" list ./... 2> "$errfile")" || go_status=$?
-  if [[ "$go_status" -ne 0 ]]; then
+}
+
+# go list para um GOOS; falha do go list é passo incompleto, nunca "vazio".
+# shellcheck disable=SC2329 # chamada pelos passos Go, que run_step chama
+go_list() { # <goos> <argumentos de go list...>
+  local goos=$1 out status=0 errfile
+  shift
+  errfile="$(mktemp)" || return 2
+  out="$(GOOS="$goos" "$tools/go" list "$@" 2> "$errfile")" || status=$?
+  if [[ "$status" -ne 0 ]]; then
     cat "$errfile" >&2
-    err "go list falhou (código $go_status)"
-    go_status=2
+    err "go list falhou para GOOS=$goos (código $status)"
   fi
   rm -f "$errfile"
+  [[ "$status" -eq 0 ]] || return 2
+  printf '%s' "$out"
 }
 
 # shellcheck disable=SC2329 # chamada por run_step, pelo nome
-go_step() { # <ferramenta> <argumentos...>
-  local tool=$1
-  shift
+go_step() { # <goos> <ferramenta> <argumentos...>
+  local goos=$1 tool=$2 pkgs
+  shift 2
   [[ "$go_status" -eq 0 ]] || return "$go_status"
-  if [[ -z "$go_pkgs" ]]; then
+  pkgs="$(go_list "$goos" ./...)" || return 2
+  if [[ -z "$pkgs" ]]; then
     echo "sem pacotes Go"
     return 0
   fi
   need_tool "$tool" || return 2
-  "$tools/$tool" "$@"
+  GOOS="$goos" "$tools/$tool" "$@"
 }
 
 # shellcheck disable=SC2329 # chamada por run_step, pelo nome
-lint_step() {
+lint_step() { # <goos>
   if [[ ! -f "$root/.golangci.yml" ]]; then
     err ".golangci.yml ausente na raiz do repositório"
     return 2
   fi
-  go_step golangci-lint run --config "$root/.golangci.yml" ./...
+  go_step "$1" golangci-lint run --config "$root/.golangci.yml" ./...
+}
+
+# Arquivo .go rastreado (fora de testdata/) que não entra no build de nenhum
+# GOOS é código que nunca é compilado, testado nem analisado.
+# shellcheck disable=SC2329 # chamada por run_step, pelo nome
+orphans_step() {
+  local goos out line f n=0 t="" field
+  local -A built=()
+  # Uma linha por arquivo que entra no build: <Dir>/<arquivo>.
+  for field in GoFiles CgoFiles TestGoFiles XTestGoFiles; do
+    t+="{{range .$field}}{{\$.Dir}}/{{.}}{{\"\\n\"}}{{end}}"
+  done
+  [[ "$tracked_status" -eq 0 ]] || return "$tracked_status"
+  if [[ ${#go_files[@]} -eq 0 ]]; then
+    echo "nenhum arquivo .go rastreado"
+    return 0
+  fi
+  [[ "$go_status" -eq 0 ]] || return "$go_status"
+  for goos in "${GOOSES[@]}"; do
+    out="$(go_list "$goos" -e -f "$t" ./...)" || return 2
+    while IFS= read -r line; do
+      [[ -z "$line" ]] || built["$line"]=1
+    done <<< "$out"
+  done
+  for f in "${go_files[@]}"; do
+    [[ -z "${built["$root/$f"]:-}" ]] || continue
+    printf '%s:1: arquivo .go fora de todo build (tag ou GOOS)\n' "$f"
+    n=$((n + 1))
+  done
+  printf 'total: %d achado(s)\n' "$n"
+  [[ "$n" -eq 0 ]] || return 1
 }
 
 summary() {
@@ -173,26 +261,60 @@ summary() {
   return "$final"
 }
 
+parse_args() {
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --ci) ci=1 ;;
+      -h | --help) usage; exit 0 ;;
+      *) usage; exit 2 ;;
+    esac
+    shift
+  done
+}
+
+checks() {
+  local c
+  for c in "${CHECKS[@]}"; do
+    if [[ "$ci" -eq 1 && "$c" == check-terms.sh ]]; then
+      printf '== %s\n' "$c"
+      echo "check-terms: SKIP (roda no job terms-verifier, pull_request_target)"
+      step_names+=("$c (SKIP, --ci)")
+      step_codes+=(0)
+      continue
+    fi
+    run_step "$c" check_step "$c"
+  done
+}
+
 main() {
-  local c final=0
-  if ! root="$(git rev-parse --show-toplevel 2>/dev/null)"; then
-    err "não é um repositório git; nada foi verificado"
+  local goos final=0 top=""
+  parse_args "$@"
+  top="$(git -C "$root" rev-parse --show-toplevel 2>/dev/null)" || true
+  if [[ "$top" != "$root" ]]; then
+    err "$root não é a raiz de um repositório git; nada foi verificado"
     exit 2
   fi
   cd -- "$root"
-  tools="$root/.tools/bin"
-  # Go e golangci-lint usam só o toolchain fixado, sem baixar outro.
-  export PATH="$tools:$PATH" GOTOOLCHAIN=local
+  # Só o toolchain fixado, sem configuração herdada do usuário: GOFLAGS,
+  # go env, go.work ou GOOS do chamador mudariam o que é verificado.
+  unset GOOS GOARCH
+  export PATH="$tools:$PATH" GOTOOLCHAIN=local GOFLAGS='' GOENV=off GOWORK=off
 
-  for c in "${CHECKS[@]}"; do
-    run_step "$c" check_step "$c"
-  done
+  checks
+  load_tracked
   run_step shellcheck shellcheck_step
   test_steps
-  list_go_packages
-  run_step "go vet" go_step go vet ./...
-  run_step "go test" go_step go test ./...
-  run_step golangci-lint lint_step
+  run_step "pacotes permitidos" packages_step
+  prepare_go
+  run_step "arquivos Go fora do build" orphans_step
+  for goos in "${GOOSES[@]}"; do
+    run_step "go vet ($goos)" go_step "$goos" go vet ./...
+  done
+  # GOOS vazio: o go test roda só no sistema nativo.
+  run_step "go test" go_step "" go test ./...
+  for goos in "${GOOSES[@]}"; do
+    run_step "golangci-lint ($goos)" lint_step "$goos"
+  done
   summary || final=$?
   exit "$final"
 }
