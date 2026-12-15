@@ -6,12 +6,18 @@
 
 ## Contexto
 
-Hook é o script de um `step` do projeto ou do catálogo (`catalog/`, `packs/`), rodado pelo devstack. No motor antigo, hooks eram detectados pelo nome do arquivo (`check.sh`, `install.sh`, `step.sh` e outros), carregados por `source` e devolviam itens por um canal lateral. O resultado:
+Hook é o script de um `step` do projeto ou do catálogo (`catalog/`, `packs/`), rodado pelo devstack. Os dois sistemas em bash que vieram antes mostram o que dá errado quando o hook não é processo.
 
-- o hook herdava funções, globais e o `set -x` de quem o chamou, e uma senha vazou no trace (AP-1);
-- 362 `source` e 93 globais `M_*` lidas fora da biblioteca: estado global de shell em toda parte (AP-2);
-- `cmd | grep -q` com `pipefail` dava falso negativo em cerca de metade dos casos (AP-12);
-- arquivos-deus de 1.500 linhas (AP-3).
+No motor antigo (`machine/` do App-A), hooks eram detectados pelo nome do arquivo (`check.sh`, `install.sh`, `step.sh` e outros), carregados por `source` e devolviam itens por um canal lateral:
+
+- o hook herdava funções, globais e o `set -x` de quem o chamou, e senhas vazaram no trace (AP-1);
+- 93 globais `M_*` eram lidas fora da biblioteca, e funções devolviam resultado por global (AP-2);
+- arquivos-deus de 1.500 linhas, como o `doctor.sh` (AP-3).
+
+No mesh, o mesmo estado global de shell:
+
+- 362 `source` e funções sem namespace: o `fail()` de uma biblioteca sobrescrevia o de outra (AP-2);
+- `cmd | grep -q` com `pipefail` dava falso negativo em cerca de metade dos casos (AP-12).
 
 O núcleo em Go resolve isso dentro do núcleo. O risco que sobra é o catálogo voltar a ser "hooks bash" como regra.
 
@@ -46,7 +52,7 @@ O núcleo em Go resolve isso dentro do núcleo. O risco que sobra é o catálogo
 - Cada hook paga o custo de um processo e de montar a entrada, e precisa emitir JSON válido.
 - O teto de 150 linhas empurra lógica grande para um driver em Go, que tem teste de contrato.
 - **Limite aceito:** os verificadores do gate só veem este repositório. Os hooks de projeto (`.devstack/steps/` da app-a, por exemplo) não passam pelo `check-limits` nem pelo shellcheck daqui; ficam com a CI do próprio projeto.
-- **Limite do `check-limits`:** ele mede o teto de 150 só em arquivos `.sh`. Um hook sob `catalog/` ou `packs/` sem extensão, com shebang, passa pelo shellcheck mas não pelo teto (ver "Em aberto").
+- **Limite dos verificadores:** o teto de 150 e o shellcheck escolhem os arquivos de jeitos diferentes, e um hook sem extensão ou com `.SH` escapa de um deles (ver "Em aberto" 5).
 
 ## Alternativas descartadas
 
@@ -58,7 +64,11 @@ O núcleo em Go resolve isso dentro do núcleo. O risco que sobra é o catálogo
 
 1. **Formato exato da entrada.** O escopo diz "env/JSON" sem fixar. Opções: (a) JSON no stdin, com um envelope versionado; (b) só variáveis `DEVSTACK_*`; (c) as duas. Recomendação: (a), com o mesmo número de schema da saída, e env só para o mínimo que o shell usa sem `jq` (pasta do projeto, id do step). Risco de (b): listas e mapas viram texto que cada hook reinterpreta.
 2. **Sudo no `run` e no `script`.** O escopo só fixa o `check` sem sudo. Opções: (a) nenhum hook chama sudo; o que precisa de privilégio vira driver, pelas regras de sudoers e polkit que o devstack instala; (b) o `run` pode chamar sudo. Recomendação: (a). Custo: alguns steps viram driver em Go. Risco de (b): o hook vira um caminho de elevação sem efeito declarado (ADR 0003).
-3. **Código fora de 0, 1 e 2.** Recomendação: o devstack trata qualquer outro código, morte por sinal ou timeout como 2, "não verificado", como o `scripts/gate.sh` já faz com os seus passos. Risco de tratar como 1: um hook que quebrou parece um achado real do projeto.
+3. **Código fora de 0, 1 e 2, morte por sinal e timeout.** Recomendação: o devstack trata os três como 2, "não verificado". O precedente cobre só parte disso: o `scripts/gate.sh` transforma em 2 todo código de passo fora de 0 e 1, e a morte por sinal chega a ele como 128+n, então cai nessa regra; o `gate.sh` não tem timeout. O timeout do hook vem da porta `Exec` (ADR 0010). Risco de tratar como 1: um hook que quebrou parece um achado real do projeto.
 4. **Saída que não é schema 1 válido.** Recomendação: o item sai 2 e a mensagem cita o hook; a saída bruta não é repetida, porque pode conter segredo.
-5. **Hook sem extensão `.sh` no teto de 150 linhas.** Opções: (a) exigir a extensão `.sh` em todo hook de `catalog/` e `packs/`; (b) estender o `check-limits` aos arquivos com shebang. Recomendação: (a), conferida pelo `check-limits` quando o primeiro hook entrar. Custo: uma regra a mais no verificador.
+5. **Extensão do hook e os dois verificadores.** O `check-limits` e o shellcheck do `gate.sh` escolhem os arquivos de jeitos diferentes, e cada um deixa escapar um caso:
+   - hook sem extensão, com shebang: passa pelo shellcheck, mas não pelo teto de 150 linhas, que só olha `.sh`;
+   - `catalog/x.SH`: leva o teto (o `check-limits` aceita `.sh` em qualquer caixa), mas escapa do shellcheck quando não tem shebang, porque o `gate.sh` casa `*.sh` com diferença de caixa e, fora disso, só pega o arquivo pelo shebang.
+
+   Opções: (a) exigir a extensão `.sh`, em minúsculas, em todo hook de `catalog/` e `packs/`; (b) alinhar os dois verificadores (teto também para arquivos com shebang, shellcheck também para `.SH`). Recomendação: (a), conferida pelo `check-limits` quando o primeiro hook entrar, porque um nome só fecha os dois buracos. Custo: uma regra a mais no verificador.
 6. **Hook de catálogo em PowerShell.** O escopo fala só de hook bash. Recomendação: não permitir até haver consumidor; a parte Windows fica no adaptador `wsl` (ADR 0009).
