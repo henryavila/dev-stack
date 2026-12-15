@@ -21,8 +21,9 @@
 #      verify-commit contra o .github/allowed_signers lido do commit base.
 #   R3 desligar controle sem ADR novo no mesmo PR (com ADR, segue para o R2).
 #   R4 job homônimo de um check dos verificadores fora do governance.yml.
-#   R5 estrutura nova (domain, raiz de host/provider, go.mod, pacote de topo)
-#      sem ADR novo e sem mudança em .claude/rules/*.md.
+#   R5 estrutura nova (domain, raiz de host/provider, go.mod ou go.work em
+#      qualquer pasta, pacote de topo, .go novo fora de internal/ e cmd/ ou em
+#      pasta _x/.x) sem ADR novo e sem mudança em .claude/rules/*.md.
 #
 # Detecção do R3, pelo diff, sem interpretar YAML de verdade:
 #   - job some: chave do primeiro nível sob "jobs:" de um workflow do base que
@@ -326,6 +327,21 @@ new_top_package() {
   ! printf '%s\n' "$names" | grep -E -c '\.go$' > /dev/null
 }
 
+# Estrutura que muda o que o go vê: módulo ou workspace (go.mod, go.work em
+# qualquer pasta) ou um .go novo fora de internal/ e cmd/, ou numa pasta que o
+# go ignora (_x, .x, também no nome do arquivo). testdata/ não conta: o build
+# e o lint não olham.
+structure_kind() { # <caminho> <status>
+  local p="$1"
+  case "${p##*/}" in
+    go.mod | go.work) return 0 ;;
+  esac
+  [ "$2" = A ] && [[ "$p" == *.go ]] || return 1
+  [[ "/$p" != */testdata/* ]] || return 1
+  [[ "$p" =~ ^(internal|cmd)/ ]] || return 0
+  [[ "/$p" == */[_.]* ]]
+}
+
 # R5 (escopo, "Governo do escopo"): estrutura nova exige ADR novo e regra
 # por caminho mudada no mesmo PR.
 rule_structure() {
@@ -334,7 +350,7 @@ rule_structure() {
     p="${RAW_PATH[i]}" s="${RAW_STATUS[i]}"
     [[ "$p" =~ $RULE_RE ]] && [[ "$s" == [AM] ]] && rule=1
     [ -z "$hit" ] || continue
-    if [[ "$p" == internal/domain/* || "$p" == go.mod ]] ||
+    if [[ "$p" == internal/domain/* ]] || structure_kind "$p" "$s" ||
       [[ "$p" =~ ^internal/(host|provider)/[^/]+\.go$ ]]; then
       hit="$p"
     elif [ "$s" = A ] && new_top_package "$p"; then
