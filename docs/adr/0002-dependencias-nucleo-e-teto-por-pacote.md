@@ -10,7 +10,7 @@ O motor antigo cresceu como arquivos-deus (AP-3: `site/sync.sh` com 1.600 linhas
 
 ## Decisão
 
-**Ferramenta.** As regras de importação são conferidas pelo `depguard`, dentro do `golangci-lint` fixado em `scripts/tools.versions`, com a configuração em `.golangci.yml`. O `go-arch-lint` não é usado. O `depguard` compara o caminho absoluto do arquivo e não se ancora na raiz do módulo; por isso o passo "pacotes permitidos" do `scripts/gate.sh` complementa o lint. Ele recusa a pasta com `.go` que não é uma raiz de `scripts/gate-packages.txt` nem fica abaixo de uma. O teste é `[[ "$d" == $e || "$d" == $e/* ]]`, e o `*` do bash casa `/`: toda raiz aceita qualquer subpasta. Na prática o passo recusa só pacote de topo novo (`internal/novo`, `cmd/outro`); `internal/provider/phpfpm`, `internal/app/novo` e `internal/domain/extra` passam. Ele não fecha a árvore de `internal/` (ver "Em aberto" 5).
+**Ferramenta.** As regras de importação são conferidas pelo `depguard`, dentro do `golangci-lint` fixado em `scripts/tools.versions`, com a configuração em `.golangci.yml`. O `go-arch-lint` não é usado. O `depguard` compara o caminho absoluto do arquivo e não se ancora na raiz do módulo; por isso o passo "pacotes permitidos" do `scripts/gate.sh` complementa o lint. Ele recusa a pasta com `.go` que não é uma raiz de `scripts/gate-packages.txt` nem fica abaixo de uma. O teste é `[[ "$d" == $e || "$d" == $e/* ]]`, e o `*` do bash casa `/`: toda raiz aceita qualquer subpasta. Na prática o passo recusa só pacote de topo novo (`internal/novo`, `cmd/outro`); `internal/provider/phpfpm`, `internal/app/novo` e `internal/domain/extra` passam. Hoje ele não fecha a árvore de `internal/`; a decisão de fechá-la está abaixo, em "Árvore fechada".
 
 **Tabela de importação** (código que não é teste). "`host`" é só a raiz `internal/host`; "`provider`" é só a raiz `internal/provider`.
 
@@ -30,7 +30,14 @@ O motor antigo cresceu como arquivos-deus (AP-3: `site/sync.sh` com 1.600 linhas
 
 - **Testes:** o `_test.go` de um pacote pode importar o que o pacote importa, o próprio pacote, os subpacotes dele e o `testkit`. Exceções: o `_test.go` da raiz `provider` não importa `provider/*`; o de `host` não importa `host/real`; os de `provider/*` e `platform/*` importam também qualquer `provider/*` e `platform/*`.
 - `catalog/` e `packs/` são dados, sem Go; só `config` os lê.
-- Pacote de topo novo só entra com ADR e com `scripts/gate-packages.txt` mudado no mesmo commit. Subpacote novo abaixo de uma raiz listada não é recusado hoje ("Em aberto" 5).
+- Pacote de topo novo só entra com ADR e com `scripts/gate-packages.txt` mudado no mesmo commit.
+
+**Árvore fechada** (decidido pelo operador em 2026-12-15, D05-28):
+- cada linha de `scripts/gate-packages.txt` vira um pacote exato, sem o casamento `$e/*` que aceita qualquer subpasta;
+- a lista nomeia os dez providers ([ADR 0001](0001-modelo-de-recursos-e-providers.md)), os três adaptadores (`platform/linux`, `platform/wsl`, `platform/macos`) e `ui/cli`;
+- subpacote novo, como pacote de topo novo, pede ADR e uma linha na lista no mesmo commit.
+
+**Ainda não implementado.** O passo "pacotes permitidos" continua com o casamento `$e/*` até o cartão "gate-packages exato". Até lá, subpacote novo abaixo de uma raiz listada não é recusado.
 
 **Núcleo.** É o Go de `internal/`, sem `_test.go`, sem `internal/testkit/` e sem código gerado. Gerado é o `.go` cuja primeira linha que não é vazia nem `//go:build` casa com `^// Code generated .* DO NOT EDIT\.$`. `cmd/` fica fora. Conta-se a linha do arquivo, com comentários e brancos.
 - **Teto total:** 15.000 linhas (decisão 19). Mudar o número exige ADR.
@@ -43,16 +50,19 @@ O motor antigo cresceu como arquivos-deus (AP-3: `site/sync.sh` com 1.600 linhas
 - **A UI não tem regra.** A CLI e a futura TUI consomem o mesmo fluxo de `Event` de `app`. O TTY é preservado: o motor nunca roda atrás de `| tee` (AP-13).
 - As demais regras de código têm ADR próprio: efeito declarado (ADR 0003), `Secret` (ADR 0004), hook bash como exceção (ADR 0005), um dono por arquivo de estado (ADR 0008).
 
+**Lints de AP-2, AP-5 e do motor atrás de `tee`** (decidido pelo operador em 2026-12-15, D05-27): entram num cartão de gate próprio, com fixtures negativas, na mesma leva do D06. O mesmo cartão traz os outros lints do D01 que faltam ([ADR 0014](0014-gate-unico-e-ferramentas-fixadas.md)). **Ainda não implementado:** até esse cartão, nenhum lint confere essas três regras.
+
 ## Como é verificado
 
 | O quê | Verificador | Situação |
 |---|---|---|
 | Tabela de importação | `depguard` no `golangci-lint`, para GOOS `linux`, `darwin` e `windows` | existe |
 | Fixtures da tabela | `scripts/depguard_test.sh`: o grafo permitido passa e cada importação proibida falha pela regra certa | existe |
-| Pacote de topo novo | passo "pacotes permitidos" do `scripts/gate.sh` | existe; subpacote novo passa ("Em aberto" 5) |
+| Pacote de topo novo | passo "pacotes permitidos" do `scripts/gate.sh` | existe |
+| Subpacote novo (árvore fechada, D05-28) | o mesmo passo, com pacote exato | não existe; hoje o subpacote novo passa. Entra no cartão "gate-packages exato" |
 | Teto total do núcleo | `scripts/check-limits.sh` (`MAX_CORE=15000`) | existe |
 | Teto por pacote | — | não existe; entra com a decisão em aberto |
-| AP-2, AP-5, motor atrás de `tee` | lint | não existe; ver "Em aberto" |
+| AP-2, AP-5, motor atrás de `tee` | lint com fixture negativa | não existe; entra no cartão de lints com o D06 (D05-27) |
 | Fonte única | job da CI que regenera e compara | não existe; deve nascer no cartão que criar o primeiro gerador (o schema do `config`, no D12, é o primeiro previsto) |
 
 ## Consequências
@@ -61,6 +71,7 @@ O motor antigo cresceu como arquivos-deus (AP-3: `site/sync.sh` com 1.600 linhas
 - Trocar a implementação real (`host/real`) ou o adaptador de plataforma não toca `app` nem os providers.
 - Um provider não reutiliza código de outro: código comum vai para `domain` ou vira cartão próprio (AP-4).
 - O `depguard` só vê importação; acoplamento por dado (o mesmo caminho escrito em dois pacotes) fica com o lint do AP-14 (ADR 0008).
+- Com a árvore fechada, todo subpacote novo custa um ADR e uma linha na lista, inclusive os internos legítimos.
 - Um `.go` escrito à mão com o cabeçalho de gerado forjado foge do núcleo e dos limites. Ver "Em aberto".
 
 ## Alternativas descartadas
@@ -68,6 +79,8 @@ O motor antigo cresceu como arquivos-deus (AP-3: `site/sync.sh` com 1.600 linhas
 - **`go-arch-lint`:** mais uma ferramenta a fixar e manter; o `depguard` já vem no `golangci-lint` do gate e cobre a tabela.
 - **Só convenção, sem lint:** o mesh mostrou que regra sem verificador decai.
 - **Teto só por arquivo:** 400 linhas por arquivo não impedem um pacote de engolir o orçamento inteiro.
+- **Manter a árvore de `internal/` aberta abaixo das raízes listadas** (D05-28): custo zero, mas um `provider/phpfpm` (tipo sem ADR) ou um subpacote de `domain` entraria sem achado. A revisão do escopo já tinha achado um tipo sem provider (`worker`) e um provider sem tipo (`phpfpm`).
+- **Cada lint chegar com o primeiro código que ele vigia** (D05-27): o código nasceria fora da regra e o lint chegaria com dívida.
 
 ## Em aberto
 
@@ -89,7 +102,5 @@ O motor antigo cresceu como arquivos-deus (AP-3: `site/sync.sh` com 1.600 linhas
    | `ui/*` | 600 | só a CLI até o M4 |
 
    Opções: (a) só o total, como hoje: custo zero, risco de um pacote crescer às custas dos outros sem sinal; (b) a tabela acima, conferida pelo `check-limits.sh`: custo de um ADR por ajuste, risco de os números serem chutes (não há base medida); (c) tetos por grupo (puros, adaptadores, `app`+`ui`): meio-termo. **Recomendação:** (b), revista por ADR no fim do M1 com os números medidos.
-2. **Lints de AP-2, AP-5 e do motor atrás de `tee`.** O escopo os põe no D01, que fechou sem eles porque não havia Go de produto. Recomendação: um cartão de gate antes do D12, de preferência junto ao D06, que cria os primeiros pacotes. Risco de esperar: o primeiro código de núcleo entra sem eles.
-3. **`app` importa `domain`.** O `.golangci.yml` já permite, porque os casos de uso usam os tipos de `domain`. A tabela do escopo, seguida na Decisão acima, não cita `domain` na linha de `app`: código e escopo divergem. Recomendação: aceitar e incluir `domain` na linha de `app` ao aceitar este ADR. Alternativa: tirar a permissão do `.golangci.yml`, o que obrigaria `app` a não tocar nos tipos que ele mesmo orquestra.
-4. **Cabeçalho de gerado forjado.** Recomendação: o gerador vive no repositório e o gate confere que todo `.go` com o cabeçalho é reproduzido por ele. Custo: um passo a mais no job de fonte única.
-5. **Fechar a árvore de `internal/`.** O escopo exige ADR para pacote de topo novo, para mudança em `internal/domain/**` e nos `.go` da raiz de `internal/host/` e de `internal/provider/`, e para o `go.mod`. Não exige para subpacote novo, e o gate não o recusa. Opções: (a) manter: custo zero; risco de um `provider/phpfpm` (tipo sem ADR, ADR 0001) ou de um subpacote de `domain` entrar sem achado. O `depguard` continua conferindo as importações dele. (b) fechar: cada linha de `scripts/gate-packages.txt` vira um pacote exato, sem `$e/*`, e a lista nomeia os dez providers, os três adaptadores e `ui/cli`; subpacote novo pede ADR. Custo: um ADR e uma linha na lista por subpacote, inclusive os internos legítimos. **Recomendação:** (b), porque a revisão do escopo já achou um tipo sem provider (`worker`) e um provider sem tipo (`phpfpm`).
+2. **`app` importa `domain`.** O `.golangci.yml` já permite, porque os casos de uso usam os tipos de `domain`. A tabela do escopo, seguida na Decisão acima, não cita `domain` na linha de `app`: código e escopo divergem. Recomendação: aceitar e incluir `domain` na linha de `app` ao aceitar este ADR. Alternativa: tirar a permissão do `.golangci.yml`, o que obrigaria `app` a não tocar nos tipos que ele mesmo orquestra.
+3. **Cabeçalho de gerado forjado.** Recomendação: o gerador vive no repositório e o gate confere que todo `.go` com o cabeçalho é reproduzido por ele. Custo: um passo a mais no job de fonte única.

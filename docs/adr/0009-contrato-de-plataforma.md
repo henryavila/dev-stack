@@ -32,6 +32,7 @@ A primeira plataforma a provar é o WSL, mas o `wsl` não é um sistema à parte
 - Linux nativo como plataforma de desenvolvimento (CA nos navegadores, hosts e firewall locais) e o Mac completo ficam para depois. São não-objetivos até lá (`docs/SPEC.md`).
 - **Partes Windows do `wsl`** (entregues no D14, a partir do comportamento do `machine/`, com nomes próprios da devstack): tarefa SYSTEM com SHA e heartbeat, com script e hash numa pasta que só o administrador escreve; hosts limitado a `.test`; CA no Root do Windows; firewall e `.wslconfig`; binfmt do WSLInterop e caminho absoluto do `powershell.exe`.
 - **Isolamento:** nenhum código fora de `internal/platform/` testa o nome da plataforma nem escreve um caminho absoluto do sistema. Units do systemd, launchd e caminhos do sistema nunca aparecem no modelo de recursos (ADR 0001).
+- **Lints de plataforma e de caminho absoluto** (decidido pelo operador em 2026-12-15, D05-27): os dois ficam proibidos fora de `internal/platform/`. Fora dessa pasta, o lint recusa comparação com `runtime.GOOS` ou com o nome de uma plataforma, e string literal com caminho absoluto do sistema (`/etc`, `/usr`, `/var`, `/run`, `/lib`, `/opt`). Os lints entram num cartão de gate próprio, com fixtures negativas, na mesma leva do D06, junto com os outros lints do D01 ([ADR 0014](0014-gate-unico-e-ferramentas-fixadas.md)). **Ainda não implementado:** até esse cartão, o isolamento depende só de revisão.
 - Um adaptador não importa outro adaptador nem um provider; um provider não importa um adaptador ([ADR 0002](0002-dependencias-nucleo-e-teto-por-pacote.md)).
 
 ## Como é verificado
@@ -39,8 +40,8 @@ A primeira plataforma a provar é o WSL, mas o `wsl` não é um sistema à parte
 | O quê | Verificador | Situação |
 |---|---|---|
 | Adaptador isolado de providers e de outros adaptadores | `depguard` (regra `adapters`) e `scripts/depguard_test.sh` | existe |
-| Nome de plataforma fora de `platform/` | lint de plataforma | não existe; ver "Em aberto" 4 |
-| Caminho absoluto fora de `platform/` | lint de caminho absoluto | não existe; ver "Em aberto" 4 |
+| Nome de plataforma fora de `platform/` | lint de plataforma | não existe; entra no cartão de lints com o D06 (D05-27) |
+| Caminho absoluto fora de `platform/` | lint de caminho absoluto | não existe; entra no cartão de lints com o D06 (D05-27) |
 | Adaptador igual ao real | contrato fake × real (ADR 0012): `linux` no container, partes Windows na VM do e2e WSL | nasce no D07, D11 e D14 |
 | `macos` não suportado | teste de unidade do adaptador | não existe; nenhum cartão o nomeia (recomendação: D14, com os outros adaptadores) |
 
@@ -49,6 +50,7 @@ A primeira plataforma a provar é o WSL, mas o `wsl` não é um sistema à parte
 - O adaptador do Mac é um pacote novo atrás da mesma porta, sem mudar providers nem `app`.
 - O preflight de prod reaproveita o `linux` sem código próprio, só com o executor de leitura.
 - Toda parte Windows tem fake no `testkit` e contrato contra o real na VM; isso custa a VM do e2e WSL (ADR 0012).
+- Os lints de plataforma e de caminho absoluto pedem manter a lista de prefixos. O teste fica fora do lint, para não dar falso positivo; um caminho montado em tempo de execução escapa e fica com a revisão.
 - A distro dos agentes tem interop e automount do Windows desligados (decisão 25): lá, as partes Windows do `wsl` não alcançam o Windows. Ver "Em aberto" 3.
 
 ## Alternativas descartadas
@@ -62,4 +64,3 @@ A primeira plataforma a provar é o WSL, mas o `wsl` não é um sistema à parte
 1. **Como o `wsl` é "o `linux` mais as partes Windows".** O `.golangci.yml` proíbe `platform/wsl` de importar `platform/linux`, e o `scripts/depguard_test.sh` tem uma fixture que exige essa falha. O escopo não diz o mecanismo. Opções: (a) composição no `cmd`: o `wsl` recebe pelo construtor um `Platform` (o `linux`) e delega a ele o que não é Windows. Custo: o contrato precisa expor tudo o que o `wsl` delega. Risco: baixo, e o lint fica como está. (b) liberar a importação `platform/wsl` → `platform/linux` no `depguard`. Custo: mudar a regra e a fixture por ADR. Risco: abre caminho para adaptadores se acoplarem. **Recomendação:** (a).
 2. **O que é "não suportado" no `macos`.** O escopo não fixa o código de saída. Recomendação: toda operação do `macos` devolve um erro tipado de `domain`, que a CLI traduz pelo ADR 0006 para o código 1 com a mensagem "plataforma não suportada", antes de qualquer efeito. Alternativa: código 2 ("não verificado"), que confundiria falta de suporte com verificação incompleta.
 3. **Detecção da plataforma e WSL sem interop.** O escopo não diz como o `cmd` escolhe o adaptador nem o que o `wsl` faz quando o interop está desligado. Recomendação: o `cmd` detecta o WSL pelo kernel, sem depender do interop; sem interop, as partes Windows saem "não verificado" (código 2) no `check` e o `install` para antes de aplicá-las. Risco de não decidir: o adaptador errado escolhido em silêncio dentro da distro dos agentes.
-4. **Lints de plataforma e de caminho absoluto.** O escopo os põe no D01, que fechou sem eles porque não havia Go de produto. Recomendação: entregá-los no mesmo cartão de gate dos lints de AP-2 e AP-5 ([ADR 0002](0002-dependencias-nucleo-e-teto-por-pacote.md), "Em aberto" 2), antes dos primeiros providers (D13) e adaptadores (D14). Fora de `internal/platform/`, o lint recusa comparação com `runtime.GOOS` ou com o nome de uma plataforma e string literal com caminho absoluto do sistema (`/etc`, `/usr`, `/var`, `/run`, `/lib`, `/opt`). Custo: manter a lista de prefixos. Risco: falso positivo em teste, que fica fora do lint; um caminho montado em tempo de execução escapa e fica com a revisão.

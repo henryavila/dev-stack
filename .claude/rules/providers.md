@@ -14,7 +14,7 @@ Vale ao escrever ou mudar tipo de `domain`, provider, adaptador de plataforma, p
 | Decisão | ADR |
 |---|---|
 | Em `domain`, defina `Effect` uma vez, como tipo enumerado com `read`, `create`, `start`, `rewrite` e `destructive` | [0003](../../docs/adr/0003-efeitos-executor-so-leitura-e-sandbox.md) |
-| Em `domain`, defina `Secret` sem `String()`, mascarado em log e erro | [0004](../../docs/adr/0004-tipo-secret.md) |
+| Em `domain`, defina `Secret` sem `String()`, com máscara fixa em `fmt` e `slog`, `MarshalJSON`/`MarshalText` que falham e o valor lido só por um método de nome único | [0004](../../docs/adr/0004-tipo-secret.md) |
 | Dê `Effect` a toda `Action`: `read`, `create`, `start`, `rewrite` ou `destructive`, pelo tipo de `domain`, nunca por string | [0003](../../docs/adr/0003-efeitos-executor-so-leitura-e-sandbox.md) |
 | Chame `Apply` só pelo executor, que filtra os efeitos permitidos pelo comando | [0003](../../docs/adr/0003-efeitos-executor-so-leitura-e-sandbox.md) |
 | Prove no contrato do `testkit` que `read` deixa o fake igual | [0003](../../docs/adr/0003-efeitos-executor-so-leitura-e-sandbox.md) |

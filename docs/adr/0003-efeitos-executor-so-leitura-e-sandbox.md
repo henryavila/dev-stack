@@ -25,7 +25,7 @@ O devstack segue o ciclo desejado → observado → plano → aplicar. Duas cois
    | `rewrite` | muda um recurso que já existe | `ALTER USER` quando a senha do banco diverge |
    | `destructive` | remove recurso ou dado | remoção do que o devstack criou |
 
-2. `Apply` só é chamado pelo executor. O executor recebe o conjunto de efeitos que o comando permite e recusa a ação com efeito fora dele. O escopo fixa o conjunto só para o `doctor --fix` (item 3) e para o `check` (itens 5 e 6); os outros comandos estão em "Em aberto" 7.
+2. `Apply` só é chamado pelo executor. O executor recebe o conjunto de efeitos que o comando permite e recusa a ação com efeito fora dele. O escopo fixa o conjunto só para o `doctor --fix` (item 3) e para o `check` (itens 5 e 6); os outros comandos estão em "Em aberto" 6.
 3. `doctor --fix` só aplica `start`. Nunca aplica `create`, `rewrite` nem `destructive`. Ampliar esse conjunto exige ADR novo.
 4. Ação `destructive` nunca roda sozinha numa retomada de `install` (ADR 0010).
 
@@ -47,6 +47,8 @@ O devstack segue o ciclo desejado → observado → plano → aplicar. Duas cois
 9. O `doctor` do projeto só roda no `check` se o projeto declarar `doctor.read_only = true`.
 10. **Sem `bwrap` usável**, o código do projeto não roda e o item sai "não verificado", com o código 2 ([0006](0006-saida-schema-1-e-codigos-de-saida.md)). A CI trata o código 2 como falha.
 
+**Lint do vocabulário de `Effect`** (decidido pelo operador em 2026-12-15, D05-27): o lint de AP-5, que recusa literal solto no lugar do tipo, entra num cartão de gate próprio, com fixtures negativas, na mesma leva do D06, junto com os outros lints do D01 ([ADR 0014](0014-gate-unico-e-ferramentas-fixadas.md)). **Ainda não implementado:** até esse cartão, nenhum lint confere o vocabulário.
+
 **O que o devstack garante:** o `check` não muda arquivos, serviços nem pacotes do host. Os dados do banco ficam sob o contrato do projeto, que declara `doctor.read_only`.
 
 ## Como é verificado
@@ -54,7 +56,7 @@ O devstack segue o ciclo desejado → observado → plano → aplicar. Duas cois
 | O quê | Verificador | Situação |
 |---|---|---|
 | Toda ação `read` deixa o fake igual; toda ação que muda o fake declara outro efeito | teste de contrato no harness do `testkit` | não existe; o harness nasce no D06 e roda em cada provider do D13 em diante |
-| Vocabulário de `Effect` sem literal solto | lint de AP-5 | não existe; ver "Em aberto" |
+| Vocabulário de `Effect` sem literal solto | lint de AP-5 | não existe; entra no cartão de lints com o D06 (D05-27) |
 | Estado do host igual antes e depois do `check` | A11: parte 1 (providers do M1), parte 2 (`step.check` e `doctor` no `bwrap`, sem `bwrap` sai 2) e parte 3 (`check --profile=prod` não roda código do projeto) | M1, M3 e M4 |
 | `destructive` não roda sozinho na retomada | A18 | M1 |
 | `bwrap` funciona no container do e2e | hello do D07 (sem `bwrap`, o hello falha) | D07 |
@@ -83,8 +85,7 @@ O devstack segue o ciclo desejado → observado → plano → aplicar. Duas cois
 3. **Formato da declaração dos comandos de observação.** O escopo diz que cada provider declara os seus, sem dizer como. Recomendação: uma lista de programas e prefixos de argumentos, entregue no construtor do `Exec` só leitura, decidida no D06. Risco de deixar para cada provider: cada um inventa um formato (AP-4).
 4. **`Observe` com portas só leitura também no `install`.** O escopo exige isso no `check` e em prod. Recomendação: a interface de provider entrega ao `Observe` só portas de leitura em todos os comandos. Custo: nenhum além do D06. Risco de não fazer: um `Observe` que escreve passa no `install` e só quebra no `check`.
 5. **Como garantir que toda `Action` tem `Effect`.** Opções: (a) o valor zero de `Effect` é inválido e o executor recusa a ação com ele; (b) construtor obrigatório de `Action`. Recomendação: (a), com teste no D06. Risco de (b): uma `Action` montada como literal escapa.
-6. **Cartão do lint de AP-5.** O escopo põe o lint no D01, que fechou sem ele porque ainda não havia Go. Recomendação: entra com o D06, junto do tipo `Effect`.
-7. **Efeitos permitidos por comando.** O escopo só fixa o `doctor --fix` e o `check`. Recomendação:
+6. **Efeitos permitidos por comando.** O escopo só fixa o `doctor --fix` e o `check`. Recomendação:
 
    | Comando | Efeitos permitidos | Observação |
    |---|---|---|

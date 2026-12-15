@@ -31,8 +31,15 @@ Este ADR registra, depois do fato, o verificador que já está na `main`: `scrip
 **Caminhos de governança (R2), sem diferença de caixa** (`scripts/governance/paths.sh`):
 - pastas e arquivos na raiz: `.github/`, `scripts/`, `docs/adr/`, `docs/consumers.md`, `.mcp.json`, `.golangci.*`;
 - em qualquer pasta: `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `GEMINI.md`, `opencode.json`, `opencode.jsonc`, `.cursorrules`, `.windsurfrules`, `.shellcheckrc`, `.gitattributes`, e as pastas `.claude/`, `.opencode/`, `.codex/`, `.gemini/`, `.cursor/`.
+- **`.ai/memory/` inteira** (decidido pelo operador em 2026-12-15, D05-06): o harness carrega a memória em toda sessão, e o `antipatterns.md` é consultado pelas regras. **Ainda não implementado:** o `scripts/governance/paths.sh` não tem a pasta, e a memória continua mudando sem assinatura até o cartão "check-governance".
 
 **Aprovação assinada (R2).** Todo cabeçalho `gpgsig` do head tem de ser assinatura SSH (PGP e X.509 não valem), e o head passa em `git verify-commit` contra o `.github/allowed_signers` lido do commit **base**, nunca do PR. Um commit empurrado depois da aprovação muda o head e a invalida. O operador aprova com um commit vazio assinado no topo da branch (fluxo em `docs/signing.md` e no ADR 0018); o merge é merge commit e leva esse commit à `main` como está. O verificador confere a assinatura do head, não que ele seja vazio.
+
+**Configuração fora do repositório** (decidido pelo operador em 2026-12-15, D05-01). Sem ela o verificador roda, mas não bloqueia nada. O orquestrador prepara um passo a passo para o operador com:
+- o commit do `.github/allowed_signers` com a chave principal e a de reserva;
+- o ruleset da `main` com os checks obrigatórios `governance-verifier`, `terms-verifier` e `gate`, só merge commit, branch atualizada e a origem dos checks fixada no app do GitHub Actions, para um status publicado por outro token não satisfazer o check.
+
+Quem liga é o operador, e só depois que a sonda do vsock passar ([ADR 0019](0019-distro-dos-agentes.md), D05-16). **Ainda não feito:** hoje o `.github/allowed_signers` não existe, o ruleset não está ligado e todo PR que toca governança sai `allowed-signers-ausente`.
 
 **O que o R3 detecta** (`scripts/governance/controls.sh` e `disabling-lines.tsv`):
 - job de um workflow da base que some do merge (arquivo apagado ou renomeado conta);
@@ -52,8 +59,9 @@ Este ADR registra, depois do fato, o verificador que já está na `main`: `scrip
 
 ## Consequências
 
-- Um agente sem admin não consegue pôr na `main` mudança de governança nem afrouxar controle: falta a assinatura, que só o token de hardware do operador produz.
+- Um agente sem admin não consegue pôr na `main` mudança de governança nem afrouxar controle: falta a assinatura, que só o token de hardware do operador produz. Isso só vale depois que o operador gravar o `.github/allowed_signers` e ligar o ruleset (D05-01); até lá, o verificador roda e não bloqueia.
 - Toda mudança em `scripts/` pede aprovação assinada, inclusive as que não mexem no gate. É o preço de uma lista simples.
+- Com `.ai/memory/` na lista (D05-06), cada atualização de status pede uma aprovação assinada. O status muda uma vez por fase, e as levas já pedem assinatura por tocarem `scripts/`.
 - O R3 lê o diff, não interpreta YAML nem shell. Não pega: continuação de `if: >-` de várias linhas, `.SkipNow` passado como valor, passo apagado de dentro de um job, `on:` ou `paths-ignore` que impedem o workflow de rodar, `exit 0` novo no `gate.sh`, mudança nos scripts que o `gate.sh` chama, limite afrouxado no `.golangci`, config de lint em `.toml`/`.json`, build tag nunca ligada além de `ignore`, `.go` em `testdata/`, e job criado por matriz ou workflow reutilizável com nome calculado. Quase tudo isso fica em `scripts/` ou `.github/` e cai no R2.
 - O resultado vale para a base do momento do check. Sem branch atualizada no ruleset, um PR verde contra uma base velha entra numa `main` que já mudou.
 - O primeiro `.github/allowed_signers` não tem como ser conferido: a confiança vem de ser o operador quem o grava, antes do ruleset.
@@ -63,28 +71,21 @@ Este ADR registra, depois do fato, o verificador que já está na `main`: `scrip
 - **Revisão obrigatória no ruleset:** o GitHub não deixa o autor aprovar o próprio PR, e há um colaborador só.
 - **Verificador em `pull_request`:** rodaria o código do PR, que poderia reescrever o próprio verificador.
 - **`allowed_signers` lido do PR:** o PR poderia trazer a própria chave.
+- **Só `MEMORY.md` e `antipatterns.md` como governança** (D05-06): um tópico novo, apontado pelo índice, passaria sem assinatura até o índice mudar.
+- **Deixar `.ai/memory/` fora da governança** (D05-06): o agente poderia reescrever sem assinatura a instrução que carrega em toda sessão.
 - **Parser de YAML completo:** dependência nova no verificador; o leitor por linha recusa o que não entende, o que basta.
 
 ## Em aberto
 
-1. **`.ai/memory/` como caminho de governança.** Hoje não é: a memória muda sem assinatura, embora o harness a carregue em toda sessão e o `antipatterns.md` seja consultado pelas regras.
-   - (a) incluir `.ai/memory/`: protege o que o agente lê como instrução; custa uma aprovação assinada a cada atualização de status.
-   - (b) incluir só `MEMORY.md` e `antipatterns.md`: custo menor; o risco é um tópico novo, apontado pelo índice, passar sem assinatura até o índice mudar.
-   - (c) deixar fora: sem custo; o agente pode reescrever instrução carregada em toda sessão.
-   - **Recomendação:** (a). O status muda uma vez por fase, e as levas já pedem assinatura por tocarem `scripts/`.
-2. **"Disable justificado".** Hoje toda linha nova `# shellcheck disable=` em shell de qualquer pasta pede ADR novo (R3), inclusive o `SC2329` de função chamada por trap, que o código usa em vários scripts.
+1. **"Disable justificado".** Hoje toda linha nova `# shellcheck disable=` em shell de qualquer pasta pede ADR novo (R3), inclusive o `SC2329` de função chamada por trap, que o código usa em vários scripts.
    - (a) manter: nenhum furo; um ADR por diretiva é desproporcional.
    - (b) lista de códigos permitidos, na `main` em `scripts/governance/`, aceitos só com comentário de motivo na mesma linha; o resto pede ADR.
    - (c) aceitar qualquer código com comentário: o R3 deixa de valer para shell.
    - **Recomendação:** (b), começando só com o `SC2329`. Custo: manter a lista; risco: um código da lista usado para esconder outra coisa.
-3. **Configuração fora do repositório** (sem ela o verificador roda, mas não bloqueia nada):
-   - commitar o `.github/allowed_signers` com a chave principal e a de reserva. Hoje ele não existe, e todo PR que toca governança sai `allowed-signers-ausente`;
-   - ligar o ruleset da `main`: checks obrigatórios `governance-verifier`, `terms-verifier` e `gate`; só merge commit;
-   - fixar a origem dos checks no app do GitHub Actions, para um status publicado por outro token não satisfazer o check;
-   - exigir branch atualizada ou usar fila de merge. **Recomendação:** branch atualizada. O `governance.yml` e o `ci.yml` não escutam `merge_group`, então na fila os checks obrigatórios ficariam pendentes; usar a fila pede mudar os dois workflows antes.
-4. **Falsos positivos aceitos do R4:** `needs: [` de várias linhas com o `]` no nível das chaves do corpo do job, e `name:` de job com `\` em aspas duplas, saem `yaml-nao-suportado`. **Recomendação:** aceitar; o autor reescreve a linha (lista numa linha só ou em bloco, aspas simples). Ensinar o leitor amplia a superfície de desvio.
-5. **Head vazio.** O escopo fala em commit vazio assinado, e o verificador aceita qualquer head assinado. (a) manter: só o operador assina, e um commit dele com conteúdo também é dele; (b) exigir que a árvore do head seja a do pai: fecha o caso de o operador assinar sem querer um commit com conteúdo, ao custo de uma regra a mais. **Recomendação:** (a), com o fluxo do `docs/signing.md` (`git commit-tree -S` com a árvore do topo revisado), que já produz o commit vazio.
-6. **Divergências entre o escopo e o código**, uma por linha, com a recomendação de manter ou não o código:
+2. **Branch atualizada ou fila de merge.** Exigir branch atualizada no ruleset ou usar fila de merge. **Recomendação:** branch atualizada. O `governance.yml` e o `ci.yml` não escutam `merge_group`, então na fila os checks obrigatórios ficariam pendentes; usar a fila pede mudar os dois workflows antes. O passo a passo do D05-01 já segue a recomendação; o item continua aberto até o operador decidir o D05-02.
+3. **Falsos positivos aceitos do R4:** `needs: [` de várias linhas com o `]` no nível das chaves do corpo do job, e `name:` de job com `\` em aspas duplas, saem `yaml-nao-suportado`. **Recomendação:** aceitar; o autor reescreve a linha (lista numa linha só ou em bloco, aspas simples). Ensinar o leitor amplia a superfície de desvio.
+4. **Head vazio.** O escopo fala em commit vazio assinado, e o verificador aceita qualquer head assinado. (a) manter: só o operador assina, e um commit dele com conteúdo também é dele; (b) exigir que a árvore do head seja a do pai: fecha o caso de o operador assinar sem querer um commit com conteúdo, ao custo de uma regra a mais. **Recomendação:** (a), com o fluxo do `docs/signing.md` (`git commit-tree -S` com a árvore do topo revisado), que já produz o commit vazio.
+5. **Divergências entre o escopo e o código**, uma por linha, com a recomendação de manter ou não o código:
    - **Dois nomes reservados, contra um.** O escopo fala no nome único do check do verificador; o R4 reserva `governance-verifier` e `terms-verifier`. **Manter o código:** o `terms-verifier` também é check obrigatório da `main` e precisa da mesma proteção; o escopo é que deve passar a dizer "os nomes".
    - **Caminhos de governança mais amplos.** O escopo diz "scripts e configurações de gate e lint" e `.claude/`, `CLAUDE.md`, `AGENTS.md`; o código protege `scripts/` inteiro e arquivos e pastas de agente em qualquer pasta. **Manter o código:** uma lista de scripts do gate deixaria passar o script novo que o `gate.sh` passe a chamar, e os agentes leem instrução em pasta aninhada. Custo: toda mudança em `scripts/` pede assinatura.
    - **`go.mod`/`go.work` em qualquer pasta e `.go` novo fora de `internal/`/`cmd/`.** O escopo cita o `go.mod` e o pacote de topo; o R5 também pega módulo ou workspace aninhado e `.go` em lugar que o build ou o lint tratam de outro jeito. **Manter o código:** cada um desses muda o que o `go` vê e escaparia das regras de dependência sem ADR.

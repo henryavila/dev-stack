@@ -26,6 +26,8 @@ O devstack mexe no host: apt, systemd, polkit, CA, hosts e firewall do Windows. 
 
 **Harness de contrato.** O `testkit` lista os providers registrados e recusa o que não tiver remoção testada nem a declaração de que não remove, desde o primeiro provider. Um teste de contrato garante que toda ação `read` deixa o fake igual e que toda ação que muda o fake declara outro efeito.
 
+**Lints do D01 que faltam** (decidido pelo operador em 2026-12-15, D05-27): os lints da camada acima que o gate ainda não tem (plataforma, caminho absoluto, segredo, AP-2, AP-5, AP-14, assert de texto e as regras portadas do mesh) entram num cartão de gate próprio, com fixtures negativas, na mesma leva do D06 ([ADR 0014](0014-gate-unico-e-ferramentas-fixadas.md)). **Ainda não implementado:** até esse cartão, eles não rodam.
+
 **Proibido:**
 - assert de texto estático ("o texto existe no arquivo"): teste que lê arquivo-fonte `.go` ou `.sh` falha;
 - conferir argv exato, salvo quando o argv é o contrato;
@@ -54,7 +56,7 @@ O devstack mexe no host: apt, systemd, polkit, CA, hosts e firewall do Windows. 
 - **Cobertura:** o `scripts/check-coverage.sh` já mede `config`, `resolve` e `plan`.
 - **Harness de contrato:** nasce no D06; o hello do D07 o exercita no container.
 - **Container, VM e hello:** D07, com as opções do D04. O orquestrador da VM: D11.
-- **Lint de assert de texto:** ainda não existe (ver Em aberto). O `adversarial-review` (ADR 0013, D08) acusa a impressão digital numa edição.
+- **Lint de assert de texto:** ainda não existe; entra no cartão de lints com o D06 (D05-27), com fixture negativa. O `adversarial-review` (ADR 0013, D08) acusa a impressão digital numa edição.
 - **`t.Skip` sem issue:** HARD GATE do `CLAUDE.md`; o `adversarial-review` o acusa.
 - **Fechamento pelo check run:** o orquestrador confere no fim de cada cartão do delegate.
 
@@ -77,5 +79,4 @@ O devstack mexe no host: apt, systemd, polkit, CA, hosts e firewall do Windows. 
 
 1. **Opções do container e do host da CI** (seccomp, AppArmor com o perfil `bwrap-userns-restrict` do Ubuntu 26.04, namespace de usuário). Pendência do D04, que ainda não rodou. Quando ele rodar, as opções entram aqui e no ADR 0003, se ainda estiverem propostos; se já estiverem aceitos, num ADR novo que os substitui.
 2. **Onde mora o harness do e2e Linux.** O escopo só nomeia `e2e/windows/`. O `scripts/gate-packages.txt` não tem `e2e`, e o `check-governance` trata `.go` novo fora de `internal/` e `cmd/` como estrutura nova. Opções: (a) testes Go em `e2e/` com build tag, acrescentando a raiz ao `gate-packages.txt` num ADR; (b) scripts em `e2e/linux/` que só chamam o binário. Recomendação: (a), porque o e2e lê a saída `--json` com tipos. Custo: um ADR e uma linha no `gate-packages.txt`. Risco de (b): parse de JSON em bash.
-3. **Cartão do lint de assert de texto.** O escopo o põe no D01, e o gate da `main` não o tem. Recomendação: entregar no D06, junto com o primeiro `_test.go`, com uma fixture negativa.
-4. **Seletor do conjunto afetado do e2e WSL.** O escopo pede teste próprio, mas não diz o cartão. Recomendação: D11, junto com o orquestrador da VM.
+3. **Seletor do conjunto afetado do e2e WSL.** O escopo pede teste próprio, mas não diz o cartão. Recomendação: D11, junto com o orquestrador da VM.

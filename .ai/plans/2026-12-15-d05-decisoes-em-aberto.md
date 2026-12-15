@@ -6,25 +6,29 @@ O ADR 0022 já foi aceito e não tem itens em aberto. Um item que aparece em mai
 
 ## Para decidir primeiro
 
-1. **D05-01**, configuração fora do repositório: sem ela, nenhum verificador bloqueia nada.
-2. **D05-16**, sonda do vsock até o 9P: se conectar, o desenho da distro dos agentes muda.
-3. **D05-05**, termo fora da árvore: um nome real chega ao `git log` público com saída 0.
-4. **D05-04**, commits intermediários do PR: um termo posto e tirado chega à `main` pelo histórico.
-5. **D05-06**, `.ai/memory/` como governança: hoje o agente reescreve sem assinatura a instrução que carrega em toda sessão.
-6. **D05-27**, lints do D01: sem eles, o primeiro Go do D06 nasce fora da regra.
-7. **D05-28**, fechar a árvore de `internal/`: hoje um subpacote novo entra sem ADR e sem achado do gate.
-8. **D05-39**, máscara do `Secret`: o tipo nasce no D06, e `%v` imprime o segredo se a máscara não existir.
+Os 8 itens prioritários (D05-01, 04, 05, 06, 16, 27, 28 e 39) foram decididos pelo operador em 2026-12-15 e estão em "Decididos".
+
+## Decididos
+
+Em todos, o operador escolheu a recomendação. Cada decisão está registrada na seção "Decisão" do ADR, com a marca "(decidido pelo operador em 2026-12-15, D05-NN)", e ainda não está implementada: o código atual continua com a brecha até o cartão da coluna Implementação.
+
+| # | ADR | Decisão do operador | Implementação |
+|---|---|---|---|
+| D05-01 | [0017](../../docs/adr/0017-governanca-protegida.md) | O orquestrador prepara um passo a passo para o operador: commit do `.github/allowed_signers` com a chave principal e a de reserva, e ruleset da `main` com os checks `governance-verifier`, `terms-verifier` e `gate` obrigatórios, só merge commit, branch atualizada e origem dos checks fixada no app do GitHub Actions. Quem liga é o operador, só depois que a sonda do D05-16 passar. | operador, depois da sonda |
+| D05-04 | [0016](../../docs/adr/0016-termos-proibidos.md) | O `terms-verifier` confere a árvore de cada commit de `base..head` do PR, não só a do head. | terms-verifier e pre-push |
+| D05-05 | [0016](../../docs/adr/0016-termos-proibidos.md) | O `pre-push` e o `terms-verifier` conferem também a mensagem de commit, a mensagem de tag anotada e o nome da ref, com a mesma saída sem termo. | terms-verifier e pre-push |
+| D05-06 | [0017](../../docs/adr/0017-governanca-protegida.md) | A pasta `.ai/memory/` inteira vira caminho de governança. | check-governance |
+| D05-16 | [0019](../../docs/adr/0019-distro-dos-agentes.md) | Antes do ruleset, uma sonda no `verify.sh` tenta alcançar o servidor 9P do Windows pelo vsock e falha se conectar. Se conectar de verdade, o desenho da distro muda (por exemplo, outra VM) num ADR novo. | sonda vsock (antes do ruleset) |
+| D05-27 | [0002](../../docs/adr/0002-dependencias-nucleo-e-teto-por-pacote.md), [0003](../../docs/adr/0003-efeitos-executor-so-leitura-e-sandbox.md), [0004](../../docs/adr/0004-tipo-secret.md), [0008](../../docs/adr/0008-estado-do-host.md), [0009](../../docs/adr/0009-contrato-de-plataforma.md), [0012](../../docs/adr/0012-estrategia-de-testes.md), [0014](../../docs/adr/0014-gate-unico-e-ferramentas-fixadas.md) | Os lints do D01 que faltam (AP-2, AP-5, AP-14, motor atrás de `tee`, plataforma, caminho absoluto, segredo, assert de texto, sem `eval`, sem `grep -q` em pipe, sem caminho de outro repositório) entram num cartão de gate próprio, com fixtures negativas, na mesma leva do D06. Plataforma e caminho absoluto ficam proibidos fora de `internal/platform/`. O segredo é vigiado por um analisador próprio, não pelo `forbidigo`. | cartão de lints com o D06 |
+| D05-28 | [0001](../../docs/adr/0001-modelo-de-recursos-e-providers.md), [0002](../../docs/adr/0002-dependencias-nucleo-e-teto-por-pacote.md) | A árvore de `internal/` fica fechada: cada linha do `scripts/gate-packages.txt` vira pacote exato, e a lista nomeia os dez providers, os três adaptadores e `ui/cli`. Subpacote novo pede ADR e uma linha na lista. | gate-packages exato |
+| D05-39 | [0004](../../docs/adr/0004-tipo-secret.md) | O `Secret` implementa `fmt.Formatter` e `slog.LogValuer` com máscara fixa; `MarshalJSON` e `MarshalText` falham; o valor só sai por um método de nome único, que o analisador do D05-27 vigia. | D06 (Secret) |
 
 ## Antes de ligar o ruleset
 
 | # | ADR | Decisão | Recomendação | Custo e risco |
 |---|---|---|---|---|
-| D05-01 | [0017](../../docs/adr/0017-governanca-protegida.md) | Fazer a configuração fora do repositório: `.github/allowed_signers` com a chave principal e a de reserva, ruleset da `main` com os checks `governance-verifier`, `terms-verifier` e `gate`, só merge commit, origem dos checks fixada no app do GitHub Actions. | Sem recomendação. O ADR lista os itens como condição para o verificador bloquear. | Só o operador muda; sem isso o verificador roda, mas não bloqueia, e todo PR de governança sai `allowed-signers-ausente`. |
 | D05-02 | [0017](../../docs/adr/0017-governanca-protegida.md) | Exigir branch atualizada ou usar fila de merge. | Branch atualizada. | A fila pede mudar `governance.yml` e `ci.yml` para escutar `merge_group`; sem isso os checks ficam pendentes. |
 | D05-03 | [0016](../../docs/adr/0016-termos-proibidos.md) | Como barrar termo num push direto na `main`, que pula o `check-terms` da CI. | O ruleset exige PR para a `main`, sem bypass. | Sem código, mas depende de configuração que só o operador muda; o job no push acusaria depois do termo ficar público. |
-| D05-04 | [0016](../../docs/adr/0016-termos-proibidos.md) | Conferir os commits intermediários do PR, além da árvore do head. | O `terms-verifier` confere a árvore de cada commit de `base..head`. | Tempo de CI proporcional ao PR; confiar só no `pre-push` falha num push sem hooks. |
-| D05-05 | [0016](../../docs/adr/0016-termos-proibidos.md) | Conferir termos na mensagem de commit, na mensagem de tag anotada e no nome da ref. | Conferir os três no `pre-push` e no `terms-verifier`, com a mesma saída sem termo. | Um passo a mais em cada; falso positivo em mensagem se corrige com `commit --amend`. |
-| D05-06 | [0017](../../docs/adr/0017-governanca-protegida.md) | Tornar `.ai/memory/` caminho de governança. | Incluir a pasta inteira. | Uma aprovação assinada por atualização de status; incluir só dois arquivos deixa passar um tópico novo. |
 | D05-07 | [0017](../../docs/adr/0017-governanca-protegida.md) | Como tratar `# shellcheck disable=` justificado, que hoje sempre pede ADR novo. | Lista de códigos permitidos em `scripts/governance/`, com motivo na mesma linha, começando só com `SC2329`. | Manter a lista; um código da lista pode esconder outra coisa. |
 | D05-08 | [0017](../../docs/adr/0017-governanca-protegida.md) | Aceitar os falsos positivos do R4 (`needs: [` em várias linhas e `name:` com `\` em aspas duplas). | Aceitar; o autor reescreve a linha. | Pequeno atrito ao autor; ensinar o leitor amplia a superfície de desvio. |
 | D05-09 | [0017](../../docs/adr/0017-governanca-protegida.md) | Exigir que o head de aprovação seja vazio (árvore igual à do pai). | Manter como está, com o fluxo de `commit-tree -S` do `docs/signing.md`. | Sem custo; o operador pode assinar sem querer um commit com conteúdo. |
@@ -34,7 +38,6 @@ O ADR 0022 já foi aceito e não tem itens em aberto. Um item que aparece em mai
 | D05-13 | [0018](../../docs/adr/0018-assinatura-de-commit-no-wsl.md) | Guardar e conferir o SHA-256 do `ssh-keygen.exe` instalado. | Guardar no `.versions` e conferir a cada assinatura. | Uma linha e um hash por assinatura; o risco de não fazer é baixo, pois trocar o binário pede administrador. |
 | D05-14 | [0018](../../docs/adr/0018-assinatura-de-commit-no-wsl.md) | Trocar a versão do OpenSSH pede ADR novo? | Não; basta mudar o `.versions`, que já pede aprovação assinada. | A tabela do ADR envelhece; uma troca de versão passa sem revisão de desenho. |
 | D05-15 | [0018](../../docs/adr/0018-assinatura-de-commit-no-wsl.md) | Divergência: o escopo diz `commit -S --allow-empty`, e o código usa `commit-tree -S`. | Manter o código e o doc; o escopo passa a citar o `commit-tree`. | Só texto do escopo; o `commit-tree` evita rodar hook ou arquivo do PR. |
-| D05-16 | [0019](../../docs/adr/0019-distro-dos-agentes.md) | Provar que a distro dos agentes não alcança, pelo vsock, o servidor 9P do Windows. | Provar antes do ruleset, com uma sonda no `verify.sh`; se conectar, o desenho muda (por exemplo, outra VM). | Uma sonda a escrever; se a falha existir, os agentes leem arquivos do operador. |
 | D05-17 | [0019](../../docs/adr/0019-distro-dos-agentes.md) | O que fazer com os outros itens não provados: leitura direta, rede local, NAT, OSC 52 e primeira abertura do Ubuntu. | Registrar como limite aceito, por exporem menos. | Sem custo agora; cada um fica como exposição conhecida e não medida. |
 | D05-18 | [0019](../../docs/adr/0019-distro-dos-agentes.md) | Onde o `verify.sh` procura `wsl.exe` e `cmd.exe`. | Na união do `PATH` de quem chamou com os diretórios fixos do sistema; `PATH` vazio conta como só os fixos. | Poucas linhas e um teste; hoje o item sai `ok` fora da invocação documentada. |
 | D05-19 | [0014](../../docs/adr/0014-gate-unico-e-ferramentas-fixadas.md) | Fixar a imagem do runner do job `gate`, hoje `ubuntu-latest`. | Fixar `ubuntu-24.04` no `ci.yml`. | Uma linha; sem isso, a CI muda de resultado sem commit. |
@@ -50,8 +53,6 @@ O ADR 0022 já foi aceito e não tem itens em aberto. Um item que aparece em mai
 
 | # | ADR | Decisão | Recomendação | Custo e risco |
 |---|---|---|---|---|
-| D05-27 | [0002](../../docs/adr/0002-dependencias-nucleo-e-teto-por-pacote.md), [0003](../../docs/adr/0003-efeitos-executor-so-leitura-e-sandbox.md), [0004](../../docs/adr/0004-tipo-secret.md), [0008](../../docs/adr/0008-estado-do-host.md), [0009](../../docs/adr/0009-contrato-de-plataforma.md), [0012](../../docs/adr/0012-estrategia-de-testes.md), [0014](../../docs/adr/0014-gate-unico-e-ferramentas-fixadas.md) | Quando e como entram os lints do D01 que faltam: AP-2, AP-5, AP-14, motor atrás de `tee`, plataforma, caminho absoluto, segredo, assert de texto e as regras portadas (sem `eval`, sem `grep -q` em pipe, sem caminho de outro repositório). | Um cartão de gate próprio, com fixtures negativas, junto com o D06. Segredo por analisador próprio, que recusa `Secret` em `fmt`, `log`, `slog` e `errors` (não `forbidigo`). Plataforma e caminho absoluto recusados fora de `internal/platform/`. | Um cartão a mais no M0 e um analisador a manter; esperar faz o código nascer fora da regra. |
-| D05-28 | [0001](../../docs/adr/0001-modelo-de-recursos-e-providers.md), [0002](../../docs/adr/0002-dependencias-nucleo-e-teto-por-pacote.md) | Fechar a árvore de `internal/`: subpacote novo passa a pedir ADR. | Fechar: cada linha do `gate-packages.txt` vira pacote exato, e a lista nomeia os dez providers, os três adaptadores e `ui/cli`. | Um ADR e uma linha por subpacote; manter deixa um provider sem tipo entrar sem achado. |
 | D05-29 | [0001](../../docs/adr/0001-modelo-de-recursos-e-providers.md) | Como garantir a pureza de `plan`, `resolve` e `domain`. | Regra do `depguard` que nega a biblioteca padrão com IO, com fixture, no cartão do D05-27. | Manter a lista; um pacote de IO esquecido passa (a lista de permissão é mais segura e mais cara). |
 | D05-30 | [0002](../../docs/adr/0002-dependencias-nucleo-e-teto-por-pacote.md) | Teto de linhas por pacote. | A tabela proposta, conferida pelo `check-limits.sh` e revista por ADR no fim do M1. | Um ADR por ajuste e números sem base medida; só o total deixa um pacote crescer sem sinal. |
 | D05-31 | [0002](../../docs/adr/0002-dependencias-nucleo-e-teto-por-pacote.md) | `app` pode importar `domain`, como o `.golangci.yml` já permite? | Aceitar e incluir `domain` na linha de `app`. | Só texto do ADR; tirar a permissão impede `app` de usar os tipos que orquestra. |
@@ -62,7 +63,6 @@ O ADR 0022 já foi aceito e não tem itens em aberto. Um item que aparece em mai
 | D05-36 | [0003](../../docs/adr/0003-efeitos-executor-so-leitura-e-sandbox.md) | Formato da declaração dos comandos de observação de cada provider. | Lista de programas e prefixos de argumentos, entregue no construtor do `Exec` só leitura. | Decidir no D06; deixar a cada provider gera formatos soltos (AP-4). |
 | D05-37 | [0003](../../docs/adr/0003-efeitos-executor-so-leitura-e-sandbox.md) | `Observe` recebe só portas de leitura também no `install`? | Sim, em todos os comandos. | Nenhum custo além do D06; sem isso, um `Observe` que escreve só quebra no `check`. |
 | D05-38 | [0003](../../docs/adr/0003-efeitos-executor-so-leitura-e-sandbox.md) | Como garantir que toda `Action` tem `Effect`. | O valor zero de `Effect` é inválido e o executor recusa, com teste no D06. | Barato; com construtor obrigatório, uma `Action` literal escapa. |
-| D05-39 | [0004](../../docs/adr/0004-tipo-secret.md) | Mecanismo da máscara do `Secret` sem `String()`. | `fmt.Formatter` e `slog.LogValuer` com máscara fixa, `MarshalJSON`/`MarshalText` falhando e o valor lido só por um método de nome único. | Pouco código; contar só com o lint deixa `%v` imprimir o segredo. |
 | D05-40 | [0006](../../docs/adr/0006-saida-schema-1-e-codigos-de-saida.md) | Campos do envelope schema 1. | Obrigatórios `schema`, `exit` e `items`; no item, `id` e `state`; `command` no lugar de `script`; `scope` sai. | O `doctor` da app-a ajusta um campo; manter `script` não diz nada fora do motor antigo. |
 | D05-41 | [0006](../../docs/adr/0006-saida-schema-1-e-codigos-de-saida.md) | Número do schema: reaproveitar o 1 ou começar no 2. | Reaproveitar o 1 como definição nova. | Na transição, um `"schema": 1` pode estar no formato antigo; o 2 obriga a renomear escopo e contrato. |
 | D05-42 | [0006](../../docs/adr/0006-saida-schema-1-e-codigos-de-saida.md) | Gerar do código o JSON Schema da saída. | Gerar das structs de `ui/cli`, publicar em `docs/` e conferir na CI, a partir do D06. | Um gerador e um passo de CI; sem ele, doc e código divergem. |
@@ -133,9 +133,11 @@ O ADR 0022 já foi aceito e não tem itens em aberto. Um item que aparece em mai
 
 | Grupo | Itens |
 |---|---|
-| Antes de ligar o ruleset | 26 |
-| Antes do D06 (esqueleto) | 17 |
+| Antes de ligar o ruleset | 21 |
+| Antes do D06 (esqueleto) | 14 |
 | Antes do M1 | 36 |
 | Dependem do D04 | 3 |
 | Podem esperar o marco que usa (M2+) | 7 |
+| **Em aberto** | **81** |
+| Decididos (2026-12-15) | 8 |
 | **Total** | **89** |

@@ -51,6 +51,10 @@ Códigos: 0 sem ocorrência, 1 com ocorrência, 2 incompleto.
 
 Tag anotada de commit é conferida pelo commit. Blob, árvore ou tag de árvore numa ref não têm commit para conferir: o push é recusado com saída 1, e a mensagem diz a ref e o tipo.
 
+**Decidido, ainda não implementado.** O código atual continua com as duas brechas abaixo até o cartão "terms-verifier e pre-push".
+- **Commits intermediários do PR** (decidido pelo operador em 2026-12-15, D05-04): o `terms-verifier` confere a árvore de cada commit de `base..head` do PR, não só a do head.
+- **Termo fora da árvore** (decidido pelo operador em 2026-12-15, D05-05): o `pre-push` e o `terms-verifier` conferem também a mensagem de commit, a mensagem de tag anotada e o nome da ref, com a mesma saída sem termo.
+
 ## Como é verificado
 
 - `scripts/check-terms_test.sh`: sem lista e lista vazia saem 2, a variável vence o arquivo, caixa diferente, binário, termo no nome, symlink, submódulo, locale, BOM e CR, `TMPDIR` inválido sai 2 e termina limpo, nenhum termo da suíte é literal em arquivo versionado.
@@ -63,7 +67,8 @@ Tag anotada de commit é conferida pelo commit. Blob, árvore ou tag de árvore 
 - O que é garantido:
   - com os hooks instalados, o `pre-commit` recusa o termo na árvore do commit, e o `pre-push` recusa o termo na árvore de cada commit que o destino não tem, segundo as refs de rastreio locais (que podem estar velhas: limite abaixo);
   - num PR, o `terms-verifier` recusa o termo na árvore do head.
-- O que não é garantido: um termo posto e tirado dentro do PR chega à `main` pelo histórico do merge commit, porque o `terms-verifier` não confere os commits intermediários (item 3 de "Em aberto"). Mensagens e nomes de ref também ficam de fora (item 1).
+- O que não é garantido hoje, até o cartão "terms-verifier e pre-push": um termo posto e tirado dentro do PR chega à `main` pelo histórico do merge commit, porque o `terms-verifier` ainda não confere os commits intermediários (D05-04). A mensagem de commit, a de tag anotada e o nome da ref chegam ao remoto com saída 0, porque o `pre-push` e o `terms-verifier` ainda só leem árvores (D05-05).
+- Depois do cartão, o tempo do `terms-verifier` cresce com o número de commits do PR. Um falso positivo numa mensagem se corrige com `commit --amend`.
 - Quem não tem a lista não consegue rodar o gate completo: o `check-terms` sai 2. É de propósito.
 - As refs de rastreio são locais e podem estar velhas (depois de um `remote set-url`, ou quando o destino apagou a branch e não houve `fetch --prune`). Aí um commit que o destino já não tem não é conferido pelo `pre-push`.
 - O termo é casado como texto, sem fronteira de palavra: um termo curto pode acusar palavra comum, e a correção é na lista.
@@ -74,15 +79,11 @@ Tag anotada de commit é conferida pelo commit. Blob, árvore ou tag de árvore 
 - **Redigir o termo na saída (trocar por `***`).** Ainda vaza tamanho e posição; a saída só diz caminho e linha.
 - **Conferir na CI só pelo job `gate`.** O job roda código do PR e não pode receber o segredo.
 - **Reescrever o histórico.** Decisão 22 do operador: o que vazou fica, e a checagem impede o próximo.
+- **Confiar no `pre-push` local para os commits intermediários** (D05-04): um push feito sem os hooks passa.
+- **Aceitar termo na mensagem de commit, na de tag ou no nome da ref** (D05-05): um nome real chegaria ao `git log` público.
 
 ## Em aberto
 
-1. **Termo fora da árvore.** O termo na mensagem de commit, na mensagem de tag anotada ou no nome da ref chega ao remoto com saída 0: o `pre-push` e o `terms-verifier` só leem árvores.
-   - Opção A, conferir também essas três coisas no `pre-push` e no `terms-verifier`, com a mesma saída sem termo (recomendada): custa um passo a mais em cada; o risco é falso positivo em mensagem, corrigido com `commit --amend`.
-   - Opção B, aceitar o limite: sem custo; o risco é um nome real no `git log` público.
-2. **Push direto na `main`.** O `ci.yml` roda no `push` da `main` com `--ci`, que pula o `check-terms`, e o `governance.yml` só roda em PR. Um push direto só passa pelo `pre-push` local.
+1. **Push direto na `main`.** O `ci.yml` roda no `push` da `main` com `--ci`, que pula o `check-terms`, e o `governance.yml` só roda em PR. Um push direto só passa pelo `pre-push` local.
    - Opção A, o ruleset exige PR para a `main`, sem bypass (recomendada): sem código; depende da configuração fora do repositório, que só o operador muda.
    - Opção B, um job de termos no `push` da `main`, com o segredo (o código é o da própria `main`): acusa depois do fato, quando o termo já está público.
-3. **Commits intermediários do PR.** O `terms-verifier` confere só a árvore do head. Como o merge é por merge commit, um termo posto e tirado dentro do PR chega à `main` pelo histórico.
-   - Opção A, o `terms-verifier` confere a árvore de cada commit de `base..head` (recomendada): custa tempo de CI proporcional ao PR.
-   - Opção B, confiar no `pre-push` local: sem custo; o risco é o push feito sem os hooks.

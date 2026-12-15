@@ -44,6 +44,12 @@ O `scripts/tools.sh` baixa para `.tools/` (fora do git) e confere o SHA-256 de c
 
 **Lint de Go.** `.golangci.yml` no formato v2: o conjunto `standard` mais `depguard`, `dupl` (limiar 150), `funlen` (ADR 0015) e `nolintlint` com `require-specific` e `require-explanation`. Todo `//nolint` nomeia o linter e diz o motivo; a exigência de ADR para cada um fica com o verificador de governança (ADR 0017). Só o cabeçalho canônico de gerado exclui um arquivo (`generated: strict`). Sem teto de achados (`max-issues-per-linter: 0`, `max-same-issues: 0`). As regras do `depguard` e a lista de pacotes permitidos seguem a tabela de dependência do ADR 0002; um pacote novo muda `scripts/gate-packages.txt` no mesmo commit do ADR que o cria.
 
+**Lints do D01 que faltam** (decidido pelo operador em 2026-12-15, D05-27). O escopo pede no gate os lints de plataforma, caminho absoluto, segredo, AP-2, AP-5, AP-14, motor atrás de `tee` e assert de texto, e as regras portadas do mesh: sem `eval`, sem `grep -q` em pipe e sem caminho de outro repositório.
+- Todos entram num cartão de gate próprio, com fixtures negativas, na mesma leva do D06.
+- Plataforma e caminho absoluto ficam proibidos fora de `internal/platform/` ([ADR 0009](0009-contrato-de-plataforma.md)).
+- O segredo é vigiado por um analisador próprio, não pelo `forbidigo` ([ADR 0004](0004-tipo-secret.md)).
+- **Ainda não implementado:** nenhum deles está hoje no `.golangci.yml` nem em `scripts/`.
+
 **`--ci`.** Pula só o `check-terms`, que na CI roda no job `terms-verifier` pelo `pull_request_target`, com o verificador da `main` e o segredo da lista (ADR 0016). O job `gate` roda código do PR e não recebe segredo. `--ci` só é aceito com `GITHUB_ACTIONS=true`; fora disso o gate sai 2. Os hooks nunca passam `--ci`. Flag desconhecida sai 2.
 
 ## Como é verificado
@@ -51,6 +57,7 @@ O `scripts/tools.sh` baixa para `.tools/` (fora do git) e confere o SHA-256 de c
 - `scripts/gate_test.sh`: códigos 0, 1 e 2, verificador ou ferramenta ausente, falha que não para os outros passos, `--ci` só na CI e só sem o `check-terms`, `ci.yml` sem o segredo, shellcheck com `--norc`, hook sem extensão e shebang, pacotes permitidos.
 - `scripts/gate-go_test.sh`: `funlen`, `nolintlint`, `dupl`, `depguard`, gerado, `GOFLAGS`, `GOENV` e `go.work` do chamador ignorados, os três GOOS, `.go` fora do build, `go.mod` e `.golangci.yml` ausentes, `go list` que falha, sem teto de achados.
 - `scripts/tools_test.sh` (hash errado, cache adulterado, plataforma, declaração incompleta, link quebrado) e `scripts/hooks_test.sh` (os hooks chamam o gate sem argumento e sem `GIT_DIR` nem `GIT_INDEX_FILE`).
+- Os lints do D01 que faltam ainda não têm verificador; cada um chega com fixture negativa no cartão de lints com o D06 (D05-27).
 - O verificador de governança (ADR 0017) recusa PR que tire uma linha de comando do `gate.sh`, apague um hook ou um job, ou acrescente exclusão ao `.golangci.yml` sem ADR novo.
 
 ## Consequências
@@ -60,12 +67,14 @@ O `scripts/tools.sh` baixa para `.tools/` (fora do git) e confere o SHA-256 de c
 - O gate só roda completo num host Linux x86_64: em outro, as ferramentas faltam e ele sai 2. O `check-coverage` também sai 2 num Linux sem compilador C quando um pacote medido usa cgo ou importa `net` (ADR 0015).
 - O `go test` roda só no GOOS nativo. Os outros GOOS passam por `go vet` e `golangci-lint`, sem executar teste.
 - O gate roda todos os passos sempre: fica lento à medida que os testes de scripts crescem.
+- O cartão de lints é um cartão a mais no M0, mas o código Go do D06 nasce já sob os lints.
 
 ## Alternativas descartadas
 
 - **Um script por contexto (hook, CI).** É o desvio do mesh: dois "verdes" que não conferem a mesma coisa.
 - **Ferramentas do `PATH` do sistema.** A versão muda com a máquina e com o tempo; o resultado deixa de ser reproduzível.
 - **Parar no primeiro passo vermelho.** Esconde os outros achados e obriga a rodar o gate várias vezes.
+- **Cada lint do D01 chegar com o primeiro código que ele vigia** (D05-27): menos trabalho agora, mas o código nasceria fora da regra e o lint chegaria com dívida.
 - **`check-terms` no job `gate` da CI.** O job roda código do PR; dar a ele o segredo da lista permitiria a um PR vazá-la.
 
 ## Em aberto
@@ -73,9 +82,6 @@ O `scripts/tools.sh` baixa para `.tools/` (fora do git) e confere o SHA-256 de c
 1. **Imagem do runner sem versão.** O job `gate` usa `runs-on: ubuntu-latest`, que muda sozinha; os jobs do `governance.yml` fixam `ubuntu-24.04`. O git, o bash, o awk e o compilador C do gate vêm dessa imagem.
    - Opção A, fixar `ubuntu-24.04` no `ci.yml` (recomendada): custo de uma linha; o risco é a imagem envelhecer e a troca virar PR explícito.
    - Opção B, manter `ubuntu-latest`: sem custo agora; o risco é a CI mudar de resultado sem commit.
-2. **Lints do D01 que ainda não existem.** O escopo pede no gate os lints de plataforma, caminho absoluto, segredo, AP-2, AP-5, AP-14 e assert de texto, e as regras portadas do mesh: sem `eval`, sem `grep -q` em pipe e sem caminho de outro repositório. Nenhum está no `.golangci.yml` nem em `scripts/`.
-   - Opção A, um cartão próprio que os entrega com fixtures negativas junto com o esqueleto do D06 (recomendada): o código Go nasce já sob os lints; custa um cartão a mais no M0.
-   - Opção B, cada lint chega com o primeiro código que ele vigia: menos trabalho agora; o risco é o código nascer fora da regra e o lint chegar com dívida.
-3. **Declaração incompleta descoberta tarde.** O `tools.sh` só nota a chave que falta quando chega à ferramenta dela.
+2. **Declaração incompleta descoberta tarde.** O `tools.sh` só nota a chave que falta quando chega à ferramenta dela.
    - Opção A, validar a declaração inteira (`TOOLS` e as quatro chaves de cada ferramenta) logo depois de ler o arquivo, antes de criar qualquer pasta ou baixar qualquer coisa (recomendada): poucas linhas e um caso de teste.
    - Opção B, manter: o erro sai 2 do mesmo jeito; o custo é um download inútil e pastas criadas à toa.
