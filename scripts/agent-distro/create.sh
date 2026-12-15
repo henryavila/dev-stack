@@ -9,8 +9,9 @@
 # verify.sh, o verify-sondas.sh e o vsock-probe.sh, lidos de um ref conferido
 # (--ref, padrão refs/remotes/origin/main) pelo banco de objetos do git e
 # nunca da árvore de trabalho, e roda o verify.sh do mesmo jeito. O ref é um
-# nome completo ou um SHA completo: um nome curto como origin/main o git
-# resolve antes por uma tag refs/tags/origin/main, que o agente pode publicar. Não roda o setup.sh, não
+# nome completo ou um SHA completo do formato do repositório: um nome curto
+# como origin/main, ou um SHA curto, o git resolve antes por uma tag que o
+# agente pode publicar (refs/tags/origin/main). Não roda o setup.sh, não
 # recria nem apaga a distro: o clone e o token do agente ficam.
 #
 # A imagem vem de "wsl.exe --install <imagem> --name <nome> --no-launch": o WSL
@@ -115,7 +116,7 @@ parse_args() {
     usage_error "nome de usuário inválido: $AGENT_USER"
   fi
   [ "$REF_SET" -eq 0 ] || [ "$MODE" = refresh ] || usage_error "--ref só vale com --refresh"
-  [[ "$REF" == refs/* || "$REF" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] ||
+  [[ "$REF" == refs/* || "$REF" =~ ^[0-9a-f]+$ ]] ||
     usage_error "o ref precisa ser um nome completo (refs/...) ou um SHA completo: $REF"
 }
 
@@ -174,14 +175,23 @@ check_inputs() {
 # Lê os três arquivos do commit de $REF pelo banco de objetos do git, nunca da
 # árvore de trabalho, para uma pasta temporária (apagada na saída).
 # O nome completo é lido pelo show-ref --verify, que não tenta outros prefixos;
-# objetos de troca (git replace) não valem, como no pre-push.
+# o SHA tem de ter o tamanho do formato do repositório (40 no sha1, 64 no
+# sha256), senão o git o resolve como nome de ref; objetos de troca (git
+# replace) não valem, como no pre-push.
 stage_from_ref() {
-  local obj="$REF" sha f
+  local obj="$REF" sha f hexlen
   export GIT_NO_REPLACE_OBJECTS=1
   command -v git > /dev/null 2>&1 || die "git não está no PATH, e o --refresh lê o ref pelo git; nada foi feito"
   git rev-parse --git-dir > /dev/null 2>&1 || die "rode de dentro do clone da devstack; nada foi feito"
+  case "$(git rev-parse --show-object-format 2> /dev/null)" in
+    sha1) hexlen=40 ;;
+    sha256) hexlen=64 ;;
+    *) die "formato de objeto do repositório desconhecido; nada foi feito" ;;
+  esac
   if [[ "$REF" == refs/* ]]; then
     obj="$(git show-ref --verify --hash "$REF" 2> /dev/null)" || die "ref não encontrado: $REF; nada foi feito"
+  elif [ "${#REF}" -ne "$hexlen" ]; then
+    die "o ref precisa ser um nome completo (refs/...) ou um SHA completo ($hexlen dígitos): $REF; nada foi feito"
   fi
   sha="$(git rev-parse --verify --quiet "$obj^{commit}")" || die "ref não encontrado: $REF; nada foi feito"
   STAGE="$(mktemp -d)"

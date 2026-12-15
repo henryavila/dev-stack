@@ -11,6 +11,7 @@ source "$SCRIPT_DIR/agent-distro_testlib.sh"
 
 REFRESH_FILES=(verify.sh verify-sondas.sh vsock-probe.sh)
 REMOTE="refs/remotes/origin/main"
+HEX64="$(printf 'a%.0s' {1..64})"
 LISTED=$'Ubuntu\ndevstack-agent'
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=teste
 export GIT_AUTHOR_EMAIL=teste@example.invalid GIT_COMMITTER_NAME=teste GIT_COMMITTER_EMAIL=teste@example.invalid
@@ -28,7 +29,8 @@ mark_files() { # <linha>
 # trabalho é adulterada depois. Os ataques ficam montados em todo caso: a tag
 # refs/tags/origin/main aponta para a "pr" (o git resolve o nome curto
 # origin/main por ela antes do remoto), assim como a refs/tags/refs/remotes/
-# origin/outra (o rev-parse acha o nome completo que falta por ela), e um git replace troca o verify.sh do
+# origin/outra (o rev-parse acha o nome completo que falta por ela) e uma tag
+# de 64 dígitos hexadecimais (num repositório sha1 o git a lê como ref), e um git replace troca o verify.sh do
 # commit do remoto por um hostil.
 make_repo() {
   local repo="$FAKE/repo" blob evil
@@ -41,7 +43,7 @@ make_repo() {
   git -C "$repo" add -A && git -C "$repo" commit -q -m main && git -C "$repo" update-ref "$REMOTE" HEAD || return 1
   git -C "$repo" checkout -q -b pr && mark_files 'exit 0 # do pr' &&
     git -C "$repo" commit -q -a -m pr && git -C "$repo" tag origin/main pr &&
-    git -C "$repo" tag refs/remotes/origin/outra pr || return 1
+    git -C "$repo" tag refs/remotes/origin/outra pr && git -C "$repo" tag "$HEX64" pr || return 1
   blob="$(git -C "$repo" rev-parse "$REMOTE:scripts/agent-distro/verify.sh")" &&
     evil="$(printf 'exit 0 # trocado\n' | git -C "$repo" hash-object -w --stdin)" &&
     git -C "$repo" replace "$blob" "$evil" || return 1
@@ -109,10 +111,12 @@ case_refresh_ausente() {
 # tag do clone falso desviaria), que parece opção, --ref sem --refresh, fora de
 # um clone ou sem git: sai 2 sem chamar o wsl.exe.
 case_refresh_ref_nao_conferido() {
-  local spec
+  local spec short
   local -a args
   make_fake_wsl && make_repo || return 1
-  for spec in "--refresh --ref refs/heads/nao-existe:ref não encontrado" \
+  short="$(git -C "$FAKE/repo" rev-parse --short=12 "$REMOTE")"
+  for spec in "--refresh --ref $short:nome completo" "--refresh --ref $HEX64:nome completo" \
+    "--refresh --ref refs/heads/nao-existe:ref não encontrado" \
     "--refresh --ref refs/remotes/origin/outra:ref não encontrado" \
     "--refresh --ref refs/tags/velho:vsock-probe.sh ausente" "--refresh --ref origin/main:nome completo" \
     "--refresh --ref --name:nome completo" "--refresh --ref $(printf '0%.0s' {1..40}):ref não encontrado" \

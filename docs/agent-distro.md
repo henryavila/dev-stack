@@ -51,13 +51,16 @@ Quando o `verify.sh`, o `verify-sondas.sh` ou o `vsock-probe.sh` mudam na `main`
 
 ```bash
 git fetch origin
-git log -p refs/remotes/origin/main -- scripts/agent-distro/      # confira o que vai ser copiado
-bash <(git show refs/remotes/origin/main:scripts/agent-distro/create.sh) --refresh
+git show-ref --verify refs/remotes/origin/main      # pare aqui se ele falhar
+git --no-replace-objects log -p refs/remotes/origin/main -- scripts/agent-distro/      # confira o que vai ser copiado
+bash <(git --no-replace-objects show refs/remotes/origin/main:scripts/agent-distro/create.sh) --refresh
 ```
 
+O `git show-ref --verify` para se o ref remoto não existe: sem ele, o `git log` e o `git show` achariam o nome por uma tag `refs/tags/refs/remotes/origin/main`, que o agente pode publicar. O `--no-replace-objects` faz o `git log` e o `git show` ignorarem os objetos de troca do `git replace`, como o próprio `--refresh` ignora: sem ele, os dois mostrariam o objeto trocado.
+
 O `--refresh`:
-- lê o `verify.sh`, o `verify-sondas.sh` e o `vsock-probe.sh` do commit de `--ref` (padrão `refs/remotes/origin/main`) pelo banco de objetos do git, nunca da árvore de trabalho, sem os objetos de troca do `git replace`, e imprime o ref e o commit; o `git show` faz o mesmo com o próprio `create.sh`. Assim, estar na branch de um PR não muda o que é copiado. Um ref que não existe ou sem um dos três arquivos sai 2 sem chamar o `wsl.exe`;
-- só aceita no `--ref` um nome completo (`refs/...`, lido sem outros prefixos) ou um SHA completo. Um nome curto como `origin/main` sai 2: o git o resolveria antes por uma tag `refs/tags/origin/main`, que o agente pode publicar e que o `git fetch` traz. Pelo mesmo motivo, os comandos acima usam `refs/remotes/origin/main`;
+- lê o `verify.sh`, o `verify-sondas.sh` e o `vsock-probe.sh` do commit de `--ref` (padrão `refs/remotes/origin/main`) pelo banco de objetos do git, nunca da árvore de trabalho, sem os objetos de troca do `git replace`, e imprime o ref e o commit; o `git --no-replace-objects show` acima faz o mesmo com o próprio `create.sh`. Assim, estar na branch de um PR não muda o que é copiado. Um ref que não existe ou sem um dos três arquivos sai 2 sem chamar o `wsl.exe`;
+- só aceita no `--ref` um nome completo (`refs/...`, lido sem outros prefixos) ou um SHA completo, com o tamanho do formato do repositório (40 dígitos no sha1, 64 no sha256). Um nome curto como `origin/main` ou um SHA curto sai 2: o git os resolveria antes por uma tag (`refs/tags/origin/main`, ou uma com nome de dígitos hexadecimais), que o agente pode publicar e que o `git fetch` traz. Pelo mesmo motivo, os comandos acima usam `refs/remotes/origin/main`;
 - sai 2, sem mexer em nada, se a distro não existe (para criá-la, rode o `create.sh` sem `--refresh`);
 - copia os três arquivos como root para `/usr/local/lib/devstack-agent/`, pelo mesmo `wsl.exe -u root --exec dd` da criação;
 - roda o `verify.sh` pela invocação do passo 3 e sai com o código dele.
