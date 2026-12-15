@@ -71,6 +71,23 @@ case_governanca_em_qualquer_pasta() {
   expect 0
 }
 
+# Rodada 2, F01: instrução e configuração de outros agentes também são
+# governança, em qualquer pasta.
+case_config_de_outros_agentes() {
+  local p
+  for p in opencode.json internal/opencode.jsonc .opencode/plugin/x.ts \
+    tools/.opencode/agent.md .codex/config.toml GEMINI.md internal/app/GEMINI.md \
+    .gemini/settings.json .cursor/rules/x.mdc internal/.cursor/mcp.json .cursorrules \
+    internal/.cursorrules .windsurfrules .github/copilot-instructions.md \
+    internal/.claude/settings.json; do
+    new_fixture
+    w "$p" 'conteúdo novo'
+    pr_commit
+    run_gov
+    expect 1 assinatura || { OUT="$p: $OUT"; return 1; }
+  done
+}
+
 case_assinado_pela_intrusa() {
   new_fixture
   w scripts/util.sh '#!/usr/bin/env bash' 'echo util 2'
@@ -346,6 +363,7 @@ case_fork; report "R1 PR de fork é recusado" $?
 case_scripts_assinado; report "R2 scripts/ com head assinado pela chave do base" $?
 case_scripts_sem_assinatura; report "R2 scripts/ sem assinatura" $?
 case_governanca_em_qualquer_pasta; report "F07 CLAUDE/AGENTS/.mcp.json/.shellcheckrc/.gitattributes em qualquer pasta" $?
+case_config_de_outros_agentes; report "opencode, codex, gemini, cursor, windsurf e .claude aninhado" $?
 case_assinado_pela_intrusa; report "R2 assinado pela chave intrusa" $?
 case_intrusa_no_allowed_signers_do_pr; report "R2 allowed_signers lido do base" $?
 case_commit_depois_da_aprovacao; report "R2 commit novo depois do assinado" $?
