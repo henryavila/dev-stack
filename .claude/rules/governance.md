@@ -8,11 +8,12 @@ paths:
   - "scripts/agent-distro/**"
   - "docs/signing.md"
   - "docs/agent-distro.md"
+  - ".ai/memory/**"
 ---
 
 # Governança, assinatura e distro dos agentes
 
-Vale ao mexer nos workflows, no verificador de governança, no programa de assinatura do WSL ou na distro `devstack-agent`.
+Vale ao mexer nos workflows, no verificador de governança, no programa de assinatura do WSL, na distro `devstack-agent` ou na memória (`.ai/memory/`, caminho de governança).
 
 | Decisão | ADR |
 |---|---|

@@ -4,7 +4,9 @@
 # um PR por cima, na branch pr) e roda o verificador de verdade. O teste
 # negativo do AP-9 é este: diffs de fixture que precisam ser recusados.
 # O R3 fica no check-governance_controls_test.sh, o R4 e o R5 no
-# check-governance_names_test.sh e o merge no check-governance_merge_test.sh.
+# check-governance_names_test.sh, o merge no check-governance_merge_test.sh e
+# os casos de borda da lista de caminhos do R2 no
+# check-governance_paths_test.sh.
 set -uo pipefail
 unset CDPATH
 

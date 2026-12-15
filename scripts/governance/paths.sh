@@ -8,8 +8,9 @@
 # para qualquer formato da config de lint. GOV_NAMES (arquivo) e GOV_DIRS
 # (pasta) valem em qualquer nível: são instrução e configuração de agente
 # (Claude, opencode, Codex, Gemini, Cursor, Windsurf; o Copilot lê de
-# .github/) e configs que mudam o que as ferramentas veem.
-GOV_PATHS=(.github/ scripts/ .golangci.yml .mcp.json docs/adr/ docs/consumers.md)
+# .github/) e configs que mudam o que as ferramentas veem. .ai/memory/ entra
+# inteira (ADR 0017, D05-06): o harness carrega a memória em toda sessão.
+GOV_PATHS=(.github/ scripts/ .golangci.yml .mcp.json docs/adr/ docs/consumers.md .ai/memory/)
 GOV_NAMES=(CLAUDE.md AGENTS.md CLAUDE.local.md GEMINI.md opencode.json opencode.jsonc
   .cursorrules .windsurfrules .shellcheckrc .gitattributes)
 GOV_DIRS=(.claude .opencode .codex .gemini .cursor)
@@ -28,7 +29,9 @@ is_gov_path() {
   done
   for g in "${GOV_PATHS[@],,}"; do
     case "$g" in
-      */) [[ "$p" == "$g"* ]] && return 0 ;;
+      # A entrada com o nome exato, sem a barra (symlink, gitlink ou
+      # arquivo no lugar da pasta), também conta.
+      */) [[ "$p" == "$g"* || "$p" == "${g%/}" ]] && return 0 ;;
       *) [ "$p" = "$g" ] && return 0 ;;
     esac
   done

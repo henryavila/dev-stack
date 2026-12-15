@@ -39,7 +39,7 @@ signer_line() {
   printf '%s@example.invalid namespaces="git" %s' "$1" "$(cat "$KEYS/$1.pub")"
 }
 
-# Base com workflows, gate, hook, lint, domain, regra e ADR. Com
+# Base com workflows, gate, hook, lint, domain, regra, ADR e memória. Com
 # --no-signers, o base não tem .github/allowed_signers.
 new_fixture() {
   REPO="$(new_tmp)/repo"
@@ -63,6 +63,8 @@ new_fixture() {
   w cmd/devstack/main.go 'package main' '' 'func main() {}'
   w .claude/rules/keeping-rules-current.md '# regra'
   w docs/adr/0001-inicial.md '# ADR 1'
+  w .ai/memory/MEMORY.md '# Memória' '- [x](x.md)'
+  w .ai/memory/x.md '# x'
   w README.md '# fixture'
   git -C "$REPO" add -A
   git -C "$REPO" commit -q -m base

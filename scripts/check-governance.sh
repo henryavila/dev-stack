@@ -26,9 +26,10 @@
 #      (CLAUDE.md, AGENTS.md, GEMINI.md, .claude/, .opencode/, opencode.json,
 #      .codex/, .gemini/, .cursor/, .cursorrules, .windsurfrules, .mcp.json
 #      na raiz, .github/copilot-instructions.md), .shellcheckrc e
-#      .gitattributes (lista em governance/paths.sh). O commit head
-#      tem de ter assinatura SSH (PGP e X.509 não valem) e passar no git
-#      verify-commit contra o .github/allowed_signers lido do commit base.
+#      .gitattributes e a .ai/memory/ da raiz (lista em governance/paths.sh).
+#      O commit head tem de ter assinatura SSH (PGP e X.509 não valem) e
+#      passar no git verify-commit contra o .github/allowed_signers lido do
+#      commit base.
 #   R3 desligar controle sem ADR novo no mesmo PR (com ADR, segue para o R2).
 #   R4 job homônimo de um check dos verificadores fora do governance.yml; num
 #      workflow novo ou alterado, YAML que o R4 não lê (jobs ou job em
