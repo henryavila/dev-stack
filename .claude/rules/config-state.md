@@ -1,0 +1,32 @@
+---
+paths:
+  - "internal/config/**"
+  - "internal/resolve/**"
+  - "internal/state/**"
+  - "catalog/**"
+  - "packs/**"
+---
+
+# Config, resolução e estado do host
+
+Vale ao mexer na leitura do `devstack.toml`, do catálogo e dos packs, na resolução do estado desejado ou no estado do host.
+
+| Decisão | ADR |
+|---|---|
+| Um `.devstack/devstack.toml` por projeto, com `schema = 1`; chaves em inglês | [0007](../../docs/adr/0007-toml-schema-precedencia-e-locks.md) |
+| Gere o JSON Schema das structs de `config`; nunca o edite à mão | [0007](../../docs/adr/0007-toml-schema-precedencia-e-locks.md) |
+| Precedência: TOML > `mise.toml`/`.tool-versions` > `composer.json`/`package.json`/`.nvmrc` | [0007](../../docs/adr/0007-toml-schema-precedencia-e-locks.md) |
+| Faixas que não se cruzam sem valor no TOML são erro do `validate`, citando as duas fontes | [0007](../../docs/adr/0007-toml-schema-precedencia-e-locks.md) |
+| Perfil de projeto: `inherit = true` funde por chave; `prod` é sempre `inherit = false` | [0007](../../docs/adr/0007-toml-schema-precedencia-e-locks.md) |
+| Escreva no projeto só o que o contrato lista (cofre, steps, chaves declaradas, bloco do `mise.local.toml`, ACLs) | [0007](../../docs/adr/0007-toml-schema-precedencia-e-locks.md) |
+| Atualizar `devstack.lock` ou `profile.lock` é comando explícito, nunca efeito colateral | [0007](../../docs/adr/0007-toml-schema-precedencia-e-locks.md) |
+| `catalog/` e `packs/` são dados TOML; só `config` os lê | [0007](../../docs/adr/0007-toml-schema-precedencia-e-locks.md) |
+| Só `state` escreve em `~/.local/state/devstack`, com escrita atômica; os outros usam a API dele | [0008](../../docs/adr/0008-estado-do-host.md) |
+| Identidade do projeto = pasta registrada + `project.id`, nunca o remoto | [0008](../../docs/adr/0008-estado-do-host.md) |
+| Journal antes e depois de cada ação; só `create` sem "depois" vira "criado" | [0008](../../docs/adr/0008-estado-do-host.md) |
+| Recurso igual ao desejado sem journal é "adotado" e não sai sem flag e confirmação | [0008](../../docs/adr/0008-estado-do-host.md) |
+| Serviço único: interseção das faixas, versão gravada no lock do host, sem migrar dados | [0008](../../docs/adr/0008-estado-do-host.md) |
+
+## Antes de mudar
+
+Mudar o formato do `devstack.toml`, do `profile.toml`, de um lock ou do estado do host pede ADR novo que substitua o 0007 ou o 0008, e esta regra muda no mesmo commit (`keeping-rules-current`).
