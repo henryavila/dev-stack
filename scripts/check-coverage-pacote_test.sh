@@ -125,8 +125,44 @@ case_linha_fora_do_formato() {
   expect 0 "$REST"$'\n'"total: 0 achado(s)"
 }
 
+# F03: pacote só com arquivo cgo tem código e é medido (1 de 2, 50,0%).
+case_cgo() {
+  new_repo
+  mkdir -p "$REPO/internal/config"
+  printf 'package config\n\n// static int um(void) { return 1; }\nimport "C"\n\nfunc F0() int { return 0 }\n\nfunc F1() int { return int(C.um()) }\n' \
+    > "$REPO/internal/config/c.go"
+  write_test internal/config/c_test.go config
+  run_check
+  expect 1 "internal/config: cobertura 50,0% (mínimo 90,0%)"$'\n'"$REST"$'\n'"total: 1 achado(s)"
+}
+
+# F03: pacote cujos .go o build exclui no linux (só _windows.go, ou só
+# //go:build ignore) é achado, na pasta da lista e em subpasta. Pasta só com
+# teste, só com _x.go ou sob testdata não é pacote, como no go.
+case_excluido_no_linux() {
+  new_repo
+  write_funcs internal/config/f_windows.go config 1 0
+  run_check
+  expect 1 "internal/config: pacote sem arquivos para linux; cobertura não medida"$'\n'"$REST"$'\n'"total: 1 achado(s)" || return 1
+  rm "$REPO/internal/config/f_windows.go"
+  write_funcs internal/config/f.go config 1 0
+  write_test internal/config/f_test.go config
+  write_funcs internal/config/win/f_windows.go win 1 0
+  write_funcs internal/config/win/g_windows.go win 1 1
+  { printf '//go:build ignore\n\n'; cat "$REPO/internal/config/f.go"; } > "$REPO/internal/config/ign.go.tmp"
+  mkdir -p "$REPO/internal/config/ignora"
+  mv "$REPO/internal/config/ign.go.tmp" "$REPO/internal/config/ignora/i.go"
+  write_test internal/config/so_teste/x_test.go so_teste
+  write_funcs internal/config/rascunho/_x.go rascunho 1 0
+  write_funcs internal/config/testdata/t_windows.go t 1 0
+  run_check
+  expect 1 "internal/config/ignora: pacote sem arquivos para linux; cobertura não medida"$'\n'"internal/config/win: pacote sem arquivos para linux; cobertura não medida"$'\n'"$REST"$'\n'"total: 2 achado(s)"
+}
+
 case_espaco_no_nome; report "F01 .go com espaço no nome entra na conta" $?
 case_linha_fora_do_formato; report "F01 linha do perfil fora do formato sai 2" $?
+case_cgo; report "F03 pacote só com cgo é medido" $?
+case_excluido_no_linux; report "F03 pacote que o build exclui no linux é achado" $?
 
 if [ "$FAILED" -ne 0 ]; then
   exit 1
