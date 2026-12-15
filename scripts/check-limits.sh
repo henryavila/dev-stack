@@ -36,11 +36,14 @@
 #   - definição: `function` ou `filter` (sem caixa) no começo da linha ou
 #     depois de ; { } | & (, seguido de nome, `(...)` opcional na mesma linha
 #     e `{`; a função vai até a `}` que fecha essa `{` (pares de chaves);
-#   - chave sem par: achado "função sem fim reconhecido"; `function` ou
-#     `filter` sem nome válido, sem `{` na mesma linha ou com parâmetros em
-#     várias linhas: achado "forma não reconhecida".
-#   Limites conhecidos: `#` colado no meio de um token (`a#b`) é lido como
-#   comentário; `$(...)` dentro de string não é analisado.
+#   - `function` ou `filter` sem nome válido, sem `{` na mesma linha ou com
+#     parâmetros em várias linhas: achado "forma não reconhecida";
+#   - o que a tokenização não sabe medir é achado, nunca passa: `}` sem par e
+#     `{` que sobra no fim ("chaves desbalanceadas"), `$(` em string de aspas
+#     duplas ou here-string @"..."@ ("subexpressão em string"), aspas
+#     tipográficas “ ” ‘ ’ „ ‚ ‛ fora de comentário ("aspas tipográficas").
+#   Limite conhecido: `#` colado no meio de um token (`a#b`) é lido como
+#   comentário.
 #
 # Saída: `caminho:linha: mensagem` ou `caminho: mensagem` em stdout e, no fim,
 # `total: N achado(s)`. Código 0 sem achado, 1 com achado, 2 incompleto.
@@ -53,7 +56,8 @@ readonly MAX_FILE=400 MAX_FUNC=60 MAX_HOOK=150 MAX_CORE=15000
 
 # Programa awk: lê o arquivo no stdin e escreve um registro por linha,
 # separado por tab: L<n> (linhas), G (gerado), F<linha><corpo><nome>,
-# U<linha><nome> (sem fim) e N<linha> (forma não reconhecida).
+# N<linha> (forma não reconhecida) e, no PowerShell, S<linha> ($( em string),
+# Q<linha> (aspas tipográficas) e B<linha> (chave sem par).
 read -r -d '' MEASURE_AWK << 'AWK' || :
   NR == 1 { sub(/^\357\273\277/, "") }
   { sub(/\r$/, ""); line[NR] = $0 }
@@ -74,15 +78,21 @@ read -r -d '' MEASURE_AWK << 'AWK' || :
       for (i = 1; i <= NR; i++) {
         s = line[i]; out = ""; j = 1
         if (st == 4 || st == 5) {
-          if (substr(s, 1, 2) != (st == 4 ? "'@" : "\"@")) { code[i] = ""; continue }
+          if (substr(s, 1, 2) != (st == 4 ? "'@" : "\"@")) {
+            if (st == 5 && index(s, "$(")) subx[i] = 1
+            if (s ~ /\342\200[\230\231\232\233\234\235\236]/) tq[i] = 1
+            code[i] = ""; continue
+          }
           st = 0; out = "  "; j = 3
         }
         while (j <= length(s)) {
           c = substr(s, j, 1); c2 = substr(s, j, 2)
+          if (st != 3 && substr(s, j, 3) ~ /^\342\200[\230\231\232\233\234\235\236]$/) tq[i] = 1
           if (st == 3) { if (c2 == "#>") { st = 0; out = out "  "; j += 2 } else { out = out " "; j++ }; continue }
           if (st == 1) { if (c == "'") st = 0; out = out " "; j++; continue }
           if (st == 2) {
             if (c == "`") { out = out "  "; j += 2; continue }
+            if (c2 == "$(") subx[i] = 1
             if (c == "\"") st = 0
             out = out " "; j++; continue
           }
@@ -103,10 +113,15 @@ read -r -d '' MEASURE_AWK << 'AWK' || :
           c = substr(code[i], j, 1)
           if (c == "{") { sp++; si[sp] = i; sj[sp] = j }
           else if (c == "}" && sp > 0) { shut[si[sp], sj[sp]] = i; sp-- }
+          else if (c == "}") unb[i] = 1
         }
       }
+      for (k = 1; k <= sp; k++) unb[si[k]] = 1
       # PowerShell 3: definições, em qualquer ponto da linha.
       for (i = 1; i <= NR; i++) {
+        if (i in subx) printf "S\t%d\n", i
+        if (i in tq) printf "Q\t%d\n", i
+        if (i in unb) printf "B\t%d\n", i
         low = tolower(code[i]); off = 0
         while (match(substr(low, off + 1), /(^|[;{}|&(])[ \t]*(function|filter)([ \t]|$)/)) {
           p = off + RSTART + RLENGTH
@@ -128,7 +143,7 @@ read -r -d '' MEASURE_AWK << 'AWK' || :
             match(substr(code[i], p), /^[ \t]*/); p += RLENGTH
           }
           if (substr(code[i], p, 1) != "{") { printf "N\t%d\n", i; continue }
-          if (!((i, p) in shut)) { printf "U\t%d\t%s\n", i, name; continue }
+          if (!((i, p) in shut)) continue
           if (shut[i, p] - i - 1 > MAXF) printf "F\t%d\t%d\t%s\n", i, shut[i, p] - i - 1, name
         }
       }
@@ -263,7 +278,9 @@ check_file() {
       L) lines="$a" ;;
       G) gen=1 ;;
       F) finding "$label:$a: função $c com $b linhas no corpo (limite $MAX_FUNC)" ;;
-      U) finding "$label:$a: função $b sem fim reconhecido" ;;
+      S) finding "$label:$a: subexpressão em string não analisável" ;;
+      Q) finding "$label:$a: aspas tipográficas não analisáveis" ;;
+      B) finding "$label:$a: chaves desbalanceadas (forma não reconhecida)" ;;
       N) finding "$label:$a: definição de função em forma não reconhecida" ;;
       X) fail_closed "saída inesperada do shfmt ao medir $label" ;;
       *) fail_closed "saída inesperada do awk ao medir $label" ;;
