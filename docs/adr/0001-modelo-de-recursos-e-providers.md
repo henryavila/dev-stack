@@ -21,7 +21,7 @@ A devstack precisa de um modelo único, em que todo recurso do host passa pelo m
 
 **Tipos de domínio.** `internal/domain` define, puros e sem IO: `Requirement`, `Resource`, `State`, `Action` (com `Effect`), `Plan`, `Secret` (ADR 0004) e `Event`.
 
-**Pacotes.** A árvore de `internal/` é fechada; as regras de importação entre eles estão no [ADR 0002](0002-dependencias-nucleo-e-teto-por-pacote.md).
+**Pacotes.** A árvore de partida de `internal/` está abaixo. Pacote de topo novo pede ADR; se subpacote novo também pede está em aberto ([ADR 0002](0002-dependencias-nucleo-e-teto-por-pacote.md), "Em aberto" 5). As regras de importação estão no mesmo ADR 0002.
 
 | Pacote | Responsabilidade |
 |---|---|
@@ -63,9 +63,9 @@ A devstack precisa de um modelo único, em que todo recurso do host passa pelo m
 
 ## Como é verificado
 
-- **Pacotes:** o passo "pacotes permitidos" do `scripts/gate.sh` recusa pasta com `.go` fora das raízes de `scripts/gate-packages.txt`. Existe.
+- **Pacotes:** o passo "pacotes permitidos" do `scripts/gate.sh` recusa pacote de topo novo. Subpacote novo abaixo de uma raiz listada passa (ver "Em aberto" 2). Existe.
 - **Importações:** `depguard`, pelo [ADR 0002](0002-dependencias-nucleo-e-teto-por-pacote.md). Existe.
-- **Plano puro:** `plan` só importa `domain` (`depguard`); a cobertura de `plan`, `resolve` e `config` é ≥ 90% (`scripts/check-coverage.sh`).
+- **Plano puro:** não há verificador. O `depguard` limita `plan` e `resolve` a importar `domain` dentro do módulo, mas a biblioteca padrão com IO passa (`os/exec` em `plan` dá 0 achados). Ver "Em aberto" 3. A cobertura ≥ 90% de `plan`, `resolve` e `config` (`scripts/check-coverage.sh`) mede teste, não pureza.
 - **Tipo ↔ provider um para um:** não há verificador hoje. Ver "Em aberto".
 - **Efeito declarado:** teste de contrato do ADR 0003, no harness do `testkit` (D06).
 
@@ -85,4 +85,5 @@ A devstack precisa de um modelo único, em que todo recurso do host passa pelo m
 ## Em aberto
 
 1. **Verificar tipo ↔ provider.** Nada recusa hoje um tipo sem provider ou um provider sem tipo. Recomendação: o harness de contrato do `testkit` (D06), que já lista os providers registrados para a regra de remoção, compara essa lista com a enumeração de tipos de `domain` e falha na diferença. Custo: um teste a mais no D06. Risco de não fazer: o achado da revisão (`worker` sem provider) volta em silêncio.
-2. **`scripts/gate-packages.txt` aceita qualquer nome em `internal/provider/*` e `internal/platform/*`.** Um `provider/phpfpm` passaria no passo "pacotes permitidos" sem ADR. Recomendação: listar os dez subpacotes de provider e os três de plataforma pelo nome. Custo: a lista muda a cada tipo novo, o que já exige ADR. Risco de manter o `*`: estrutura nova sem ADR, sem achado do gate.
+2. **Nada recusa um provider sem tipo.** No passo "pacotes permitidos", `internal/provider/phpfpm` passa pela raiz `internal/provider`, porque o teste `$e/*` aceita qualquer subpasta de uma raiz listada (o `*` do bash casa `/`). O mesmo vale abaixo de `internal/platform` e de `internal/ui`. Listar os dez providers, os três adaptadores e `ui/cli` pelo nome não basta: o casamento também precisa passar a ser por pacote exato. Recomendação: as duas mudanças juntas, como no [ADR 0002](0002-dependencias-nucleo-e-teto-por-pacote.md), "Em aberto" 5. Risco de manter: estrutura nova sem ADR e sem achado do gate.
+3. **Pureza de `plan`, `resolve` e `domain`.** Recomendação: uma regra do `depguard` que nega a esses pacotes a biblioteca padrão com IO (`os`, `os/exec`, `os/signal`, `net`, `net/http`, `syscall`, `io/ioutil`), com fixture no `scripts/depguard_test.sh`, no mesmo cartão de gate dos lints do ADR 0002 ("Em aberto" 2). Custo: manter a lista. Risco: um pacote de IO esquecido passa. Alternativa: lista de permissão da biblioteca padrão pura, mais segura e mais cara de manter.
