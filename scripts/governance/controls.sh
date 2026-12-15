@@ -34,9 +34,10 @@
 #     texto: escape (\) em chave entre aspas duplas, tag (! ou !!), âncora
 #     (&) ou alias (*) antes da chave, chave explícita "? " ou merge "<<:";
 #     recusada como yaml-nao-suportado, nunca aceita sem ler;
-#   - link novo ou alterado com caminho de shell (.sh/.bash/.ksh ou
-#     scripts/hooks/): link-de-shell, porque o linter do gate lê o alvo, que
-#     o R3 não segue.
+#   - todo link com caminho de shell (.sh/.bash/.ksh ou scripts/hooks/) na
+#     árvore do merge, novo, alterado ou já na base sem mudança:
+#     link-de-shell, porque o linter do gate lê o alvo, que o R3 não segue
+#     (um disable no alvo passaria).
 # Não pega: continuação de um "if: >-" de várias linhas, .SkipNow passado
 # como valor (f := t.SkipNow; f()), passo apagado de dentro de um job, "on:"
 # ou paths-ignore que impedem o workflow de rodar, "exit 0" novo no gate.sh,
@@ -55,6 +56,8 @@
 # começa com "shell:", "defaults:", "if:", "! " ou "* "; que tem ", *" ou
 # "{!"; que traz \ dentro de "..." num item ("- "); que traz ENV num
 # comentário ou em --build-arg ENV=. O texto do script é lido como YAML.
+# Também falha fechado o link .bash ou .ksh: o gate só passa ao linter o
+# link .sh ou de scripts/hooks/, mas o R3 recusa os três.
 
 job_ids() {
   blob_of "$1" "$2" | awk -v q="'" -f "$GOV_DIR/job-ids.awk"
@@ -258,10 +261,26 @@ check_golangci() {
 }
 
 # R3: desligar controle só com ADR novo no mesmo PR.
+# Todo link com caminho de shell na árvore do merge, mudado ou não pelo PR:
+# o gate passa ao linter o link .sh ou de scripts/hooks/, e o linter lê o
+# alvo, que pode não ser shell para o R3 (um disable no alvo passaria).
+check_shell_links() {
+  local entry p
+  git_ro ls-tree -r -z --full-tree "$MERGED" > "$TMP_DIR/tree" ||
+    incomplete "git ls-tree falhou no merge"
+  while IFS= read -r -d '' entry; do
+    [[ "$entry" == "120000 "* ]] || continue
+    p="${entry#*$'\t'}"
+    is_shell_path "$p" || continue
+    refuse link-de-shell "$(show "$p") é link com caminho de shell; o R3 não segue link"
+  done < "$TMP_DIR/tree"
+}
+
 rule_controls() {
   local i p s
   adr_added && return 0
   rule_workflows
+  check_shell_links
   for i in "${!RAW_PATH[@]}"; do
     p="${RAW_PATH[i]}" s="${RAW_STATUS[i]}"
     if [[ "$p" == scripts/hooks/* ]]; then
@@ -277,11 +296,6 @@ rule_controls() {
     [ "$p" != scripts/gate.sh ] || check_gate_steps
     if [[ "$p" =~ ^\.golangci\.ya?ml$ ]] && [ "$s" != D ]; then
       check_golangci "$p"
-    fi
-    # O gate passa ao linter um link .sh ou de scripts/hooks/, e o linter lê
-    # o alvo, que pode não ser shell para o R3: link assim falha fechado.
-    if [ "$s" != D ] && [ "${RAW_NEWMODE[i]}" = 120000 ] && is_shell_path "$p"; then
-      refuse link-de-shell "$(show "$p") é link que o gate passa ao shellcheck; o R3 não segue link"
     fi
     [ "$s" = D ] || check_added_patterns "$p" "${RAW_OLDMODE[i]}" "${RAW_NEWMODE[i]}"
   done
