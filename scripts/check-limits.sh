@@ -13,9 +13,10 @@
 #     sem internal/testkit/ e sem gerado;
 #   - pacote Go acima do teto de scripts/limits/ceilings.tsv (ADR 0002,
 #     D05-30; gatelint pelo ADR 0024), contado como o núcleo, por pasta
-#     exata; a linha com /* soma os subpacotes diretos e pode conferir cada
-#     um. O formato está no cabeçalho da tabela; ausente, ilegível ou fora
-#     dele, sai 2.
+#     exata; a linha com /* soma os subpacotes diretos (sem testdata/ e sem
+#     pasta que começa por _ ou ., como o Go) e pode conferir cada um. O
+#     formato está no cabeçalho da tabela; ausente, ilegível ou fora dele,
+#     sai 2.
 #
 # Extensões: .go com caixa (o go só compila .go); .sh, .ps1, .psm1, .psd1 e
 # .awk em qualquer caixa. Como no shellcheck do gate.sh, todo arquivo sob
@@ -27,9 +28,9 @@
 # Gerado: .go cuja primeira linha que não é vazia nem //go:build casa com
 # ^// Code generated .* DO NOT EDIT\.$. Fica fora dos limites de linhas, do
 # núcleo e do teto do pacote. Nenhuma outra exclusão existe. O cabeçalho num
-# comentário antes do package, mas fora dessa linha (ou com recuo), é achado
-# "cabeçalho de gerado fora da primeira linha útil" (D05-32): o Go o vê e o
-# funlen pularia o arquivo. Limite aceito: um .go escrito à mão com o
+# comentário antes do package, fora dessa linha ou nela com recuo, é achado
+# "cabeçalho de gerado fora da primeira linha útil ou com recuo" (D05-32): o
+# Go o vê e o funlen pularia o arquivo. Limite aceito: um .go escrito à mão com o
 # cabeçalho forjado na primeira linha útil foge dos limites; a recusa é da
 # governança (D05-33, ADR 0017).
 #
@@ -213,7 +214,7 @@ check_file() {
       R) finding "$label:$a: fim de linha CR sem LF" ;;
       C) finding "$label:$a: forma não reconhecida (class/workflow/configuration)" ;;
       N) finding "$label:$a: definição de função em forma não reconhecida" ;;
-      E) finding "$label:$a: cabeçalho de gerado fora da primeira linha útil (ADR 0015)" ;;
+      E) finding "$label:$a: cabeçalho de gerado fora da primeira linha útil ou com recuo (ADR 0015)" ;;
       X) fail_closed "saída inesperada do shfmt ao medir $label" ;;
       *) fail_closed "saída inesperada do awk ao medir $label" ;;
     esac
@@ -274,14 +275,18 @@ over() {
 }
 
 # Confere cada linha da tabela, na ordem dela; os subpacotes de uma linha
-# com /* saem em ordem de nome.
+# com /* saem em ordem de nome. Como no Go, testdata/ e pasta que começa por
+# _ ou . não são pacote: ficam fora de pkgs.
 check_ceilings() {
   local i base sum v p
   local -a pkgs=()
-  if [ "${#pkg_lines[@]}" -gt 0 ]; then
-    printf '%s\0' "${!pkg_lines[@]}" | sort -z > "$list_tmp"
-    mapfile -d '' -t pkgs < "$list_tmp"
-  fi
+  for p in "${!pkg_lines[@]}"; do
+    case "/$p/" in
+      */testdata/* | */_* | */.*) ;;
+      *) printf '%s\0' "$p" ;;
+    esac
+  done | sort -z > "$list_tmp"
+  mapfile -d '' -t pkgs < "$list_tmp"
   for i in "${!ceil_pat[@]}"; do
     base="${ceil_pat[$i]%/[*]}"
     if [ "$base" = "${ceil_pat[$i]}" ]; then

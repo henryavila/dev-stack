@@ -5,7 +5,8 @@
 # Campos separados por um TAB: pacote, teto, teto de cada subpacote (ou -) e
 # o ADR do número (quatro dígitos). Pacote é a pasta exata, relativa à raiz
 # (árvore fechada, D05-28): o pai, o subpacote e testdata/ não somam. Com /*
-# no fim, a linha soma os subpacotes diretos (não a raiz nem o neto), e o
+# no fim, a linha soma os subpacotes diretos (não a raiz, o neto, testdata/
+# nem pasta que começa por _ ou ., que o Go não trata como pacote), e o
 # terceiro campo, se não for -, confere cada um. Linha vazia e linha que
 # começa por # são ignoradas; qualquer outra fora do formato, pacote
 # repetido ou tabela sem linha fazem o check-limits sair 2.

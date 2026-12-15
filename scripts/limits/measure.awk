@@ -7,7 +7,7 @@
 # tipográficas), B<linha> (chave sem par), H<linha> (# colado em token) e
 # C<linha> (class, workflow ou configuration). No Go, escreve também
 # E<linha>: o cabeçalho de gerado num comentário antes do package, fora da
-# primeira linha útil (D05-32). As outras regras estão no cabeçalho do
+# primeira linha útil ou nela com recuo (D05-32). As outras regras estão no cabeçalho do
 # check-limits.sh; as da função PowerShell, abaixo.
 #
 # Função PowerShell (tokenização simples, sem parser):
@@ -51,7 +51,7 @@ END {
       if (line[i] ~ /^\/\/ Code generated .* DO NOT EDIT\.$/) { print "G"; exit }
       break
     }
-    # D05-32: fora da primeira linha útil, o cabeçalho num comentário antes
+    # D05-32: fora da forma exata (acima), o cabeçalho num comentário antes
     # do package (o Go o vê e o funlen pula o arquivo) é achado E. Percorre
     # só comentário e branco; bk diz se a linha começa dentro de /* */, e o
     # package dentro de comentário não para a busca.

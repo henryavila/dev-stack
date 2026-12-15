@@ -160,6 +160,21 @@ case_provider_cada() {
   one "internal/provider/vault: 701 linhas de Go (teto 700, ADR 0002)"
 }
 
+# Como no Go, testdata/ e pasta que começa por _ ou . não são pacote: numa
+# linha com /*, não somam no total nem têm o teto de cada.
+case_nao_pacote() {
+  local d
+  new_repo
+  fill internal/ui/cli 600
+  fill internal/provider/php 700
+  for d in testdata _x .x; do
+    fill "internal/ui/$d" 601
+    fill "internal/provider/$d" 701
+  done
+  run_check
+  ok
+}
+
 # Grupos só com total: internal/ui/* (600) e internal/platform/* (2.000),
 # somados entre subpacotes, sem teto de cada.
 case_grupos() {
@@ -177,8 +192,8 @@ case_grupos() {
   done
 }
 
-# Achados de mais de uma linha saem na ordem da tabela, e o neto conta no
-# teto do pai direto.
+# Achados de mais de uma linha saem na ordem da tabela; os subpacotes de uma
+# linha com /*, em ordem de nome.
 case_varios() {
   new_repo
   fill internal/plan 701
@@ -233,15 +248,17 @@ write_go() {
 }
 
 # D05-32: o cabeçalho de gerado num comentário antes do package, fora da
-# primeira linha útil, é achado; o arquivo continua medido (não é gerado).
+# primeira linha útil ou nela com recuo, é achado; o arquivo continua medido
+# (não é gerado).
 case_gerado_fora_da_primeira() {
   new_repo
   write_go a.go "// Licença MIT.\n\n$HDR\n\npackage x\n" 401
   write_go b.go "/*\nLicença MIT.\n$HDR\n*/\npackage x\n" 10
   write_go c.go "/*\npackage y\n*/\n$HDR\npackage x\n" 10
   write_go d.go "//go:build linux\n/* a */ $HDR\npackage x\n" 10
+  write_go e.go "\t$HDR\npackage x\n" 10
   run_check
-  expect 1 "a.go:3: cabeçalho de gerado fora da primeira linha útil (ADR 0015)"$'\n'"a.go: 401 linhas (limite 400)"$'\n'"b.go:3: cabeçalho de gerado fora da primeira linha útil (ADR 0015)"$'\n'"c.go:4: cabeçalho de gerado fora da primeira linha útil (ADR 0015)"$'\n'"d.go:2: cabeçalho de gerado fora da primeira linha útil (ADR 0015)"$'\n'"total: 5 achado(s)"
+  expect 1 "a.go:3: cabeçalho de gerado fora da primeira linha útil ou com recuo (ADR 0015)"$'\n'"a.go: 401 linhas (limite 400)"$'\n'"b.go:3: cabeçalho de gerado fora da primeira linha útil ou com recuo (ADR 0015)"$'\n'"c.go:4: cabeçalho de gerado fora da primeira linha útil ou com recuo (ADR 0015)"$'\n'"d.go:2: cabeçalho de gerado fora da primeira linha útil ou com recuo (ADR 0015)"$'\n'"e.go:1: cabeçalho de gerado fora da primeira linha útil ou com recuo (ADR 0015)"$'\n'"total: 6 achado(s)"
 }
 
 # Na primeira linha útil, é gerado e fica fora dos limites (como antes); o
@@ -260,11 +277,12 @@ case_exatos; report "teto exato no limite passa e uma linha acima falha, em cada
 case_exato_isolado; report "pacote exato: subpacote, pai, _test.go e gerado não contam" $?
 case_provider_total; report "internal/provider/* soma os subpacotes diretos até 4.500" $?
 case_provider_cada; report "internal/provider/* confere cada subpacote contra 700" $?
+case_nao_pacote; report "testdata/, _x e .x não contam numa linha com /*" $?
 case_grupos; report "internal/ui/* e internal/platform/* somam os subpacotes" $?
 case_varios; report "vários achados na ordem da tabela" $?
 case_tabela_lida; report "a tabela vem de scripts/limits/ceilings.tsv" $?
 case_tabela_ruim; report "tabela ausente, ilegível ou fora do formato sai 2" $?
-case_gerado_fora_da_primeira; report "D05-32: cabeçalho de gerado antes do package e fora da primeira linha útil é achado" $?
+case_gerado_fora_da_primeira; report "D05-32: cabeçalho de gerado antes do package, fora da primeira linha útil ou com recuo, é achado" $?
 case_gerado_dentro_do_codigo; report "D05-32: cabeçalho na primeira linha útil é gerado; depois do package não é nada" $?
 
 if [ "$FAILED" -ne 0 ]; then
