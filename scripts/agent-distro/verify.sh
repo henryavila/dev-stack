@@ -53,7 +53,8 @@ uso: verify.sh [--root <dir>] [--path <PATH>]
 Rode a cópia de root como em docs/agent-distro.md, que descreve os itens.
 
   --root <dir>   raiz alternativa do sistema de arquivos (só para teste)
-  --path <PATH>  onde procurar o wsl.exe e o cmd.exe (padrão: o PATH de quem chamou)
+  --path <PATH>  onde procurar o wsl.exe e o cmd.exe além dos diretórios fixos
+                 (padrão: o PATH de quem chamou)
 EOF
 }
 
@@ -127,7 +128,8 @@ find_in() { # <nome> <PATH> [prefixo]
   return 1
 }
 
-# Ferramenta do sistema inspecionado (sudo): só nos diretórios fixos.
+# Ferramenta do sistema inspecionado (sudo, e o wsl.exe e o cmd.exe além do
+# PATH de quem chamou): nos diretórios fixos.
 find_tool() {
   find_in "$1" "$SAFE_PATH" "${ROOT%/}"
 }
@@ -140,12 +142,14 @@ load_mounts() {
   MOUNTS_OK=1
 }
 
-# Sob a invocação do operador, o PATH visto aqui é o fixo; o PATH de login do
-# agente depende do appendWindowsPath, conferido em check_windows_path.
+# Procura no PATH de quem chamou e, sempre, nos diretórios fixos do sistema
+# inspecionado (D05-18): PATH vazio conta como só os fixos. Sob a invocação do
+# operador, o PATH de quem chamou já é o fixo; o PATH de login do agente
+# depende do appendWindowsPath, conferido em check_windows_path.
 check_windows_exes() {
   local exe found
   for exe in wsl.exe cmd.exe; do
-    found="$(find_in "$exe" "$SEARCH_PATH")" || :
+    found="$(find_in "$exe" "$SEARCH_PATH" || find_tool "$exe")" || :
     verdict "$exe fora do PATH" "${found:+encontrado em $found}"
   done
 }

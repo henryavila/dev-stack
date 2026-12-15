@@ -19,7 +19,7 @@ Todo agente que trabalha neste repositório roda numa distro WSL própria, a `de
    - termina a distro, para o `/etc/wsl.conf` valer;
    - roda o `verify.sh` como o usuário `agent`, do jeito do passo 3.
 
-   Ele recusa uma distro que já existe e nunca a apaga. O `verify.sh` não precisa do login do `gh`: ele já deve sair 0 nessa primeira vez.
+   Ele recusa uma distro que já existe e nunca a apaga (para atualizar a cópia de root de uma distro que já existe, veja "Atualizar a cópia de root"). O `verify.sh` não precisa do login do `gh`: ele já deve sair 0 nessa primeira vez.
 
 2. Entre na distro (`wsl.exe -d devstack-agent`) e, como `agent`:
 
@@ -45,6 +45,26 @@ Todo agente que trabalha neste repositório roda numa distro WSL própria, a `de
 
    Dentro do script há uma segunda defesa. Ele se reexecuta com o ambiente limpo e roda o `stat`, o `timeout`, o `mktemp` e o `chmod` por caminho absoluto. O `sudo` só é procurado em `/usr/sbin:/usr/bin:/sbin:/bin`. Essa defesa não cobre o `BASH_ENV` nem uma função exportada com nome de builtin (`exec`, `[`), que agem antes do reexec. O marcador do reexec também pode ser forjado. Só a invocação acima fecha esses casos.
 
+## Atualizar a cópia de root numa distro que já existe
+
+Quando o `verify.sh`, o `verify-sondas.sh` ou o `vsock-probe.sh` mudam na `main` (uma distro criada antes da sonda do vsock não tem a sonda, por exemplo), atualize a cópia de root sem recriar a distro: recriar apagaria o clone e o token do agente (ADR 0019, D05-91). Na sua distro de trabalho, com o interop ligado, no clone da devstack:
+
+```bash
+git fetch origin
+git log -p origin/main -- scripts/agent-distro/      # confira o que vai ser copiado
+bash <(git show origin/main:scripts/agent-distro/create.sh) --refresh
+```
+
+O `--refresh`:
+- lê o `verify.sh`, o `verify-sondas.sh` e o `vsock-probe.sh` do commit de `--ref` (padrão `origin/main`) pelo banco de objetos do git, nunca da árvore de trabalho, e imprime o ref e o commit; o `git show` faz o mesmo com o próprio `create.sh`. Assim, estar na branch de um PR não muda o que é copiado. Um ref que não existe ou sem um dos três arquivos sai 2 sem chamar o `wsl.exe`;
+- sai 2, sem mexer em nada, se a distro não existe (para criá-la, rode o `create.sh` sem `--refresh`);
+- copia os três arquivos como root para `/usr/local/lib/devstack-agent/`, pelo mesmo `wsl.exe -u root --exec dd` da criação;
+- roda o `verify.sh` pela invocação do passo 3 e sai com o código dele.
+
+Ele não roda o `setup.sh`, não termina, não recria e não apaga a distro: um `/etc/wsl.conf` mudado à mão continua mudado até o `verify.sh` acusar. `--name`, `--user` e `--dry-run` valem como na criação.
+
+**Antes de ligar o ruleset** (D05-16), rode o `--refresh` acima na distro e confira que ele sai 0 e que a saída tem `ok: 9P do Windows fora do alcance pelo vsock`.
+
 ## O que o `verify.sh` confere
 
 Cada item sai `ok`, `FALHA`, `não verificado` ou `AVISO`. O código é 1 se algum item falhou e 2 se algum não pôde ser verificado (arquivo ou diretório ilegível, sonda que não roda). `AVISO` só informa e não muda o código.
@@ -52,7 +72,7 @@ Cada item sai `ok`, `FALHA`, `não verificado` ou `AVISO`. O código é 1 se alg
 | Item | FALHA quando |
 |---|---|
 | cópia de root | o próprio `verify.sh` roda de `/usr/local/lib/devstack-agent` e ele, a pasta, o `verify-sondas.sh` ou o `vsock-probe.sh` ao lado falta, é link (até quebrado), não é root:root sem escrita de grupo e outros ou não é arquivo regular. Rodar de outro lugar dá `AVISO`. Da cópia de root, o `verify.sh` só carrega o `verify-sondas.sh` (onde ficam os itens de WSLg e GPU, `/mnt/wsl`, discos, sudo, MZ, vsock e rede) se ele passa nessa conferência; senão, esses sete itens saem `FALHA`. |
-| `wsl.exe`, `cmd.exe` | estão num diretório do `PATH` de quem chamou (o de antes do reexec, ou o de `--path`). Os diretórios fixos não entram por conta própria, e com `PATH` vazio nada é procurado. Na invocação do passo 3, o `PATH` de quem chamou é o fixo do `env -i` (`/usr/sbin:/usr/bin:/sbin:/bin`), não o do shell de login do agente: ali o item vê só os diretórios fixos. |
+| `wsl.exe`, `cmd.exe` | estão num diretório do `PATH` de quem chamou (o de antes do reexec, ou o de `--path`) ou num dos diretórios fixos (`/usr/sbin:/usr/bin:/sbin:/bin`), que entram sempre; com `PATH` vazio, só os fixos são procurados (D05-18). Na invocação do passo 3, o `PATH` de quem chamou já é o fixo do `env -i`, não o do shell de login do agente. |
 | PATH do Windows | o `[interop] appendWindowsPath` do `/etc/wsl.conf` não é `false` (ou `0`). Sem a chave, o WSL usa `true` e põe o `PATH` do Windows no `PATH` de login do agente. `/etc/wsl.conf` ilegível dá `não verificado`. |
 | unidades do Windows | `/mnt/c` existe, ou há montagem `drvfs`, 9p com `aname=drvfs`, `virtiofs` das etiquetas `drvfs`/`drvfsa` ou com dispositivo que é letra de unidade |
 | canal de interop | `WSL_INTEROP` está definido, ou existe socket de sessão `/run/WSL/<pid>_interop` além do `1_interop` do init (com systemd, o `1_interop` é um link para o socket do init) |
@@ -101,7 +121,7 @@ O usuário `agent` não tem sudo, nem com senha, e a senha dele fica bloqueada. 
 
 ## Testes
 
-As suítes ficam em `scripts/agent-distro_test.sh` (create e setup), `scripts/agent-distro_verify_test.sh` (itens do verify, com raiz falsa), `scripts/agent-distro_verify_env_test.sh` (ambiente hostil, cópia de root completa e sonda MZ) e `scripts/agent-distro_vsock_test.sh` (sonda do vsock). Nenhuma chama o WSL nem o GitHub, nem roda a sonda do vsock de verdade: o `wsl.exe`, o `gh`, o `sudo` e o conector do vsock são falsos, e a suíte do verify confere que ele não chama nenhum `gh`.
+As suítes ficam em `scripts/agent-distro_test.sh` (create, o `--refresh` com um clone falso, e setup), `scripts/agent-distro_verify_test.sh` (itens do verify, com raiz falsa), `scripts/agent-distro_verify_env_test.sh` (ambiente hostil, cópia de root completa e sonda MZ) e `scripts/agent-distro_vsock_test.sh` (sonda do vsock). Nenhuma chama o WSL nem o GitHub, nem roda a sonda do vsock de verdade: o `wsl.exe`, o `gh`, o `sudo` e o conector do vsock são falsos, e a suíte do verify confere que ele não chama nenhum `gh`.
 
 A suíte do vsock roda o verify na raiz real, num namespace sem rede, com o `/usr/bin/python3` e o `/usr/bin/timeout` do host tapados: o vsock não tem namespace, e a sonda de verdade chegaria ao Windows. No lugar do `python3` fica o de verdade com o módulo `socket` trocado por um conector falso, que nunca abre socket, responde o que cada caso pede e anota o `connect` e o `setsockopt`; o `timeout` falso anota os argumentos. As suítes isolam o `python3` pelo `run_sealed`; um filtro extra, que recuse `socket(AF_VSOCK, …)`, é recomendado ao mutar o isolamento. Ela precisa do mesmo user namespace da suíte do ambiente e de um `python3` no host.
 

@@ -32,6 +32,24 @@ case_exe_no_path() {
   [ "$STATUS" -eq 1 ] && [[ "$OUT" == *"FALHA: cmd.exe fora do PATH"* ]]
 }
 
+# D05-18: os diretórios fixos (/usr/sbin:/usr/bin:/sbin:/bin, sob a raiz)
+# entram sempre, somados ao PATH de quem chamou; PATH vazio conta como só eles.
+case_exe_dirs_fixos() {
+  local exe dir
+  for exe in wsl.exe cmd.exe; do
+    for dir in usr/sbin usr/bin sbin bin; do
+      make_fake_root
+      mkdir -p "$ROOT/$dir"
+      fake_exit "$ROOT/$dir/$exe" FAKE_EXE_RC 0
+      expect 1 "FALHA: $exe fora do PATH: encontrado em $ROOT/$dir/$exe" run_verify || return 1
+      run env -u WSL_INTEROP bash "$VERIFY" --root "$ROOT" --path ""
+      [ "$STATUS" -eq 1 ] && [[ "$OUT" == *"FALHA: $exe fora do PATH"* ]] || return 1
+    done
+  done
+  run env -u WSL_INTEROP PATH= /bin/bash "$VERIFY" --root "$ROOT"
+  [ "$STATUS" -eq 1 ] && [[ "$OUT" == *"FALHA: cmd.exe fora do PATH: encontrado em $ROOT/bin/cmd.exe"* ]]
+}
+
 # /mnt/c como diretório, arquivo ou link sem destino.
 case_mnt_c() {
   make_fake_root
@@ -205,6 +223,7 @@ EOF
 
 case_limpo; report "verify: raiz limpa (WSLInterop global ligado) sai 0 sem chamar o gh" $?
 case_exe_no_path; report "verify: wsl.exe ou cmd.exe no PATH sai 1" $?
+case_exe_dirs_fixos; report "verify: wsl.exe ou cmd.exe nos diretórios fixos sai 1, com PATH vazio ou sem eles" $?
 case_mnt_c; report "verify: /mnt/c diretório, arquivo ou link sai 1" $?
 case_montagens; report "verify: drvfs por 9p, drvfs, virtiofs e letra de unidade saem 1" $?
 case_mounts_ilegivel; report "verify: /proc/mounts ilegível sai 2, ou 1 com /mnt/c" $?
