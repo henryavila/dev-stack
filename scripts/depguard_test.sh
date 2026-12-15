@@ -77,6 +77,8 @@ internal/plan p.go internal/domain
 internal/plan p_test.go internal/plan internal/testkit
 internal/host h.go internal/domain
 internal/host h_test.go internal/host internal/testkit
+internal/host/porta p.go internal/domain
+internal/host/porta p_test.go internal/host/porta internal/host internal/testkit
 internal/host/real r.go internal/domain internal/host
 internal/host/real r_test.go internal/host/real internal/host internal/testkit
 internal/state s.go internal/domain internal/host
@@ -94,8 +96,10 @@ internal/ui/cli u_test.go internal/ui/cli internal/testkit
 internal/testkit k.go internal/domain internal/host internal/provider
 internal/testkit/fake f.go internal/testkit internal/domain
 internal/novo n.go
+internal/novo/cmd c.go
 internal/domainx x.go
 cmd/devstack main.go internal/host/real internal/app internal/ui/cli internal/platform/linux internal/provider/tool
+cmd/devstack/monta m.go internal/host/real
 EOF
 }
 
@@ -135,6 +139,10 @@ internal/resolve v.go internal/testkit pure|testkit-importers
 internal/config v_test.go internal/novo config-test
 internal/host v.go internal/novo host
 internal/host/real v.go internal/provider host-real
+internal/host/porta v.go internal/host host
+internal/host/porta v.go internal/state host
+internal/host/porta v_test.go internal/host/real host-test|host-real-importers
+internal/novo/cmd v.go internal/host/real host-real-importers
 internal/state v.go internal/provider state
 internal/state v.go internal/host/real state|host-real-importers
 internal/provider v.go internal/host provider
