@@ -26,17 +26,48 @@ note() { # <código>
   fi
 }
 
+# Verdadeiro (0) quando <nome> é um remoto configurado; 2 se o git falhou.
+is_remote() { # <nome>
+  local r list
+  list="$(git remote)" || return 2
+  while IFS= read -r r; do
+    [[ "$r" != "$1" ]] || return 0
+  done <<< "$list"
+  return 1
+}
+
 # Commits que o push leva, lidos do stdin do git:
-# <ref local> <sha local> <ref remota> <sha remoto>.
-new_commits() {
-  local lsha rsha
-  while read -r _ lsha _ rsha; do
+# <ref local> <sha local> <ref remota> <sha remoto>. Com o sha remoto
+# conhecido, o intervalo a partir dele. Sem ele (ref nova, ou o destino andou
+# e o clone não tem o sha), exclui só o que o destino já tem: as refs
+# refs/remotes/<remoto>/* quando o <remoto> do push ($1 do hook) é um remoto
+# configurado; num push por URL, nada (confere todos os commits alcançáveis).
+# As refs de outro remoto não contam: o que só ele tem ainda não foi para o
+# destino. Um sha local que não é commit nem tag que leve a commit (blob,
+# árvore) não tem o que conferir: é recusado com achado.
+new_commits() { # <remoto ou URL>
+  local rref lsha rsha kind st=0
+  local -a not=()
+  is_remote "$1" || st=$?
+  case "$st" in
+    0) not=(--not "--remotes=$1/*") ;;
+    1) ;;
+    *) return 2 ;;
+  esac
+  while read -r _ lsha rref rsha; do
     [[ -n "$lsha" && ! "$lsha" =~ ^0+$ ]] || continue
+    if ! git rev-parse -q --verify "$lsha^{commit}" > /dev/null; then
+      kind="$(git cat-file -t "$lsha")" || return 2
+      [[ "$kind" != tag ]] || kind="tag de $(git cat-file -t "$lsha^{}")" || return 2
+      echo "pre-push: $rref: ${lsha:0:7} não é commit ($kind); o push foi recusado" >&2
+      note 1
+      continue
+    fi
     if [[ -n "$rsha" && ! "$rsha" =~ ^0+$ ]] &&
       git cat-file -e "$rsha^{commit}" 2> /dev/null; then
       git rev-list "$lsha" "^$rsha" || return 2
     else
-      git rev-list "$lsha" --not --remotes || return 2
+      git rev-list "$lsha" "${not[@]}" || return 2
     fi
   done
 }
@@ -66,7 +97,7 @@ status=0
 if [[ ! -f "$check_terms" ]]; then
   echo "pre-push: erro: verificador ausente: scripts/check-terms.sh" >&2
   status=2
-elif ! new_commits > "$tmp/commits"; then
+elif ! new_commits "${1:-}" > "$tmp/commits"; then
   echo "pre-push: erro: não foi possível listar os commits do push" >&2
   status=2
 else
