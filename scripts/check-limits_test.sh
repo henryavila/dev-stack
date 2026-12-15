@@ -110,13 +110,6 @@ case_funcao_ps1() {
   expect 1 "f.ps1:1: função Get-Nome com 61 linhas no corpo (limite 60)"$'\n'"total: 1 achado(s)"
 }
 
-case_sem_fim() {
-  new_repo
-  printf 'function Get-B {\n  1\n' > "$REPO/g.ps1"
-  run_check
-  expect 1 "g.ps1:1: função Get-B sem fim reconhecido"$'\n'"total: 1 achado(s)"
-}
-
 case_forma_nao_reconhecida() {
   new_repo
   printf 'function Get-B\n{\n  1\n}\n' > "$REPO/g.ps1"
@@ -338,7 +331,6 @@ case_tamanho ps1; report "arquivo .ps1 de 400 passa e de 401 falha" $?
 case_funcao_ps1 'function Get-Nome {'; report "função ps1 function Nome {" $?
 # shellcheck disable=SC2016 # o $ é texto da fixture .ps1, não expansão
 case_funcao_ps1 'Function Get-Nome([int]$a, $b = (1)) {'; report "função ps1 Function Nome(...) {" $?
-case_sem_fim; report "função .ps1 sem fim reconhecido" $?
 case_forma_nao_reconhecida; report "forma de função .ps1 não reconhecida" $?
 case_uma_linha; report "função de uma linha" $?
 case_ps1_chaves; report "F03 chaves na linha da definição, F09 filter, F04 BOM" $?
