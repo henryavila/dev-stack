@@ -5,6 +5,7 @@ paths:
   - "scripts/governance/**"
   - "scripts/wsl-ssh-sign*"
   - "scripts/agent-distro*"
+  - "scripts/agent-distro/**"
   - "docs/signing.md"
   - "docs/agent-distro.md"
 ---
