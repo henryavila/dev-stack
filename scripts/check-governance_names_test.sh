@@ -130,6 +130,67 @@ case_yaml_nao_suportado_outras() {
   done
 }
 
+# Rodada 4, F01: CR solto no meio da linha, NEL (U+0085 em UTF-8 ou o byte
+# 0x85 sozinho), U+2028 e U+2029 quebram a linha para o YAML e não para a
+# leitura por linha; uma linha que começa com TAB (o YAML não aceita TAB na
+# indentação), inclusive só com comentário ou vazia, zerava os jobs. Todos
+# escondiam um name: ou um id homônimo.
+case_yaml_quebra_de_linha() {
+  local -a sep=($'\r' $'\xc2\x85' $'\x85' $'\xe2\x80\xa8' $'\xe2\x80\xa9')
+  local -a hide=('    name: governance-verifier' '  terms-verifier:')
+  local i s h
+  for i in "${!sep[@]}"; do
+    for h in "${hide[@]}"; do
+      s="${sep[i]}"
+      new_fixture
+      w .github/workflows/outro.yml 'on: pull_request' 'jobs:' '  lint:' \
+        "    runs-on: ubuntu-latest${s}${h}" '    steps:' '      - run: "true"'
+      pr_commit
+      sign operador
+      run_gov
+      expect 1 yaml-nao-suportado || { OUT="separador $i, $h: $OUT"; return 1; }
+    done
+  done
+  for s in $'\t# comentário' $'\t' $'\tsteps: []'; do
+    new_fixture
+    w .github/workflows/outro.yml 'on: pull_request' 'jobs:' '  lint:' '    runs-on: ubuntu-latest' \
+      "$s" '  outro:' '    name: governance-verifier'
+    pr_commit
+    sign operador
+    run_gov
+    expect 1 yaml-nao-suportado || { OUT="TAB ${s#?}: $OUT"; return 1; }
+  done
+}
+
+# Rodada 4, F03 e F04: '' dentro de aspas simples é uma aspa (YAML válido) e
+# o valor é lido inteiro; \ entre aspas simples é texto; \ entre aspas duplas
+# (escape) continua recusado, com motivo próprio. CRLF no fim da linha e
+# letra cujo UTF-8 tem o byte 0x85 (Å, ą) não são quebra de linha.
+case_yaml_aspas() {
+  new_fixture
+  w .github/workflows/outro.yml 'on: pull_request' 'jobs:' '  lint:' \
+    "    name: 'It''s fine'" '    runs-on: ubuntu-latest' '  dir:' "    name: 'C:\dir'" \
+    $'  crlf:\r' $'    name: "Ångström ąb"  # x\r' $'    runs-on: ubuntu-latest\r'
+  pr_commit
+  sign operador
+  run_gov
+  expect 0 || return 1
+  new_fixture
+  w .github/workflows/outro.yml 'on: pull_request' 'jobs:' '  lint:' \
+    "    name: 'it''s the governance-verifier'"
+  pr_commit
+  sign operador
+  run_gov
+  expect 1 job-homonimo yaml-nao-suportado || return 1
+  new_fixture
+  w .github/workflows/outro.yml 'on: pull_request' 'jobs:' '  lint:' \
+    '    name: "Release \"beta\""'
+  pr_commit
+  sign operador
+  run_gov
+  expect 1 yaml-nao-suportado && [[ "$OUT" == *"escape em aspas duplas"* ]]
+}
+
 # Um workflow comum (sequência compacta, name: com aspas e comentário, chaves
 # entre aspas) continua aceito; um workflow em fluxo que já estava na base e
 # que o PR não toca não trava o PR.
@@ -225,6 +286,8 @@ case_homonimo_so_id_e_name; report "F12 R4 ignora o nome citado em comentário o
 case_jobs_entre_aspas; report "R4 com 'jobs': ou \"jobs\": entre aspas" $?
 case_yaml_nao_suportado; report "R4 recusa jobs ou job em fluxo e name: em bloco" $?
 case_yaml_nao_suportado_outras; report "R4 recusa name: por alias, escape, aspas abertas, valor abaixo, corpo e workflow em fluxo" $?
+case_yaml_quebra_de_linha; report "R4 recusa CR solto, NEL, U+2028, U+2029 e linha que começa com TAB" $?
+case_yaml_aspas; report "R4 lê '' em aspas simples e recusa escape em aspas duplas com motivo próprio" $?
 case_yaml_comum_e_base; report "R4 aceita workflow comum e workflow em fluxo intocado da base" $?
 case_name_fora_de_jobs; report "R4 ignora name: em defaults: ou env: do workflow" $?
 case_domain; report "R5 internal/domain" $?
