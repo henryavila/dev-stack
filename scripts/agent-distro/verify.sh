@@ -279,7 +279,7 @@ load_probes() {
   local lib="$SELF_DIR/verify-sondas.sh"
   if [ "$FROM_COPY" -eq 1 ] &&
     ! { [ -f "$lib" ] && [ ! -L "$lib" ] && root_only "$SELF_DIR" && root_only "$lib"; }; then
-    run_probes() { skip_probes falha "$INSTALL_DIR/verify-sondas.sh ou a pasta não é de root; não foi carregado"; }
+    run_probes() { skip_probes falha "a biblioteca não passou na conferência da cópia de root (veja o check_self)"; }
   elif [ ! -f "$lib" ]; then
     run_probes() { skip_probes nv "verify-sondas.sh ausente em $SELF_DIR"; }
   else

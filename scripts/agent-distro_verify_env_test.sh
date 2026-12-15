@@ -169,7 +169,7 @@ lib_refused() {
   run_ns -r
   [ "$STATUS" -eq 1 ] && [[ "$OUT" != *HOSTIL* ]] && [[ "$OUT" != *"resultado: tudo ok"* ]] &&
     [[ "$OUT" == *"FALHA: verify.sh rodando da cópia de root: "* ]] &&
-    [[ "$OUT" == *"FALHA: 9P do Windows fora do alcance pelo vsock: /usr/local/lib/devstack-agent/verify-sondas.sh ou a pasta não é de root"* ]] &&
+    [[ "$OUT" == *"FALHA: 9P do Windows fora do alcance pelo vsock: a biblioteca não passou na conferência da cópia de root (veja o check_self)"* ]] &&
     [[ "$OUT" == *"FALHA: usuário não vira root sem senha: "* ]] &&
     [[ "$OUT" == *"FALHA: discos das distros ilegíveis: "* ]]
 }
