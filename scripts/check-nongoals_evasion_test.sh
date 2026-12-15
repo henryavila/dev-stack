@@ -158,6 +158,34 @@ EOF
     "$(hit go.mod:10 NG-gui replace github.com/webview/webview)"
 }
 
+# Módulo de testdata/ que nada referencia não compila e não conta.
+case_testdata_solto() {
+  new_module
+  printf 'module example.test/y\n\ngo 1.27\n' | put testdata/y/go.mod
+  printf 'package y\n\nimport _ "github.com/docker/docker"\n' | put testdata/y/y.go
+  run_check
+  expect_clean
+}
+
+# Pacote só de outro GOOS importado por arquivo comum: o erro do Go nesse
+# GOOS não esconde import (o pacote é lido no GOOS dele) e não sai 2.
+case_erro_tolerado() {
+  new_module
+  printf '//go:build darwin\n\npackage dar\n\nimport _ "fyne.io/fyne"\n' | put dar/d.go
+  printf 'package a\n\nimport _ "example.test/x/dar"\n' | put a/a.go
+  run_check
+  expect_hits "$(hit dar/d.go:5 NG-gui import fyne.io/fyne)"
+}
+
+# O mesmo achado na mesma linha sai uma vez; caractere de controle no
+# caminho aparece como ?.
+case_repeticao_e_controle() {
+  new_module
+  printf 'package a\n\nfunc f() { run("docker", "docker") }\nfunc run(s ...string) {}\n' | put a/x$'\r'y.go
+  run_check
+  expect_hits "$(hit 'a/x?y.go:3' NG-container literal docker)"
+}
+
 case_framework_palavra; report "framework como palavra, camelCase e sigla (F08)" $?
 case_import_formas_raras; report "F03 formas raras de import" $?
 case_testdata_compilado; report "F01 testdata compilado" $?
@@ -167,6 +195,9 @@ case_literal; report "F04/F06 literal, basename e declaração indentada" $?
 case_literal_vizinhos; report "literal em comentário, teste ou vizinho passa" $?
 case_estados_do_leitor; report "F07 rune, escape e string crua" $?
 case_gomod; report "F05 require e replace do go.mod" $?
+case_testdata_solto; report "módulo de testdata/ solto não conta" $?
+case_erro_tolerado; report "erro de build constraint não sai 2" $?
+case_repeticao_e_controle; report "achado repetido sai uma vez; controle vira ?" $?
 
 if [ "$FAILED" -ne 0 ]; then
   exit 1
