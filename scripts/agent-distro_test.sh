@@ -1,55 +1,15 @@
 #!/usr/bin/env bash
-# Testes de comportamento de scripts/agent-distro/*.sh. Nada chama o WSL: wsl.exe,
-# gh, sudo, useradd, usermod e apt-get são falsos, e as raízes são temporárias.
+# Testes de comportamento de scripts/agent-distro/create.sh e setup.sh.
+# O verify.sh tem a suíte própria em agent-distro_verify_test.sh.
 set -uo pipefail
 unset CDPATH
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-CREATE="$SCRIPT_DIR/agent-distro/create.sh"
-SETUP="$SCRIPT_DIR/agent-distro/setup.sh"
-VERIFY="$SCRIPT_DIR/agent-distro/verify.sh"
-# PATH do sistema sem nada do Windows: só os falsos entram antes dele.
-SYS_PATH="/usr/bin:/bin"
-
-TMPDIRS=()
-OUT="" ERR="" STATUS=0 FAILED=0
-FAKE="" LOG="" ROOT=""
-
-# shellcheck disable=SC2329
-cleanup() {
-  [ ${#TMPDIRS[@]} -eq 0 ] || rm -rf "${TMPDIRS[@]}"
-}
-trap cleanup EXIT
-
-# Cria um diretório temporário, apagado no fim, e o põe na variável $1.
-new_tmp() {
-  local d
-  d="$(mktemp -d)"
-  TMPDIRS+=("$d")
-  printf -v "$1" '%s' "$d"
-}
-
-run() {
-  local err_file
-  err_file="$(mktemp)"
-  STATUS=0
-  OUT="$("$@" 2> "$err_file")" || STATUS=$?
-  ERR="$(<"$err_file")"
-  rm -f "$err_file"
-}
-
-report() {
-  if [ "$2" -eq 0 ]; then
-    echo "ok $1"
-  else
-    echo "FAIL $1"
-    printf '  status=%s\n  stdout: %s\n  stderr: %s\n' "$STATUS" "$OUT" "$ERR"
-    FAILED=$((FAILED + 1))
-  fi
-}
+# shellcheck source-path=SCRIPTDIR source=agent-distro_testlib.sh
+source "$SCRIPT_DIR/agent-distro_testlib.sh"
 
 # wsl.exe falso: uma linha de log por chamada; --list em UTF-16LE com CRLF (pior
-# caso); guarda o que chega por dd; setup e verify saem com o código pedido.
+# caso); guarda o que chega por dd; cada etapa sai com o código pedido.
 make_fake_wsl() {
   new_tmp FAKE
   LOG="$FAKE/wsl.log"
@@ -61,7 +21,7 @@ printf '%s\n' "$*" >> "$FAKE_WSL_LOG"
 case " $* " in
   *" --list "*)
     printf '%s\n' "${FAKE_WSL_LIST:-}" | sed 's/$/\r/' | iconv -f UTF-8 -t UTF-16LE
-    exit 0
+    exit "${FAKE_LIST_RC:-0}"
     ;;
   *" --install "*) exit "${FAKE_INSTALL_RC:-0}" ;;
   *" dd of="*)
@@ -79,11 +39,17 @@ EOF
 }
 
 run_create() {
+  local -a envs=()
+  while [ "$#" -gt 0 ] && [[ "$1" == *=* ]]; do
+    envs+=("$1")
+    shift
+  done
   run env PATH="$FAKE/bin:$SYS_PATH" FAKE_WSL_LOG="$LOG" FAKE_WSL_STORE="$FAKE/store" \
-    "$@" bash "$CREATE"
+    "${envs[@]}" bash "$CREATE" "$@"
 }
 
-# Número da primeira linha do log que casa com a regex, ou 0.
+# Número da primeira linha do log que casa com a regex, ou 0. Confere só o
+# contrato: o subcomando, a distro e o usuário de cada etapa.
 log_line() {
   local n=0 line
   while IFS= read -r line; do
@@ -96,12 +62,6 @@ log_line() {
   printf '0'
 }
 
-# Executável falso que sai com o valor da variável <var> (padrão <código>).
-fake_exit() { # <caminho> <var> <código>
-  printf "#!/bin/sh\nexit \"\${%s:-%s}\"\n" "$2" "$3" > "$1"
-  chmod +x "$1"
-}
-
 case_create_existente() {
   make_fake_wsl
   run_create FAKE_WSL_LIST=$'Ubuntu\nDevstack-Agent'
@@ -110,26 +70,30 @@ case_create_existente() {
   [ "$(wc -l < "$LOG")" -eq 1 ] && [ "$(log_line '--list')" -eq 1 ]
 }
 
+case_create_list_falha() {
+  make_fake_wsl
+  run_create FAKE_WSL_LIST="Ubuntu" FAKE_LIST_RC=1
+  [ "$STATUS" -eq 2 ] && [ "$(log_line '--install')" -eq 0 ]
+}
+
 case_create_dry_run() {
   make_fake_wsl
-  run env PATH="$FAKE/bin:$SYS_PATH" FAKE_WSL_LOG="$LOG" bash "$CREATE" --dry-run
-  [ "$STATUS" -eq 0 ] || return 1
-  [ ! -s "$LOG" ] || return 1
-  [[ "$OUT" == *"--install Ubuntu-26.04 --name devstack-agent"* ]] &&
-    [[ "$OUT" == *"--terminate devstack-agent"* ]]
+  run_create --dry-run
+  [ "$STATUS" -eq 0 ] && [ ! -s "$LOG" ] || return 1
+  [[ "$OUT" == *"--install Ubuntu-26.04"* ]] && [[ "$OUT" == *"--terminate devstack-agent"* ]]
 }
 
 case_create_sequencia() {
   local inst cp_setup cp_verify setup term verify
   make_fake_wsl
-  run_create FAKE_WSL_LIST="Ubuntu" FAKE_VERIFY_RC=0
+  run_create FAKE_WSL_LIST="Ubuntu"
   [ "$STATUS" -eq 0 ] || return 1
-  inst="$(log_line '--install Ubuntu-26\.04 --name devstack-agent --no-launch')"
-  cp_setup="$(log_line '^-d devstack-agent -u root --exec dd of=/.*/setup\.sh')"
-  cp_verify="$(log_line '^-d devstack-agent -u root --exec dd of=/.*/verify\.sh')"
-  setup="$(log_line '^-d devstack-agent -u root --exec bash /.*/setup\.sh --user agent$')"
-  term="$(log_line '^--terminate devstack-agent$')"
-  verify="$(log_line '^-d devstack-agent -u agent --exec bash /.*/verify\.sh$')"
+  inst="$(log_line '--install .*devstack-agent')"
+  cp_setup="$(log_line 'devstack-agent .*-u root .*of=.*/setup\.sh')"
+  cp_verify="$(log_line 'devstack-agent .*-u root .*of=.*/verify\.sh')"
+  setup="$(log_line 'devstack-agent .*-u root .*bash .*/setup\.sh')"
+  term="$(log_line '--terminate devstack-agent')"
+  verify="$(log_line 'devstack-agent .*-u agent .*bash .*/verify\.sh')"
   [ "$inst" -gt 1 ] && [ "$cp_setup" -gt "$inst" ] && [ "$cp_verify" -gt "$inst" ] || return 1
   [ "$setup" -gt "$cp_setup" ] && [ "$setup" -gt "$cp_verify" ] || return 1
   [ "$term" -gt "$setup" ] && [ "$verify" -gt "$term" ] || return 1
@@ -146,35 +110,41 @@ case_create_devolve_verify() {
 
 case_create_flags() {
   make_fake_wsl
-  run env PATH="$FAKE/bin:$SYS_PATH" FAKE_WSL_LOG="$LOG" FAKE_WSL_STORE="$FAKE/store" \
-    FAKE_WSL_LIST="Ubuntu" bash "$CREATE" --name outra-distro --user bot
+  run_create FAKE_WSL_LIST="Ubuntu" --name outra-distro --user bot
   [ "$STATUS" -eq 0 ] || return 1
-  [ "$(log_line '--install Ubuntu-26\.04 --name outra-distro --no-launch')" -gt 0 ] &&
-    [ "$(log_line '^-d outra-distro -u root --exec bash /.*/setup\.sh --user bot$')" -gt 0 ] &&
-    [ "$(log_line '^-d outra-distro -u bot --exec bash /.*/verify\.sh$')" -gt 0 ]
+  [ "$(log_line '--install .*outra-distro')" -gt 0 ] &&
+    [ "$(log_line 'outra-distro .*-u root .*setup\.sh .*bot')" -gt 0 ] &&
+    [ "$(log_line 'outra-distro .*-u bot .*verify\.sh')" -gt 0 ]
+}
+
+case_create_user_root() {
+  make_fake_wsl
+  run_create FAKE_WSL_LIST="Ubuntu" --user root
+  [ "$STATUS" -eq 2 ] && [ ! -s "$LOG" ]
 }
 
 case_create_setup_falha() {
   make_fake_wsl
   run_create FAKE_WSL_LIST="Ubuntu" FAKE_SETUP_RC=3
   [ "$STATUS" -ne 0 ] || return 1
-  [ "$(log_line '/setup\.sh --user')" -gt 0 ] || return 1
-  [ "$(log_line '--terminate')" -eq 0 ] && [ "$(log_line 'bash /.*/verify\.sh')" -eq 0 ]
+  [ "$(log_line 'setup\.sh')" -gt 0 ] || return 1
+  [ "$(log_line '--terminate')" -eq 0 ] && [ "$(log_line 'bash .*/verify\.sh')" -eq 0 ]
 }
 
 case_create_install_falha() {
   make_fake_wsl
   run_create FAKE_WSL_LIST="Ubuntu" FAKE_INSTALL_RC=1
-  [ "$STATUS" -eq 2 ] || return 1
-  [ "$(log_line 'setup\.sh')" -eq 0 ]
+  [ "$STATUS" -eq 2 ] && [ "$(log_line 'setup\.sh')" -eq 0 ]
 }
 
-# Comandos de conta e de pacote falsos para o setup.sh --root.
+# Conta, pacote e dono falsos para o setup.sh --root; cada chamada vai para
+# $FAKE/calls.
 make_fake_setup() {
   new_tmp FAKE
   ROOT="$FAKE/root"
   mkdir -p "$FAKE/bin" "$ROOT/etc"
   : > "$ROOT/etc/passwd"
+  : > "$FAKE/calls"
   cat > "$FAKE/bin/useradd" <<'EOF'
 #!/usr/bin/env bash
 root="" user=""
@@ -185,20 +155,22 @@ while [ "$#" -gt 0 ]; do
     *) user="$1"; shift ;;
   esac
 done
-printf '%s:x:%s:%s::/home/%s:/bin/bash\n' "$user" "$(id -u)" "$(id -g)" "$user" >> "$root/etc/passwd"
+printf '%s:x:4242:4343::/home/%s:/bin/bash\n' "$user" "$user" >> "$root/etc/passwd"
 mkdir -p "$root/home/$user"
 EOF
   chmod +x "$FAKE/bin/useradd"
-  fake_exit "$FAKE/bin/usermod" FAKE_USERMOD_RC 0
+  fake_log "$FAKE/bin/usermod"
+  fake_log "$FAKE/bin/chown"
   cat > "$FAKE/bin/apt-get" <<'EOF'
 #!/bin/sh
+printf 'apt-get %s\n' "$*" >> "$FAKE_CALLS"
 [ "$1" != "${FAKE_APT_FAIL:-}" ] || exit 100
 EOF
   chmod +x "$FAKE/bin/apt-get"
 }
 
 run_setup() {
-  run env PATH="$FAKE/bin:$SYS_PATH" "$@" bash "$SETUP" --root "$ROOT"
+  run env PATH="$FAKE/bin:$SYS_PATH" FAKE_CALLS="$FAKE/calls" "$@" bash "$SETUP" --root "$ROOT"
 }
 
 # Valor de <chave> na seção [<seção>] de um arquivo ini.
@@ -220,17 +192,38 @@ ini_get() {
 }
 
 case_setup_wsl_conf() {
-  local conf
+  local conf key
   make_fake_setup
   run_setup
   [ "$STATUS" -eq 0 ] || return 1
   conf="$ROOT/etc/wsl.conf"
-  [ "$(ini_get "$conf" interop enabled)" = "false" ] &&
-    [ "$(ini_get "$conf" interop appendWindowsPath)" = "false" ] &&
-    [ "$(ini_get "$conf" automount enabled)" = "false" ] &&
-    [ "$(ini_get "$conf" automount mountFsTab)" = "false" ] &&
-    [ "$(ini_get "$conf" user default)" = "agent" ] || return 1
-  [ -d "$ROOT/home/agent/code" ]
+  for key in interop.enabled interop.appendWindowsPath automount.enabled \
+    automount.mountFsTab general.guiApplications gpu.enabled; do
+    [ "$(ini_get "$conf" "${key%%.*}" "${key#*.}")" = "false" ] || return 1
+  done
+  [ "$(ini_get "$conf" user default)" = "agent" ]
+}
+
+case_setup_pacotes_e_conta() {
+  local pkg
+  make_fake_setup
+  run_setup
+  [ "$STATUS" -eq 0 ] || return 1
+  for pkg in git gh curl jq; do
+    has_line "$FAKE/calls" "^apt-get install .* $pkg( |$)" || return 1
+  done
+  has_line "$FAKE/calls" '^usermod .*--lock agent$'
+}
+
+case_setup_code_dir() {
+  make_fake_setup
+  mkdir -p "$ROOT/home/agent/code"
+  chmod 0700 "$ROOT/home/agent/code"
+  printf 'agent:x:4242:4343::/home/agent:/bin/bash\n' > "$ROOT/etc/passwd"
+  run_setup
+  [ "$STATUS" -eq 0 ] || return 1
+  [ "$(stat -c %a "$ROOT/home/agent/code")" = "755" ] || return 1
+  has_line "$FAKE/calls" "^chown 4242:4343 $ROOT/home/agent/code$"
 }
 
 case_setup_idempotente() {
@@ -246,9 +239,11 @@ case_setup_idempotente() {
 
 case_setup_usuario() {
   make_fake_setup
-  run env PATH="$FAKE/bin:$SYS_PATH" bash "$SETUP" --root "$ROOT" --user bot
+  run env PATH="$FAKE/bin:$SYS_PATH" FAKE_CALLS="$FAKE/calls" bash "$SETUP" --root "$ROOT" --user bot
   [ "$STATUS" -eq 0 ] || return 1
-  [ "$(ini_get "$ROOT/etc/wsl.conf" user default)" = "bot" ] && [ -d "$ROOT/home/bot/code" ]
+  [ "$(ini_get "$ROOT/etc/wsl.conf" user default)" = "bot" ] && [ -d "$ROOT/home/bot/code" ] || return 1
+  run env PATH="$FAKE/bin:$SYS_PATH" FAKE_CALLS="$FAKE/calls" bash "$SETUP" --root "$ROOT" --user root
+  [ "$STATUS" -eq 2 ]
 }
 
 case_setup_apt_falha() {
@@ -260,140 +255,28 @@ case_setup_apt_falha() {
   done
 }
 
-# Raiz falsa limpa: só montagens Linux e o 9p de drivers que toda distro tem.
-make_fake_root() {
-  new_tmp FAKE
-  ROOT="$FAKE/root"
-  mkdir -p "$FAKE/bin" "$ROOT/proc/sys/fs/binfmt_misc" "$ROOT/mnt/wsl"
-  cat > "$ROOT/proc/mounts" <<'EOF'
-/dev/sdd / ext4 rw,relatime,discard,errors=remount-ro,data=ordered 0 0
-drivers /usr/lib/wsl/drivers 9p ro,nosuid,nodev,noatime,aname=drivers;fmask=222;dmask=222 0 0
-none /mnt/wsl tmpfs rw,relatime 0 0
-EOF
-  printf 'nameserver 10.0.0.1\n' > "$ROOT/mnt/wsl/resolv.conf"
-  cat > "$FAKE/bin/gh" <<'EOF'
-#!/usr/bin/env bash
-printf '%s\n' "${FAKE_GH_ADMIN:-false}"
-exit "${FAKE_GH_RC:-0}"
-EOF
-  chmod +x "$FAKE/bin/gh"
-}
-
-run_verify() {
-  run env "$@" bash "$VERIFY" --root "$ROOT" --path "$FAKE/bin"
-}
-
-case_verify_limpo() {
-  make_fake_root
-  run_verify
-  [ "$STATUS" -eq 0 ]
-}
-
-case_verify_mnt_c() {
-  make_fake_root
-  mkdir -p "$ROOT/mnt/c"
-  run_verify
-  [ "$STATUS" -eq 1 ] && [[ "$OUT" == *"FALHA: nenhuma unidade do Windows"* ]]
-}
-
-# Cada regra sozinha: 9p que serve o drvfs, tipo drvfs e letra de unidade.
-case_verify_montagem_drvfs() {
-  local line
-  for line in 'none /mnt/x 9p rw,noatime,aname=drvfs;path=C:\;uid=1000 0 0' \
-    'dados /dados drvfs rw 0 0' 'C:\134 /mnt/y virtiofs rw 0 0'; do
-    make_fake_root
-    printf '%s\n' "$line" >> "$ROOT/proc/mounts"
-    run_verify
-    [ "$STATUS" -eq 1 ] || return 1
-  done
-}
-
-case_verify_interop() {
-  make_fake_root
-  printf 'enabled\ninterpreter /init\n' > "$ROOT/proc/sys/fs/binfmt_misc/WSLInterop"
-  run_verify
-  [ "$STATUS" -eq 1 ] && [[ "$OUT" == *"FALHA: interop"* ]] || return 1
-  printf 'disabled\ninterpreter /init\n' > "$ROOT/proc/sys/fs/binfmt_misc/WSLInterop"
-  run_verify
-  [ "$STATUS" -eq 0 ] || return 1
-  printf 'enabled\ninterpreter /init\n' > "$ROOT/proc/sys/fs/binfmt_misc/WSLInterop-late"
-  run_verify
-  [ "$STATUS" -eq 1 ]
-}
-
-case_verify_exe_no_path() {
-  local exe
-  for exe in wsl.exe cmd.exe; do
-    make_fake_root
-    fake_exit "$FAKE/bin/$exe" FAKE_EXE_RC 0
-    run_verify
-    [ "$STATUS" -eq 1 ] && [[ "$OUT" == *"FALHA: $exe fora do PATH"* ]] || return 1
-  done
-}
-
-case_verify_mnt_wsl() {
-  make_fake_root
-  mkdir -p "$ROOT/mnt/wsl/vazio"
-  run_verify
-  [ "$STATUS" -eq 0 ] || return 1
-  mkdir -p "$ROOT/mnt/wsl/outra-distro/home"
-  run_verify
-  [ "$STATUS" -eq 1 ] && [[ "$OUT" == *"FALHA: /mnt/wsl"* ]]
-}
-
-case_verify_sudo() {
-  make_fake_root
-  fake_exit "$FAKE/bin/sudo" FAKE_SUDO_RC 1
-  run_verify FAKE_SUDO_RC=1
-  [ "$STATUS" -eq 0 ] || return 1
-  run_verify FAKE_SUDO_RC=0
-  [ "$STATUS" -eq 1 ] && [[ "$OUT" == *"FALHA: usuário não vira root"* ]]
-}
-
-case_verify_gh() {
-  make_fake_root
-  run_verify FAKE_GH_ADMIN=true
-  [ "$STATUS" -eq 1 ] && [[ "$OUT" == *"FALHA: gh sem admin"* ]] || return 1
-  run_verify FAKE_GH_ADMIN=false
-  [ "$STATUS" -eq 0 ] || return 1
-  run_verify FAKE_GH_RC=1
-  [ "$STATUS" -eq 2 ] && [[ "$OUT" == *"não verificado: gh"* ]] || return 1
-  rm -f "$FAKE/bin/gh"
-  run_verify
-  [ "$STATUS" -eq 2 ] && [[ "$OUT" == *"não verificado: gh sem admin"*"gh ausente"* ]]
-}
-
-# Decisão do D03B: FALHA vence "não verificado" no código de saída.
-case_verify_falha_vence() {
-  make_fake_root
-  rm -f "$FAKE/bin/gh"
-  mkdir -p "$ROOT/mnt/c"
-  run_verify
-  [ "$STATUS" -eq 1 ] && [[ "$OUT" == *"não verificado"* ]]
+case_setup_proximos_passos() {
+  make_fake_setup
+  run_setup
+  [ "$STATUS" -eq 0 ] && [[ "$OUT" == *"bash /usr/local/lib/devstack-agent/verify.sh"* ]] &&
+    [[ "$OUT" != *"code/dev-stack/scripts/agent-distro/verify.sh"* ]]
 }
 
 case_create_existente; report "create: distro existente é recusada sem mexer" $?
+case_create_list_falha; report "create: falha do --list para antes de instalar" $?
 case_create_dry_run; report "create: --dry-run não chama o wsl.exe" $?
 case_create_sequencia; report "create: instala, copia, setup como root, terminate, verify" $?
 case_create_devolve_verify; report "create: devolve o código do verify.sh" $?
 case_create_flags; report "create: --name e --user chegam ao wsl.exe" $?
+case_create_user_root; report "create: --user root é recusado" $?
 case_create_setup_falha; report "create: falha do setup para tudo" $?
 case_create_install_falha; report "create: falha do install para tudo" $?
-case_setup_wsl_conf; report "setup: wsl.conf com as chaves certas e ~/code" $?
+case_setup_wsl_conf; report "setup: wsl.conf sem interop, automount, WSLg e GPU" $?
+case_setup_pacotes_e_conta; report "setup: instala git, gh, curl, jq e trava a senha" $?
+case_setup_code_dir; report "setup: ~/code do usuário, 0755" $?
 case_setup_idempotente; report "setup: rodar duas vezes dá o mesmo resultado" $?
-case_setup_usuario; report "setup: --user muda o usuário padrão" $?
+case_setup_usuario; report "setup: --user muda o usuário padrão e recusa root" $?
 case_setup_apt_falha; report "setup: falha do apt sai 2" $?
-case_verify_limpo; report "verify: raiz limpa sai 0" $?
-case_verify_mnt_c; report "verify: /mnt/c presente sai 1" $?
-case_verify_montagem_drvfs; report "verify: montagem drvfs ou 9p de unidade sai 1" $?
-case_verify_interop; report "verify: WSLInterop enabled sai 1, disabled sai 0" $?
-case_verify_exe_no_path; report "verify: wsl.exe ou cmd.exe no PATH sai 1" $?
-case_verify_mnt_wsl; report "verify: diretório legível em /mnt/wsl sai 1" $?
-case_verify_sudo; report "verify: sudo sem senha sai 1" $?
-case_verify_gh; report "verify: gh admin true 1, false 0, falha ou ausente 2" $?
-case_verify_falha_vence; report "verify: FALHA vence não verificado" $?
+case_setup_proximos_passos; report "setup: manda rodar a cópia de root do verify" $?
 
-if [ "$FAILED" -ne 0 ]; then
-  exit 1
-fi
-exit 0
+finish
