@@ -16,7 +16,7 @@
 # Regras (escopo v2: "Governança protegida (AP-9)", "Governo do escopo",
 # decisões 25 e 26):
 #   R1 fork: head.repo diferente de base.repo no evento. Sem --event, não roda.
-#   R2 caminho de governança (GOV_PATHS) no diff: o commit head
+#   R2 caminho de governança (GOV_PATHS, GOV_NAMES) no diff: o commit head
 #      tem de passar no git verify-commit contra o .github/allowed_signers
 #      lido do commit base.
 #   R3 desligar controle sem ADR novo no mesmo PR (com ADR, segue para o R2).
@@ -54,8 +54,10 @@ export LC_ALL=C.UTF-8
 
 # Caminhos de governança (escopo v2, "Governança protegida (AP-9)"). Prefixo
 # terminado em / vale para a pasta; o resto é caminho exato. .golangci.* vale
-# para qualquer formato da config de lint.
-GOV_PATHS=(.github/ scripts/ .golangci.yml .claude/ CLAUDE.md AGENTS.md docs/adr/ docs/consumers.md)
+# para qualquer formato da config de lint. GOV_NAMES vale em qualquer pasta:
+# instruções de agente e configs que mudam o que as ferramentas veem.
+GOV_PATHS=(.github/ scripts/ .golangci.yml .claude/ .mcp.json docs/adr/ docs/consumers.md)
+GOV_NAMES=(CLAUDE.md AGENTS.md CLAUDE.local.md .shellcheckrc .gitattributes)
 GOV_GOLANGCI_RE='^\.golangci\.[^/]+$'
 VERIFIER_WORKFLOW=.github/workflows/governance.yml
 VERIFIER_CHECKS=(governance-verifier terms-verifier)
@@ -227,6 +229,9 @@ rule_fork() {
 is_gov_path() {
   local p="$1" g
   [[ "$p" =~ $GOV_GOLANGCI_RE ]] && return 0
+  for g in "${GOV_NAMES[@]}"; do
+    [ "${p##*/}" = "$g" ] && return 0
+  done
   for g in "${GOV_PATHS[@]}"; do
     case "$g" in
       */) [[ "$p" == "$g"* ]] && return 0 ;;
