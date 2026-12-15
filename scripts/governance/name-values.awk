@@ -1,21 +1,28 @@
 # Valores da chave "name:" de cada job de um workflow (a que vira o nome do
-# check), um por linha como "n <valor>", sem as aspas de fora e sem o
-# comentário do fim da linha. O name: do workflow, o de passo e o de uma chave dentro do job não
-# contam. Corpo do job: linhas mais fundas que o id; o nível dele é o da
-# primeira. Lê o YAML por indentação, como o job-ids.awk.
+# check), um por linha como "n <valor>", sem as aspas de fora (com '' lido
+# como ' entre aspas simples) e sem o comentário do fim da linha. O name: do
+# workflow, o de passo e o de uma chave dentro do job não contam. Corpo do
+# job: linhas mais fundas que o id; o nível dele é o da primeira. Lê o YAML
+# por indentação, como o job-ids.awk. Roda com LC_ALL=C (bytes).
 # Forma que esta leitura não acompanha sai como "u <o quê> (linha N)", para o
-# R4 recusar em vez de aceitar sem ler: jobs: ou job com valor na mesma linha
-# (fluxo, âncora, alias), linha do nível dos jobs ou do corpo de um job que
-# não é chave em bloco (nem item "- " de sequência compacta), name: de job
-# vazio (valor na linha seguinte), em bloco (| ou >), por alias (*), com
-# aspas que não fecham na linha ou com escape (\) entre aspas duplas, e
-# workflow sem jobs: na coluna 0.
-# Uso: awk -v q="'" -f name-values.awk < workflow.yml
+# R4 recusar em vez de aceitar sem ler: quebra de linha que o YAML vê e o awk
+# não (CR fora do fim da linha, NEL, U+2028, U+2029), linha que começa com
+# TAB, jobs: ou job com valor na mesma linha (fluxo, âncora, alias), linha do
+# nível dos jobs ou do corpo de um job que não é chave em bloco (nem item
+# "- " de sequência compacta), name: de job vazio (valor na linha seguinte),
+# em bloco (| ou >), por alias (*), com aspas que não fecham na linha ou com
+# escape (\) em aspas duplas, e workflow sem jobs: na coluna 0.
+# Falso positivo conhecido: sequência em fluxo de várias linhas com o ] no
+# nível das chaves do corpo do job.
+# Uso: LC_ALL=C awk -v q="'" -f name-values.awk < workflow.yml
 function indent(s) { match(s, /^ */); return RLENGTH }
 function strip(s) { sub(/(^|[ \t]+)#.*$/, "", s); gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
 function bad(what) { print "u " what " (linha " NR ")" }
 BEGIN { key = "^[\"" q "]?[A-Za-z0-9_.-]+[\"" q "]?[ ]*:([ ]|$)" }
 { sub(/\r$/, "") }
+/\r/ { bad("CR no meio da linha (quebra de linha para o YAML)"); next }
+/\302\205|\342\200[\250\251]|(^|[^\200-\377])\205/ { bad("NEL, U+2028 ou U+2029 (quebra de linha para o YAML)"); next }
+/^\t/ { bad("linha que começa com TAB"); next }
 /^[ ]*(#|$)/ { next }
 match($0, "^(jobs|\"jobs\"|" q "jobs" q ")[ ]*:([ ]|$)") {
   seen = 1
@@ -44,11 +51,15 @@ match($0, "^(jobs|\"jobs\"|" q "jobs" q ")[ ]*:([ ]|$)") {
   sub(/^[ \t]+/, "", v)
   c = substr(v, 1, 1)
   if (c == "\"" || c == q) {
-    e = index(substr(v, 2), c)
-    if (!e || strip(substr(v, e + 2)) != "") { bad("name: de job com aspas que não fecham na linha"); next }
-    v = substr(v, 2, e - 1)
-    if (c == "\"" && index(v, "\\")) { bad("name: de job com escape entre aspas duplas"); next }
-    print "n " v
+    rest = substr(v, 2)
+    v = ""
+    while ((e = index(rest, c)) && c == q && substr(rest, e + 1, 1) == q) {
+      v = v substr(rest, 1, e)
+      rest = substr(rest, e + 2)
+    }
+    if (c == "\"" && index(e ? substr(rest, 1, e - 1) : rest, "\\")) { bad("name: de job com escape em aspas duplas"); next }
+    if (!e || strip(substr(rest, e + 1)) != "") { bad("name: de job com aspas que não fecham na linha"); next }
+    print "n " v substr(rest, 1, e - 1)
     next
   }
   v = strip(v)

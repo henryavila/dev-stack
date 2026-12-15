@@ -302,8 +302,9 @@ rule_homonym() {
     [ "$f" != "$VERIFIER_WORKFLOW" ] || continue
     ids="$(job_ids "$MERGED" "$f")"
     ids=$'\n'"${ids,,}"$'\n'
-    # Fora de <(...): uma falha do awk cai no trap ERR (sai 2).
-    out="$(blob_of "$MERGED" "$f" | awk -v q="'" -f "$GOV_DIR/name-values.awk")"
+    # Fora de <(...): uma falha do awk cai no trap ERR (sai 2). LC_ALL=C: o
+    # awk procura NEL, U+2028 e U+2029 byte a byte.
+    out="$(blob_of "$MERGED" "$f" | LC_ALL=C awk -v q="'" -f "$GOV_DIR/name-values.awk")"
     names="" unsupported=""
     while IFS= read -r line; do
       case "$line" in
