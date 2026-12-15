@@ -2,7 +2,7 @@
 
 - **Status:** Proposto (2026-12-15)
 - **Substitui:** nenhum
-- **Origem:** escopo v2 (seções: Governança protegida (AP-9), Riscos, Marcos M0 D02, prova A6; decisões do operador: n.º 1, 22 e 26)
+- **Origem:** escopo v2 (seções: Governança protegida (AP-9), Riscos, Marcos M0 D02, prova A6; decisões do operador: n.º 1 e 22)
 
 ## Contexto
 
@@ -60,7 +60,10 @@ Tag anotada de commit é conferida pelo commit. Blob, árvore ou tag de árvore 
 
 ## Consequências
 
-- Nenhum nome da organização entra pela árvore de um commit feito com os hooks instalados, nem por um PR.
+- O que é garantido:
+  - com os hooks instalados, o `pre-commit` recusa o termo na árvore do commit, e o `pre-push` recusa o termo na árvore de cada commit que o destino não tem, segundo as refs de rastreio locais (que podem estar velhas: limite abaixo);
+  - num PR, o `terms-verifier` recusa o termo na árvore do head.
+- O que não é garantido: um termo posto e tirado dentro do PR chega à `main` pelo histórico do merge commit, porque o `terms-verifier` não confere os commits intermediários (item 3 de "Em aberto"). Mensagens e nomes de ref também ficam de fora (item 1).
 - Quem não tem a lista não consegue rodar o gate completo: o `check-terms` sai 2. É de propósito.
 - As refs de rastreio são locais e podem estar velhas (depois de um `remote set-url`, ou quando o destino apagou a branch e não houve `fetch --prune`). Aí um commit que o destino já não tem não é conferido pelo `pre-push`.
 - O termo é casado como texto, sem fronteira de palavra: um termo curto pode acusar palavra comum, e a correção é na lista.
