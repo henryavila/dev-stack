@@ -53,7 +53,7 @@ nolint_is() { # <diretiva> <código>
 }
 
 case_nolint() {
-  nolint_is '//nolint' 1 && nolint_is '//nolint:funlen' 1 &&
+  nolint_is '//nolint // fixture do teste' 1 && nolint_is '//nolint:funlen' 1 &&
     nolint_is '//nolint:funlen // fixture do teste' 0
 }
 
