@@ -87,20 +87,25 @@ case_create_dry_run() {
 }
 
 case_create_sequencia() {
-  local inst cp_setup cp_verify setup term verify
+  local inst cp_setup cp_verify cp_lib cp_probe setup term verify
   make_fake_wsl
   run_create FAKE_WSL_LIST="Ubuntu"
   [ "$STATUS" -eq 0 ] || return 1
   inst="$(log_line '--install .*devstack-agent')"
   cp_setup="$(log_line 'devstack-agent .*-u root .*of=.*/setup\.sh')"
   cp_verify="$(log_line 'devstack-agent .*-u root .*of=.*/verify\.sh')"
+  cp_lib="$(log_line 'devstack-agent .*-u root .*of=.*/verify-sondas\.sh')"
+  cp_probe="$(log_line 'devstack-agent .*-u root .*of=.*/vsock-probe\.sh')"
   setup="$(log_line 'devstack-agent .*-u root .*bash .*/setup\.sh')"
   term="$(log_line '--terminate devstack-agent')"
   verify="$(log_line "devstack-agent .*-u agent --exec $CLEAN_RUN")"
   [ "$inst" -gt 1 ] && [ "$cp_setup" -gt "$inst" ] && [ "$cp_verify" -gt "$inst" ] || return 1
+  [ "$cp_probe" -gt "$inst" ] && [ "$setup" -gt "$cp_probe" ] || return 1
+  [ "$cp_lib" -gt "$inst" ] && [ "$setup" -gt "$cp_lib" ] || return 1
   [ "$setup" -gt "$cp_setup" ] && [ "$setup" -gt "$cp_verify" ] || return 1
   [ "$term" -gt "$setup" ] && [ "$verify" -gt "$term" ] || return 1
-  cmp -s "$FAKE/store/setup.sh" "$SETUP" && cmp -s "$FAKE/store/verify.sh" "$VERIFY"
+  cmp -s "$FAKE/store/setup.sh" "$SETUP" && cmp -s "$FAKE/store/verify.sh" "$VERIFY" &&
+    cmp -s "$FAKE/store/vsock-probe.sh" "$VSOCK_PROBE" && cmp -s "$FAKE/store/verify-sondas.sh" "$VERIFY_LIB"
 }
 
 case_create_devolve_verify() {

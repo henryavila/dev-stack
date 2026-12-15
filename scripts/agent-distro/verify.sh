@@ -65,9 +65,11 @@ usage_error() {
 
 ROOT="/"
 SEARCH_PATH="${DEVSTACK_VERIFY_PATH:-}"
+SELF_DIR="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 FAILS=0
 UNVERIFIED=0
 MOUNTS_OK=0
+FROM_COPY=0
 MOUNT_LINES=()
 
 # Resultado de um item: <ok|falha|nv|aviso> <descrição> [detalhe]
@@ -221,137 +223,69 @@ check_interop_channel() {
   verdict "$label" "$found" "$blind"
 }
 
-# Sonda do efeito: um arquivo com cabeçalho MZ não pode rodar com sucesso. Sem
-# canal, o /init desiste em até 10 s (ACCEPT_TIMEOUT do binfmt.cpp) e sai 1.
-check_exec_probe() {
-  local label="arquivo MZ não executa" dir status=0
-  if [ "$ROOT" != "/" ]; then
-    report aviso "$label" "a sonda só roda na raiz real, não com --root"
-    return 0
-  fi
-  if ! dir="$("$MKTEMP" -d /tmp/devstack-mz.XXXXXX 2> /dev/null)"; then
-    report nv "$label" "mktemp falhou"
-    return 0
-  fi
-  printf 'MZ\0\0\0\0\0\0\0\0\0\0\0\0\0\0' > "$dir/probe.exe"
-  "$CHMOD" 0700 "$dir/probe.exe"
-  # 30 s: acima dos 10 s que o /init espera pelo canal antes de desistir.
-  "$TIMEOUT" 30 "$dir/probe.exe" < /dev/null > /dev/null 2>&1 || status=$?
-  rm -rf "$dir"
-  case "$status" in
-    0) report falha "$label" "o arquivo MZ rodou e saiu 0" ;;
-    124) report falha "$label" "o arquivo MZ ficou rodando até o timeout" ;;
-    *) report ok "$label" ;;
-  esac
-}
-
-# WSLg dá o clipboard do Windows por wayland/X11 em /mnt/wslg; a GPU monta o
-# DriverStore do Windows em /usr/lib/wsl por 9p. O wayland-N.lock também
-# conta: o /run é tmpfs, então o lock é de um compositor deste boot.
-check_wslg_gpu() {
-  local label="WSLg e GPU do Windows desligados" found="" blind="" f line mnt
-  [ ! -e "$(rooted /mnt/wslg)" ] || add found "/mnt/wslg existe"
-  ! unlistable "$(rooted /tmp/.X11-unix)" || add blind "/tmp/.X11-unix"
-  [ "$MOUNTS_OK" -eq 1 ] || add blind "/proc/mounts"
-  for f in "$(rooted /tmp/.X11-unix)"/X* "$(rooted /run/user)"/*/wayland-*; do
-    [ -e "$f" ] || [ -L "$f" ] || continue
-    add found "socket ${f#"${ROOT%/}"}"
-  done
-  for line in "${MOUNT_LINES[@]}"; do
-    read -r _ mnt _ <<< "$line"
-    case "$mnt" in
-      /usr/lib/wsl/* | /mnt/wslg | /mnt/wslg/*) add found "montagem em $mnt" ;;
-    esac
-  done
-  verdict "$label" "$found" "$blind"
-}
-
-# /mnt/wsl é compartilhado por todas as distros do WSL 2. Um diretório que o
-# usuário atravessa abre arquivos por caminho conhecido, mesmo sem listar; só
-# passa o diretório vazio e legível, ou o que ele não atravessa.
-check_mnt_wsl() {
-  local label="/mnt/wsl sem diretório de outra distro" dir entry found="" blind=""
-  local -a inside=()
-  dir="$(rooted /mnt/wsl)"
-  ! unlistable "$dir" || blind="/mnt/wsl"
-  shopt -s nullglob dotglob
-  for entry in "$dir"/*; do
-    [ -d "$entry" ] && [ -x "$entry" ] || continue
-    if [ -r "$entry" ]; then
-      inside=("$entry"/*)
-      [ "${#inside[@]}" -gt 0 ] || continue
-    fi
-    add found "/mnt/wsl/${entry##*/}"
-  done
-  shopt -u nullglob dotglob
-  verdict "$label" "$found" "$blind"
-}
-
-# O disco de cada distro rodando aparece em /dev/sd*; o grupo dono (disk) lê
-# o ext4 de outra distro sem root.
-check_disks() {
-  local label="discos das distros ilegíveis" found="" blind="" dev
-  ! unlistable "$(rooted /dev)" || blind="/dev"
-  for dev in "$(rooted /dev)"/sd* "$(rooted /dev)"/vd* "$(rooted /dev)"/nvme*; do
-    [ -e "$dev" ] && [ -r "$dev" ] || continue
-    add found "${dev##*/} legível (grupo $("$STAT" -c %G "$dev"))"
-  done
-  verdict "$label" "$found" "$blind"
-}
-
-# Root na distro monta o C: e o disco de outra distro.
-check_sudo() {
-  local label="usuário não vira root sem senha" sudo_bin status=0 found=""
-  if ! sudo_bin="$(find_tool sudo)"; then
-    report ok "$label"
-    return 0
-  fi
-  "$sudo_bin" -n true < /dev/null > /dev/null 2>&1 || status=$?
-  [ "$status" -ne 0 ] || found="sudo -n true funcionou"
-  verdict "$label" "$found"
-}
-
 # Dono root:root e sem escrita de grupo ou outros. O stat não segue link, e um
-# link tem modo 777 no Linux: um link nunca passa.
+# link tem modo 777 no Linux: um link nunca passa, nem quebrado.
+# O stat que falha não é erro inesperado: o arquivo não passa, e o trap ERR
+# não roda (o "|| :" fica dentro da substituição).
 root_only() { # <caminho>
-  local uid gid mode
-  read -r uid gid mode <<< "$("$STAT" -c '%u %g %a' "$1")"
-  [ "$uid" -eq 0 ] && [ "$gid" -eq 0 ] && (((8#$mode & 8#022) == 0))
+  local uid="" gid="" mode=""
+  read -r uid gid mode <<< "$("$STAT" -c '%u %g %a' "$1" 2> /dev/null || :)" || :
+  [ "$uid" = 0 ] && [ "$gid" = 0 ] && [[ "$mode" =~ ^[0-7]+$ ]] && (((8#$mode & 8#022) == 0))
 }
 
 # A cópia de /usr/local/lib/devstack-agent não pode ser reescrita pelo agente;
 # a do clone pode, e o resultado dela não prova nada.
 check_self() {
-  local label="verify.sh rodando da cópia de root" self_dir inst found=""
-  self_dir="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  local label="verify.sh rodando da cópia de root" inst found="" f
+  local -a files=("" /verify.sh /verify-sondas.sh /vsock-probe.sh)
   inst="$(rooted "$INSTALL_DIR")"
-  if [ ! -d "$inst" ] || [ "$self_dir" != "$(cd -P "$inst" && pwd)" ]; then
-    report aviso "$label" "rodando de $self_dir; o resultado só vale da cópia em $INSTALL_DIR"
+  if [ ! -d "$inst" ] || [ "$SELF_DIR" != "$(cd -P "$inst" && pwd)" ]; then
+    report aviso "$label" "rodando de $SELF_DIR; o resultado só vale da cópia em $INSTALL_DIR"
     return 0
   fi
-  root_only "$inst" || add found "$INSTALL_DIR não é root:root sem escrita de outros"
-  root_only "$inst/verify.sh" || add found "verify.sh não é root:root sem escrita de outros"
+  FROM_COPY=1
+  # A pasta e os três arquivos que o create.sh copia: ausente, link ou, para
+  # os arquivos, algo que não é arquivo regular é FALHA.
+  for f in "${files[@]}"; do
+    if [ ! -e "$inst$f" ] && [ ! -L "$inst$f" ]; then
+      add found "$INSTALL_DIR$f ausente"
+    elif ! root_only "$inst$f"; then
+      add found "$INSTALL_DIR$f não é root:root sem escrita de outros"
+    elif [ -n "$f" ] && [ ! -f "$inst$f" ]; then
+      add found "$INSTALL_DIR$f não é arquivo regular"
+    fi
+  done
   verdict "$label" "$found"
 }
 
-# Todas as distros dividem a rede da VM: o loopback é o mesmo. Só informa.
-check_network() {
-  local label="rede compartilhada com as outras distros" f state addr ports="" mode="NAT"
-  local -A seen=()
-  for f in "$(rooted /proc/net/tcp)" "$(rooted /proc/net/tcp6)"; do
-    [ -r "$f" ] || continue
-    while read -r _ addr _ state _; do
-      [ "$state" = "0A" ] || continue
-      case "${addr%:*}" in
-        ??????7F | 00000000 | 00000000000000000000000001000000 | 00000000000000000000000000000000) ;;
-        *) continue ;;
-      esac
-      seen[$((16#${addr##*:}))]=1
-    done < <(tail -n +2 "$f")
-  done
-  ports="$(printf '%s\n' "${!seen[@]}" | sort -n | paste -sd, -)"
-  [ ! -e "$(rooted /sys/class/net/loopback0)" ] || mode="espelhado (o localhost do Windows também)"
-  report aviso "$label" "modo $mode; portas TCP em escuta no loopback: ${ports:-nenhuma}"
+# Os itens do que a VM divide com o Windows e as outras distros (WSLg e GPU,
+# /mnt/wsl, discos, rede) e os que rodam um programa para sondar o efeito
+# (sudo, MZ, vsock) ficam no verify-sondas.sh, ao lado deste. A biblioteca
+# roda dentro deste processo e poderia trocar qualquer item ou sair 0: o main
+# só a carrega depois do check_self e, da cópia de root, só se ela é arquivo
+# regular (não link) de root:root sem escrita de grupo e outros, numa pasta
+# assim. Senão, os sete itens dela saem FALHA. Fora da cópia de root o
+# check_self já deu AVISO, e a biblioteca ausente deixa os sete não verificados.
+PROBE_LABELS=("WSLg e GPU do Windows desligados" "/mnt/wsl sem diretório de outra distro"
+  "discos das distros ilegíveis" "usuário não vira root sem senha" "arquivo MZ não executa"
+  "9P do Windows fora do alcance pelo vsock" "rede compartilhada com as outras distros")
+
+skip_probes() { # <falha|nv> <motivo>
+  local label
+  for label in "${PROBE_LABELS[@]}"; do report "$1" "$label" "$2"; done
+}
+
+load_probes() {
+  local lib="$SELF_DIR/verify-sondas.sh"
+  if [ "$FROM_COPY" -eq 1 ] &&
+    ! { [ -f "$lib" ] && [ ! -L "$lib" ] && root_only "$SELF_DIR" && root_only "$lib"; }; then
+    run_probes() { skip_probes falha "a biblioteca não passou na conferência da cópia de root (veja o check_self)"; }
+  elif [ ! -f "$lib" ]; then
+    run_probes() { skip_probes nv "verify-sondas.sh ausente em $SELF_DIR"; }
+  else
+    # shellcheck source-path=SCRIPTDIR source=verify-sondas.sh
+    source "$lib"
+  fi
 }
 
 parse_args() {
@@ -378,16 +312,12 @@ main() {
   parse_args "$@"
   load_mounts
   check_self
+  load_probes
   check_windows_exes
   check_windows_path
   check_windows_mounts
   check_interop_channel
-  check_exec_probe
-  check_wslg_gpu
-  check_mnt_wsl
-  check_disks
-  check_sudo
-  check_network
+  run_probes
   if [ "$FAILS" -gt 0 ]; then
     printf 'resultado: %d item(ns) em FALHA\n' "$FAILS"; exit 1
   elif [ "$UNVERIFIED" -gt 0 ]; then

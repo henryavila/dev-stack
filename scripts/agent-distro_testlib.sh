@@ -7,6 +7,8 @@
 CREATE="$SCRIPT_DIR/agent-distro/create.sh"
 SETUP="$SCRIPT_DIR/agent-distro/setup.sh"
 VERIFY="$SCRIPT_DIR/agent-distro/verify.sh"
+VERIFY_LIB="$SCRIPT_DIR/agent-distro/verify-sondas.sh"
+VSOCK_PROBE="$SCRIPT_DIR/agent-distro/vsock-probe.sh"
 # PATH do sistema sem nada do Windows: só os falsos entram antes dele.
 SYS_PATH="/usr/bin:/bin"
 # PATH fixo da invocação do operador (docs/agent-distro.md).
@@ -133,11 +135,38 @@ expect() { # <código> <texto> <comando...>
   [ "$STATUS" -eq "$code" ] && [[ "$OUT" == *"$text"* ]]
 }
 
-# Cópia instalada: o verify roda de <root>/usr/local/lib/devstack-agent.
+# Cópia instalada: o verify, a biblioteca das sondas e a sonda do vsock em
+# <root>/usr/local/lib/devstack-agent.
 install_copy() {
-  mkdir -p "$ROOT/${COPY_REL%/*}"
-  cp "$VERIFY" "$ROOT/$COPY_REL"
-  chmod 0755 "$ROOT/${COPY_REL%/*}" "$ROOT/$COPY_REL"
+  local dir="$ROOT/${COPY_REL%/*}"
+  mkdir -p "$dir"
+  cp "$VERIFY" "$VERIFY_LIB" "$VSOCK_PROBE" "$dir/"
+  chmod 0755 "$dir" "$dir/verify.sh" "$dir/vsock-probe.sh"
+  chmod 0644 "$dir/verify-sondas.sh"
+}
+
+# Roda <verify> na raiz real, num namespace de usuário sem rede e com um
+# binfmt_misc próprio: sem o WSLInterop do host, o MZ nunca chega ao Windows.
+# Programas do host ficam tapados por falsos: o sudo sai 1; o python3 é o
+# $FAKE/python3, ou um que sai 1, porque o vsock não tem namespace e a sonda
+# tentaria o host de verdade; o timeout é o $FAKE/timeout, se ele existe.
+# <reg> é um registro do binfmt, ou vazio; <env...> entra no ambiente do verify.
+run_sealed() { # <verify> <reg> [env...]
+  local verify="$1" reg="$2"
+  shift 2
+  printf '#!/bin/sh\nexit 1\n' > "$FAKE/nada"
+  chmod +x "$FAKE/nada"
+  [ -e "$FAKE/python3" ] || cp "$FAKE/nada" "$FAKE/python3"
+  # shellcheck disable=SC2016 # o script é do bash -c, expande lá dentro
+  run unshare -rmn bash -c '
+    fake="$1" reg="$2"
+    shift 2
+    mount -t binfmt_misc binfmt_misc /proc/sys/fs/binfmt_misc || exit 99
+    [ -z "$reg" ] || printf "%s" "$reg" > /proc/sys/fs/binfmt_misc/register || exit 98
+    [ ! -e "$fake/timeout" ] || mount --bind "$fake/timeout" /usr/bin/timeout || exit 97
+    [ ! -e /usr/bin/sudo ] || mount --bind "$fake/nada" /usr/bin/sudo || exit 96
+    [ ! -e /usr/bin/python3 ] || mount --bind "$fake/python3" /usr/bin/python3 || exit 95
+    exec "$@"' _ "$FAKE" "$reg" env -u WSL_INTEROP "$@" /bin/bash "$verify" --path "$FAKE/bin"
 }
 
 # Os casos de namespace pedem user namespace sem privilégio e binfmt_misc por
