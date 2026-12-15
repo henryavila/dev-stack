@@ -47,9 +47,9 @@ fake_check() { # <nome> <código>
     "$1" "$MARKS" "$2" > "$REPO/scripts/$1"
 }
 
-# Repositório com cópia do gate, da lista de pacotes, do go.mod e do
-# .golangci.yml reais, .tools ligado ao real e os quatro verificadores falsos
-# saindo com 0.
+# Repositório com cópia do gate (com scripts/gate/), da lista de pacotes, do
+# go.mod e do .golangci.yml reais, .tools ligado ao real e os quatro
+# verificadores falsos saindo com 0.
 new_repo() {
   local c
   new_dir REPO
@@ -57,6 +57,7 @@ new_repo() {
   git -C "$REPO" init -q
   mkdir -p "$REPO/scripts"
   cp "$SCRIPT_DIR/gate.sh" "$SCRIPT_DIR/gate-packages.txt" "$REPO/scripts/"
+  cp -R "$SCRIPT_DIR/gate" "$REPO/scripts/"
   cp "$ROOT/go.mod" "$ROOT/.golangci.yml" "$REPO/"
   ln -s "$TOOLS" "$REPO/.tools"
   for c in "${CHECKS[@]}"; do
@@ -110,6 +111,43 @@ go_file() { # <caminho relativo> <pacote> <corpo>
   mkdir -p "$REPO/$(dirname "$1")"
   printf '%s\n' "$3" > "$REPO/$1"
   sed -i "1i package $2\n" "$REPO/$1"
+}
+
+# --- pacotes permitidos (gate-packages_test.sh e gate-packages-grafo_test.sh)
+
+LIST=""
+
+# Repositório com um p.go rastreado em cada <pasta>.
+packages_repo() { # <pasta...>
+  local d
+  new_repo
+  LIST="$REPO/scripts/gate-packages.txt"
+  for d in "$@"; do
+    go_file "$d/p.go" p ""
+    git -C "$REPO" add -- "$d/p.go"
+  done
+}
+
+# Rastreia um .go de <pacote> com o <corpo> dado.
+add_go() { # <arquivo> <pacote> <corpo>
+  go_file "$1" "$2" "$3"
+  git -C "$REPO" add -- "$1"
+}
+
+# cmd/devstack/<arquivo> no pacote main, importando <pacote do módulo>.
+main_imports() { # <arquivo> <pacote relativo ao módulo>
+  add_go "cmd/devstack/$1" main "import _ \"$MODULE/$2\"
+
+func main() {}"
+}
+
+# Verdadeiro quando o passo achou <pasta> fora da lista.
+outside() { # <pasta>
+  [[ "$OUT" == *$'\n'"$1: pacote fora de scripts/gate-packages.txt"* ]]
+}
+
+found() { # <total>
+  [[ "$OUT" == *$'\n'"total: $1 achado(s)"$'\n'* ]]
 }
 
 commit_all() { # <mensagem>

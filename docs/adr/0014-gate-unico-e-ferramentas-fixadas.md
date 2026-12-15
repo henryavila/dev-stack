@@ -21,7 +21,7 @@ Este ADR registra, depois do fato, o gate que já está na `main`.
 | `check-terms`, `check-limits`, `check-coverage`, `check-nongoals` | os verificadores de `scripts/` (ADRs 0016, 0015 e 0020) |
 | `shellcheck` | com `--norc`, sobre todo `.sh` rastreado, todo `scripts/hooks/*` e todo arquivo com shebang de `sh`, `bash`, `dash` ou `ksh` |
 | testes de scripts | cada `scripts/*_test.sh` da raiz de `scripts/` |
-| pacotes permitidos | a pasta de cada `.go` rastreado (fora de `testdata/`) e a de cada pacote do módulo no grafo do `go list -deps -test ./...` de cada GOOS precisam ser exatamente uma linha de `scripts/gate-packages.txt`, sem glob nem prefixo; symlink rastreado sob `internal/` ou `cmd/` é achado; `go list` que falha e lista inválida dão 2 (árvore fechada, ADR 0002, D05-28) |
+| pacotes permitidos | a pasta de cada `.go` rastreado (fora de `testdata/`) e a de cada pacote do grafo do `go list -deps -test ./...` de cada GOOS que fica dentro do repositório (fora a biblioteca padrão e o cache de módulos) precisam ser exatamente uma linha de `scripts/gate-packages.txt`, sem glob nem prefixo; symlink rastreado sob `internal/` ou `cmd/` é achado; `go list` que falha e lista inválida dão 2 (árvore fechada, ADR 0002, D05-28). O código do passo mora em `scripts/gate/packages.sh`, biblioteca que o `gate.sh` carrega por `source`; sem ela, o gate sai 2 sem verificar nada (ADR 0021) |
 | arquivos Go fora do build | `.go` rastreado (fora de `testdata/`) que não entra em `GoFiles`, `CgoFiles`, `TestGoFiles` nem `XTestGoFiles` do `go list` de nenhum GOOS é achado |
 | `go vet` | para GOOS `linux`, `darwin` e `windows` |
 | `go test ./...` | só no sistema nativo |
@@ -55,7 +55,7 @@ O `scripts/tools.sh` baixa para `.tools/` (fora do git) e confere o SHA-256 de c
 ## Como é verificado
 
 - `scripts/gate_test.sh`: códigos 0, 1 e 2, verificador ou ferramenta ausente, falha que não para os outros passos, `--ci` só na CI e só sem o `check-terms`, `ci.yml` sem o segredo, shellcheck com `--norc`, hook sem extensão e shebang.
-- `scripts/gate-packages_test.sh`: pacotes permitidos (pacote exato, grafo do `go list`, symlink e formato da lista; ADR 0002).
+- `scripts/gate-packages_test.sh` e `scripts/gate-packages-grafo_test.sh`: pacotes permitidos (pacote exato, symlink, formato da lista e auxiliar ausente; grafo do `go list`; ADR 0002).
 - `scripts/gate-go_test.sh`: `funlen`, `nolintlint`, `dupl`, `depguard`, gerado, `GOFLAGS`, `GOENV` e `go.work` do chamador ignorados, os três GOOS, `.go` fora do build, `go.mod` e `.golangci.yml` ausentes, `go list` que falha, sem teto de achados.
 - `scripts/tools_test.sh` (hash errado, cache adulterado, plataforma, declaração incompleta, link quebrado) e `scripts/hooks_test.sh` (os hooks chamam o gate sem argumento e sem `GIT_DIR` nem `GIT_INDEX_FILE`).
 - Os lints do D01 que faltam ainda não têm verificador; cada um chega com fixture negativa no cartão de lints com o D06 (D05-27).

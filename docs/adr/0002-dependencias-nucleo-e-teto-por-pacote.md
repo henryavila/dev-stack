@@ -10,7 +10,7 @@ O motor antigo cresceu como arquivos-deus (AP-3: `site/sync.sh` com 1.600 linhas
 
 ## Decisão
 
-**Ferramenta.** As regras de importação são conferidas pelo `depguard`, dentro do `golangci-lint` fixado em `scripts/tools.versions`, com a configuração em `.golangci.yml`. O `go-arch-lint` não é usado. O `depguard` compara o caminho absoluto do arquivo e não se ancora na raiz do módulo; por isso o passo "pacotes permitidos" do `scripts/gate.sh` complementa o lint. Ele recusa o pacote do módulo que não é exatamente uma linha de `scripts/gate-packages.txt`, achado pela pasta dos `.go` rastreados e pelo grafo do `go list` (ver "Árvore fechada", abaixo).
+**Ferramenta.** As regras de importação são conferidas pelo `depguard`, dentro do `golangci-lint` fixado em `scripts/tools.versions`, com a configuração em `.golangci.yml`. O `go-arch-lint` não é usado. O `depguard` compara o caminho absoluto do arquivo e não se ancora na raiz do módulo; por isso o passo "pacotes permitidos" do `scripts/gate.sh` complementa o lint. Ele recusa todo pacote com pasta no repositório que não é exatamente uma linha de `scripts/gate-packages.txt`, achado pela pasta dos `.go` rastreados e pelo grafo do `go list` (ver "Árvore fechada", abaixo).
 
 **Tabela de importação** (código que não é teste). "`host`" é só a raiz `internal/host`; "`provider`" é só a raiz `internal/provider`.
 
@@ -38,9 +38,12 @@ O motor antigo cresceu como arquivos-deus (AP-3: `site/sync.sh` com 1.600 linhas
 - subpacote novo, como pacote de topo novo, pede ADR e uma linha na lista no mesmo commit.
 
 **Implementado** no cartão "gate-packages exato":
-- O passo "pacotes permitidos" do `scripts/gate.sh` junta os pacotes de duas fontes e recusa (código 1) cada um cuja pasta, relativa à raiz, não é igual, caractere a caractere, a uma linha da lista. Não há glob nem prefixo: `internal/provider/phpfpm`, `internal/provider/tool/sub`, `internal/domain/sub` e `cmd/devstack/sub` são achados.
+- O passo "pacotes permitidos" do `scripts/gate.sh` (código em `scripts/gate/packages.sh`, ADR 0021) junta os pacotes de duas fontes e recusa (código 1) cada um cuja pasta, relativa à raiz, não é igual, caractere a caractere, a uma linha da lista. Não há glob nem prefixo: `internal/provider/phpfpm`, `internal/provider/tool/sub`, `internal/domain/sub` e `cmd/devstack/sub` são achados.
   - **Pasta dos `.go` rastreados**, fora de `testdata/`.
-  - **Grafo real:** `go list -mod=readonly -deps -test ./...` em cada GOOS do gate (`linux`, `darwin`, `windows`), no ambiente Go fixo do gate, filtrado pelos pacotes do módulo principal, pela pasta (`Dir`) de cada um. Pega o pacote que só existe porque alguém o importa: um pacote sob `testdata/` importado pelo `cmd/devstack` ou por um `_test.go`, ou um caminho criado por symlink. Se o `go list` falha, o passo sai 2.
+  - **Grafo real:** `go list -mod=readonly -deps -test ./...` em cada GOOS do gate (`linux`, `darwin`, `windows`), no ambiente Go fixo do gate. Conta todo pacote cuja pasta (`Dir`) fica dentro da raiz do repositório, venha de onde vier: do módulo principal, de um módulo aninhado ligado por `replace` local (o `go list` dá `Module.Main=false` para ele) ou de um caminho criado por symlink. Pega o pacote que só existe porque alguém o importa, como um pacote ou módulo sob `testdata/` importado pelo `cmd/devstack` ou por um `_test.go`.
+  - Ficam fora a biblioteca padrão (`.Standard`, mesmo com o `GOROOT` dentro da raiz, como no `.tools/` do repositório), o cache de módulos (`go env GOMODCACHE`, mesmo dentro da raiz) e toda pasta de fora do repositório (`replace` para fora).
+  - A pasta que sai da raiz pelo caminho que o `go` dá, ou que tem `/.` no caminho, é resolvida com `realpath`: um caminho de fora que é symlink para dentro do repositório conta pela pasta resolvida. O `go` já limpa `..` do `replace`.
+  - Pacote sem `Dir` ou `go list` que falha: o passo sai 2.
 - **Symlink:** todo symlink rastreado sob `internal/` ou `cmd/` é achado, importado ou não (o `./...` do `go` não segue symlink).
 - A lista tem os pacotes do núcleo do ADR 0001, os dez providers um a um, os três adaptadores e `ui/cli`. As raízes `internal/platform` e `internal/ui` não são pacotes.
 - Pasta `testdata/` que ninguém importa não é pacote, como no `go`; importada, é pacote do grafo e é achado. Pasta sem `.go` não é pacote, e linha da lista sem `.go` ainda (os providers de hoje) não é achado.
@@ -67,7 +70,7 @@ O motor antigo cresceu como arquivos-deus (AP-3: `site/sync.sh` com 1.600 linhas
 | Tabela de importação | `depguard` no `golangci-lint`, para GOOS `linux`, `darwin` e `windows` | existe |
 | Fixtures da tabela | `scripts/depguard_test.sh`: o grafo permitido passa e cada importação proibida falha pela regra certa | existe |
 | Pacote de topo novo | passo "pacotes permitidos" do `scripts/gate.sh` | existe |
-| Subpacote novo (árvore fechada, D05-28) | o mesmo passo, com pacote exato, grafo do `go list` e symlink; casos em `scripts/gate-packages_test.sh`: árvore listada passa, subpacote e raiz fora da lista são achados, `testdata/` importado (no `cmd`, só no `windows` e por `_test.go`) é achado, `go list` que falha dá 2, symlink é achado, linha inválida, acento em todo locale e NUL dão 2, última linha sem `\n` vale | existe |
+| Subpacote novo (árvore fechada, D05-28) | o mesmo passo, com pacote exato, grafo do `go list` e symlink; casos em `scripts/gate-packages_test.sh` (árvore listada passa, subpacote e raiz fora da lista são achados, symlink é achado, linha inválida, acento em todo locale e NUL dão 2, última linha sem `\n` vale, auxiliar ausente dá 2) e em `scripts/gate-packages-grafo_test.sh` (`testdata/` importado no `cmd`, só no `windows` e por `_test.go`, módulo aninhado por `replace`, `replace` com `..` e por symlink de fora são achados; `go list` que falha dá 2; biblioteca padrão e cache de módulos dentro da raiz e `replace` para fora ficam fora) | existe |
 | Teto total do núcleo | `scripts/check-limits.sh` (`MAX_CORE=15000`) | existe |
 | Teto por pacote | — | não existe; entra com a decisão em aberto |
 | AP-2, AP-5, motor atrás de `tee` | lint com fixture negativa | não existe; entra no cartão de lints com o D06 (D05-27) |

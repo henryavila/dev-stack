@@ -23,17 +23,18 @@ Este ADR registra, depois do fato, a convenção que `scripts/modes_test.sh` con
 
 O shebang é lido do blob do índice, como o modo: um script apagado da árvore e ainda no índice não trava o `commit -a`.
 
-**Auxiliares do verificador.** O que mora numa subpasta de `scripts/` ligada a um verificador é dado ou biblioteca dele, nunca ponto de entrada:
+**Auxiliares do verificador.** O que mora numa subpasta de `scripts/` ligada a um verificador, ou ao próprio `gate.sh`, é dado ou biblioteca dele, nunca ponto de entrada:
 
 | Pasta | Conteúdo | Quem usa |
 |---|---|---|
 | `scripts/limits/` | `measure.awk` | `check-limits.sh` (`awk -f`) |
 | `scripts/nongoals/` | `rules.txt` (tabela), `rules.awk`, `scan.awk`, `gomod.awk`; `test-helpers.sh` | `check-nongoals.sh`; o `test-helpers.sh` só pelos testes, por `source` |
 | `scripts/governance/` | `controls.sh`, `paths.sh` (bibliotecas por `source`), os `.awk`, `disabling-lines.tsv`; `test-fixture.sh` | `check-governance.sh` (ADR 0017); o `test-fixture.sh` só pelos testes |
+| `scripts/gate/` | `packages.sh` (biblioteca por `source`: o passo "pacotes permitidos", ADR 0002) | `gate.sh` (ADR 0014) |
 
 Nessas pastas, os `.sh`, `.awk`, `.txt` e `.tsv` estão em 100644. Os arquivos de dados da raiz de `scripts/` (`tools.versions`, `gate-packages.txt`, `wsl-ssh-sign.versions`) também.
 
-**Os auxiliares andam com o verificador.** O verificador acha o auxiliar pelo caminho do próprio script (`dirname "${BASH_SOURCE[0]}"`), nunca pelo diretório atual. Sem o auxiliar, nada passa: o `check-limits.sh` e o `check-nongoals.sh` saem 2; o `check-governance.sh` morre no `source` com código 1, que recusa o PR (divergência em "Em aberto"). Mudar a tabela `nongoals/rules.txt` é mudar o `docs/SPEC.md` no mesmo commit (ADR 0020).
+**Os auxiliares andam com o verificador.** O verificador acha o auxiliar pelo caminho do próprio script (`dirname "${BASH_SOURCE[0]}"`), nunca pelo diretório atual. Sem o auxiliar, nada passa: o `check-limits.sh` e o `check-nongoals.sh` saem 2; o `gate.sh` sem `gate/packages.sh` sai 2 antes de qualquer passo; o `check-governance.sh` morre no `source` com código 1, que recusa o PR (divergência em "Em aberto"). Mudar a tabela `nongoals/rules.txt` é mudar o `docs/SPEC.md` no mesmo commit (ADR 0020).
 
 **O que o gate faz com cada tipo** (ADR 0014):
 - shellcheck em todo `.sh`, inclusive nas subpastas, e em `scripts/hooks/*`;
