@@ -1,5 +1,7 @@
 # Lê o `go mod edit -json` (stdin) de um go.mod e confere os caminhos de
-# módulo de require e de replace (os dois lados) contra as regras de import.
+# módulo de require, tool e replace (os dois lados) contra as regras de
+# import. A diretiva ignore vira achado sem regra: o verificador lê a pasta
+# assim mesmo, e tirá-la do build pede um ADR.
 # Replace local (./, ../ ou absoluto) não é sinal: vai para o arquivo
 # `locals`, e o check-nongoals.sh analisa esse módulo também.
 # Variáveis: rules, gomod (arquivo, para achar a linha), label, locals.
@@ -27,7 +29,12 @@ BEGIN { load_rules() }
 /"Path": / {
   p = $0; sub(/^[^:]*: "/, "", p); sub(/",?[ \t]*$/, "", p)
   if (sect == "Replace" && side == "New" && p ~ /^(\.|\/)/) { print p > locals; next }
-  if (sect != "Require" && sect != "Replace") next
+  if (sect == "Ignore") {
+    ln = gomod_line(p)
+    printf "%s%s: diretiva ignore não suportada (exige ADR)\n", clean(label), (ln > 0) ? ":" ln : ""
+    next
+  }
+  if (sect != "Require" && sect != "Replace" && sect != "Tool") next
   r = import_rule(p)
   if (r != "") emit(label, gomod_line(p), r, tolower(sect) " \"" p "\"")
 }

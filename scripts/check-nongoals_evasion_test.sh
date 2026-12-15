@@ -273,8 +273,9 @@ tool github.com/docker/docker/cmd/docker
 EOF
   printf 'package s\n\nvar s = "podman"\n' | put skip/s.go
   run_check
-  expect_hits 'go.mod:5: diretiva ignore não suportada (exige ADR)' \
-    "$(hit go.mod:6 NG-container tool github.com/docker/docker/cmd/docker)" \
+  # A ordem do go.mod é a das seções do `go mod edit -json`: tool, ignore.
+  expect_hits "$(hit go.mod:6 NG-container tool github.com/docker/docker/cmd/docker)" \
+    'go.mod:5: diretiva ignore não suportada (exige ADR)' \
     "$(hit skip/s.go:3 NG-container literal podman)"
 }
 
