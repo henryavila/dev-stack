@@ -99,10 +99,25 @@ case_falha_de_escrita() {
   [ "$STATUS" -eq 2 ]
 }
 
+# F19: escrita num pipe sem leitor sai 2, como qualquer falha de escrita, e
+# não 141 por SIGPIPE.
+case_pipe_sem_leitor() {
+  new_repo
+  printf 'limpo\n' > "$REPO/arquivo.txt"
+  git -C "$REPO" add arquivo.txt
+  run_check_closed_pipe err env FORBIDDEN_TERMS="$T_A" bash "$CHECK"
+  [ "$STATUS" -eq 2 ] || { echo "limpo, stderr no pipe: código $STATUS"; return 1; }
+  printf '%s\n' "$T_A" > "$REPO/arquivo2.txt"
+  git -C "$REPO" add arquivo2.txt
+  run_check_closed_pipe out env FORBIDDEN_TERMS="$T_A" bash "$CHECK"
+  [ "$STATUS" -eq 2 ] || { echo "com ocorrência, stdout no pipe: código $STATUS"; return 1; }
+}
+
 case_argv_sem_termo; report "F01 nada de termo no argv" $?
 case_saida_sem_pedaco; report "F02 saída sem pedaço de termo" $?
 case_xtrace_sem_termo; report "F06 xtrace sem termo" $?
 case_stderr_sem_termo; report "F12 stderr sem termo" $?
 case_falha_de_escrita; report "F15 falha de escrita sai 2" $?
+case_pipe_sem_leitor; report "F19 pipe sem leitor sai 2" $?
 
 finish

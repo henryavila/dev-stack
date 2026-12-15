@@ -73,6 +73,29 @@ run_check_full() {
   esac
 }
 
+# Roda o verificador com stdout ($1 = out) ou stderr ($1 = err) num fifo cujo
+# leitor já fechou. O fd 3 abre o fifo para leitura e escrita, o que deixa o
+# fd 4 abrir sem bloquear; fechado o 3, não sobra leitor e a escrita no 4
+# recebe SIGPIPE. O env devolve o SIGPIPE ao padrão, caso o chamador o ignore.
+run_check_closed_pipe() {
+  local mode="$1" d
+  shift
+  d="$(mktemp -d)"
+  TMPDIRS+=("$d")
+  mkfifo "$d/fifo"
+  STATUS=0
+  (
+    exec 3<>"$d/fifo"
+    exec 4>"$d/fifo"
+    exec 3<&-
+    cd "$REPO" || exit 99
+    case "$mode" in
+      out) env --default-signal=PIPE "$@" >&4 2>/dev/null ;;
+      err) env --default-signal=PIPE "$@" >/dev/null 2>&4 ;;
+    esac
+  ) || STATUS=$?
+}
+
 # Verdadeiro quando o texto não contém o termo em nenhuma caixa.
 no_term() {
   [[ "${1,,}" != *"${2,,}"* ]]
