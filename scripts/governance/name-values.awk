@@ -7,7 +7,7 @@
 function indent(s) { match(s, /^ */); return RLENGTH }
 { sub(/\r$/, "") }
 /^[ ]*(#|$)/ { next }
-/^jobs[ ]*:[ ]*(#.*)?$/ { injobs = 1; jind = -1; bind = -1; next }
+$0 ~ "^(jobs|\"jobs\"|" q "jobs" q ")[ ]*:[ ]*(#.*)?$" { injobs = 1; jind = -1; bind = -1; next }
 !injobs { next }
 {
   ind = indent($0)
