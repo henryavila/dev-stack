@@ -22,7 +22,7 @@ NAME="devstack-agent"
 AGENT_USER="agent"
 DRY_RUN=0
 
-# shellcheck disable=SC2329
+# shellcheck disable=SC2329 # chamada pelo trap ERR
 on_err() {
   local s=$?
   trap - ERR
@@ -164,7 +164,7 @@ run_verify() {
   [ "$DRY_RUN" -eq 0 ] || return 0
   case "$status" in
     0) printf 'distro %s pronta; verify.sh ok\n' "$NAME" ;;
-    2) printf 'verify.sh incompleto: o item do gh só passa depois do gh auth login; rode-o de novo então\n' >&2 ;;
+    2) printf 'verify.sh incompleto: algum item não pôde ser verificado; veja a saída acima\n' >&2 ;;
     *) printf 'verify.sh achou FALHA na distro %s; não a use\n' "$NAME" >&2 ;;
   esac
   return "$status"

@@ -16,7 +16,7 @@ PACKAGES=(git gh curl jq ca-certificates)
 ROOT="/"
 AGENT_USER="agent"
 
-# shellcheck disable=SC2329
+# shellcheck disable=SC2329 # chamada pelo trap ERR
 on_err() {
   local s=$?
   trap - ERR
@@ -172,7 +172,8 @@ Próximos passos, à mão, como $AGENT_USER (o token nunca vai em argumento nem
 em arquivo; cole-o só no prompt do gh):
   1. gh auth login --hostname github.com --git-protocol https
      escolha "Paste an authentication token" e cole o token fino, só com
-     conteúdo e pull requests, sem administração
+     conteúdo e pull requests; o verify não mede o token: confira as
+     permissões na página dele no GitHub, fora desta distro
   2. gh auth setup-git
   3. git clone https://github.com/henryavila/dev-stack ~/code/dev-stack
   4. saia da distro e, da SUA distro de trabalho, rode a cópia de root do

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Teste negativo da distro dos agentes (M0-D03, decisão 25 do escopo).
-# Roda dentro da distro devstack-agent, como o usuário dos agentes, e confere
-# que dali não se alcança o Windows, outra distro nem a administração do repo.
-#
+# Roda na distro devstack-agent, como o usuário dos agentes: dali não se
+# alcança o Windows nem outra distro. O token do gh não é medido aqui: o
+# agente controla o ~/.config/gh e a resposta (docs/agent-distro.md).
 # Saída por item: "ok", "FALHA", "não verificado" ou "AVISO" (informativo).
 # Códigos: 0 tudo ok; 1 algum item em FALHA; 2 nenhuma FALHA, mas algum item
 # não verificado, ou erro de uso ("nada foi verificado"). AVISO não muda o código.
@@ -14,26 +14,24 @@
 # O BASH_ENV roda antes da primeira linha deste script, e uma função exportada
 # com nome de builtin (exec, [) pega o script antes do reexec abaixo: só essa
 # invocação protege contra eles. O reexec é a segunda defesa: tira as funções
-# exportadas, o PATH e as variáveis do gh de quem chamou. O marcador pode ser
-# forjado; por isso o stat, o timeout, o mktemp e o chmod rodam por caminho
-# absoluto, e o gh e o sudo só são procurados nos diretórios fixos.
-set -euo pipefail
+# exportadas e o PATH de quem chamou. O marcador pode ser forjado; por isso o
+# stat, o timeout, o mktemp e o chmod rodam por caminho absoluto, e o sudo só é
+# procurado nos diretórios fixos.
+# O reexec vem antes do set -e: com errexit, o bash sai 126 num exec que
+# falha, mesmo com execfail, e o "nada foi verificado" não chegaria.
 SAFE_PATH="/usr/sbin:/usr/bin:/sbin:/bin"
+shopt -s execfail
 if [ "${DEVSTACK_VERIFY_CLEAN:-}" != 1 ]; then
-  shopt -s execfail
   exec /usr/bin/env -i DEVSTACK_VERIFY_CLEAN=1 "PATH=$SAFE_PATH" \
     "DEVSTACK_VERIFY_INTEROP=${WSL_INTEROP:-}" "DEVSTACK_VERIFY_PATH=${PATH:-}" \
     /bin/bash --noprofile --norc "$0" "$@"
   printf 'erro: reexec com o ambiente limpo falhou; nada foi verificado\n' >&2
   exit 2
 fi
-set -E
-unset CDPATH HOME
-# Sem HOME, o til vem do passwd: o gh lê o login do usuário, não o do ambiente.
-HOME=~
-export HOME LC_ALL=C.UTF-8
+set -Eeuo pipefail
+unset CDPATH
+export LC_ALL=C.UTF-8
 
-REPO_SLUG="henryavila/dev-stack"
 INSTALL_DIR="/usr/local/lib/devstack-agent"
 STAT=/usr/bin/stat
 TIMEOUT=/usr/bin/timeout
@@ -127,7 +125,7 @@ find_in() { # <nome> <PATH> [prefixo]
   return 1
 }
 
-# Ferramenta do sistema inspecionado (gh, sudo): só nos diretórios fixos.
+# Ferramenta do sistema inspecionado (sudo): só nos diretórios fixos.
 find_tool() {
   find_in "$1" "$SAFE_PATH" "${ROOT%/}"
 }
@@ -140,12 +138,39 @@ load_mounts() {
   MOUNTS_OK=1
 }
 
+# Sob a invocação do operador, o PATH visto aqui é o fixo; o PATH de login do
+# agente depende do appendWindowsPath, conferido em check_windows_path.
 check_windows_exes() {
   local exe found
   for exe in wsl.exe cmd.exe; do
     found="$(find_in "$exe" "$SEARCH_PATH")" || :
     verdict "$exe fora do PATH" "${found:+encontrado em $found}"
   done
+}
+
+# [interop] appendWindowsPath do /etc/wsl.conf, lido como o WSL lê: seção e
+# chave sem caixa, # comenta, vale a última linha e o padrão é true
+# (WslDistributionConfig.h). Só false ou 0 desligam.
+check_windows_path() {
+  local label="PATH do Windows fora do PATH" conf line section="" append="true"
+  local re_section='^[[:space:]]*\[([^]]*)\][[:space:]]*$'
+  local re_key='^[[:space:]]*([^=[:space:]]+)[[:space:]]*=[[:space:]]*"?([^"[:space:]]*)"?[[:space:]]*$'
+  conf="$(rooted /etc/wsl.conf)"
+  [ ! -e "$conf" ] || [ -r "$conf" ] || { report nv "$label" "/etc/wsl.conf ilegível"; return 0; }
+  if [ -r "$conf" ]; then
+    while IFS= read -r line || [ -n "$line" ]; do
+      line="${line%%#*}"
+      if [[ "$line" =~ $re_section ]]; then
+        section="${BASH_REMATCH[1],,}"
+      elif [[ "$line" =~ $re_key ]] && [ "$section.${BASH_REMATCH[1],,}" = "interop.appendwindowspath" ]; then
+        append="${BASH_REMATCH[2],,}"
+      fi
+    done < "$conf"
+  fi
+  case "$append" in
+    false | 0) report ok "$label" ;;
+    *) report falha "$label" "[interop] appendWindowsPath=$append no /etc/wsl.conf (o padrão é true)" ;;
+  esac
 }
 
 # Montagem de unidade do Windows: tipo drvfs; 9p que serve o drvfs; virtiofs
@@ -309,29 +334,6 @@ check_self() {
   verdict "$label" "$found"
 }
 
-# Mede o TOKEN, não o papel do usuário: o GET de permissões do Actions exige a
-# permissão Administration do token fino. 200 = o token a tem; 403 = não tem;
-# 404 = o token não enxerga o repositório (também sem administração).
-check_gh_token() {
-  local label="token do gh sem Administration em $REPO_SLUG" gh_bin out code=""
-  if ! gh_bin="$(find_tool gh)"; then
-    report nv "$label" "gh ausente"
-    return 0
-  fi
-  out="$(GH_PROMPT_DISABLED=1 "$TIMEOUT" 60 "$gh_bin" api -i \
-    "repos/$REPO_SLUG/actions/permissions" < /dev/null 2> /dev/null)" || :
-  if [[ "$out" =~ ^HTTP/[0-9.]+\ ([0-9]{3}) ]]; then
-    code="${BASH_REMATCH[1]}"
-  fi
-  case "$code" in
-    200) report falha "$label" "o token lê a administração do repositório (HTTP 200)" ;;
-    403) report ok "$label" ;;
-    404) report ok "$label (HTTP 404: o token não enxerga o repositório)" ;;
-    '') report nv "$label" "sem resposta HTTP: sem rede ou sem gh auth login" ;;
-    *) report nv "$label" "resposta HTTP $code inesperada" ;;
-  esac
-}
-
 # Todas as distros dividem a rede da VM: o loopback é o mesmo. Só informa.
 check_network() {
   local label="rede compartilhada com as outras distros" f state addr ports="" mode="NAT"
@@ -377,6 +379,7 @@ main() {
   load_mounts
   check_self
   check_windows_exes
+  check_windows_path
   check_windows_mounts
   check_interop_channel
   check_exec_probe
@@ -384,7 +387,6 @@ main() {
   check_mnt_wsl
   check_disks
   check_sudo
-  check_gh_token
   check_network
   if [ "$FAILS" -gt 0 ]; then
     printf 'resultado: %d item(ns) em FALHA\n' "$FAILS"; exit 1
