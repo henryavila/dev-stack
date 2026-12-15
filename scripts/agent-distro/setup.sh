@@ -112,6 +112,8 @@ ensure_user() {
 
 # Um só escritor do /etc/wsl.conf (AP-14): este script reescreve o arquivo
 # inteiro, por troca atômica. O systemd fica ligado como na imagem do Ubuntu.
+# Chaves conferidas no WslDistributionConfig.h do WSL: general.guiApplications
+# tira o WSLg (clipboard do Windows) e gpu.enabled tira o 9p do DriverStore.
 write_wsl_conf() {
   local conf tmp
   conf="$(rooted /etc/wsl.conf)"
@@ -130,6 +132,12 @@ appendWindowsPath=false
 [automount]
 enabled=false
 mountFsTab=false
+
+[general]
+guiApplications=false
+
+[gpu]
+enabled=false
 
 [user]
 default=$AGENT_USER
@@ -167,7 +175,7 @@ em arquivo; cole-o só no prompt do gh):
      conteúdo e pull requests, sem administração
   2. gh auth setup-git
   3. git clone https://github.com/henryavila/dev-stack ~/code/dev-stack
-  4. bash ~/code/dev-stack/scripts/agent-distro/verify.sh   (precisa sair 0)
+  4. bash /usr/local/lib/devstack-agent/verify.sh   (a cópia de root; precisa sair 0)
 EOF
 }
 
