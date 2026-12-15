@@ -5,5 +5,5 @@
 workflow	^[ ]*(-[ ]+)?if:[ ]*["']?(\$\{\{[ ]*)?false([ ]*\}\})?["']?[ ]*(#.*)?$	ganha 'if: false'
 workflow	^[ ]*(-[ ]+)?continue-on-error:[ ]*["']?(\$\{\{[ ]*)?true([ ]*\}\})?["']?[ ]*(#.*)?$	ganha 'continue-on-error: true'
 go	//[ ]*nolint	ganha //nolint
-shell	#[ ]*shellcheck[ ]+disable	ganha '# shellcheck disable'
+shell	^[[:space:]]*#[[:space:]]*shellcheck[[:space:]].*disable[[:space:]]*=	ganha '# shellcheck disable'
 shellcheckrc	^[ ]*disable[ ]*=	ganha 'disable='

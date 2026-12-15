@@ -30,7 +30,8 @@
 #   - .golangci.* apagado; linha nova sob uma chave exclusions, exclude*,
 #     disable* ou skip* do .golangci.yml/.yaml;
 #   - linha nova da tabela governance/disabling-lines.tsv: //nolint em .go,
-#     "# shellcheck disable" em .sh/.bash, "disable=" no .shellcheckrc.
+#     diretiva shellcheck com disable= em .sh/.bash (linha só de comentário),
+#     "disable=" no .shellcheckrc.
 # Não pega: if com outra expressão sempre falsa, passo apagado de dentro de um
 # job, "on:" ou paths-ignore que impedem o workflow de rodar, "exit 0" novo no
 # gate.sh, mudança nos scripts que o gate.sh chama, limites afrouxados no
