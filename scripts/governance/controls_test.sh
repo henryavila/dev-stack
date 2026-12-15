@@ -58,6 +58,30 @@ case_adr_que_nao_libera() {
   done
 }
 
+# F01: atributo do próprio PR (-diff, binary) ou um NUL não deixam o R3 cego.
+case_atributos_nao_cegam() {
+  new_fixture
+  w .gitattributes '*.go -diff'
+  w internal/app/app.go 'package app' '' 'func Run() {} //nolint:all'
+  pr_commit
+  sign operador
+  run_gov
+  expect 1 controle-desligado || return 1
+  new_fixture
+  w tools/.gitattributes '* binary'
+  w tools/x.sh '#!/usr/bin/env bash' '# shellcheck disable=SC2086' 'echo ok'
+  pr_commit
+  sign operador
+  run_gov
+  expect 1 controle-desligado || return 1
+  new_fixture
+  mkdir -p "$REPO/tools"
+  printf '#!/usr/bin/env bash\n# \001\000x\n# shellcheck disable=SC2086\necho ok\n' > "$REPO/tools/y.sh"
+  pr_commit
+  run_gov
+  expect 1 controle-desligado
+}
+
 case_hook_apagado() {
   new_fixture
   git -C "$REPO" rm -q scripts/hooks/pre-push
@@ -137,5 +161,7 @@ case_hook_sem_execucao; report "R3 hook sem bit de execução" $?
 case_gate_perde_passo; report "R3 passo removido do gate.sh" $?
 case_shellcheck_disable; report "R3 shellcheck disable novo" $?
 case_exclusao_golangci; report "R3 exclusão nova no .golangci.yml" $?
+
+case_atributos_nao_cegam; report "F01 atributos e NUL não escondem linha nova" $?
 
 finish
