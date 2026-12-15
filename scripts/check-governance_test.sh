@@ -145,6 +145,28 @@ case_job_homonimo() {
 }
 
 # F12: citar o nome num comentário ou num comando não é job homônimo.
+# Rodada 2, F10: só o name: do job vira check. O do workflow, o de passo
+# (também em sequência compacta) e o de uma chave dentro do job não contam;
+# o do job conta em qualquer indentação do corpo.
+case_homonimo_so_name_de_job() {
+  new_fixture
+  w .github/workflows/outro.yml 'name: governance-verifier' 'on: pull_request' 'jobs:' \
+    '  outro:' '    runs-on: ubuntu-latest' '    environment:' '      name: terms-verifier' \
+    '    steps:' '      - name: governance-verifier' '        run: "true"' \
+    '  segundo:' '    steps:' '    - name: Terms-Verifier' '      run: "true"'
+  pr_commit
+  sign operador
+  run_gov
+  expect 0 || return 1
+  new_fixture
+  w .github/workflows/outro.yml 'on: pull_request' 'jobs:' '  outro:' \
+    '      runs-on: ubuntu-latest' '      "name": "Terms-Verifier"  # x' '      steps:' '        - run: "true"'
+  pr_commit
+  sign operador
+  run_gov
+  expect 1 job-homonimo
+}
+
 case_homonimo_so_id_e_name() {
   new_fixture
   w .github/workflows/outro.yml 'on: pull_request' \
@@ -395,6 +417,7 @@ case_intrusa_no_allowed_signers_do_pr; report "R2 allowed_signers lido do base" 
 case_commit_depois_da_aprovacao; report "R2 commit novo depois do assinado" $?
 case_base_sem_allowed_signers; report "R2 base sem allowed_signers" $?
 case_job_homonimo; report "R4 job governance-verifier em outro workflow" $?
+case_homonimo_so_name_de_job; report "R4 só olha o name: do job" $?
 case_homonimo_so_id_e_name; report "F12 R4 ignora o nome citado em comentário ou comando" $?
 case_domain; report "R5 internal/domain" $?
 case_pacote_de_topo_internal; report "R5 pacote de topo novo em internal/" $?
