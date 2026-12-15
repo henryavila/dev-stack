@@ -86,12 +86,15 @@ replace github.com/foo/a => ../fora
 replace github.com/foo/b => /opt/b
 replace github.com/foo/c => ./nao-rastreado
 replace github.com/foo/d => ./local
+replace github.com/foo/e => ./semmod
 EOF
   printf 'module github.com/foo/d\n\ngo 1.27\n' | put local/go.mod
+  printf 'package semmod\n' | put semmod/x.go
   run_check
   expect_hits 'go.mod: replace local "../fora" não aponta para módulo rastreado (exige ADR)' \
     'go.mod: replace local "/opt/b" não aponta para módulo rastreado (exige ADR)' \
-    'go.mod: replace local "./nao-rastreado" não aponta para módulo rastreado (exige ADR)'
+    'go.mod: replace local "./nao-rastreado" não aponta para módulo rastreado (exige ADR)' \
+    'go.mod: replace local "./semmod" não aponta para módulo rastreado (exige ADR)'
 }
 
 # Symlink rastreado que sai da árvore: o alvo não está no índice.
