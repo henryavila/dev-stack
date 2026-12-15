@@ -6,7 +6,7 @@ CLI pública de plataforma de desenvolvimento. Cada repositório declara em `.de
 
 ## Estado
 
-Antes do M0: ainda não há código. O plano vigente é `.ai/plans/2026-12-14-devstack-escopo.md`, fonte única de decisões, arquitetura, qualidade e marcos. Não começar um marco sem o sim do operador.
+M0 em andamento: o gate (`scripts/gate.sh`, verificadores `check-*`, hooks e CI), a assinatura de commit no WSL e a distro do agente estão na main; ainda não há código Go de produto nem ADR (os ADRs nascem no D05). O plano vigente é `.ai/plans/2026-12-14-devstack-escopo.md`, fonte única de decisões, arquitetura, qualidade e marcos. Não começar um marco sem o sim do operador.
 
 ## Onde fica cada coisa
 
