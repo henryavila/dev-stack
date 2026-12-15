@@ -58,14 +58,15 @@ write_lines() {
   awk -v n="$2" -v p="${3:-# linha }" 'BEGIN { for (i = 1; i <= n; i++) print p i }' > "$file"
 }
 
-# Acrescenta ao arquivo $1 uma função de $3 linhas com cabeça $2 e
-# indentação $4; o corpo é indentado dois espaços a mais.
+# Acrescenta ao arquivo $1 uma função com cabeça $2, $3 linhas de corpo e
+# indentação $4; o corpo é indentado dois espaços a mais. Como no funlen, o
+# limite conta só o corpo: nem a linha da definição nem a `}` final.
 add_func() {
   local file="$REPO/$1" head="$2" n="$3" ind="${4:-}"
   mkdir -p "$(dirname "$file")"
   {
     printf '%s%s\n' "$ind" "$head"
-    awk -v n="$((n - 2))" -v p="$ind  : " 'BEGIN { for (i = 1; i <= n; i++) print p i }'
+    awk -v n="$n" -v p="$ind  : " 'BEGIN { for (i = 1; i <= n; i++) print p i }'
     printf '%s}\n' "$ind"
   } >> "$file"
 }
@@ -95,7 +96,8 @@ case_tamanho() {
   expect 1 "a.$1: 401 linhas (limite 400)"$'\n'"total: 1 achado(s)"
 }
 
-# Função .sh de 60 linhas passa e de 61 falha, na forma de cabeça $1.
+# Função .sh com 60 linhas de corpo passa e com 61 falha, na forma de
+# cabeça $1.
 case_funcao_sh() {
   new_repo
   add_func f.sh "$1" 60
@@ -104,7 +106,7 @@ case_funcao_sh() {
   : > "$REPO/f.sh"
   add_func f.sh "$1" 61
   run_check
-  expect 1 "f.sh:1: função nome com 61 linhas (limite 60)"$'\n'"total: 1 achado(s)"
+  expect 1 "f.sh:1: função nome com 61 linhas no corpo (limite 60)"$'\n'"total: 1 achado(s)"
 }
 
 case_funcao_ps1() {
@@ -115,7 +117,7 @@ case_funcao_ps1() {
   : > "$REPO/f.ps1"
   add_func f.ps1 "$1" 61
   run_check
-  expect 1 "f.ps1:1: função Get-Nome com 61 linhas (limite 60)"$'\n'"total: 1 achado(s)"
+  expect 1 "f.ps1:1: função Get-Nome com 61 linhas no corpo (limite 60)"$'\n'"total: 1 achado(s)"
 }
 
 # Uma `}` mais indentada que a definição não encerra a função; a função
@@ -129,7 +131,7 @@ case_fim_na_indentacao() {
   add_func f.sh 'interna() {' 61 '  '
   printf '}\n' >> "$REPO/f.sh"
   run_check
-  expect 1 "f.sh:1: função externa com 66 linhas (limite 60)"$'\n'"f.sh:5: função interna com 61 linhas (limite 60)"$'\n'"total: 2 achado(s)"
+  expect 1 "f.sh:1: função externa com 66 linhas no corpo (limite 60)"$'\n'"f.sh:5: função interna com 61 linhas no corpo (limite 60)"$'\n'"total: 2 achado(s)"
 }
 
 case_sem_fim() {
@@ -155,7 +157,7 @@ case_uma_linha() {
   add_func f.sh 'c() {' 61
   printf 'function Get-A { 1 }\n' > "$REPO/g.ps1"
   run_check
-  expect 1 "f.sh:3: função c com 61 linhas (limite 60)"$'\n'"total: 1 achado(s)"
+  expect 1 "f.sh:3: função c com 61 linhas no corpo (limite 60)"$'\n'"total: 1 achado(s)"
 }
 
 case_crlf() {
@@ -163,7 +165,60 @@ case_crlf() {
   add_func f.sh 'a() {' 61
   sed -i 's/$/\r/' "$REPO/f.sh"
   run_check
-  expect 1 "f.sh:1: função a com 61 linhas (limite 60)"$'\n'"total: 1 achado(s)"
+  expect 1 "f.sh:1: função a com 61 linhas no corpo (limite 60)"$'\n'"total: 1 achado(s)"
+}
+
+# F03: chaves que se equilibram na linha da definição não a tornam função
+# de uma linha; F09: filter é medido como function; F04: o BOM UTF-8 não
+# esconde a função da linha 1.
+case_ps1_chaves() {
+  new_repo
+  # shellcheck disable=SC2016 # o $ é texto da fixture .ps1, não expansão
+  add_func a.ps1 'function Get-A9 { $h = @{a=1 }' 61
+  add_func b.ps1 'filter Get-F {' 61
+  printf 'function Get-U { 1 }\nfunction Get-V { @{a=1} }\n' > "$REPO/c.ps1"
+  printf '\357\273\277' > "$REPO/d.ps1"
+  add_func d.ps1 'function Get-B {' 61
+  run_check
+  expect 1 "a.ps1:1: função Get-A9 com 61 linhas no corpo (limite 60)"$'\n'"b.ps1:1: função Get-F com 61 linhas no corpo (limite 60)"$'\n'"d.ps1:1: função Get-B com 61 linhas no corpo (limite 60)"$'\n'"total: 3 achado(s)"
+}
+
+# F05 (.ps1): chave em string, here-string, comentário e bloco de
+# comentário não fecha a função.
+case_ps1_strings() {
+  new_repo
+  {
+    printf 'function Get-S {\n'
+    # shellcheck disable=SC2016 # o $ é texto da fixture .ps1, não expansão
+    printf '%s\n' "  \$a = 'it''s }'" '  $b = "{ `" }"' '  # }' '  <# {' '}' '  #>' \
+      '  $h = @"' '}' '{' '"@' "  \$i = @'" '}' "'@"
+    awk 'BEGIN { for (i = 1; i <= 48; i++) print "  $x = " i }'
+    printf '}\n'
+  } > "$REPO/s.ps1"
+  run_check
+  expect 1 "s.ps1:1: função Get-S com 61 linhas no corpo (limite 60)"$'\n'"total: 1 achado(s)"
+}
+
+# F12: .ps1, .psm1 e .psd1 em qualquer caixa.
+case_ps1_extensoes() {
+  new_repo
+  write_lines a.PS1 401
+  write_lines b.psm1 401
+  write_lines c.Psd1 401
+  add_func m.PSM1 'function Get-M {' 61
+  run_check
+  expect 1 "a.PS1: 401 linhas (limite 400)"$'\n'"b.psm1: 401 linhas (limite 400)"$'\n'"c.Psd1: 401 linhas (limite 400)"$'\n'"m.PSM1:1: função Get-M com 61 linhas no corpo (limite 60)"$'\n'"total: 4 achado(s)"
+}
+
+# Definição no meio da linha é medida; nome fora do padrão é achado.
+case_ps1_meio_da_linha() {
+  new_repo
+  add_func a.ps1 'function Get-A { 1 }; function Get-B {' 61
+  # shellcheck disable=SC2016 # o $ é texto da fixture .ps1, não expansão
+  add_func b.ps1 '$x = 1; function Get-C {' 61
+  printf 'function Conversão {\n  1\n}\n' > "$REPO/c.ps1"
+  run_check
+  expect 1 "a.ps1:1: função Get-B com 61 linhas no corpo (limite 60)"$'\n'"b.ps1:1: função Get-C com 61 linhas no corpo (limite 60)"$'\n'"c.ps1:1: definição de função em forma não reconhecida"$'\n'"total: 3 achado(s)"
 }
 
 # Hook de 151 linhas em catalog/ ou packs/ falha; 150 passa; o mesmo
@@ -321,6 +376,10 @@ case_sem_fim; report "função sem fim reconhecido" $?
 case_forma_nao_reconhecida; report "forma de função não reconhecida" $?
 case_uma_linha; report "função de uma linha" $?
 case_crlf; report "função com CRLF" $?
+case_ps1_chaves; report "F03 chaves na linha da definição, F09 filter, F04 BOM" $?
+case_ps1_strings; report "F05 chave em string e comentário do .ps1" $?
+case_ps1_extensoes; report "F12 .ps1, .psm1 e .psd1 em qualquer caixa" $?
+case_ps1_meio_da_linha; report "definição .ps1 no meio da linha" $?
 case_hook; report "hook em catalog/ e packs/" $?
 case_nucleo; report "núcleo de 15.000 passa e de 15.001 falha" $?
 case_gerado; report "gerado fora do limite só no padrão exato" $?
