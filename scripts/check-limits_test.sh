@@ -282,15 +282,19 @@ case_nao_rastreado() {
   expect 0 "total: 0 achado(s)"
 }
 
-# Rastreado que sumiu da árvore de trabalho e symlink não são medidos.
+# Rastreado que sumiu da árvore de trabalho, symlink (rastreado como tal ou
+# no lugar de um arquivo rastreado) e submódulo não são medidos.
 case_sumido_e_symlink() {
   new_repo
   write_lines grande.sh 401
-  git -C "$REPO" add grande.sh
-  rm "$REPO/grande.sh"
+  write_lines troca.go 1
+  git -C "$REPO" add grande.sh troca.go
+  rm "$REPO/grande.sh" "$REPO/troca.go"
   write_lines .alvo 401
   ln -s .alvo "$REPO/link.sh"
+  ln -s .alvo "$REPO/troca.go"
   git -C "$REPO" add link.sh
+  git -C "$REPO" update-index --add --cacheinfo 160000,1111111111111111111111111111111111111111,mod.sh
   run_check_in "$REPO" bash "$CHECK"
   expect 0 "total: 0 achado(s)"
 }
@@ -347,7 +351,7 @@ case_gerado; report "gerado fora do limite só no padrão exato" $?
 case_gerado_so_go; report "gerado só vale para .go" $?
 case_nome_estranho; report "nome com espaço, aspas e quebra de linha" $?
 case_nao_rastreado; report "arquivo não rastreado é ignorado" $?
-case_sumido_e_symlink; report "rastreado sumido e symlink não são medidos" $?
+case_sumido_e_symlink; report "rastreado sumido, symlink e submódulo não são medidos" $?
 case_subpasta; report "roda de subpasta" $?
 case_fora_de_repo; report "fora de repositório sai 2" $?
 case_argumento; report "argumento sai 2" $?
