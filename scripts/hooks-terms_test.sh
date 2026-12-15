@@ -126,6 +126,24 @@ case_push_limpo() {
   [[ "$STATUS" -eq 0 && "$(git -C "$BARE" rev-parse main)" == "$(git -C "$REPO" rev-parse HEAD)" ]]
 }
 
+# O que o remoto já tem não é conferido de novo: só o intervalo a partir do
+# sha remoto (um termo antigo já publicado não trava todo push seguinte).
+case_push_intervalo() {
+  terms_repo sem-hooks || return 1
+  echo "$TERM_X" >> "$REPO/LEIA"
+  commit_all ruim > /dev/null || return 1
+  echo limpo > "$REPO/LEIA"
+  commit_all correcao > /dev/null || return 1
+  tgit push -q "$BARE" HEAD:refs/heads/main
+  [[ "$STATUS" -eq 0 ]] || return 1
+  install_hooks || return 1
+  echo outro >> "$REPO/LEIA"
+  tgit commit -q -a -m novo
+  [[ "$STATUS" -eq 0 ]] || return 1
+  tgit push -q "$BARE" HEAD:refs/heads/main
+  [[ "$STATUS" -eq 0 && "$(git -C "$BARE" rev-parse main)" == "$(git -C "$REPO" rev-parse HEAD)" ]]
+}
+
 case_commit_a; report "pre-commit recusa termo que entra por commit -a" $?
 case_commit_caminho; report "pre-commit recusa termo que entra por commit -- <caminho>" $?
 case_commit_i; report "pre-commit recusa termo que entra por commit -i" $?
@@ -133,4 +151,5 @@ case_commit_a_worktree; report "pre-commit recusa commit -a numa worktree ligada
 case_commit_a_limpo; report "pre-commit aceita commit -a limpo" $?
 case_push_historico; report "pre-push recusa termo no histórico corrigido por cima" $?
 case_push_limpo; report "pre-push aceita histórico limpo" $?
+case_push_intervalo; report "pre-push confere só os commits que o remoto não tem" $?
 finish
