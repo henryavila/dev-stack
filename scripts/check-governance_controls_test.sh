@@ -123,6 +123,34 @@ case_shell_como_o_gate() {
   expect 0
 }
 
+# DIV da leva 4: o R3 decide o shell sem .sh pelo mesmo shell_shebang do
+# gate.sh (scripts/shell/shebang.sh), lido do blob do PR. As formas que o
+# gate manda ao shellcheck e a regex antiga não via pedem ADR; pwsh não é
+# shell; env com opção que a função não conhece sai 2.
+case_shell_pelo_shebang_do_gate() {
+  local first
+  for first in '#!/usr/bin/env -Sbash' '#!/usr/bin/env VAR=1 bash' '#!/usr/bin/env -i bash' \
+    $'\xef\xbb\xbf#!/bin/bash' '#!bash' '#!/bin/ksh93' '#!/usr/bin/bash5' '#!/bin/ash' \
+    '#!/bin/busybox sh'; do
+    new_fixture
+    w tools/run "$first" '# shellcheck disable=SC2086' 'echo ok'
+    pr_commit
+    sign operador
+    run_gov
+    expect 1 controle-desligado || { OUT="$first: $OUT"; return 1; }
+  done
+  new_fixture
+  w tools/run '#!/usr/bin/env pwsh' '# shellcheck disable=SC2086'
+  pr_commit
+  run_gov
+  expect 0 || return 1
+  new_fixture
+  w tools/run '#!/usr/bin/env --frobnicate bash' 'echo ok'
+  pr_commit
+  run_gov
+  [ "$STATUS" -eq 2 ] && [ -z "$OUT" ] && [[ "$ERR" == *"o shebang de tools/run não dá para classificar"* ]]
+}
+
 # Rodada 3: o gate passa o shellcheck em shell de qualquer pasta, testdata/
 # também; só o .go de testdata/ fica fora (go build e lint não olham). O
 # .shellcheckrc de testdata/ também conta (rodada 4, F04).
@@ -290,6 +318,7 @@ case_exclusao_golangci; report "R3 exclusão nova no .golangci.yml" $?
 case_shellcheck_permitido; report "D05-07 shellcheck disable da lista com motivo passa; sem motivo, fora da lista ou combinado não" $?
 
 case_shell_como_o_gate; report "shell pela extensão em qualquer caixa, hooks ou shebang, como o gate" $?
+case_shell_pelo_shebang_do_gate; report "DIV shell sem .sh pelo shell_shebang do gate, lido do PR" $?
 case_shell_em_testdata; report "shell disable e .shellcheckrc novos em testdata/ são pegos como nas outras pastas" $?
 case_hook_renomeado; report "F09 hook renomeado para fora conta como apagado" $?
 case_shellcheckrc_e_golangci; report "F09 disable= no .shellcheckrc e .golangci.yml apagado" $?

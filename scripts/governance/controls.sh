@@ -83,31 +83,35 @@ rule_workflows() {
   done <<< "$files"
 }
 
-# Tipo de arquivo da tabela governance/disabling-lines.tsv.
-# Shell como o gate classifica: extensão .sh/.bash/.ksh (sem caixa),
-# scripts/hooks/ ou primeira linha (até 64 bytes) com shebang de sh, bash,
-# dash ou ksh, direto ou por env [-S], lida da árvore do merge. Link não conta.
-# testdata/ só tira o .go (o go build e o lint não olham a pasta); o shell e
-# o .shellcheckrc de lá contam como em qualquer pasta.
-SHELL_SHEBANG_RE='^#![[:space:]]*(/usr(/local)?)?/bin/(env[[:space:]]+(-S[[:space:]]+)?)?(sh|bash|dash|ksh)([[:space:]]|$)'
-
+# Tipo de arquivo da tabela governance/disabling-lines.tsv, em FILE_KIND
+# (vazio se nenhum). Shell num superconjunto do que o gate manda ao
+# linter de shell: extensão .sh/.bash/.ksh (sem caixa), scripts/hooks/ ou, em
+# qualquer outro arquivo regular, o shell_shebang do scripts/shell/shebang.sh
+# (a mesma função do gate.sh) sobre o blob do merge, copiado para um arquivo
+# temporário: o conteúdo do PR, nunca o checkout da base. Link não conta;
+# shebang que a função não classifica (2) sai 2. testdata/ só tira o .go (o
+# go build e o lint não olham a pasta); o shell e o .shellcheckrc de lá
+# contam como em qualquer pasta.
 file_kind() { # <caminho> <modo novo>
-  local first=""
+  local rc=0
+  FILE_KIND=""
   if is_workflow "$1"; then
-    printf workflow
+    FILE_KIND=workflow
     return 0
   fi
   case "$1" in
-    *.go) [[ "/$1" == */testdata/* ]] || printf go; return 0 ;;
-    .shellcheckrc | */.shellcheckrc) printf shellcheckrc; return 0 ;;
+    *.go) [[ "/$1" == */testdata/* ]] || FILE_KIND=go; return 0 ;;
+    .shellcheckrc | */.shellcheckrc) FILE_KIND=shellcheckrc; return 0 ;;
   esac
   case "${1,,}" in
-    *.sh | *.bash | *.ksh | scripts/hooks/*) printf shell; return 0 ;;
+    *.sh | *.bash | *.ksh | scripts/hooks/*) FILE_KIND=shell; return 0 ;;
   esac
   [ "$2" = 100644 ] || [ "$2" = 100755 ] || return 0
   blob_of "$MERGED" "$1" > "$TMP_DIR/kind"
-  IFS= read -r first < "$TMP_DIR/kind" || :
-  [[ "${first:0:64}" =~ $SHELL_SHEBANG_RE ]] && printf shell
+  shell_shebang "$TMP_DIR/kind" || rc=$?
+  [ "$rc" -ne 2 ] ||
+    incomplete "o shebang de $(show "$1") não dá para classificar (opção do env desconhecida)"
+  [ "$rc" -ne 0 ] || FILE_KIND=shell
   return 0
 }
 
@@ -163,7 +167,8 @@ shellcheck_allowed_re() {
 # O "a menos que" @shellcheck-allowed é a lista do D05-07 (ADR 0017).
 check_added_patterns() { # <caminho> <modo novo>
   local p="$1" kind lines k re what unless
-  kind="$(file_kind "$p" "$2")"
+  file_kind "$p" "$2"
+  kind="$FILE_KIND"
   [ -n "$kind" ] || return 0
   lines="$(patch_of "$p" | awk -v want=+ -f "$GOV_DIR/patch-lines.awk")"
   [ "$kind" != workflow ] || check_workflow_lines "$p" "$lines"

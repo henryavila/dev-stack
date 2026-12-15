@@ -64,10 +64,13 @@ ADR_RE='^docs/adr/[0-9]{4}-[^/]+\.md$'
 RULE_RE='^\.claude/rules/[^/]+\.md$'
 # O R3, o R5, os caminhos, os programas awk e as tabelas ficam ao lado, no
 # código da main.
-GOV_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/governance"
-GOV_LIBS=(paths.sh controls.sh names.sh)
-GOV_DATA=(gate-steps.awk golangci-exclusions.awk job-ids.awk name-values.awk
-  patch-lines.awk disabling-lines.tsv shellcheck-allowed.txt)
+SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+GOV_DIR="$SCRIPTS_DIR/governance"
+# Auxiliares, pelo caminho em scripts/. O shell/shebang.sh é o do gate.sh.
+GOV_LIBS=(governance/paths.sh governance/controls.sh governance/names.sh shell/shebang.sh)
+GOV_DATA=(governance/gate-steps.awk governance/golangci-exclusions.awk
+  governance/job-ids.awk governance/name-values.awk governance/patch-lines.awk
+  governance/disabling-lines.tsv governance/shellcheck-allowed.txt)
 
 REPO="" BASE="" HEAD="" EVENT="" TMP_DIR="" EMPTY_TREE=""
 # Árvore do merge de HEAD em BASE: o que de fato entra na main.
@@ -87,11 +90,13 @@ incomplete() {
   exit 2
 }
 
-# D05-26 (ADR 0021): sem um auxiliar de governance/ (ausente, ilegível, link
-# ou não arquivo regular) ou com uma biblioteca que não carrega, nada é verificado.
+# D05-26 (ADR 0021): sem um auxiliar de governance/ ou o shell/shebang.sh
+# (ausente, ilegível, link ou não arquivo regular) ou com uma biblioteca que
+# não carrega, nada é verificado.
 for gov_aux in "${GOV_LIBS[@]}" "${GOV_DATA[@]}"; do
-  [ -f "$GOV_DIR/$gov_aux" ] && [ -r "$GOV_DIR/$gov_aux" ] && [ ! -L "$GOV_DIR/$gov_aux" ] ||
-    incomplete "auxiliar ausente, ilegível ou não é arquivo regular: scripts/governance/$gov_aux"
+  gov_path="$SCRIPTS_DIR/$gov_aux"
+  [ -f "$gov_path" ] && [ -r "$gov_path" ] && [ ! -L "$gov_path" ] ||
+    incomplete "auxiliar ausente, ilegível ou não é arquivo regular: scripts/$gov_aux"
 done
 # shellcheck source-path=SCRIPTDIR source=governance/paths.sh
 source "$GOV_DIR/paths.sh" || incomplete "a biblioteca scripts/governance/paths.sh não carrega"
@@ -99,9 +104,12 @@ source "$GOV_DIR/paths.sh" || incomplete "a biblioteca scripts/governance/paths.
 source "$GOV_DIR/controls.sh" || incomplete "a biblioteca scripts/governance/controls.sh não carrega"
 # shellcheck source-path=SCRIPTDIR source=governance/names.sh
 source "$GOV_DIR/names.sh" || incomplete "a biblioteca scripts/governance/names.sh não carrega"
+# shellcheck source-path=SCRIPTDIR source=shell/shebang.sh
+source "$SCRIPTS_DIR/shell/shebang.sh" || incomplete "a biblioteca scripts/shell/shebang.sh não carrega"
 for gov_aux in is_gov_path rule_structure rule_controls rule_homonym job_ids is_workflow \
-  workflows_at; do
-  declare -F "$gov_aux" > /dev/null || incomplete "as bibliotecas de scripts/governance/ não definem $gov_aux"
+  workflows_at shell_shebang; do
+  declare -F "$gov_aux" > /dev/null ||
+    incomplete "as bibliotecas de scripts/governance/ e scripts/shell/ não definem $gov_aux"
 done
 
 usage_error() {

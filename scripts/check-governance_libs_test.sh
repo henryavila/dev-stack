@@ -20,7 +20,7 @@ copy_verifier() {
   d="$(new_tmp)/scripts"
   mkdir -p "$d"
   cp "$SCRIPT_DIR/check-governance.sh" "$d/"
-  cp -R "$SCRIPT_DIR/governance" "$d/"
+  cp -R "$SCRIPT_DIR/governance" "$SCRIPT_DIR/shell" "$d/"
   CHECK="$d/check-governance.sh" GOV="$d/governance"
 }
 
@@ -52,6 +52,10 @@ case_auxiliar_ausente() {
     expect_incomplete "auxiliar ausente, ilegível ou não é arquivo regular: scripts/governance/$f" ||
       { OUT="$f: $OUT"; return 1; }
   done
+  # O shell_shebang é o do gate.sh, em scripts/shell/.
+  copy_verifier
+  rm "$GOV/../shell/shebang.sh"
+  expect_incomplete "auxiliar ausente, ilegível ou não é arquivo regular: scripts/shell/shebang.sh"
 }
 
 case_auxiliar_nao_regular() {
@@ -79,7 +83,10 @@ case_biblioteca_nao_carrega() {
   expect_incomplete "a biblioteca scripts/governance/paths.sh não carrega" || return 1
   copy_verifier
   printf '%s\n' '# vazia' > "$GOV/controls.sh"
-  expect_incomplete "não definem rule_controls"
+  expect_incomplete "não definem rule_controls" || return 1
+  copy_verifier
+  printf '%s\n' '# vazia' > "$GOV/../shell/shebang.sh"
+  expect_incomplete "não definem shell_shebang"
 }
 
 # F5: regex da tabela que o grep não compila sai 2, nunca vira "não casa".

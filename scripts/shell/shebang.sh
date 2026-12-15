@@ -1,8 +1,9 @@
 # shellcheck shell=bash
 # Biblioteca comum, carregada por `source` pelo gate.sh (que arquivo vai para
-# o shellcheck) e pelo check-limits.sh (que arquivo sem .sh é medido como
-# shell). Os dois reconhecem o shell pelo shebang com esta mesma função; não é
-# ponto de entrada (ADR 0021).
+# o shellcheck), pelo check-limits.sh (que arquivo sem .sh é medido como
+# shell) e pelo check-governance.sh (em que arquivo o R3 procura a
+# diretiva do shellcheck, ADR 0017). Os três reconhecem o shell pelo
+# shebang com esta mesma função; não é ponto de entrada (ADR 0021).
 #
 # shell_shebang <arquivo>: 0 se a primeira linha é shebang de shell, 1 se não
 # é (ou se o arquivo é symlink ou não existe) e 2 quando não dá para saber:
