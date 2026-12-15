@@ -25,8 +25,10 @@ Ainda não implementado. Numa máquina Windows nova, quando estiver pronto:
 
 ```bash
 bash scripts/tools.sh   # baixa as ferramentas fixadas (Linux x86_64) para .tools/
-bash scripts/gate.sh    # roda todos os verificadores
+bash scripts/gate.sh    # roda todos os verificadores (ainda não existe)
 ```
+
+O `scripts/gate.sh` chega no próximo passo do M0. Até lá, cada verificador roda sozinho: `bash scripts/check-terms.sh` e `bash scripts/check-nongoals.sh`.
 
 O verificador de termos proibidos lê a lista de `FORBIDDEN_TERMS` ou do arquivo de `DEVSTACK_FORBIDDEN_TERMS`. Sem lista, ele falha fechado e o gate não passa.
 
