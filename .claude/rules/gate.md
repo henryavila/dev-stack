@@ -1,0 +1,33 @@
+---
+paths:
+  - "scripts/**"
+  - ".github/**"
+  - ".golangci*"
+  - "docs/SPEC.md"
+---
+
+# Gate, verificadores e CI
+
+Vale ao mexer no gate, num verificador `check-*`, num hook, na CI ou na configuração do golangci-lint.
+
+| Decisão | ADR |
+|---|---|
+| Use `scripts/gate.sh` como o único comando; hook e CI chamam o mesmo, a CI só acrescenta `--ci` | [0014](../../docs/adr/0014-gate-unico-e-ferramentas-fixadas.md) |
+| Saia 0 sem achado, 1 com achado e 2 quando não conseguiu verificar; nunca troque 2 por 0 | [0014](../../docs/adr/0014-gate-unico-e-ferramentas-fixadas.md) |
+| Fixe toda ferramenta em `scripts/tools.versions`, com SHA-256; nada do `PATH` do sistema | [0014](../../docs/adr/0014-gate-unico-e-ferramentas-fixadas.md) |
+| Mantenha `go vet` e `golangci-lint` nos três GOOS e o `nolintlint` exigindo linter e motivo | [0014](../../docs/adr/0014-gate-unico-e-ferramentas-fixadas.md) |
+| Pacote Go novo só entra com o ADR e a linha em `scripts/gate-packages.txt` no mesmo commit | [0014](../../docs/adr/0014-gate-unico-e-ferramentas-fixadas.md) |
+| Não dê segredo ao job `gate`: o `check-terms` da CI fica no `terms-verifier` | [0014](../../docs/adr/0014-gate-unico-e-ferramentas-fixadas.md) |
+| Não mude 400, 60, 150, 15.000 nem 90,0%, nem a lista de pacotes da cobertura, sem ADR | [0015](../../docs/adr/0015-limites-e-cobertura.md) |
+| Conte a função pelo corpo, sem a linha da definição e a da `}`, com comentários | [0015](../../docs/adr/0015-limites-e-cobertura.md) |
+| Não crie exclusão de medida além do cabeçalho canônico de gerado em `.go` | [0015](../../docs/adr/0015-limites-e-cobertura.md) |
+| Nunca imprima um termo proibido nem o ponha no argv; sem lista, saia 2 | [0016](../../docs/adr/0016-termos-proibidos.md) |
+| Não versione a lista de termos nem um termo de teste literal | [0016](../../docs/adr/0016-termos-proibidos.md) |
+| Mude `scripts/nongoals/rules.txt` e `docs/SPEC.md` no mesmo commit; exceção a sinal pede ADR | [0020](../../docs/adr/0020-nao-objetivos-e-sinais.md) |
+| Não tire nem estreite um sinal sem ADR, com o motivo no SPEC | [0020](../../docs/adr/0020-nao-objetivos-e-sinais.md) |
+| Ponha hook e script de entrada em 100755 e `*_testlib.sh` em 100644 | [0021](../../docs/adr/0021-modos-de-script-e-auxiliares-do-gate.md) |
+| Ponha auxiliar de verificador na subpasta dele, como dado ou biblioteca, e teste na raiz de `scripts/` | [0021](../../docs/adr/0021-modos-de-script-e-auxiliares-do-gate.md) |
+
+## Antes de mudar
+
+Mudar um número, um passo do gate, uma ferramenta, um sinal ou um modo pede ADR novo que substitua o afetado, e esta regra no mesmo commit (`keeping-rules-current`).
