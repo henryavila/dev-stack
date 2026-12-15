@@ -1,0 +1,86 @@
+# 0017. Governança protegida
+
+- **Status:** Proposto (2026-12-15)
+- **Substitui:** nenhum
+- **Origem:** escopo v2 (seções: Governança protegida (AP-9), Governo do escopo, M0 D03; decisões do operador: n.º 25 e 26)
+
+## Contexto
+
+O repositório tem um colaborador só, e o GitHub não deixa o autor aprovar o próprio PR. Revisão obrigatória não protege nada. Quem escreve o código são agentes, e o antipadrão AP-9 do mesh foi justamente afrouxar o gate (`--no-verify`, `//nolint`, exclusão de lint, job desligado) para passar. A proteção tem de vir de checks que o agente não consegue mudar nem imitar, e de uma aprovação que só o operador produz: uma assinatura com chave de hardware.
+
+Este ADR registra, depois do fato, o verificador que já está na `main`: `scripts/check-governance.sh`, as bibliotecas de `scripts/governance/` e o workflow `.github/workflows/governance.yml`.
+
+## Decisão
+
+**Workflow.** `governance.yml` roda em `pull_request_target` para a `main` (`opened`, `synchronize`, `reopened`, `edited`), com `permissions: contents: read`. O workflow e o código dos verificadores vêm da `main` (`ref: github.sha`, pasta `verifier/`). O PR é baixado pelo SHA do head em `pr/`, com `persist-credentials: false`, e só o git dele é lido: nada do PR é executado. Dois jobs, com `id` igual ao `name`: `governance-verifier` e `terms-verifier` (o segundo é do ADR 0016).
+
+**Verificador.** `check-governance.sh --repo <dir> --base <sha> --head <sha> [--event <json>]` sai 0 (aceito), 1 (recusado, um `motivo: detalhe` por linha no stdout) ou 2 (incompleto: uso, ambiente, entrada ausente, falha inesperada). Exige git 2.43 ou mais novo.
+- **O que entra na `main`:** o diff avaliado é base → árvore de `git merge-tree --write-tree base head`, sem detecção de renomeação. Mais de uma merge-base (`merge-base-multipla`) ou conflito (`conflito`) recusam o PR, e as regras R2 a R5 não rodam.
+- **Nada do PR roda:** todo git passa por `git_ro`, com hooks e fsmonitor desligados, `gpg.ssh.program=ssh-keygen`, `gpg.program`, `gpg.openpgp.program` e `gpg.x509.program` em `false`, atributos lidos da árvore vazia (o `.gitattributes` do PR não vale), diff como texto sem driver externo nem textconv, blob lido por `cat-file`.
+
+**Regras.**
+
+| Regra | Recusa (motivo) |
+|---|---|
+| R1 fork | `pull_request.head.repo.full_name` diferente do da base (`fork`). Sem `--event`, só avisa no stderr; o workflow sempre passa o evento. |
+| R2 caminho de governança | diff que toca caminho de governança sem o head assinado (`assinatura`), ou com a base sem `.github/allowed_signers` (`allowed-signers-ausente`). |
+| R3 controle desligado | linha ou arquivo que desliga controle sem ADR novo no mesmo PR (`controle-desligado`). Com ADR novo o R3 não roda, e o ADR, que é caminho de governança, cai no R2. |
+| R4 nome reservado | workflow fora do `governance.yml` com job cujo `id` é `governance-verifier` ou `terms-verifier`, ou cujo `name:` contém um deles, sem caixa (`job-homonimo`); workflow novo ou alterado com YAML que o leitor não acompanha (`yaml-nao-suportado`). |
+| R5 estrutura nova | `internal/domain/**`, `.go` da raiz de `internal/host/` ou `internal/provider/`, `go.mod` ou `go.work` em qualquer pasta, pacote de topo novo em `internal/` ou `cmd/`, ou `.go` novo fora deles ou em pasta `_x`/`.x`, sem ADR novo (`estrutura-sem-adr`) e sem mudar um `.claude/rules/*.md` (`estrutura-sem-regra`). |
+
+**Caminhos de governança (R2), sem diferença de caixa** (`scripts/governance/paths.sh`):
+- pastas e arquivos na raiz: `.github/`, `scripts/`, `docs/adr/`, `docs/consumers.md`, `.mcp.json`, `.golangci.*`;
+- em qualquer pasta: `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `GEMINI.md`, `opencode.json`, `opencode.jsonc`, `.cursorrules`, `.windsurfrules`, `.shellcheckrc`, `.gitattributes`, e as pastas `.claude/`, `.opencode/`, `.codex/`, `.gemini/`, `.cursor/`.
+
+**Aprovação assinada (R2).** Todo cabeçalho `gpgsig` do head tem de ser assinatura SSH (PGP e X.509 não valem), e o head passa em `git verify-commit` contra o `.github/allowed_signers` lido do commit **base**, nunca do PR. Um commit empurrado depois da aprovação muda o head e a invalida. O operador aprova com um commit vazio assinado no topo da branch (fluxo em `docs/signing.md` e no ADR 0018); o merge é merge commit e leva esse commit à `main` como está. O verificador confere a assinatura do head, não que ele seja vazio.
+
+**O que o R3 detecta** (`scripts/governance/controls.sh` e `disabling-lines.tsv`):
+- job de um workflow da base que some do merge (arquivo apagado ou renomeado conta);
+- linha nova ou alterada com `if:` em qualquer workflow, e `continue-on-error: true` novo, em bloco ou em fluxo;
+- hook de `scripts/hooks/` apagado ou que perde o modo 100755;
+- linha de comando que sai do `scripts/gate.sh` e não volta idêntica no mesmo diff;
+- `.golangci.*` apagado; linha nova sob `exclusions`, `exclude*`, `disable*` ou `skip*` do `.golangci.yml`/`.yaml`;
+- em `.go` fora de `testdata/`: `//nolint`, cabeçalho de código gerado, `//go:build ignore`, `.Skip`/`.Skipf`/`.SkipNow` sem `#<n>` ou URL de issue na linha, `#nosec`, `//lint:ignore`;
+- em shell (classificado como o gate classifica: extensão, `scripts/hooks/` ou shebang): linha de comentário `# shellcheck ... disable=`; no `.shellcheckrc`, `disable=`.
+
+**Falha fechada no YAML (R4).** O leitor por linha (`name-values.awk`) recusa, num workflow novo ou alterado, o que não sabe ler: CR no meio da linha, NEL, U+2028, U+2029, linha que começa com TAB, `jobs:` ou job em fluxo, âncora ou alias, linha do nível dos jobs ou do corpo que não é chave em bloco, `name:` vazio, em bloco (`|`, `>`), por alias, com aspas que não fecham ou com `\` em aspas duplas, e workflow sem `jobs:` na coluna 0. Um workflow em fluxo que já estava na base e que o PR não toca não trava o PR.
+
+## Como é verificado
+
+- Quatro suítes rodam o verificador de verdade sobre repositórios de fixture em `mktemp -d`: `scripts/check-governance_test.sh` (R1, R2, conteúdo hostil, saídas 2), `_controls_test.sh` (R3), `_names_test.sh` (R4, R5) e `_merge_test.sh` (criss-cross, renomeação na base, conflito, base antiga). São o teste negativo do AP-9 que o D03 pede. O `scripts/gate.sh` roda todo `scripts/*_test.sh` (ADR 0014).
+- A regra do e2e WSL (um job por rótulo `wsl-e2e-<run_id>-<attempt>`, sem matriz) ainda não existe no verificador; entra com o orquestrador da VM no D11.
+
+## Consequências
+
+- Um agente sem admin não consegue pôr na `main` mudança de governança nem afrouxar controle: falta a assinatura, que só o token de hardware do operador produz.
+- Toda mudança em `scripts/` pede aprovação assinada, inclusive as que não mexem no gate. É o preço de uma lista simples.
+- O R3 lê o diff, não interpreta YAML nem shell. Não pega: continuação de `if: >-` de várias linhas, `.SkipNow` passado como valor, passo apagado de dentro de um job, `on:` ou `paths-ignore` que impedem o workflow de rodar, `exit 0` novo no `gate.sh`, mudança nos scripts que o `gate.sh` chama, limite afrouxado no `.golangci`, config de lint em `.toml`/`.json`, build tag nunca ligada além de `ignore`, `.go` em `testdata/`, e job criado por matriz ou workflow reutilizável com nome calculado. Quase tudo isso fica em `scripts/` ou `.github/` e cai no R2.
+- O resultado vale para a base do momento do check. Sem branch atualizada no ruleset, um PR verde contra uma base velha entra numa `main` que já mudou.
+- O primeiro `.github/allowed_signers` não tem como ser conferido: a confiança vem de ser o operador quem o grava, antes do ruleset.
+
+## Alternativas descartadas
+
+- **Revisão obrigatória no ruleset:** o GitHub não deixa o autor aprovar o próprio PR, e há um colaborador só.
+- **Verificador em `pull_request`:** rodaria o código do PR, que poderia reescrever o próprio verificador.
+- **`allowed_signers` lido do PR:** o PR poderia trazer a própria chave.
+- **Parser de YAML completo:** dependência nova no verificador; o leitor por linha recusa o que não entende, o que basta.
+
+## Em aberto
+
+1. **`.ai/memory/` como caminho de governança.** Hoje não é: a memória muda sem assinatura, embora o harness a carregue em toda sessão e o `antipatterns.md` seja consultado pelas regras.
+   - (a) incluir `.ai/memory/`: protege o que o agente lê como instrução; custa uma aprovação assinada a cada atualização de status.
+   - (b) incluir só `MEMORY.md` e `antipatterns.md`: custo menor; o risco é um tópico novo, apontado pelo índice, passar sem assinatura até o índice mudar.
+   - (c) deixar fora: sem custo; o agente pode reescrever instrução carregada em toda sessão.
+   - **Recomendação:** (a). O status muda uma vez por fase, e as levas já pedem assinatura por tocarem `scripts/`.
+2. **"Disable justificado".** Hoje toda linha nova `# shellcheck disable=` em shell de qualquer pasta pede ADR novo (R3), inclusive o `SC2329` de função chamada por trap, que o código usa em vários scripts.
+   - (a) manter: nenhum furo; um ADR por diretiva é desproporcional.
+   - (b) lista de códigos permitidos, na `main` em `scripts/governance/`, aceitos só com comentário de motivo na mesma linha; o resto pede ADR.
+   - (c) aceitar qualquer código com comentário: o R3 deixa de valer para shell.
+   - **Recomendação:** (b), começando só com o `SC2329`. Custo: manter a lista; risco: um código da lista usado para esconder outra coisa.
+3. **Configuração fora do repositório** (sem ela o verificador roda, mas não bloqueia nada):
+   - commitar o `.github/allowed_signers` com a chave principal e a de reserva. Hoje ele não existe, e todo PR que toca governança sai `allowed-signers-ausente`;
+   - ligar o ruleset da `main`: checks obrigatórios `governance-verifier`, `terms-verifier` e `gate`; só merge commit;
+   - fixar a origem dos checks no app do GitHub Actions, para um status publicado por outro token não satisfazer o check;
+   - exigir branch atualizada ou usar fila de merge. **Recomendação:** branch atualizada. O `governance.yml` e o `ci.yml` não escutam `merge_group`, então na fila os checks obrigatórios ficariam pendentes; usar a fila pede mudar os dois workflows antes.
+4. **Falsos positivos aceitos do R4:** `needs: [` de várias linhas com o `]` no nível das chaves do corpo do job, e `name:` de job com `\` em aspas duplas, saem `yaml-nao-suportado`. **Recomendação:** aceitar; o autor reescreve a linha (lista numa linha só ou em bloco, aspas simples). Ensinar o leitor amplia a superfície de desvio.
+5. **Head vazio.** O escopo fala em commit vazio assinado, e o verificador aceita qualquer head assinado. (a) manter: só o operador assina, e um commit dele com conteúdo também é dele; (b) exigir que a árvore do head seja a do pai: fecha o caso de o operador assinar sem querer um commit com conteúdo, ao custo de uma regra a mais. **Recomendação:** (a), com o fluxo do `docs/signing.md` (`git commit-tree -S` com a árvore do topo revisado), que já produz o commit vazio.
