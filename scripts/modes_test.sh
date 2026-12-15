@@ -6,12 +6,16 @@
 # As subpastas de scripts/ (governance/, nongoals/, agent-distro/) ficam fora.
 # Confere o repositório real e, para provar que a conferência acusa, um
 # repositório temporário com modos errados.
+# Uso: modes_test.sh [repositório]. Com o argumento, só confere esse
+# repositório (o pre-commit do caso do `rm` o chama assim).
 set -uo pipefail
 unset CDPATH
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 ROOT="$(cd -- "$SCRIPT_DIR/.." && pwd -P)"
 TMPDIRS=()
+GIT=(git -c user.name=modes-test -c user.email=modes-test@example.invalid
+  -c commit.gpgsign=false)
 OUT=""
 STATUS=0
 FAILED=0
@@ -109,8 +113,37 @@ case_modos_errados() {
     { printf '  obtido: %q\n' "$OUT"; return 1; }
 }
 
+# F03: script apagado com rm e ainda no índice. O pre-commit do repositório
+# temporário roda esta conferência nele, como o gate faz (sem o índice do
+# hook); o commit -a que apaga o script não pode travar.
+case_rm_commit_a() {
+  local r
+  r="$(mktemp -d)"
+  TMPDIRS+=("$r")
+  git -C "$r" init -q
+  mkdir -p "$r/scripts" "$r/.githooks"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$r/scripts/a.sh"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$r/scripts/b.sh"
+  chmod +x "$r/scripts/a.sh" "$r/scripts/b.sh"
+  git -C "$r" add -A
+  "${GIT[@]}" -C "$r" commit -q -m base || return 1
+  printf '#!/usr/bin/env bash\nunset GIT_DIR GIT_INDEX_FILE\nexec bash %q "%s"\n' \
+    "$SCRIPT_DIR/modes_test.sh" "\$PWD" > "$r/.githooks/pre-commit"
+  chmod +x "$r/.githooks/pre-commit"
+  git -C "$r" config core.hooksPath .githooks
+  rm "$r/scripts/a.sh"
+  "${GIT[@]}" -C "$r" commit -q -a -m rm || return 1
+  [[ "$(git -C "$r" ls-tree --name-only HEAD scripts/)" == scripts/b.sh ]]
+}
+
+if [[ $# -gt 0 ]]; then
+  check_modes "$1"
+  exit
+fi
+
 case_repositorio; report "modos dos scripts do repositório" $?
 case_modos_errados; report "modo errado de script, biblioteca e hook é achado" $?
+case_rm_commit_a; report "F03 script apagado com rm não trava o commit -a" $?
 
 if [[ "$FAILED" -ne 0 ]]; then
   exit 1
