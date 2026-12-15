@@ -3,6 +3,7 @@ paths:
   - "scripts/**"
   - ".github/**"
   - ".golangci*"
+  - "docs/SPEC.md"
 ---
 
 # Gate, verificadores e CI
@@ -23,7 +24,7 @@ Vale ao mexer no gate, num verificador `check-*`, num hook, na CI ou na configur
 | Nunca imprima um termo proibido nem o ponha no argv; sem lista, saia 2 | [0016](../../docs/adr/0016-termos-proibidos.md) |
 | Não versione a lista de termos nem um termo de teste literal | [0016](../../docs/adr/0016-termos-proibidos.md) |
 | Mude `scripts/nongoals/rules.txt` e `docs/SPEC.md` no mesmo commit; exceção a sinal pede ADR | [0020](../../docs/adr/0020-nao-objetivos-e-sinais.md) |
-| Tire da tabela o sinal que trava um caso legítimo, com o motivo no SPEC | [0020](../../docs/adr/0020-nao-objetivos-e-sinais.md) |
+| Não tire nem estreite um sinal sem ADR, com o motivo no SPEC | [0020](../../docs/adr/0020-nao-objetivos-e-sinais.md) |
 | Ponha hook e script de entrada em 100755 e `*_testlib.sh` em 100644 | [0021](../../docs/adr/0021-modos-de-script-e-auxiliares-do-gate.md) |
 | Ponha auxiliar de verificador na subpasta dele, como dado ou biblioteca, e teste na raiz de `scripts/` | [0021](../../docs/adr/0021-modos-de-script-e-auxiliares-do-gate.md) |
 

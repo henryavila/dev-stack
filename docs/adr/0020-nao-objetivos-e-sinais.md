@@ -33,7 +33,9 @@ Este ADR registra, depois do fato, o que `scripts/check-nongoals.sh`, `scripts/n
 
 **O caso `wp`.** O WP-CLI entra como literal, não como palavra. Casa `exec.Command("wp", ...)`, `"sh -c 'wp plugin list'"` e o caminho `"public/wp"`. Não casam identificador, comentário, o caminho do próprio `.go` (`internal/wp/cli.go`) nem `wpa`, `WPA2`, `awp`, `wps`, `wp-cli.phar`.
 
-**Falsos positivos recusados.** Um sinal que trava o gate num caso legítimo sai da tabela. O `kind` (cluster local de Kubernetes) saiu de `NG-container`: é nome comum de campo em TOML, JSON e YAML, a própria devstack lê `kind = ...`, e a tag `json:"kind"` casaria. O `wp` saiu de `word` para `literal` pelo mesmo motivo.
+**Tirar ou estreitar um sinal pede ADR**, como uma exceção, e muda `rules.txt` e o `docs/SPEC.md` no mesmo commit. Este ADR registra os dois casos pontuais decididos na leva de limpeza do M0 (commit `551af5e`), antes de existir ADR:
+- o `kind` (cluster local de Kubernetes) saiu dos literais de `NG-container`: é nome comum de campo em TOML, JSON e YAML, a própria devstack lê `kind = ...`, e a tag `json:"kind"` casaria;
+- o `wp` passou de `word` para `literal` em `NG-framework`: como palavra, casava identificador e comentário.
 
 **O que o verificador lê.**
 - Só o índice do git: exporta os blobs para uma pasta temporária, sem filtro; arquivo não rastreado não conta.
@@ -62,6 +64,7 @@ Este ADR registra, depois do fato, o que `scripts/check-nongoals.sh`, `scripts/n
 - **Grep de texto nos `.go`.** Não sabe o que compila em cada GOOS e GOARCH, nem segue symlink ou `testdata/` importado; o `go list` sabe.
 - **Sinal para tudo, inclusive HTTP.** Travaria o uso legítimo (baixar um binário fixado); um sinal que dá falso positivo é desligado na primeira semana.
 - **Manter `kind` e pedir exceção a cada uso.** O campo `kind` aparece em todo TOML; seria uma exceção por arquivo.
+- **Tirar da tabela, sem ADR, todo sinal que der falso positivo.** Deixaria a tabela encolher sem registro; o SPEC já exige ADR para exceção.
 
 ## Em aberto
 
