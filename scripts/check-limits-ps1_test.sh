@@ -162,6 +162,26 @@ case_drive_function() {
   expect 1 "a.ps1:1: função Get-A com 61 linhas no corpo (limite 60)"$'\n'"a.ps1:64: função Get-B com 61 linhas no corpo (limite 60)"$'\n'"a.ps1:128: definição de função em forma não reconhecida"$'\n'"a.ps1:132: definição de função em forma não reconhecida"$'\n'"a.ps1:133: definição de função em forma não reconhecida"$'\n'"a.ps1:135: definição de função em forma não reconhecida"$'\n'"total: 6 achado(s)"
 }
 
+# F04 da revisão: ler o drive function: sem `$` (Test-Path, Get-ChildItem,
+# Remove-Item) não define função e não é achado; escrever é forma não
+# reconhecida: atribuição sem `{` na mesma linha, `+=`, e Set-Item ou
+# New-Item (também os apelidos si e ni) com function: como alvo.
+case_drive_leitura() {
+  new_repo
+  printf 'Test-Path function:Get-Foo\nGet-ChildItem Function:\nRemove-Item function:\\Get-Foo\n' > "$REPO/a.ps1"
+  {
+    printf '$function:Get-A =\n{ 1 }\n${function:Get-B} = $x\n$function:Get-C += { 1 }\n'
+    printf 'Set-Item function:Get-D { 1 }\nNew-Item -Path function:Get-E -Value { 1 }\n'
+    printf 'si function:Get-F { 1 }\nni Function:\\Get-G -Value { 1 }\n'
+  } > "$REPO/b.ps1"
+  run_check
+  local l want=""
+  for l in 1 3 4 5 6 7 8; do
+    want+="b.ps1:$l: definição de função em forma não reconhecida"$'\n'
+  done
+  expect 1 "${want}total: 7 achado(s)"
+}
+
 case_chaves_desbalanceadas; report "F02a chaves desbalanceadas no .ps1" $?
 case_subexpressao; report "F02b subexpressão em string do .ps1" $?
 case_aspas_tipograficas; report "F02c aspas tipográficas no .ps1" $?
@@ -170,6 +190,7 @@ case_cr_sem_lf; report "CR sem LF no .ps1 e no .go" $?
 case_hash_no_token; report "# colado em token no .ps1" $?
 case_class_com_atributo; report "class depois de atributo no .ps1" $?
 case_drive_function; report "função pelo drive function: no .ps1" $?
+case_drive_leitura; report "F04 leitura do drive function: não é achado; escrita é" $?
 
 if [ "$FAILED" -ne 0 ]; then
   exit 1
