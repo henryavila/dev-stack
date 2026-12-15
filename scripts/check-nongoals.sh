@@ -43,6 +43,7 @@ TPL='{{$d := .Dir}}P	{{$d}}	{{if .Error}}{{printf "%q" .Error.Err}}{{end}}
 {{end}}'
 
 work="" tree="" GO=""
+declare -A seen=()
 # shellcheck disable=SC2329
 cleanup() {
   if [ -n "$work" ]; then
@@ -73,6 +74,43 @@ go_run() {
     GOTOOLCHAIN=local "$GO" "$@"
 }
 
+# Estrutura que o verificador não analisa vira achado, sem regra: sai 1 e
+# pede um ADR antes de entrar.
+unsupported() {
+  printf '%s: %s\n' "${1//[[:cntrl:]]/?}" "$2" >> "$work/findings"
+}
+
+# Classifica um caminho rastreado: vendor/ e go.work viram achado; .go e
+# go.mod com caractere de controle saem 2 (o nome cru quebraria as listas e
+# a saída); os go.mod fora de testdata/ vão para $work/mods.
+classify() {
+  local path="$1" v
+  case "/$path" in
+    */vendor/*)
+      v="/$path"
+      v="${v%%/vendor/*}"
+      v="${v#/}${v:+/}vendor/"
+      if [ -z "${seen[$v]:-}" ]; then
+        seen[$v]=1
+        unsupported "$v" 'dependências vendorizadas não são suportadas (exigem ADR)'
+      fi
+      ;;
+  esac
+  case "/$path" in
+    */go.work | */go.work.sum) unsupported "$path" 'workspace não suportado (exige ADR)' ;;
+    *.go | */go.mod)
+      case "$path" in
+        *[[:cntrl:]]*) fail_closed "caminho de código Go com caractere de controle no índice (${path//[[:cntrl:]]/?}); renomeie o arquivo" ;;
+      esac
+      ;;
+  esac
+  case "/$path" in
+    */testdata/*) ;;
+    /go.mod) printf '.\n' >> "$work/mods" ;;
+    */go.mod) printf '%s\n' "$(dirname -- "$path")" >> "$work/mods" ;;
+  esac
+}
+
 # Exporta o índice para $tree e lista em $work/mods as pastas dos go.mod
 # rastreados fora de testdata/. Sem filtro do git (lfs, crypt): o blob cru.
 export_index() {
@@ -92,7 +130,10 @@ export_index() {
     path="${rest#*$'\t'}"
     dest="$tree/$path"
     case "$mode" in
-      160000) continue ;;
+      160000)
+        unsupported "$path/" 'submódulo não suportado (exige ADR)'
+        continue
+        ;;
       100644 | 100755 | 120000) ;;
       *) fail_closed "modo git inesperado ($mode) em ${path//[[:cntrl:]]/?}" ;;
     esac
@@ -108,11 +149,7 @@ export_index() {
       rm -f -- "$dest"
       ln -s -- "$target" "$dest"
     fi
-    case "/$path" in
-      */testdata/*) ;;
-      /go.mod) printf '.\n' >> "$work/mods" ;;
-      */go.mod) printf '%s\n' "$(dirname -- "$path")" >> "$work/mods" ;;
-    esac
+    classify "$path"
   done
 }
 
