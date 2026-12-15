@@ -29,7 +29,7 @@ Os dois lados precisam de um contrato que não dependa de onde os arquivos estã
 
 **Concorrência.** `ensure` e `step run` mudam o host e passam pela trava global do ADR 0010; dois `ensure` ao mesmo tempo não duplicam nada. `check` não trava.
 
-**O que é mudança de API.** Remover ou renomear um dos quatro comandos ou uma flag deles, mudar o significado de um código de saída, ou mudar o schema 1 de forma que um leitor do schema 1 quebre. Essa mudança exige ADR novo e atualização desta regra no mesmo commit (`keeping-rules-current`, itens 2 e 4).
+**O que é mudança de API.** Remover ou renomear um dos quatro comandos ou uma flag deles, mudar o significado de um código de saída, ou mudar o schema 1 de forma que um leitor do schema 1 quebre. Essa mudança exige ADR novo e a atualização da regra `cli-api` no mesmo commit (`keeping-rules-current`, itens 2 e 4).
 
 **Fonte única.** O help da CLI é gerado do código; a CI falha se o help versionado divergir.
 
