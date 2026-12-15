@@ -35,19 +35,21 @@ LIB="$HERE/nongoals"
 # pacote do repositório (import mal escrito, por exemplo) sai 2.
 TOLERATED='build constraints exclude all Go files'
 
-# Um registro por linha, separado por tab; veja scan.awk. Com -test, as
-# variantes de teste do pacote trazem nos Imports os imports dos _test.go.
+# Um registro por linha, separado por tab; veja scan.awk (G é arquivo cgo).
+# Com -test, as variantes de teste do pacote trazem nos Imports os imports
+# dos _test.go.
 # shellcheck disable=SC2016 # o texto é template do go list, não expansão do shell
 TPL='{{$d := .Dir}}P	{{$d}}	{{if .Error}}{{printf "%q" .Error.Err}}{{end}}
 {{range .Imports}}I	{{$d}}	{{.}}
 {{end}}{{range .GoFiles}}F	{{$d}}	{{.}}
-{{end}}{{range .CgoFiles}}F	{{$d}}	{{.}}
+{{end}}{{range .CgoFiles}}G	{{$d}}	{{.}}
 {{end}}{{range .TestGoFiles}}F	{{$d}}	{{.}}
 {{end}}{{range .XTestGoFiles}}F	{{$d}}	{{.}}
 {{end}}'
 
 work="" tree="" GO=""
 declare -A seen=()
+links=()
 # shellcheck disable=SC2329
 cleanup() {
   if [ -n "$work" ]; then
@@ -158,8 +160,24 @@ export_index() {
       target="$(<"$dest")"
       rm -f -- "$dest"
       ln -s -- "$target" "$dest"
+      links+=("$path")
     fi
     classify "$path"
+  done
+  check_links
+}
+
+# Symlink rastreado que resolve fora da árvore aponta para o que o índice
+# não tem: vira achado.
+check_links() {
+  local path real
+  [ ${#links[@]} -gt 0 ] || return 0
+  for path in "${links[@]}"; do
+    real="$(readlink -f -- "$tree/$path" 2>/dev/null)" || real=""
+    case "$real" in
+      "$tree" | "$tree"/*) ;;
+      *) unsupported "$path" 'symlink para fora do repositório não é suportado (exige ADR)' ;;
+    esac
   done
 }
 
@@ -179,21 +197,27 @@ check_gomod() {
   [ "$status" -eq 0 ] || exit 2
 }
 
-# Acrescenta a mods os módulos de replace local que estão dentro da árvore.
+# Acrescenta a mods os módulos de replace local. O replace que não aponta
+# para um módulo rastreado (fora da árvore, pasta não rastreada, sem
+# go.mod) faz o Go ler código que o índice não tem: vira achado.
 add_locals() {
-  local m="$1" p real rel
+  local m="$1" label="go.mod" p real rel
+  [ "$m" = . ] || label="$m/go.mod"
   while IFS= read -r p; do
     case "$p" in
       /*) real="$p" ;;
       *) real="$tree/$m/$p" ;;
     esac
-    real="$(cd -- "$real" 2>/dev/null && pwd -P)" || continue
+    real="$(cd -- "$real" 2>/dev/null && pwd -P)" || real=""
     case "$real" in
       "$tree") rel=. ;;
       "$tree"/*) rel="${real#"$tree"/}" ;;
-      *) continue ;;
+      *) rel="" ;;
     esac
-    [ -f "$real/go.mod" ] || continue
+    if [ -z "$rel" ] || [ ! -f "$real/go.mod" ]; then
+      unsupported "$label" "replace local \"$p\" não aponta para módulo rastreado (exige ADR)"
+      continue
+    fi
     printf '%s\n' "$rel" >> "$work/mods"
   done < "$work/locals"
 }
@@ -222,7 +246,7 @@ normalize() {
     { rel = ($2 == root) ? "." : substr($2, length(root) + 2) }
     $1 == "P" && $3 != "" && $3 !~ tol { print "E\t" rel "\t" $3; next }
     $1 == "I" { print "I\t" rel "\t" $3 }
-    $1 == "F" && $3 !~ /\// { print "F\t" rel "\t" $3 }
+    ($1 == "F" || $1 == "G") && $3 !~ /\// { print $1 "\t" rel "\t" $3 }
   ' "$work/raw" | sort -u > "$work/records" || status=$?
   [ "$status" -eq 0 ] || fail_closed "não foi possível ler a saída do go list"
   bad="$(awk -F '\t' '$1 == "E" { print $2 ": " $3; exit }' "$work/records")"

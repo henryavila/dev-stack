@@ -2,18 +2,21 @@
 # que o check-nongoals.sh tirou do `go list` (o arquivo recs):
 #   I <tab> pasta <tab> import   import do pacote da pasta (teste incluído)
 #   F <tab> pasta <tab> arquivo  arquivo que o Go compila em algum alvo
+#   G <tab> pasta <tab> arquivo  arquivo cgo que o Go compila
 # Variáveis: root (árvore exportada do índice), rules, recs.
 #
 # Cada string Go fora de comentário, com o escape decodificado:
 #   - num arquivo que o Go compila, a string que é import proibido do
 #     pacote vira achado de import; num arquivo que ele não compila, a
 #     string que casa uma regra de import vira achado "fora do build";
-#   - a string que não é import vira achado de literal quando uma palavra
-#     dela (separada por espaço ou pontuação de shell), pelo basename e
-#     sem .exe, é um nome da tabela, ou quando ela contém um texto da
-#     tabela (docker.sock). Vale também em _test.go.
-# Fora de _test.go e de testdata/, o nome de framework conta na linha
-# inteira, inclusive em comentário.
+#   - a string que não é import do pacote com barra vira achado de
+#     literal quando uma palavra dela (separada por espaço ou pontuação
+#     de shell), pelo basename e sem .exe, é um nome da tabela, ou quando
+#     ela contém um texto da tabela (docker.sock). Vale em _test.go.
+# Num arquivo cgo, o comentário (onde mora o preâmbulo C) é lido como
+# código; a linha //go:generate é lida como uma string.
+# Fora de _test.go e de testdata/, o nome de framework conta no caminho e
+# na linha inteira, inclusive em comentário.
 
 function isal(c) { return c ~ /^[A-Za-z]$/ }
 function islo(c) { return c ~ /^[a-z]$/ }
@@ -65,8 +68,8 @@ function add_str(v, at, raw) {
 
 # Guarda em strs[1..nstr] (linha em sln) as strings que fecham nesta
 # linha. O estado st atravessa linhas: comentário de bloco e string crua,
-# que é guardada com a linha onde abriu.
-function strings_of(s, ln,   i, n, c) {
+# que é guardada com a linha onde abriu. Com cg, não há comentário.
+function strings_of(s, ln, cg,   i, n, c) {
   n = length(s); i = 1; nstr = 0
   while (i <= n) {
     c = substr(s, i, 1)
@@ -82,8 +85,8 @@ function strings_of(s, ln,   i, n, c) {
       else buf = buf c
       i++; continue
     }
-    if (substr(s, i, 2) == "//") break
-    if (substr(s, i, 2) == "/*") { st = "bc"; i += 2; continue }
+    if (!cg && substr(s, i, 2) == "//") break
+    if (!cg && substr(s, i, 2) == "/*") { st = "bc"; i += 2; continue }
     if (c == "\"") { st = "str"; buf = "" }
     else if (c == "`") { st = "raw"; buf = ""; rawln = ln }
     else if (c == "\047") { st = "rune"; buf = "" }
@@ -140,7 +143,7 @@ function check_strings(rel, dir, cmp,   k, s, r, ln) {
         emit(rel, ln, bad[dir SUBSEP s], "import \"" s "\"")
         found[dir SUBSEP s] = 1
       }
-      if ((dir SUBSEP s) in imps) continue
+      if (index(s, "/") && ((dir SUBSEP s) in imps)) continue
     } else if ((r = import_rule(s)) != "") {
       emit(rel, ln, r, "import \"" clean(s) "\" fora do build")
       continue
@@ -149,17 +152,26 @@ function check_strings(rel, dir, cmp,   k, s, r, ln) {
   }
 }
 
-function scan_file(rel,   dir, path, line, r, ln, cmp, words, k) {
+function scan_file(rel,   dir, path, line, r, ln, cmp, cg, words, k, g) {
   dir = rel
   if (!sub(/\/[^\/]*$/, "", dir)) dir = "."
   path = root "/" rel
   cmp = (rel in compiled)
+  cg = (rel in cgo)
   words = (rel !~ /_test\.go$/ && ("/" rel) !~ /\/testdata\//)
+  if (words)
+    for (k = 1; k <= nwd; k++)
+      if (word_hit(rel, wd_val[k]))
+        emit(rel, 0, wd_rule[k], "nome de framework \"" wd_val[k] "\" no caminho")
   st = ""; ln = 0
   while ((r = (getline line < path)) > 0) {
     ln++
-    strings_of(line, ln)
+    strings_of(line, ln, cg)
     check_strings(rel, dir, cmp)
+    if (line ~ /^\/\/go:generate[ \t]/) {
+      g = line; sub(/^\/\/go:generate[ \t]+/, "", g)
+      nstr = 0; add_str(g, ln, 0); check_strings(rel, dir, cmp)
+    }
     if (words)
       for (k = 1; k <= nwd; k++)
         if (word_hit(line, wd_val[k]))
@@ -176,7 +188,11 @@ FILENAME == recs {
   if ($1 == "I") {
     imps[$2 SUBSEP $3] = 1
     if ((r = import_rule($3)) != "") { bad[$2 SUBSEP $3] = r; nbad++; bdir[nbad] = $2; bpath[nbad] = $3 }
-  } else if ($1 == "F") compiled[($2 == ".") ? $3 : $2 "/" $3] = 1
+  } else if ($1 == "F" || $1 == "G") {
+    k = ($2 == ".") ? $3 : $2 "/" $3
+    compiled[k] = 1
+    if ($1 == "G") cgo[k] = 1
+  }
   next
 }
 { scan_file($0) }
