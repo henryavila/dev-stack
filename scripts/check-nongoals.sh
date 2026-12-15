@@ -25,17 +25,16 @@ export LC_ALL=C
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 LIB="$HERE/nongoals"
 
-# Erro do pacote que não esconde import: pasta só com arquivos de outro
-# GOOS ou só com testes. Qualquer outro erro num pacote do repositório
-# (import mal escrito, por exemplo) sai 2.
-TOLERATED='build constraints exclude all Go files|no non-test Go files'
+# Erro do pacote que não esconde import: pacote só de outro GOOS importado
+# por arquivo comum (ele é lido no GOOS dele). Qualquer outro erro num
+# pacote do repositório (import mal escrito, por exemplo) sai 2.
+TOLERATED='build constraints exclude all Go files'
 
-# Um registro por linha, separado por tab; veja scan.awk.
+# Um registro por linha, separado por tab; veja scan.awk. Com -test, as
+# variantes de teste do pacote trazem nos Imports os imports dos _test.go.
 # shellcheck disable=SC2016 # o texto é template do go list, não expansão do shell
 TPL='{{$d := .Dir}}P	{{$d}}	{{if .Error}}{{printf "%q" .Error.Err}}{{end}}
 {{range .Imports}}I	{{$d}}	{{.}}
-{{end}}{{range .TestImports}}I	{{$d}}	{{.}}
-{{end}}{{range .XTestImports}}I	{{$d}}	{{.}}
 {{end}}{{range .GoFiles}}F	{{$d}}	{{.}}
 {{end}}{{range .CgoFiles}}F	{{$d}}	{{.}}
 {{end}}{{range .TestGoFiles}}F	{{$d}}	{{.}}
