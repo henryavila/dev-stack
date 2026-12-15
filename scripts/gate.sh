@@ -35,6 +35,7 @@ go_status=0
 tracked_status=0
 sh_files=()
 test_files=()
+misplaced_tests=()
 go_files=()
 step_names=()
 step_codes=()
@@ -129,7 +130,9 @@ load_tracked() {
       *.go) [[ "/$f" == */testdata/* ]] || go_files+=("$f") ;;
       *) ! shell_shebang "$f" || sh_files+=("$f") ;;
     esac
-    if [[ "$f" == scripts/*_test.sh && "$f" != scripts/*/* ]]; then
+    if [[ "$f" == scripts/*/*_test.sh ]]; then
+      misplaced_tests+=("$f")
+    elif [[ "$f" == scripts/*_test.sh ]]; then
       test_files+=("$f")
     fi
   done
@@ -147,12 +150,25 @@ shellcheck_step() {
   "$tools/shellcheck" --norc -- "${sh_files[@]}"
 }
 
+# Teste em subpasta de scripts/ nunca roda (só os da raiz rodam): é achado,
+# não passa calado (ADR 0021, D05-24).
+# shellcheck disable=SC2329 # chamada por run_step, pelo nome
+misplaced_tests_step() {
+  local f
+  for f in "${misplaced_tests[@]}"; do
+    printf '%s: teste em subpasta de scripts/ não roda; mova para a raiz de scripts/\n' "$f"
+  done
+  printf 'total: %d achado(s)\n' "${#misplaced_tests[@]}"
+  [[ ${#misplaced_tests[@]} -eq 0 ]]
+}
+
 test_steps() {
   local f
   if [[ "$tracked_status" -ne 0 ]]; then
     run_step "testes de scripts" failed "$tracked_status"
     return 0
   fi
+  run_step "testes fora da raiz de scripts/" misplaced_tests_step
   for f in "${test_files[@]}"; do
     run_step "teste $f" bash "$f"
   done

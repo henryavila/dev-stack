@@ -1,16 +1,21 @@
 #!/usr/bin/env bash
 # Limites duros da decisão 19 sobre os arquivos rastreados pelo git.
 #
-#   - arquivo .go, .sh ou PowerShell com mais de 400 linhas;
-#   - função .sh ou PowerShell com mais de 60 linhas de corpo (em Go é o
-#     funlen do golangci): as linhas entre a linha da definição e a da `}`
-#     final, sem as duas, com comentários e brancos;
-#   - hook bash (.sh sob catalog/ ou packs/) com mais de 150 linhas;
+#   - arquivo .go, .sh, shell sem .sh, PowerShell ou .awk com mais de 400
+#     linhas;
+#   - função .sh, shell sem .sh ou PowerShell com mais de 60 linhas de corpo
+#     (em Go é o funlen do golangci): as linhas entre a linha da definição e
+#     a da `}` final, sem as duas, com comentários e brancos; a função .awk
+#     não é medida (pediria um parser de awk);
+#   - hook bash (.sh ou shell sem .sh sob catalog/ ou packs/) com mais de
+#     150 linhas;
 #   - núcleo com mais de 15.000 linhas de Go: .go sob internal/, sem _test.go,
 #     sem internal/testkit/ e sem gerado.
 #
-# Extensões: .go com caixa (o go só compila .go); .sh, .ps1, .psm1 e .psd1 em
-# qualquer caixa.
+# Extensões: .go com caixa (o go só compila .go); .sh, .ps1, .psm1, .psd1 e
+# .awk em qualquer caixa. Arquivo sem uma dessas extensões cuja primeira
+# linha é shebang de sh, bash, dash ou ksh (o critério do shellcheck do
+# gate.sh, com a mesma expressão) é shell e é medido como .sh.
 #
 # Gerado: .go cuja primeira linha que não é vazia nem //go:build casa com
 # ^// Code generated .* DO NOT EDIT\.$. Fica fora dos limites de linhas e do
@@ -21,7 +26,7 @@
 # Linhas: as do arquivo da árvore de trabalho; a última conta mesmo sem \n;
 # BOM UTF-8 e CR do fim da linha são tirados. CR sem LF (o arquivo viraria
 # uma linha só e fugiria dos limites) é achado "fim de linha CR sem LF" na
-# primeira linha onde aparece, em .go, .sh e PowerShell. Symlink e submódulo
+# primeira linha onde aparece, em todos os tipos medidos. Symlink e submódulo
 # não são medidos; arquivo rastreado que sumiu da árvore de trabalho também
 # não (não há o que medir).
 #
@@ -186,7 +191,7 @@ measure_sh() {
   fi
 }
 
-# Mede um arquivo e emite os achados. $1 caminho, $2 tipo (go, sh, ps1).
+# Mede um arquivo e emite os achados. $1 caminho, $2 tipo (go, sh, ps1, awk).
 check_file() {
   local path="$1" kind="$2" label lines=0 gen=0 status=0 tag a b c
   label="${path//[[:cntrl:]]/?}"
@@ -231,6 +236,17 @@ check_file() {
   esac
 }
 
+# Verdadeiro quando a primeira linha é um shebang de sh, bash, dash ou ksh,
+# direto ou por env [-S]. A expressão é a do shellcheck_step do gate.sh
+# (check-limits-sh_test.sh confere que as duas são iguais).
+shell_shebang() { # <arquivo>
+  local first
+  local re='^#![[:space:]]*(/usr(/local)?)?/bin/(env[[:space:]]+(-S[[:space:]]+)?)?(sh|bash|dash|ksh)([[:space:]]|$)'
+  [[ -f "$1" && ! -L "$1" ]] || return 1
+  first="$(head -c 64 -- "$1" 2>/dev/null | head -n 1)" || return 1
+  [[ "$first" =~ $re ]]
+}
+
 # Enche paths e kinds com os arquivos rastreados a medir.
 list_files() {
   local rec mode path kind status=0
@@ -257,7 +273,11 @@ list_files() {
         case "${path,,}" in
           *.sh) kind='sh' ;;
           *.ps1 | *.psm1 | *.psd1) kind='ps1' ;;
-          *) continue ;;
+          *.awk) kind='awk' ;;
+          *)
+            shell_shebang "$path" || continue
+            kind='sh'
+            ;;
         esac
         ;;
     esac

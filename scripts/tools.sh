@@ -32,11 +32,6 @@ if [[ "$(uname -s)" != "Linux" || "$(uname -m)" != "x86_64" ]]; then
   exit 2
 fi
 
-# --dest pode vir relativo; resolve para absoluto antes de criar links, senão
-# os links de bin/ apontam para caminho relativo ao diretório atual e quebram.
-mkdir -p "$dest"
-dest="$(cd -- "$dest" && pwd -P)"
-
 # O arquivo de versões é a única fonte das chaves: descarta variáveis herdadas
 # do ambiente com o mesmo esquema de nomes, para que uma chave ausente no
 # arquivo falhe como declaração incompleta em vez de ser preenchida por fora.
@@ -46,10 +41,27 @@ done < <(compgen -e | grep -E '^(TOOLS|[[:alnum:]_]+_(version|file|url|sha256))$
 
 # shellcheck source=/dev/null
 source "$versions"
+
+# A declaração inteira (TOOLS e as quatro chaves de cada ferramenta) é
+# validada antes de qualquer efeito: uma linha inválida no fim do arquivo não
+# deixa pasta criada nem download feito (ADR 0014, D05-20).
+incomplete() { echo "tools.sh: declaração incompleta: $1 em $versions" >&2; exit 2; }
 if [[ -z "${TOOLS:-}" ]]; then
-  echo "tools.sh: declaração incompleta: TOOLS não declarado em $versions" >&2
-  exit 2
+  incomplete "TOOLS não declarado"
 fi
+for tool in $TOOLS; do
+  prefix="${tool//-/_}"
+  [[ "$prefix" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || incomplete "nome de ferramenta inválido ($tool)"
+  for key in version file url sha256; do
+    var="${prefix}_$key"
+    [[ -n "${!var-}" ]] || incomplete "$var ausente ou vazio para $tool"
+  done
+done
+
+# --dest pode vir relativo; resolve para absoluto antes de criar links, senão
+# os links de bin/ apontam para caminho relativo ao diretório atual e quebram.
+mkdir -p "$dest"
+dest="$(cd -- "$dest" && pwd -P)"
 
 cache="$dest/cache"
 bin="$dest/bin"
@@ -146,14 +158,10 @@ for tool in $TOOLS; do
   file_var="${prefix}_file"
   url_var="${prefix}_url"
   sha_var="${prefix}_sha256"
-  version="${!version_var-}"
-  file="${!file_var-}"
-  url="${!url_var-}"
-  sha="${!sha_var-}"
-  if [[ -z "$version" || -z "$file" || -z "$url" || -z "$sha" ]]; then
-    echo "tools.sh: declaração incompleta para $tool em $versions" >&2
-    exit 2
-  fi
+  version="${!version_var}"
+  file="${!file_var}"
+  url="${!url_var}"
+  sha="${!sha_var}"
   fetch "$tool" "$url" "$file" "$sha"
   install "$tool" "$version" "$file"
   echo "$tool $version"

@@ -16,9 +16,9 @@ Este ADR registra, depois do fato, como `scripts/check-limits.sh`, `scripts/limi
 
 | Limite | Valor | Onde vale |
 |---|---|---|
-| Linhas por arquivo | ≤ 400 | `.go`, `.sh`, `.ps1`, `.psm1`, `.psd1` rastreados |
-| Linhas de corpo por função | ≤ 60 (até 62 linhas físicas) | Go (`funlen`), `.sh` (shfmt) e PowerShell (`measure.awk`) |
-| Linhas de hook | ≤ 150 | `.sh` sob `catalog/` ou `packs/` |
+| Linhas por arquivo | ≤ 400 | `.go`, `.sh`, shell sem `.sh` (pelo shebang), `.ps1`, `.psm1`, `.psd1` e `.awk` rastreados |
+| Linhas de corpo por função | ≤ 60 (até 62 linhas físicas) | Go (`funlen`), `.sh` e shell sem `.sh` (shfmt) e PowerShell (`measure.awk`); a função `.awk` não é medida |
+| Linhas de hook | ≤ 150 | `.sh` e shell sem `.sh` sob `catalog/` ou `packs/` |
 | Núcleo | ≤ 15.000 linhas de Go | `.go` sob `internal/`, sem `_test.go`, sem `internal/testkit/` e sem gerado; o teto por pacote é do ADR 0002 |
 
 **Como conta uma função.** O corpo são as linhas entre a linha da definição e a da `}` final, sem as duas, com comentários e linhas em branco. Corpo ≤ 60, ou seja, até 62 linhas físicas contando a definição e a `}`. A regra é a mesma nas três linguagens:
@@ -26,7 +26,7 @@ Este ADR registra, depois do fato, como `scripts/check-limits.sh`, `scripts/limi
 - **`.sh`:** o `.tools/bin/shfmt` lê o arquivo como bash (`-ln bash --to-json`) e cada `FuncDecl` dá a linha de início e de fim. Uma `{` na linha seguinte à definição conta no corpo. Heredoc, string, nome com qualquer caractere e definição no meio da linha ficam com o parser. Um `.sh` que o shfmt não lê é achado "não analisável pelo shfmt" na linha 1.
 - **PowerShell:** tokenização simples, sem parser. Strings, here-strings e comentários viram brancos antes de contar chaves. A definição é `function` ou `filter` (sem caixa), seguida de nome, `(...)` opcional na mesma linha e `{`; vale também `$function:Nome = {` e `${function:Nome} = {`. O que a tokenização não sabe medir é achado e nunca passa: chave sem par, `$(` em string de aspas duplas, aspas tipográficas fora de comentário, `#` colado em token, `class`, `workflow` e `configuration` (também depois de atributo), definição com parâmetros em várias linhas e escrita no drive `function:` de outra forma (`Set-Item`, `New-Item`, `si`, `ni`, `+=`).
 
-**Como conta um arquivo.** As linhas do arquivo da árvore de trabalho; a última conta mesmo sem `\n`; BOM UTF-8 e o CR do fim da linha são tirados. CR sem LF é achado "fim de linha CR sem LF". `.go` tem a extensão com caixa (o Go só compila `.go`); `.sh` e PowerShell, em qualquer caixa. Symlink, submódulo e arquivo rastreado que sumiu da árvore não são medidos.
+**Como conta um arquivo.** As linhas do arquivo da árvore de trabalho; a última conta mesmo sem `\n`; BOM UTF-8 e o CR do fim da linha são tirados. CR sem LF é achado "fim de linha CR sem LF". `.go` tem a extensão com caixa (o Go só compila `.go`); `.sh`, PowerShell e `.awk`, em qualquer caixa. Arquivo sem uma dessas extensões é shell, medido como `.sh`, quando a primeira linha é shebang de `sh`, `bash`, `dash` ou `ksh`, direto ou por `env [-S]` (a mesma expressão do shellcheck do `gate.sh`). Symlink, submódulo e arquivo rastreado que sumiu da árvore não são medidos.
 
 **O que fica de fora.**
 - **Gerado:** há duas regras, e elas não são iguais.
@@ -34,12 +34,12 @@ Este ADR registra, depois do fato, como `scripts/check-limits.sh`, `scripts/limi
   - O golangci-lint, com `generated: strict`, segue a convenção do Go (`ast.IsGenerated`): o cabeçalho vale em qualquer comentário antes da linha `package`. O arquivo gerado fica fora de todos os linters, inclusive do `funlen`.
   - Consequência: um `.go` com licença, linha vazia e depois o cabeçalho de gerado é medido pelo `check-limits` (arquivo e núcleo), mas o `funlen` não o vê, e uma função de 61 linhas nele passa. A brecha está em "Em aberto".
   - Nenhuma outra exclusão existe.
-- **`.awk`:** hoje não é medido. Os programas awk do gate (`scripts/limits/measure.awk`, `scripts/nongoals/scan.awk` e os de `scripts/governance/`) ficam fora dos limites.
-- Arquivo sem uma das extensões acima, inclusive script com shebang e sem extensão (`scripts/hooks/*`). Hoje o `scripts/hooks/pre-push` (123 linhas) passa pelo shellcheck, mas não pelos limites.
+- **Função `.awk`:** o `.awk` tem só o teto de arquivo (D05-21, abaixo).
+- Arquivo sem uma das extensões acima e sem shebang de shell (por exemplo, `#!/usr/bin/env python3` ou `#!/bin/zsh`, que o shellcheck também não lê).
 
 **Fechar as duas brechas:**
-- **`.awk` com teto de arquivo** (decidido pelo operador em 2026-12-15, D05-21): o `check-limits.sh` mede o tamanho do `.awk` rastreado (≤ 400 linhas), sem medir função, que pediria um parser de awk. O maior hoje é o `scan.awk`, com 255. **Ainda não implementado:** entra, com um caso de teste, na próxima leva de código.
-- **Shell sem `.sh` medido pelo shebang** (decidido pelo operador em 2026-12-15, D05-22): o `check-limits.sh` mede também o arquivo rastreado com shebang de `sh`, `bash`, `dash` ou `ksh`, o mesmo critério do shellcheck do gate. Em `catalog/` e `packs/`, o hook usa `.sh` minúsculo ([ADR 0005](0005-hooks-como-processo.md)). **Ainda não implementado:** entra, com um caso de teste, na próxima leva de código; até lá o `pre-push` fica sem teto.
+- **`.awk` com teto de arquivo** (decidido pelo operador em 2026-12-15, D05-21): o `check-limits.sh` mede o tamanho do `.awk` rastreado (≤ 400 linhas), sem medir função, que pediria um parser de awk. O maior hoje é o `scan.awk`, com 255. **Implementado:** o `.awk` (em qualquer caixa) é o tipo `awk` do `check-limits.sh`, que o `measure.awk` mede só em linhas e CR sem LF. Verificado em `scripts/check-limits_test.sh`: 400 linhas dão 0 e 401 dão 1, em `.awk` e `.AWK`, e uma função awk de 61 linhas não é achado.
+- **Shell sem `.sh` medido pelo shebang** (decidido pelo operador em 2026-12-15, D05-22): o `check-limits.sh` mede também o arquivo rastreado com shebang de `sh`, `bash`, `dash` ou `ksh`, o mesmo critério do shellcheck do gate. Em `catalog/` e `packs/`, o hook usa `.sh` minúsculo ([ADR 0005](0005-hooks-como-processo.md)). **Implementado:** o arquivo sem extensão medida cuja primeira linha casa a expressão do shellcheck do `gate.sh` é medido como `.sh`: 400 linhas, função de 60 pelo shfmt e, sob `catalog/` ou `packs/`, hook de 150. O `scripts/hooks/pre-commit` e o `pre-push` passam a ter teto. Verificado em `scripts/check-limits-sh_test.sh`: nove formas de shebang com 400 linhas dão 0 e com 401 dão 1; `python3`, `zsh`, sem shebang e shebang fora da primeira linha não são medidos; função de 61 e hook de 151 sem extensão são achados; e a expressão do `check-limits.sh` é igual à do `gate.sh`. A exigência do `.sh` minúsculo no catálogo fica para o primeiro hook (ADR 0005).
 
 **Cobertura** (`check-coverage.sh`):
 - Lista fixa: `internal/config`, `internal/resolve` e `internal/plan`. Mudar a lista exige ADR.
@@ -52,7 +52,7 @@ Este ADR registra, depois do fato, como `scripts/check-limits.sh`, `scripts/limi
 
 ## Como é verificado
 
-- `scripts/check-limits_test.sh`, `scripts/check-limits-sh_test.sh` e `scripts/check-limits-ps1_test.sh`: 400 passa e 401 falha em cada linguagem, 150 e 151 no hook, 15.000 e 15.001 no núcleo, gerado só no cabeçalho exato e só em `.go`, as formas de PowerShell que viram achado, shfmt ausente sai 2.
+- `scripts/check-limits_test.sh`, `scripts/check-limits-sh_test.sh` e `scripts/check-limits-ps1_test.sh`: 400 passa e 401 falha em cada linguagem (inclusive `.awk` e shell sem `.sh`, pelo shebang), 150 e 151 no hook, 15.000 e 15.001 no núcleo, gerado só no cabeçalho exato e só em `.go`, as formas de PowerShell que viram achado, shfmt ausente sai 2.
 - `scripts/gate-go_test.sh`: `funlen` com 60 passa e 61 falha, comentários contam.
 - `scripts/check-coverage_test.sh` e `scripts/check-coverage-pacote_test.sh`: abaixo e acima de 90%, 90,0% exato, 89,95%, sem teste, teste quebrado, cgo, alvo fixo, host não linux e sem compilador C saem 2.
 - Os números vivem em `check-limits.sh` (`MAX_FILE`, `MAX_FUNC`, `MAX_HOOK`, `MAX_CORE`), em `check-coverage.sh` (`MIN_TENTHS`, `PACKAGES`) e no `.golangci.yml`. Os três são caminhos de governança: mudar exige a aprovação assinada do ADR 0017. O verificador de governança não reconhece um número afrouxado; quem confere é a revisão, contra este ADR.

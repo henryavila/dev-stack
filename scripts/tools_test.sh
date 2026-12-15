@@ -88,6 +88,16 @@ EOF
   chmod +x "$1/curl"
 }
 
+# uname falso no PATH do teste: responde como um Mac arm64.
+fake_uname() { # <fakebin>
+  mkdir -p "$1"
+  cat >"$1/uname" <<'EOF'
+#!/usr/bin/env bash
+case "${1:-}" in -m) echo arm64 ;; *) echo Darwin ;; esac
+EOF
+  chmod +x "$1/uname"
+}
+
 sha_of_file() { # <arquivo>
   local out
   out="$(sha256sum "$1")"
@@ -211,16 +221,7 @@ case_sha_do_marcador() { # <dir>
 case_plataforma() { # <dir>
   local dir=$1
   local fakebin="$dir/fakebin" rc=0
-  mkdir -p "$fakebin"
-  cat >"$fakebin/uname" <<'EOF'
-#!/usr/bin/env bash
-case "${1:-}" in
-  -s) printf 'Darwin\n' ;;
-  -m) printf 'arm64\n' ;;
-  *) printf 'Darwin\n' ;;
-esac
-EOF
-  chmod +x "$fakebin/uname"
+  fake_uname "$fakebin"
   write_versions "$dir/versions" shellcheck
   PATH="$fakebin:$PATH" "$tools_sh" --versions "$dir/versions" --dest "$dir/dest" \
     >"$dir/out" 2>"$dir/err" || rc=$?
@@ -264,16 +265,7 @@ case_tools_ausente() { # <dir>
 case_plataforma_antes_de_efeito() { # <dir>
   local dir=$1
   local fakebin="$dir/fakebin" rc=0
-  mkdir -p "$fakebin"
-  cat >"$fakebin/uname" <<'EOF'
-#!/usr/bin/env bash
-case "${1:-}" in
-  -s) printf 'Darwin\n' ;;
-  -m) printf 'arm64\n' ;;
-  *) printf 'Darwin\n' ;;
-esac
-EOF
-  chmod +x "$fakebin/uname"
+  fake_uname "$fakebin"
   write_versions "$dir/versions" shellcheck
   # --dest num pai que ainda não existe e que o mkdir -p criaria sem erro: se
   # o mkdir rodar antes da checagem de plataforma, o pai aparece no disco.
@@ -332,6 +324,32 @@ case_binario_solto() { # <dir>
   done
 }
 
+# D05-20: a declaração inteira é validada antes de qualquer efeito. A primeira
+# ferramenta está completa e a linha inválida vem no fim; o curl falso só
+# registra a chamada. Nada é baixado nem criado, nem o pai do --dest.
+case_declaracao_antes_de_efeito() { # <dir>
+  local dir=$1 variant rc
+  mkdir -p "$dir/fakebin"
+  printf '#!/usr/bin/env bash\necho chamado >> %q\nexit 1\n' "$dir/curl.log" >"$dir/fakebin/curl"
+  chmod +x "$dir/fakebin/curl"
+  for variant in vazia ausente sem-chaves nome; do
+    {
+      printf 'TOOLS="shellcheck %s"\n' "$([[ $variant == nome ]] && echo x.y || echo shfmt)"
+      printf 'shellcheck_%s="x"\n' version file url sha256
+      [[ $variant != vazia && $variant != ausente ]] || printf 'shfmt_%s="x"\n' version file url
+      [[ $variant != vazia ]] || printf 'shfmt_sha256=""\n'
+    } >"$dir/versions"
+    rc=0
+    PATH="$dir/fakebin:$PATH" "$tools_sh" --versions "$dir/versions" --dest "$dir/novo/x" \
+      >"$dir/out" 2>"$dir/err" || rc=$?
+    [[ $rc -eq 2 ]] || { echo "$variant: código $rc, esperado 2"; cat "$dir/err"; return 1; }
+    grep -F "declaração incompleta" "$dir/err" >/dev/null ||
+      { echo "$variant: stderr não diz declaração incompleta"; cat "$dir/err"; return 1; }
+    [[ ! -e "$dir/novo" ]] || { echo "$variant: --dest criado antes de validar"; return 1; }
+    [[ ! -e "$dir/curl.log" ]] || { echo "$variant: download antes de validar"; return 1; }
+  done
+}
+
 run_case() { # <nome> <código>
   local name=$1 rc=$2
   if [[ $rc -eq 0 ]]; then
@@ -342,44 +360,33 @@ run_case() { # <nome> <código>
   fi
 }
 
-tmp="$(mktemp -d)"
-( trap 'rm -rf "$tmp"' EXIT; case_hash_errado "$tmp" )
+tmp="$(mktemp -d)"; ( trap 'rm -rf "$tmp"' EXIT; case_hash_errado "$tmp" )
 run_case "hash errado do shellcheck falha fechado" $?
-tmp="$(mktemp -d)"
-( trap 'rm -rf "$tmp"' EXIT; case_instala "$tmp" )
+tmp="$(mktemp -d)"; ( trap 'rm -rf "$tmp"' EXIT; case_instala "$tmp" )
 run_case "instala o shellcheck e roda" $?
-tmp="$(mktemp -d)"
-( trap 'rm -rf "$tmp"' EXIT; case_cache_adulterado "$tmp" )
+tmp="$(mktemp -d)"; ( trap 'rm -rf "$tmp"' EXIT; case_cache_adulterado "$tmp" )
 run_case "cache adulterado é apagado e falha" $?
-tmp="$(mktemp -d)"
-( trap 'rm -rf "$tmp"' EXIT; case_sem_redownload "$tmp" )
+tmp="$(mktemp -d)"; ( trap 'rm -rf "$tmp"' EXIT; case_sem_redownload "$tmp" )
 run_case "segunda execução não baixa de novo" $?
-tmp="$(mktemp -d)"
-( trap 'rm -rf "$tmp"' EXIT; case_dest_relativo "$tmp" )
+tmp="$(mktemp -d)"; ( trap 'rm -rf "$tmp"' EXIT; case_dest_relativo "$tmp" )
 run_case "instala com --dest relativo e o link executa" $?
-tmp="$(mktemp -d)"
-( trap 'rm -rf "$tmp"' EXIT; case_chave_ausente "$tmp" )
+tmp="$(mktemp -d)"; ( trap 'rm -rf "$tmp"' EXIT; case_chave_ausente "$tmp" )
 run_case "chave ausente no arquivo não vem do ambiente" $?
-tmp="$(mktemp -d)"
-( trap 'rm -rf "$tmp"' EXIT; case_sha_do_marcador "$tmp" )
+tmp="$(mktemp -d)"; ( trap 'rm -rf "$tmp"' EXIT; case_sha_do_marcador "$tmp" )
 run_case "SHA novo na mesma versão reextrai e religa" $?
-tmp="$(mktemp -d)"
-( trap 'rm -rf "$tmp"' EXIT; case_plataforma "$tmp" )
+tmp="$(mktemp -d)"; ( trap 'rm -rf "$tmp"' EXIT; case_plataforma "$tmp" )
 run_case "recusa fora de Linux x86_64" $?
-tmp="$(mktemp -d)"
-( trap 'rm -rf "$tmp"' EXIT; case_dest_relativo_cdpath "$tmp" )
+tmp="$(mktemp -d)"; ( trap 'rm -rf "$tmp"' EXIT; case_dest_relativo_cdpath "$tmp" )
 run_case "instala com --dest relativo mesmo com CDPATH" $?
-tmp="$(mktemp -d)"
-( trap 'rm -rf "$tmp"' EXIT; case_tools_ausente "$tmp" )
+tmp="$(mktemp -d)"; ( trap 'rm -rf "$tmp"' EXIT; case_tools_ausente "$tmp" )
 run_case "TOOLS ausente do arquivo é declaração incompleta" $?
-tmp="$(mktemp -d)"
-( trap 'rm -rf "$tmp"' EXIT; case_plataforma_antes_de_efeito "$tmp" )
+tmp="$(mktemp -d)"; ( trap 'rm -rf "$tmp"' EXIT; case_plataforma_antes_de_efeito "$tmp" )
 run_case "plataforma é checada antes de criar --dest" $?
-tmp="$(mktemp -d)"
-( trap 'rm -rf "$tmp"' EXIT; case_link_quebrado "$tmp" )
+tmp="$(mktemp -d)"; ( trap 'rm -rf "$tmp"' EXIT; case_link_quebrado "$tmp" )
 run_case "link quebrado em bin/ falha no fim" $?
-tmp="$(mktemp -d)"
-( trap 'rm -rf "$tmp"' EXIT; case_binario_solto "$tmp" )
+tmp="$(mktemp -d)"; ( trap 'rm -rf "$tmp"' EXIT; case_binario_solto "$tmp" )
 run_case "binário solto instala; texto é formato desconhecido" $?
+tmp="$(mktemp -d)"; ( trap 'rm -rf "$tmp"' EXIT; case_declaracao_antes_de_efeito "$tmp" )
+run_case "declaração inválida no fim não baixa nem cria nada" $?
 
 exit $((failures > 0))

@@ -180,6 +180,14 @@ case_ps1_meio_da_linha() {
   expect 1 "a.ps1:1: função Get-B com 61 linhas no corpo (limite 60)"$'\n'"b.ps1:1: função Get-C com 61 linhas no corpo (limite 60)"$'\n'"c.ps1:1: definição de função em forma não reconhecida"$'\n'"c.ps1:4: definição de função em forma não reconhecida"$'\n'"total: 4 achado(s)"
 }
 
+# .awk tem só o teto de arquivo (D05-21): a função não é medida.
+case_awk_sem_funcao() {
+  new_repo
+  add_func f.awk 'function f(x) {' 61
+  run_check
+  expect 0 "total: 0 achado(s)"
+}
+
 # Hook de 151 linhas em catalog/ ou packs/ falha; 150 passa; o mesmo
 # arquivo fora dessas pastas passa.
 case_hook() {
@@ -341,6 +349,9 @@ case_sem_awk() {
 case_tamanho go; report "arquivo .go de 400 passa e de 401 falha" $?
 case_tamanho sh; report "arquivo .sh de 400 passa e de 401 falha" $?
 case_tamanho ps1; report "arquivo .ps1 de 400 passa e de 401 falha" $?
+case_tamanho awk; report "arquivo .awk de 400 passa e de 401 falha" $?
+case_tamanho AWK; report "arquivo .AWK de 400 passa e de 401 falha" $?
+case_awk_sem_funcao; report "função .awk não é medida" $?
 case_funcao_ps1 'function Get-Nome {'; report "função ps1 function Nome {" $?
 # shellcheck disable=SC2016 # o $ é texto da fixture .ps1, não expansão
 case_funcao_ps1 'Function Get-Nome([int]$a, $b = (1)) {'; report "função ps1 Function Nome(...) {" $?

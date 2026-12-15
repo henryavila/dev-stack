@@ -135,6 +135,20 @@ case_ci_sem_segredo() {
   [[ "$yml" != *FORBIDDEN_TERMS* && ! "$yml" =~ $re ]]
 }
 
+# D05-19: o job gate do ci.yml e os dois jobs do governance.yml fixam a
+# mesma imagem do runner; nenhum usa um rótulo móvel (-latest).
+case_imagem_fixada() {
+  local wf images
+  for wf in ci governance; do
+    grep -E '^ +runs-on:' "$ROOT/.github/workflows/$wf.yml" > /dev/null || return 1
+  done
+  images="$(sed -nE 's/^ +runs-on: *([^ #]+).*$/\1/p' "$ROOT/.github/workflows/ci.yml" \
+    "$ROOT/.github/workflows/governance.yml" | sort -u)"
+  [[ "$images" != *$'\n'* && "$images" == ubuntu-* && "$images" != *-latest ]] ||
+    { printf '  imagens: %q\n' "$images"; return 1; }
+  [[ "$(grep -cE '^ +runs-on:' "$ROOT/.github/workflows/governance.yml")" -eq 2 ]]
+}
+
 case_testes_de_scripts() {
   new_repo
   printf '#!/usr/bin/env bash\nexit 1\n' > "$REPO/scripts/falha_test.sh"
@@ -143,6 +157,28 @@ case_testes_de_scripts() {
   run_gate
   [[ "$STATUS" -eq 1 ]] && step_is "teste scripts/falha_test.sh" 1 &&
     step_is "teste scripts/passa_test.sh" 0
+}
+
+# D05-24: *_test.sh em subpasta de scripts/ nunca rodaria; é achado (1),
+# com a mensagem de onde o teste deve ficar, e não roda como teste.
+case_teste_em_subpasta() {
+  local f
+  new_repo
+  run_gate
+  [[ "$STATUS" -eq 0 ]] && step_is "testes fora da raiz de scripts/" 0 || return 1
+  for f in terms/x_test.sh gate/sub/y_test.sh hooks/z_test.sh; do
+    mkdir -p "$REPO/scripts/$(dirname "$f")"
+    printf '#!/usr/bin/env bash\nexit 0\n' > "$REPO/scripts/$f"
+    git -C "$REPO" add "scripts/$f"
+  done
+  run_gate
+  [[ "$STATUS" -eq 1 ]] && step_is "testes fora da raiz de scripts/" 1 || return 1
+  for f in terms/x_test.sh gate/sub/y_test.sh hooks/z_test.sh; do
+    [[ "$OUT" == *$'\n'"scripts/$f: teste em subpasta de scripts/ não roda; mova para a raiz de scripts/"$'\n'* ]] ||
+      { echo "  sem achado para $f"; return 1; }
+    ! step_is "teste scripts/$f" 0 || return 1
+  done
+  [[ "$OUT" == *$'\n'"total: 3 achado(s)"$'\n'* ]]
 }
 
 add_file() { # <arquivo> <conteúdo, com escapes de printf %b>
@@ -210,7 +246,9 @@ case_ci_sem_lista; report "--ci pula só o check-terms; sem --ci, sem lista dá 
 case_ci_fora_da_ci; report "--ci fora da CI dá 2" $?
 case_flag_desconhecida; report "flag desconhecida dá 2" $?
 case_ci_sem_segredo; report "ci.yml sem FORBIDDEN_TERMS nem o token secrets" $?
+case_imagem_fixada; report "ci.yml e governance.yml fixam a mesma imagem, sem -latest" $?
 case_testes_de_scripts; report "testes de scripts rodam" $?
+case_teste_em_subpasta; report "teste em subpasta de scripts/ é achado" $?
 case_shellcheck_sh_fora_de_scripts; report "shellcheck pega .sh fora de scripts/" $?
 case_shellcheck_norc; report "shellcheck ignora .shellcheckrc rastreado" $?
 case_shellcheck_hook; report "shellcheck pega hook sem extensão" $?

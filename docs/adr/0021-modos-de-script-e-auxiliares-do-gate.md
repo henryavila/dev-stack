@@ -12,7 +12,7 @@ Este ADR registra, depois do fato, a convenção que `scripts/modes_test.sh` con
 
 ## Decisão
 
-**Modos no índice** (em `scripts/` e em `scripts/hooks/`; as outras subpastas ficam fora até o D05-23, abaixo):
+**Modos no índice** (em `scripts/` e em `scripts/hooks/`; as outras subpastas seguem a lista de entradas do D05-23, abaixo):
 
 | Arquivo | Modo | Por quê |
 |---|---|---|
@@ -28,7 +28,7 @@ O shebang é lido do blob do índice, como o modo: um script apagado da árvore 
 - em 100644, todo o resto das subpastas, inclusive `scripts/agent-distro/verify-sondas.sh` (biblioteca do `verify.sh`), `scripts/terms/` e `scripts/gate/`;
 - `scripts/hooks/` segue a linha própria da tabela acima.
 
-Uma entrada nova numa subpasta muda a lista no mesmo commit. **Ainda não implementado:** hoje o `modes_test.sh` pula toda subpasta, inclusive `scripts/agent-distro/`; os modos do índice já seguem a lista, e a conferência entra na próxima leva de código.
+Uma entrada nova numa subpasta muda a lista no mesmo commit. **Implementado:** a lista é o `AGENT_DISTRO_ENTRIES` do `scripts/modes_test.sh`; todo outro arquivo de subpasta de `scripts/`, inclusive o que estiver numa pasta dentro de `scripts/hooks/` (que o git não chama como hook), deve estar em 100644. Verificado no repositório real (os modos de hoje já seguiam a lista) e no caso "D05-23 lista de entradas nas subpastas", com um repositório temporário: entrada da distro sem o bit, `verify-sondas.sh` e auxiliar de `terms/` em 100755, uma `create.sh` numa pasta abaixo de `agent-distro/` em 100755 e um arquivo em `scripts/hooks/lib/` em 100755 são achados; as entradas em 100755 e os auxiliares de `gate/` e `terms/` em 100644, não.
 
 **Auxiliares do verificador.** O que mora numa subpasta de `scripts/` ligada a um verificador, ou ao próprio `gate.sh`, é dado ou biblioteca dele, nunca ponto de entrada:
 
@@ -46,17 +46,17 @@ Nessas pastas, os `.sh`, `.awk`, `.txt` e `.tsv` estão em 100644. Os arquivos d
 
 **O que o gate faz com cada tipo** (ADR 0014):
 - shellcheck em todo `.sh`, inclusive nas subpastas, e em `scripts/hooks/*`;
-- limites de linhas e de função nos `.sh` das subpastas também (ADR 0015); os `.awk` ficam fora;
-- só os `scripts/*_test.sh` da raiz de `scripts/` rodam como teste.
+- limites de linhas e de função nos `.sh` das subpastas também (ADR 0015); os `.awk` têm só o teto de arquivo (ADR 0015, D05-21);
+- só os `scripts/*_test.sh` da raiz de `scripts/` rodam como teste; um `*_test.sh` numa subpasta é achado (D05-24, abaixo).
 
 **Decididos pelo operador para as subpastas:**
-- **Teste em subpasta** (decidido pelo operador em 2026-12-15, D05-24): o gate recusa `*_test.sh` em subpasta de `scripts/`, que hoje passa pelo shellcheck e nunca roda, sem aviso. Todo teste mora na raiz, como hoje. **Ainda não implementado:** entra, com um caso de teste, na próxima leva de código; hoje não há nenhum.
+- **Teste em subpasta** (decidido pelo operador em 2026-12-15, D05-24): o gate recusa `*_test.sh` em subpasta de `scripts/`, que hoje passa pelo shellcheck e nunca roda, sem aviso. Todo teste mora na raiz, como hoje. **Implementado:** o passo `testes fora da raiz de scripts/` do `gate.sh` lista cada `*_test.sh` rastreado em subpasta de `scripts/` (em qualquer profundidade, inclusive `scripts/hooks/`) com "teste em subpasta de scripts/ não roda; mova para a raiz de scripts/" e sai 1; o arquivo não roda como teste. Verificado no caso "teste em subpasta de scripts/ é achado" do `scripts/gate_test.sh`; hoje não há nenhum no repositório.
 - **Nome das bibliotecas de teste das subpastas** (decidido pelo operador em 2026-12-15, D05-25): `nongoals/test-helpers.sh` e `governance/test-fixture.sh` ficam com os nomes de hoje, porque moram na subpasta do verificador. O padrão `*_testlib.sh` vale para a raiz de `scripts/`.
 - **`check-governance.sh` sem `governance/`** (decidido pelo operador em 2026-12-15, D05-26): o verificador confere as bibliotecas antes do `source` e sai 2, "incompleto", como o `gate.sh` e o `check-terms.sh`. **Ainda não implementado:** hoje ele sai 1, falha fechada com mensagem que engana; a mudança entra na próxima leva de código.
 
 ## Como é verificado
 
-`scripts/modes_test.sh`, rodado pelo gate como teste de scripts. Ele confere o repositório real e, para provar que acusa, um repositório temporário com script em 100644, biblioteca em 100755 e hook em 100644 (achados) e script certo, `.sh` sem shebang em 100644 e subpasta (sem achado). Também prova que um script apagado com `rm` não trava o `commit -a`. O verificador de governança recusa hook que perde o bit de execução sem ADR (ADR 0017).
+`scripts/modes_test.sh`, rodado pelo gate como teste de scripts. Ele confere o repositório real e, para provar que acusa, um repositório temporário com script em 100644, biblioteca em 100755 e hook em 100644 (achados) e script certo, `.sh` sem shebang em 100644 e auxiliar de subpasta em 100644 (sem achado), e outro com a lista de entradas das subpastas (D05-23). Também prova que um script apagado com `rm` não trava o `commit -a`. O verificador de governança recusa hook que perde o bit de execução sem ADR (ADR 0017).
 
 ## Consequências
 
@@ -77,4 +77,4 @@ Nessas pastas, os `.sh`, `.awk`, `.txt` e `.tsv` estão em 100644. Os arquivos d
 
 ## Em aberto
 
-Nenhum item. O único que havia (D05-23, subpastas na conferência de modos) foi decidido pelo operador em 2026-12-15 e está na Decisão, com "Ainda não implementado". O aceite deste ADR é do operador.
+Nenhum item. O único que havia (D05-23, subpastas na conferência de modos) foi decidido pelo operador em 2026-12-15 e está na Decisão, já implementado. O aceite deste ADR é do operador.

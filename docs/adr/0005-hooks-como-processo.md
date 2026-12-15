@@ -34,13 +34,13 @@ O núcleo em Go resolve isso dentro do núcleo. O risco que sobra é o catálogo
 9. **TTY preservado:** o motor nunca roda atrás de `| tee` (AP-13).
 10. **Escrita:** no projeto, o hook escreve só as saídas do seu step. No host, nunca escreve em `~/.local/state/devstack`, que tem o pacote `state` como dono único (AP-14).
 11. **Forma do `step` no TOML:** `check` + `run` ou `script`, com `after`. `run` é um comando; `script` é um arquivo do projeto (por exemplo, `.devstack/steps/*.sh`).
-12. **Extensão do hook** (decidido pelo operador em 2026-12-15, D05-22). O `check-limits` e o shellcheck do `gate.sh` escolhem os arquivos de jeitos diferentes: um hook sem extensão, com shebang, escapa do teto de 150 linhas, e um `catalog/x.SH` sem shebang escapa do shellcheck. Todo hook de `catalog/` e `packs/` usa a extensão `.sh`, em minúsculas, conferida pelo `check-limits` quando o primeiro hook entrar; fora do catálogo, o shell sem extensão passa a ser medido pelo shebang ([ADR 0015](0015-limites-e-cobertura.md)). **Ainda não implementado:** não há hook em `catalog/` nem em `packs/` ainda.
+12. **Extensão do hook** (decidido pelo operador em 2026-12-15, D05-22). O `check-limits` e o shellcheck do `gate.sh` escolhem os arquivos de jeitos diferentes: um hook sem extensão, com shebang, escapa do teto de 150 linhas, e um `catalog/x.SH` sem shebang escapa do shellcheck. Todo hook de `catalog/` e `packs/` usa a extensão `.sh`, em minúsculas, conferida pelo `check-limits` quando o primeiro hook entrar; fora do catálogo, o shell sem extensão passa a ser medido pelo shebang ([ADR 0015](0015-limites-e-cobertura.md)). **Implementado em parte:** o `check-limits` já mede pelo shebang de `sh`, `bash`, `dash` ou `ksh` o arquivo sem `.sh` (o mesmo critério do shellcheck), com os tetos do `.sh`, e em `catalog/` ou `packs/` com o de 150; um hook sem extensão, com shebang, não escapa mais do teto (caso em `scripts/check-limits-sh_test.sh`). **Ainda não implementado:** a exigência do `.sh` minúsculo no catálogo, que entra com o primeiro hook; não há hook em `catalog/` nem em `packs/` ainda.
 
 ## Como é verificado
 
 | O quê | Verificador | Situação |
 |---|---|---|
-| Hook bash com mais de 150 linhas | `scripts/check-limits.sh`, para todo `.sh` rastreado sob `catalog/` ou `packs/` | existe na `main` |
+| Hook bash com mais de 150 linhas | `scripts/check-limits.sh`, para todo `.sh` rastreado sob `catalog/` ou `packs/` e todo arquivo sem `.sh` com shebang de sh, bash, dash ou ksh nessas pastas | existe na `main` |
 | shellcheck | passo `shellcheck` do `scripts/gate.sh`, sobre todo `.sh` rastreado e todo arquivo com shebang de sh, bash, dash ou ksh | existe na `main` |
 | `source` de hook, `\| grep -q` | `adversarial-review` (impressões digitais de AP-1 e AP-12) | D08 |
 | Hook como processo, entrada, saída, timeout | teste de contrato do provider `step` contra o real | D33 |
@@ -53,7 +53,7 @@ O núcleo em Go resolve isso dentro do núcleo. O risco que sobra é o catálogo
 - Cada hook paga o custo de um processo e de montar a entrada, e precisa emitir JSON válido.
 - O teto de 150 linhas empurra lógica grande para um driver em Go, que tem teste de contrato.
 - **Limite aceito:** os verificadores do gate só veem este repositório. Os hooks de projeto (`.devstack/steps/` da app-a, por exemplo) não passam pelo `check-limits` nem pelo shellcheck daqui; ficam com a CI do próprio projeto.
-- **Limite dos verificadores:** o teto de 150 e o shellcheck escolhem os arquivos de jeitos diferentes, e um hook sem extensão ou com `.SH` escapa de um deles até a regra da extensão (Decisão 12, D05-22) entrar no `check-limits`.
+- **Limite dos verificadores:** o teto de 150 e o shellcheck escolhem os arquivos de jeitos diferentes. O hook sem extensão, com shebang, já é medido pelos dois; um `catalog/x.SH` sem shebang ainda escapa do shellcheck até a regra da extensão (Decisão 12, D05-22) entrar no `check-limits`.
 
 ## Alternativas descartadas
 

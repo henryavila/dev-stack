@@ -22,7 +22,7 @@ permissions:
 jobs:
   governance-verifier:
     name: governance-verifier
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
       - name: Checkout da main (código do verificador)
@@ -48,7 +48,7 @@ jobs:
 
   terms-verifier:
     name: terms-verifier
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
       - name: Checkout da main (código do verificador)

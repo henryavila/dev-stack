@@ -219,6 +219,52 @@ case_extensao_sem_caixa() {
   expect 1 "A.SH: 401 linhas (limite 400)"$'\n'"b.Sh:1: função b com 61 linhas no corpo (limite 60)"$'\n'"total: 2 achado(s)"
 }
 
+# D05-22: shell sem .sh, reconhecido pelo shebang de sh, bash, dash ou ksh
+# (o critério do shellcheck do gate), tem os tetos do .sh: 400 linhas, função
+# de 60 e, em catalog/ ou packs/, hook de 150. Outro shebang não conta.
+case_shebang_sem_extensao() {
+  local s n=0 want=""
+  new_repo
+  for s in '/bin/sh' '/bin/bash' '/usr/bin/env bash' '/usr/bin/env sh' \
+    '/usr/local/bin/bash' ' /bin/bash' '/usr/bin/env -S bash -eu' '/bin/dash' '/bin/ksh'; do
+    n=$((n + 1))
+    { printf '#!%s\n' "$s"; body 399; } > "$REPO/f$n"
+  done
+  run_check
+  expect 0 "total: 0 achado(s)" || return 1
+  for n in 1 2 3 4 5 6 7 8 9; do
+    printf ': fim\n' >> "$REPO/f$n"
+    want+="f$n: 401 linhas (limite 400)"$'\n'
+  done
+  { printf '#!/usr/bin/env python3\n'; body 400; } > "$REPO/py"
+  { printf '#!/bin/zsh\n'; body 400; } > "$REPO/z"
+  { printf '# sem shebang\n'; body 400; } > "$REPO/LEIA"
+  { printf '\n#!/bin/bash\n'; body 400; } > "$REPO/depois"
+  run_check
+  expect 1 "${want}total: 9 achado(s)"
+}
+
+# Função e hook: o shell sem extensão é medido como o .sh.
+case_shebang_funcao_e_hook() {
+  new_repo
+  { printf '#!/usr/bin/env bash\nnome() {\n'; body 61; printf '}\n'; } > "$REPO/ferramenta"
+  mkdir -p "$REPO/catalog/git" "$REPO/packs/x"
+  { printf '#!/bin/sh\n'; body 150; } > "$REPO/catalog/git/hook"
+  { printf '#!/bin/bash\n'; body 149; } > "$REPO/packs/x/hook"
+  run_check
+  expect 1 "catalog/git/hook: hook com 151 linhas (limite 150)"$'\n'"ferramenta:2: função nome com 61 linhas no corpo (limite 60)"$'\n'"total: 2 achado(s)"
+}
+
+# O shebang reconhecido é o mesmo do shellcheck do gate.sh: a expressão é
+# idêntica nos dois scripts.
+case_shebang_igual_ao_gate() {
+  local a b
+  a="$(grep -E "^ *local re='\^#!" "$CHECK")" || return 1
+  b="$(grep -E "^ *local re='\^#!" "$SCRIPT_DIR/gate.sh")" || return 1
+  [ "$(printf '%s' "$a" | sed 's/^ *//')" = "$(printf '%s' "$b" | sed 's/^ *//')" ] ||
+    { printf '  check-limits: %s\n  gate:         %s\n' "$a" "$b"; return 1; }
+}
+
 case_corpo 'nome() {'; report "corpo 60/61 em nome() {" $?
 case_corpo 'function nome {'; report "corpo 60/61 em function nome {" $?
 case_corpo 'function nome() {'; report "corpo 60/61 em function nome() {" $?
@@ -233,6 +279,9 @@ case_sem_shfmt; report "shfmt ausente sai 2 só com .sh" $?
 case_json_inesperado; report "saída do shfmt inesperada sai 2" $?
 case_shebang_sh; report "shebang de sh é lido como bash" $?
 case_extensao_sem_caixa; report "extensão .sh sem caixa" $?
+case_shebang_sem_extensao; report "shell sem .sh, pelo shebang, tem teto de 400" $?
+case_shebang_funcao_e_hook; report "shell sem .sh: função de 60 e hook de 150" $?
+case_shebang_igual_ao_gate; report "shebang reconhecido igual ao do gate.sh" $?
 
 if [ "$FAILED" -ne 0 ]; then
   exit 1
