@@ -338,7 +338,9 @@ case_sem_awk() {
   local d
   d="$(mktemp -d)"
   TMPDIRS+=("$d")
+  mkdir -p "$d/shell"
   cp "$CHECK" "$d/"
+  cp "$SCRIPT_DIR/shell/shebang.sh" "$d/shell/"
   new_repo
   write_lines a.go 401
   git -C "$REPO" add -A

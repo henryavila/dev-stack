@@ -47,7 +47,7 @@ fake_check() { # <nome> <código>
     "$1" "$MARKS" "$2" > "$REPO/scripts/$1"
 }
 
-# Repositório com cópia do gate (com scripts/gate/), da lista de pacotes, do
+# Repositório com cópia do gate (com scripts/gate/ e scripts/shell/), da lista de pacotes, do
 # go.mod e do .golangci.yml reais, .tools ligado ao real e os quatro
 # verificadores falsos saindo com 0.
 new_repo() {
@@ -57,7 +57,7 @@ new_repo() {
   git -C "$REPO" init -q
   mkdir -p "$REPO/scripts"
   cp "$SCRIPT_DIR/gate.sh" "$SCRIPT_DIR/gate-packages.txt" "$REPO/scripts/"
-  cp -R "$SCRIPT_DIR/gate" "$REPO/scripts/"
+  cp -R "$SCRIPT_DIR/gate" "$SCRIPT_DIR/shell" "$REPO/scripts/"
   cp "$ROOT/go.mod" "$ROOT/.golangci.yml" "$REPO/"
   ln -s "$TOOLS" "$REPO/.tools"
   for c in "${CHECKS[@]}"; do

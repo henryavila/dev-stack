@@ -15,7 +15,7 @@ Vale ao mexer no gate, num verificador `check-*`, num hook, na CI ou na configur
 | Use `scripts/gate.sh` como o único comando; hook e CI chamam o mesmo, a CI só acrescenta `--ci` | [0014](../../docs/adr/0014-gate-unico-e-ferramentas-fixadas.md) |
 | Saia 0 sem achado, 1 com achado e 2 quando não conseguiu verificar; nunca troque 2 por 0 | [0014](../../docs/adr/0014-gate-unico-e-ferramentas-fixadas.md) |
 | Fixe toda ferramenta em `scripts/tools.versions`, com SHA-256; nada do `PATH` do sistema | [0014](../../docs/adr/0014-gate-unico-e-ferramentas-fixadas.md) |
-| No `tools.sh`, valide a declaração inteira antes de criar pasta ou baixar | [0014](../../docs/adr/0014-gate-unico-e-ferramentas-fixadas.md) |
+| No `tools.sh`, valide a declaração inteira antes de criar pasta ou baixar: linha de atribuição simples antes do `source`, formato de cada chave depois | [0014](../../docs/adr/0014-gate-unico-e-ferramentas-fixadas.md) |
 | Fixe a mesma imagem do runner (`runs-on`) no `ci.yml` e no `governance.yml`, nunca `-latest`; troque as duas juntas | [0014](../../docs/adr/0014-gate-unico-e-ferramentas-fixadas.md) |
 | Mantenha `go vet` e `golangci-lint` nos três GOOS e o `nolintlint` exigindo linter e motivo | [0014](../../docs/adr/0014-gate-unico-e-ferramentas-fixadas.md) |
 | Pacote Go novo só entra com o ADR e a linha em `scripts/gate-packages.txt` no mesmo commit | [0014](../../docs/adr/0014-gate-unico-e-ferramentas-fixadas.md) |
@@ -23,7 +23,7 @@ Vale ao mexer no gate, num verificador `check-*`, num hook, na CI ou na configur
 | Prepare o runner só no passo `bash scripts/ci-userns.sh`, no job `gate`, antes do `gate.sh --ci`; não troque a falha da suíte de `unshare -r` por 2 | [0014](../../docs/adr/0014-gate-unico-e-ferramentas-fixadas.md), [0019](../../docs/adr/0019-distro-dos-agentes.md) |
 | Não mude 400, 60, 150, 15.000 nem 90,0%, nem a lista de pacotes da cobertura, sem ADR | [0015](../../docs/adr/0015-limites-e-cobertura.md) |
 | Conte a função pelo corpo, sem a linha da definição e a da `}`, com comentários | [0015](../../docs/adr/0015-limites-e-cobertura.md) |
-| Meça o `.awk` só pelo teto de arquivo e o shell sem `.sh`, pelo shebang do shellcheck do gate, com os tetos do `.sh` | [0015](../../docs/adr/0015-limites-e-cobertura.md) |
+| Meça o `.awk` só pelo teto de arquivo e o shell sem `.sh` com os tetos do `.sh`; reconheça o shebang só pelo `shell_shebang` de `scripts/shell/shebang.sh`, comum ao gate e ao `check-limits`, e na dúvida com `sh` trate como shell | [0015](../../docs/adr/0015-limites-e-cobertura.md) |
 | Não crie exclusão de medida além do cabeçalho canônico de gerado em `.go` | [0015](../../docs/adr/0015-limites-e-cobertura.md) |
 | Nunca imprima um termo proibido nem o ponha no argv; sem lista, saia 2 | [0016](../../docs/adr/0016-termos-proibidos.md) |
 | Não versione a lista de termos nem um termo de teste literal | [0016](../../docs/adr/0016-termos-proibidos.md) |

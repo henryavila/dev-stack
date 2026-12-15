@@ -219,29 +219,36 @@ case_extensao_sem_caixa() {
   expect 1 "A.SH: 401 linhas (limite 400)"$'\n'"b.Sh:1: função b com 61 linhas no corpo (limite 60)"$'\n'"total: 2 achado(s)"
 }
 
-# D05-22: shell sem .sh, reconhecido pelo shebang de sh, bash, dash ou ksh
-# (o critério do shellcheck do gate), tem os tetos do .sh: 400 linhas, função
-# de 60 e, em catalog/ ou packs/, hook de 150. Outro shebang não conta.
+# D05-22: shell sem .sh, reconhecido pelo shell_shebang de
+# scripts/shell/shebang.sh (o mesmo do shellcheck do gate.sh), e todo
+# arquivo sob scripts/hooks/ têm os tetos do .sh: 400 linhas, função de 60 e,
+# em catalog/ ou packs/, hook de 150. Outro shebang não conta.
 case_shebang_sem_extensao() {
   local s n=0 want=""
+  local longo=/opt/ferramentas/versao-com-nome-bem-comprido/e-mais-uma-pasta/bin
   new_repo
-  for s in '/bin/sh' '/bin/bash' '/usr/bin/env bash' '/usr/bin/env sh' \
-    '/usr/local/bin/bash' ' /bin/bash' '/usr/bin/env -S bash -eu' '/bin/dash' '/bin/ksh'; do
+  for s in '#!/bin/sh' '#!/usr/bin/env bash' '#!/usr/bin/env -S bash -eu' '#!/bin/dash' \
+    '#!/bin/ksh' '#!/usr/bin/env -Sbash' '#!/usr/bin/env VAR=1 bash' '\357\273\277#!/bin/bash' \
+    "#!$longo/bash" '#!/usr/bin/ksh93'; do
     n=$((n + 1))
-    { printf '#!%s\n' "$s"; body 399; } > "$REPO/f$n"
+    { printf '%b\n' "$s"; body 399; } > "$REPO/f$n"
   done
+  mkdir -p "$REPO/scripts/hooks"
+  { printf '# hook sem shebang\n'; body 399; } > "$REPO/scripts/hooks/pre-x"
   run_check
   expect 0 "total: 0 achado(s)" || return 1
-  for n in 1 2 3 4 5 6 7 8 9; do
+  for n in 1 10 2 3 4 5 6 7 8 9; do
     printf ': fim\n' >> "$REPO/f$n"
     want+="f$n: 401 linhas (limite 400)"$'\n'
   done
+  printf ': fim\n' >> "$REPO/scripts/hooks/pre-x"
+  want+="scripts/hooks/pre-x: 401 linhas (limite 400)"$'\n'
   { printf '#!/usr/bin/env python3\n'; body 400; } > "$REPO/py"
   { printf '#!/bin/zsh\n'; body 400; } > "$REPO/z"
   { printf '# sem shebang\n'; body 400; } > "$REPO/LEIA"
   { printf '\n#!/bin/bash\n'; body 400; } > "$REPO/depois"
   run_check
-  expect 1 "${want}total: 9 achado(s)"
+  expect 1 "${want}total: 11 achado(s)"
 }
 
 # Função e hook: o shell sem extensão é medido como o .sh.
@@ -255,14 +262,39 @@ case_shebang_funcao_e_hook() {
   expect 1 "catalog/git/hook: hook com 151 linhas (limite 150)"$'\n'"ferramenta:2: função nome com 61 linhas no corpo (limite 60)"$'\n'"total: 2 achado(s)"
 }
 
-# O shebang reconhecido é o mesmo do shellcheck do gate.sh: a expressão é
-# idêntica nos dois scripts.
-case_shebang_igual_ao_gate() {
-  local a b
-  a="$(grep -E "^ *local re='\^#!" "$CHECK")" || return 1
-  b="$(grep -E "^ *local re='\^#!" "$SCRIPT_DIR/gate.sh")" || return 1
-  [ "$(printf '%s' "$a" | sed 's/^ *//')" = "$(printf '%s' "$b" | sed 's/^ *//')" ] ||
-    { printf '  check-limits: %s\n  gate:         %s\n' "$a" "$b"; return 1; }
+# F5: arquivo sem extensão medida que não pode ser lido sai 2, como o .sh
+# ilegível; nada é dado como medido.
+case_ilegivel() {
+  local f
+  for f in ferramenta a.sh; do
+    new_repo
+    printf '#!/bin/bash\n:\n' > "$REPO/$f"
+    git -C "$REPO" add -A
+    chmod 000 "$REPO/$f"
+    STATUS=0
+    OUT="$(cd "$REPO" && bash "$CHECK" 2>/dev/null)" || STATUS=$?
+    chmod 644 "$REPO/$f"
+    [ "$STATUS" -eq 2 ] && [ -z "$OUT" ] || { echo "  $f: código $STATUS"; return 1; }
+  done
+}
+
+# O reconhecimento é a biblioteca comum com o gate.sh: nenhum dos dois tem
+# uma cópia própria, e sem ela o check-limits sai 2 sem medir.
+case_biblioteca_comum() {
+  local d
+  ! grep -q '^shell_shebang()' "$CHECK" "$SCRIPT_DIR/gate.sh" || return 1
+  grep -q 'shell/shebang.sh' "$CHECK" && grep -q 'shell/shebang.sh' "$SCRIPT_DIR/gate.sh" || return 1
+  d="$(mktemp -d)"
+  TMPDIRS+=("$d")
+  mkdir -p "$d/limits"
+  cp "$CHECK" "$d/"
+  cp "$SCRIPT_DIR/limits/measure.awk" "$d/limits/"
+  new_repo
+  write_func a.sh 'a() {' 1
+  git -C "$REPO" add -A
+  STATUS=0
+  OUT="$(cd "$REPO" && bash "$d/check-limits.sh" 2>"$d/err")" || STATUS=$?
+  [ "$STATUS" -eq 2 ] && [ -z "$OUT" ] && grep -q 'scripts/shell/shebang.sh' "$d/err"
 }
 
 case_corpo 'nome() {'; report "corpo 60/61 em nome() {" $?
@@ -279,9 +311,10 @@ case_sem_shfmt; report "shfmt ausente sai 2 só com .sh" $?
 case_json_inesperado; report "saída do shfmt inesperada sai 2" $?
 case_shebang_sh; report "shebang de sh é lido como bash" $?
 case_extensao_sem_caixa; report "extensão .sh sem caixa" $?
-case_shebang_sem_extensao; report "shell sem .sh, pelo shebang, tem teto de 400" $?
+case_shebang_sem_extensao; report "shell sem .sh, pelo shebang, e scripts/hooks/ têm teto de 400" $?
 case_shebang_funcao_e_hook; report "shell sem .sh: função de 60 e hook de 150" $?
-case_shebang_igual_ao_gate; report "shebang reconhecido igual ao do gate.sh" $?
+case_ilegivel; report "shell sem .sh ou .sh ilegível sai 2" $?
+case_biblioteca_comum; report "shebang pela biblioteca comum com o gate.sh; sem ela sai 2" $?
 
 if [ "$FAILED" -ne 0 ]; then
   exit 1

@@ -37,16 +37,18 @@ trap cleanup EXIT
 # Modo que o arquivo <caminho> de <repositório> deve ter no índice, ou vazio
 # quando ele está fora da regra.
 want_mode() { # <repositório> <caminho>
-  local first=""
+  local first="" entry
   case "$2" in
     scripts/hooks/*/*) echo 100644; return 0 ;;
     scripts/hooks/*) echo 100755; return 0 ;;
     scripts/agent-distro/*)
-      if [[ " ${AGENT_DISTRO_ENTRIES[*]} " == *" ${2#scripts/agent-distro/} "* ]]; then
-        echo 100755
-      else
-        echo 100644
-      fi
+      for entry in "${AGENT_DISTRO_ENTRIES[@]}"; do
+        if [[ "${2#scripts/agent-distro/}" == "$entry" ]]; then
+          echo 100755
+          return 0
+        fi
+      done
+      echo 100644
       return 0
       ;;
     scripts/*/*) echo 100644; return 0 ;;
@@ -130,7 +132,8 @@ case_modos_errados() {
 }
 
 # D05-23: nas subpastas, só as entradas da distro dos agentes ficam em
-# 100755; auxiliar executável e entrada sem o bit são achados.
+# 100755; auxiliar executável e entrada sem o bit são achados. A lista casa
+# por igualdade: um nome com espaço que junta duas entradas não é entrada.
 case_subpastas() {
   local r f
   r="$(mktemp -d)"
@@ -139,18 +142,19 @@ case_subpastas() {
   mkdir -p "$r/scripts/agent-distro/sub" "$r/scripts/gate" "$r/scripts/terms" "$r/scripts/hooks/lib"
   for f in agent-distro/create.sh agent-distro/setup.sh agent-distro/verify.sh \
     agent-distro/vsock-probe.sh agent-distro/verify-sondas.sh agent-distro/sub/create.sh \
-    gate/packages.sh terms/objects.sh terms/x.awk hooks/lib/comum; do
+    'agent-distro/create.sh setup.sh' gate/packages.sh terms/objects.sh terms/x.awk hooks/lib/comum; do
     printf '#!/usr/bin/env bash\nexit 0\n' > "$r/scripts/$f"
   done
   git -C "$r" add -A
   git -C "$r" update-index --chmod=+x scripts/agent-distro/create.sh scripts/agent-distro/setup.sh \
     scripts/agent-distro/verify.sh scripts/agent-distro/verify-sondas.sh \
-    scripts/agent-distro/sub/create.sh scripts/terms/x.awk scripts/hooks/lib/comum
+    scripts/agent-distro/sub/create.sh scripts/terms/x.awk scripts/hooks/lib/comum \
+    'scripts/agent-distro/create.sh setup.sh'
   git -C "$r" update-index --chmod=-x scripts/agent-distro/vsock-probe.sh \
     scripts/gate/packages.sh scripts/terms/objects.sh
   run_modes "$r"
   [[ "$STATUS" -eq 1 ]] || { printf '  código %s: %q\n' "$STATUS" "$OUT"; return 1; }
-  [[ "$OUT" == "scripts/agent-distro/sub/create.sh: modo 100755, esperado 100644"$'\n'"scripts/agent-distro/verify-sondas.sh: modo 100755, esperado 100644"$'\n'"scripts/agent-distro/vsock-probe.sh: modo 100644, esperado 100755"$'\n'"scripts/hooks/lib/comum: modo 100755, esperado 100644"$'\n'"scripts/terms/x.awk: modo 100755, esperado 100644" ]] ||
+  [[ "$OUT" == "scripts/agent-distro/create.sh setup.sh: modo 100755, esperado 100644"$'\n'"scripts/agent-distro/sub/create.sh: modo 100755, esperado 100644"$'\n'"scripts/agent-distro/verify-sondas.sh: modo 100755, esperado 100644"$'\n'"scripts/agent-distro/vsock-probe.sh: modo 100644, esperado 100755"$'\n'"scripts/hooks/lib/comum: modo 100755, esperado 100644"$'\n'"scripts/terms/x.awk: modo 100755, esperado 100644" ]] ||
     { printf '  obtido: %q\n' "$OUT"; return 1; }
 }
 

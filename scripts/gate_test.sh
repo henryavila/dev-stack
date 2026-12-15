@@ -136,17 +136,52 @@ case_ci_sem_segredo() {
 }
 
 # D05-19: o job gate do ci.yml e os dois jobs do governance.yml fixam a
-# mesma imagem do runner; nenhum usa um rótulo móvel (-latest).
-case_imagem_fixada() {
-  local wf images
-  for wf in ci governance; do
-    grep -E '^ +runs-on:' "$ROOT/.github/workflows/$wf.yml" > /dev/null || return 1
+# mesma imagem do runner; nenhum usa um rótulo móvel (-latest). Toda linha
+# com a chave runs-on (fora de comentário) tem a imagem na mesma linha, sem
+# aspas, lista nem expressão; o contrário é achado.
+same_runner_image() { # <ci.yml> <governance.yml>
+  local i line images=""
+  local -a count=(0 0) files=("$1" "$2")
+  local re='^ +runs-on: ([A-Za-z0-9.-]+)( +#.*)?$'
+  for i in 0 1; do
+    while IFS= read -r line || [[ -n "$line" ]]; do
+      [[ "$line" =~ runs-on[[:space:]]*: && ! "$line" =~ ^[[:space:]]*# ]] || continue
+      [[ "$line" =~ $re ]] || { printf '  runs-on sem imagem na linha: %q\n' "$line"; return 1; }
+      images+="${BASH_REMATCH[1]}"$'\n'
+      count[i]=$((count[i] + 1))
+    done < "${files[i]}"
   done
-  images="$(sed -nE 's/^ +runs-on: *([^ #]+).*$/\1/p' "$ROOT/.github/workflows/ci.yml" \
-    "$ROOT/.github/workflows/governance.yml" | sort -u)"
+  images="$(printf '%s' "$images" | sort -u)"
+  [[ "${count[0]}" -ge 1 && "${count[1]}" -eq 2 ]] || { echo "  runs-on: ${count[*]}"; return 1; }
   [[ "$images" != *$'\n'* && "$images" == ubuntu-* && "$images" != *-latest ]] ||
     { printf '  imagens: %q\n' "$images"; return 1; }
-  [[ "$(grep -cE '^ +runs-on:' "$ROOT/.github/workflows/governance.yml")" -eq 2 ]]
+}
+
+case_imagem_fixada() {
+  same_runner_image "$ROOT/.github/workflows/ci.yml" "$ROOT/.github/workflows/governance.yml"
+}
+
+# F6: a conferência acusa runs-on sem a imagem na mesma linha (lista em
+# bloco, só comentário, lista, expressão, aspas), -latest, imagens diferentes
+# e governance.yml sem os dois jobs; o controle, com comentários, passa.
+case_imagem_fixada_recusa() {
+  local d v
+  local gov=$'jobs:\n  a:\n    runs-on: ubuntu-26.04 # fixada\n  b:\n    # runs-on: outra\n    runs-on: ubuntu-26.04\n'
+  local -a bad=($'runs-on:\n      - ubuntu-26.04' 'runs-on: # ubuntu-26.04' 'runs-on: ubuntu-latest'
+    'runs-on: ubuntu-24.04' 'runs-on: [ubuntu-26.04]' "runs-on: \${{ matrix.os }}"
+    'runs-on: "ubuntu-26.04"' 'runs-on : ubuntu-26.04')
+  d="$(mktemp -d)"
+  TMPDIRS+=("$d")
+  printf 'jobs:\n  gate:\n    runs-on: ubuntu-26.04\n' > "$d/ci.yml"
+  printf '%s' "$gov" > "$d/governance.yml"
+  same_runner_image "$d/ci.yml" "$d/governance.yml" > /dev/null || { echo "  controle"; return 1; }
+  printf '%s' "${gov%    runs-on: ubuntu-26.04$'\n'}" > "$d/governance.yml"
+  ! same_runner_image "$d/ci.yml" "$d/governance.yml" > /dev/null || { echo "  um job só"; return 1; }
+  printf '%s' "$gov" > "$d/governance.yml"
+  for v in "${bad[@]}"; do
+    printf 'jobs:\n  gate:\n    %s\n' "$v" > "$d/ci.yml"
+    ! same_runner_image "$d/ci.yml" "$d/governance.yml" > /dev/null || { printf '  aceitou %q\n' "$v"; return 1; }
+  done
 }
 
 case_testes_de_scripts() {
@@ -216,11 +251,31 @@ case_shellcheck_hook() {
 
 case_shellcheck_shebang() {
   local s n=0
-  for s in '/bin/sh' '/bin/bash' '/usr/bin/env bash' '/usr/bin/env sh' \
-    '/usr/bin/bash' ' /bin/bash' '/usr/bin/env -S bash -eu' '/bin/dash' '/bin/ksh'; do
+  for s in '#!/bin/sh' '#!/bin/bash' '#!/usr/bin/env bash' '#!/usr/bin/env sh' \
+    '#!/usr/bin/bash' '#! /bin/bash' '#!/usr/bin/env -S bash -eu' '#!/bin/dash' '#!/bin/ksh' \
+    '#!/usr/bin/env -Sbash' '#!/usr/bin/env VAR=1 bash' '\357\273\277#!/bin/bash' \
+    '#!/opt/ferramentas/versao-com-nome-bem-comprido/e-mais-uma-pasta/bin/bash'; do
     n=$((n + 1))
-    shellcheck_finds "bin/ferramenta$n" "#!$s\\necho \$1\\n" || return 1
+    shellcheck_finds "bin/ferramenta$n" "$s\\necho \$1\\n" || return 1
   done
+}
+
+# F5: arquivo rastreado que não pode ser lido deixa o shellcheck incompleto.
+case_shellcheck_ilegivel() {
+  new_repo
+  add_file bin/ferramenta '#!/bin/bash\necho ok\n'
+  chmod 000 "$REPO/bin/ferramenta"
+  run_gate
+  chmod 644 "$REPO/bin/ferramenta"
+  [[ "$STATUS" -eq 2 ]] && step_is shellcheck 2 && [[ "$ERR" == *"não foi possível ler bin/ferramenta"* ]]
+}
+
+# Sem scripts/shell/shebang.sh, o gate sai 2 antes de qualquer passo.
+case_sem_biblioteca_shebang() {
+  new_repo
+  rm -r "$REPO/scripts/shell"
+  run_gate
+  [[ "$STATUS" -eq 2 && "$OUT" != *"== "* && "$ERR" == *"scripts/shell/shebang.sh"* ]]
 }
 
 # Shebang de outra linguagem (e zsh, que o shellcheck não suporta) não vai
@@ -247,6 +302,7 @@ case_ci_fora_da_ci; report "--ci fora da CI dá 2" $?
 case_flag_desconhecida; report "flag desconhecida dá 2" $?
 case_ci_sem_segredo; report "ci.yml sem FORBIDDEN_TERMS nem o token secrets" $?
 case_imagem_fixada; report "ci.yml e governance.yml fixam a mesma imagem, sem -latest" $?
+case_imagem_fixada_recusa; report "runs-on sem imagem na linha, -latest ou imagens diferentes são achado" $?
 case_testes_de_scripts; report "testes de scripts rodam" $?
 case_teste_em_subpasta; report "teste em subpasta de scripts/ é achado" $?
 case_shellcheck_sh_fora_de_scripts; report "shellcheck pega .sh fora de scripts/" $?
@@ -254,4 +310,6 @@ case_shellcheck_norc; report "shellcheck ignora .shellcheckrc rastreado" $?
 case_shellcheck_hook; report "shellcheck pega hook sem extensão" $?
 case_shellcheck_shebang; report "shellcheck pega shebang de sh e bash" $?
 case_shellcheck_outro_shebang; report "shellcheck ignora outro shebang" $?
+case_shellcheck_ilegivel; report "arquivo ilegível deixa o shellcheck em 2" $?
+case_sem_biblioteca_shebang; report "sem scripts/shell/shebang.sh dá 2" $?
 finish

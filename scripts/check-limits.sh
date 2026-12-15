@@ -13,9 +13,11 @@
 #     sem internal/testkit/ e sem gerado.
 #
 # Extensões: .go com caixa (o go só compila .go); .sh, .ps1, .psm1, .psd1 e
-# .awk em qualquer caixa. Arquivo sem uma dessas extensões cuja primeira
-# linha é shebang de sh, bash, dash ou ksh (o critério do shellcheck do
-# gate.sh, com a mesma expressão) é shell e é medido como .sh.
+# .awk em qualquer caixa. Como no shellcheck do gate.sh, todo arquivo sob
+# scripts/hooks/ e todo arquivo sem uma dessas extensões que o shell_shebang
+# de scripts/shell/shebang.sh (a mesma função do gate.sh) reconhece como
+# shell são medidos como .sh; um arquivo sem extensão medida que não pode
+# ser lido sai 2.
 #
 # Gerado: .go cuja primeira linha que não é vazia nem //go:build casa com
 # ^// Code generated .* DO NOT EDIT\.$. Fica fora dos limites de linhas e do
@@ -151,6 +153,15 @@ fail_closed() {
 MEASURE_AWK="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/limits/measure.awk"
 readonly MEASURE_AWK
 
+# Reconhecimento do shell pelo shebang, o mesmo do shellcheck do gate.sh
+# (scripts/shell/shebang.sh, ADR 0021). Sem ele, nada é medido.
+SHEBANG_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/shell/shebang.sh"
+if [ ! -f "$SHEBANG_LIB" ]; then
+  fail_closed "auxiliar ausente: scripts/shell/shebang.sh"
+fi
+# shellcheck source=/dev/null # biblioteca comum com o gate.sh, ao lado deste script
+source "$SHEBANG_LIB"
+
 # $1 é o nome da variável global que recebe o caminho do temporário.
 new_tmp() {
   local p status=0
@@ -236,17 +247,6 @@ check_file() {
   esac
 }
 
-# Verdadeiro quando a primeira linha é um shebang de sh, bash, dash ou ksh,
-# direto ou por env [-S]. A expressão é a do shellcheck_step do gate.sh
-# (check-limits-sh_test.sh confere que as duas são iguais).
-shell_shebang() { # <arquivo>
-  local first
-  local re='^#![[:space:]]*(/usr(/local)?)?/bin/(env[[:space:]]+(-S[[:space:]]+)?)?(sh|bash|dash|ksh)([[:space:]]|$)'
-  [[ -f "$1" && ! -L "$1" ]] || return 1
-  first="$(head -c 64 -- "$1" 2>/dev/null | head -n 1)" || return 1
-  [[ "$first" =~ $re ]]
-}
-
 # Enche paths e kinds com os arquivos rastreados a medir.
 list_files() {
   local rec mode path kind status=0
@@ -268,6 +268,7 @@ list_files() {
       *) fail_closed "modo git inesperado ($mode) em ${path//[[:cntrl:]]/?}" ;;
     esac
     case "$path" in
+      scripts/hooks/*) kind='sh' ;; # como no shellcheck do gate.sh, com ou sem shebang
       *.go) kind='go' ;;
       *)
         case "${path,,}" in
@@ -275,7 +276,12 @@ list_files() {
           *.ps1 | *.psm1 | *.psd1) kind='ps1' ;;
           *.awk) kind='awk' ;;
           *)
-            shell_shebang "$path" || continue
+            status=0
+            shell_shebang "$path" || status=$?
+            if [ "$status" -eq 2 ]; then
+              fail_closed "não foi possível ler ${path//[[:cntrl:]]/?} para reconhecer o shebang"
+            fi
+            [ "$status" -eq 0 ] || continue
             kind='sh'
             ;;
         esac

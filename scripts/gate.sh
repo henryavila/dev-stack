@@ -33,6 +33,7 @@ PACKAGES="$script_dir/gate-packages.txt"
 ci=0
 go_status=0
 tracked_status=0
+shebang_status=0
 sh_files=()
 test_files=()
 misplaced_tests=()
@@ -44,14 +45,17 @@ err() {
   printf 'gate: erro: %s\n' "$1" >&2
 }
 
-# O passo "pacotes permitidos" mora em scripts/gate/packages.sh (ADR 0021).
-# Sem ele, nada é verificado.
-if [[ ! -f "$script_dir/gate/packages.sh" ]]; then
-  err "auxiliar ausente: scripts/gate/packages.sh; nada foi verificado"
-  exit 2
-fi
-# shellcheck source=/dev/null # biblioteca do gate, ao lado dele
-source "$script_dir/gate/packages.sh"
+# O passo "pacotes permitidos" mora em scripts/gate/packages.sh, e o
+# reconhecimento do shell pelo shebang, comum com o check-limits.sh, em
+# scripts/shell/shebang.sh (ADR 0021). Sem eles, nada é verificado.
+for lib in gate/packages.sh shell/shebang.sh; do
+  if [[ ! -f "$script_dir/$lib" ]]; then
+    err "auxiliar ausente: scripts/$lib; nada foi verificado"
+    exit 2
+  fi
+  # shellcheck source=/dev/null # bibliotecas do gate, ao lado dele
+  source "$script_dir/$lib"
+done
 
 usage() {
   echo "uso: gate.sh [--ci]" >&2
@@ -101,19 +105,11 @@ check_step() { # <verificador>
   bash "$path"
 }
 
-# Verdadeiro quando a primeira linha é um shebang de sh, bash, dash ou ksh
-# (os shells que o shellcheck suporta), direto ou por env [-S]. zsh fica fora.
-shell_shebang() { # <arquivo>
-  local first
-  local re='^#![[:space:]]*(/usr(/local)?)?/bin/(env[[:space:]]+(-S[[:space:]]+)?)?(sh|bash|dash|ksh)([[:space:]]|$)'
-  [[ -f "$1" && ! -L "$1" ]] || return 1
-  first="$(head -c 64 -- "$1" 2>/dev/null | head -n 1)" || return 1
-  [[ "$first" =~ $re ]]
-}
-
-# Lê uma vez os arquivos rastreados e separa shell, testes e Go.
+# Lê uma vez os arquivos rastreados e separa shell, testes e Go. O shell sem
+# .sh vem do shell_shebang (scripts/shell/shebang.sh); arquivo que não pode
+# ser lido deixa o shellcheck incompleto (2).
 load_tracked() {
-  local list f
+  local list f status
   local -a all=()
   list="$(mktemp)" || { tracked_status=2; return 0; }
   if ! git ls-files -z > "$list"; then
@@ -128,7 +124,16 @@ load_tracked() {
     case "$f" in
       *.sh | scripts/hooks/*) sh_files+=("$f") ;;
       *.go) [[ "/$f" == */testdata/* ]] || go_files+=("$f") ;;
-      *) ! shell_shebang "$f" || sh_files+=("$f") ;;
+      *)
+        status=0
+        shell_shebang "$f" || status=$?
+        if [[ "$status" -eq 0 ]]; then
+          sh_files+=("$f")
+        elif [[ "$status" -eq 2 ]]; then
+          err "não foi possível ler $f para reconhecer o shebang"
+          shebang_status=2
+        fi
+        ;;
     esac
     if [[ "$f" == scripts/*/*_test.sh ]]; then
       misplaced_tests+=("$f")
@@ -141,6 +146,7 @@ load_tracked() {
 # shellcheck disable=SC2329 # chamada por run_step, pelo nome
 shellcheck_step() {
   [[ "$tracked_status" -eq 0 ]] || return "$tracked_status"
+  [[ "$shebang_status" -eq 0 ]] || return "$shebang_status"
   need_tool shellcheck || return 2
   if [[ ${#sh_files[@]} -eq 0 ]]; then
     echo "nenhum arquivo shell rastreado"

@@ -39,23 +39,48 @@ while IFS= read -r inherited; do
   unset "$inherited"
 done < <(compgen -e | grep -E '^(TOOLS|[[:alnum:]_]+_(version|file|url|sha256))$' || true)
 
+# A declaração inteira é validada antes de qualquer efeito: uma linha
+# inválida no fim do arquivo não deixa pasta criada nem download feito (ADR
+# 0014, D05-20). Saem 2, sem efeito nenhum:
+#   - antes do source, linha que não é comentário, vazia ou atribuição simples
+#     de TOOLS ou de <ferramenta>_(version|file|url|sha256), com o valor entre
+#     aspas duplas sem $, crase, \ nem aspas (o source só atribui);
+#   - depois, TOOLS vazio, nome de ferramenta fora de [A-Za-z][A-Za-z0-9_-]*,
+#     chave ausente ou vazia, versão ou arquivo que não é um nome simples (sem
+#     /, sem começar por . ou -), URL que não é https:// ou file:// terminada
+#     em / e SHA-256 que não tem 64 caracteres hexadecimais minúsculos.
+incomplete() { echo "tools.sh: declaração incompleta: $1 em $versions" >&2; exit 2; }
+invalid() { echo "tools.sh: declaração inválida: $1 em $versions" >&2; exit 2; }
+[[ -r "$versions" ]] || invalid "arquivo ilegível"
+line_re='^(TOOLS|[A-Za-z_][A-Za-z0-9_]*_(version|file|url|sha256))="[^"$`\\]*"$'
+lineno=0
+while IFS= read -r line || [[ -n "$line" ]]; do
+  lineno=$((lineno + 1))
+  [[ "$line" =~ ^[[:space:]]*(#.*)?$ || "$line" =~ $line_re ]] ||
+    invalid "linha $lineno não é atribuição simples"
+done < "$versions"
+
 # shellcheck source=/dev/null
 source "$versions"
 
-# A declaração inteira (TOOLS e as quatro chaves de cada ferramenta) é
-# validada antes de qualquer efeito: uma linha inválida no fim do arquivo não
-# deixa pasta criada nem download feito (ADR 0014, D05-20).
-incomplete() { echo "tools.sh: declaração incompleta: $1 em $versions" >&2; exit 2; }
-if [[ -z "${TOOLS:-}" ]]; then
-  incomplete "TOOLS não declarado"
-fi
-for tool in $TOOLS; do
+name_re='^[A-Za-z0-9][A-Za-z0-9._+-]*$'
+read -r -a tools_list <<< "${TOOLS:-}"
+[[ ${#tools_list[@]} -gt 0 ]] || incomplete "TOOLS não declarado"
+for tool in "${tools_list[@]}"; do
+  [[ "$tool" =~ ^[A-Za-z][A-Za-z0-9_-]*$ ]] || invalid "nome de ferramenta inválido ($tool)"
   prefix="${tool//-/_}"
-  [[ "$prefix" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || incomplete "nome de ferramenta inválido ($tool)"
   for key in version file url sha256; do
     var="${prefix}_$key"
     [[ -n "${!var-}" ]] || incomplete "$var ausente ou vazio para $tool"
   done
+  var="${prefix}_version"
+  [[ "${!var}" =~ $name_re ]] || invalid "$var não é um nome simples"
+  var="${prefix}_file"
+  [[ "${!var}" =~ $name_re ]] || invalid "$var não é um nome simples"
+  var="${prefix}_url"
+  [[ "${!var}" =~ ^(https|file)://[^[:space:]]+/$ ]] || invalid "$var não é https:// ou file:// terminada em /"
+  var="${prefix}_sha256"
+  [[ "${!var}" =~ ^[0-9a-f]{64}$ ]] || invalid "$var não tem 64 caracteres hexadecimais"
 done
 
 # --dest pode vir relativo; resolve para absoluto antes de criar links, senão
@@ -152,7 +177,7 @@ install() { # <ferramenta> <versão> <arquivo>
   for name in "${names[@]}"; do link "$dir" "$name"; done
 }
 
-for tool in $TOOLS; do
+for tool in "${tools_list[@]}"; do
   prefix="${tool//-/_}"
   version_var="${prefix}_version"
   file_var="${prefix}_file"
