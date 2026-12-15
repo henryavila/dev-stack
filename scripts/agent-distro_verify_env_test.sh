@@ -131,15 +131,56 @@ case_copia_de_root() {
   chmod 0757 "$ROOT/$COPY_REL"
   expect 1 "FALHA: verify.sh rodando da cópia de root" run_ns -r || return 1
   chmod 0755 "$ROOT/$COPY_REL"
-  # A sonda do vsock ao lado também precisa ser de root sem escrita de outros.
+  # A sonda do vsock e a biblioteca ao lado também precisam ser de root sem
+  # escrita de outros.
   chmod 0757 "$ROOT/${COPY_REL%/*}/vsock-probe.sh"
   expect 1 "FALHA: verify.sh rodando da cópia de root" run_ns -r || return 1
   chmod 0755 "$ROOT/${COPY_REL%/*}/vsock-probe.sh"
+  chmod 0646 "$ROOT/${COPY_REL%/*}/verify-sondas.sh"
+  expect 1 "FALHA: verify.sh rodando da cópia de root" run_ns -r || return 1
+  chmod 0644 "$ROOT/${COPY_REL%/*}/verify-sondas.sh"
   expect 0 "ok: verify.sh rodando da cópia de root" run_ns -r || return 1
   # verify.sh como link para uma cópia de root:root 0755.
   mv "$ROOT/$COPY_REL" "$FAKE/verify-real.sh"
   ln -s "$FAKE/verify-real.sh" "$ROOT/$COPY_REL"
   expect 1 "FALHA: verify.sh rodando da cópia de root" run_ns -r
+}
+
+# Roda, no namespace com root mapeado, uma cópia de nome outro.sh na pasta da
+# cópia de root, para tirar o verify.sh de lá sem tirar o que roda, e confere
+# o código e o texto.
+other_says() { # <código> <texto>
+  local dir="$ROOT/${COPY_REL%/*}"
+  [ -e "$dir/outro.sh" ] || cp "$VERIFY" "$dir/outro.sh"
+  run unshare -r env -u WSL_INTEROP /bin/bash "$dir/outro.sh" --root "$ROOT" --path "$FAKE/bin"
+  [ "$STATUS" -eq "$1" ] && [[ "$OUT" == *"$2"* ]]
+}
+
+# Na cópia de root, cada um dos três arquivos que o create.sh copia é FALHA
+# se falta ou é link quebrado.
+case_copia_incompleta() {
+  local dir
+  userns_ok || return 1
+  make_fake_root
+  install_copy
+  rm -f "$ROOT/dev/sda"
+  dir="$ROOT/${COPY_REL%/*}"
+  other_says 0 "ok: verify.sh rodando da cópia de root" || return 1
+  rm "$dir/verify.sh"
+  other_says 1 "FALHA: verify.sh rodando da cópia de root: /usr/local/lib/devstack-agent/verify.sh ausente" ||
+    return 1
+  ln -s "$FAKE/nao-existe" "$dir/verify.sh"
+  other_says 1 "/usr/local/lib/devstack-agent/verify.sh não é root:root sem escrita de outros" || return 1
+  rm "$dir/verify.sh"
+  cp "$VERIFY" "$dir/verify.sh"
+  rm "$dir/vsock-probe.sh"
+  expect 1 "/usr/local/lib/devstack-agent/vsock-probe.sh ausente" run_ns -r || return 1
+  ln -s "$FAKE/nao-existe" "$dir/vsock-probe.sh"
+  expect 1 "/usr/local/lib/devstack-agent/vsock-probe.sh não é root:root sem escrita de outros" run_ns -r || return 1
+  rm "$dir/vsock-probe.sh"
+  cp "$VSOCK_PROBE" "$dir/vsock-probe.sh"
+  rm "$dir/verify-sondas.sh"
+  expect 1 "/usr/local/lib/devstack-agent/verify-sondas.sh ausente" run_ns -r
 }
 
 # A sonda roda selada (run_sealed), com o timeout trocado por um falso que
@@ -204,7 +245,8 @@ case_funcoes; report "verify: timeout, stat, mktemp e dirname exportados não mu
 case_path; report "verify: PATH com stat, timeout, sudo e dirname falsos não muda o resultado" $?
 case_reexec_falha; report "verify: reexec que falha sai 2 sem verificar nada" $?
 case_marcador_forjado; report "verify: marcador forjado ainda usa stat, timeout e mktemp absolutos" $?
-case_copia_de_root; report "verify: cópia de root (verify e sonda do vsock) precisa ser root:root sem escrita de outros" $?
+case_copia_de_root; report "verify: cópia de root (verify, biblioteca e sonda do vsock) precisa ser root:root sem escrita de outros" $?
+case_copia_incompleta; report "verify: na cópia de root, verify.sh, biblioteca ou sonda ausente ou link quebrado sai FALHA" $?
 case_sonda_mz; report "verify: sonda MZ sai FALHA quando o MZ roda ou estoura o limite" $?
 case_sonda_ambiente; report "verify: sonda MZ com marcador forjado e funções hostis ainda sai FALHA" $?
 

@@ -7,6 +7,7 @@
 CREATE="$SCRIPT_DIR/agent-distro/create.sh"
 SETUP="$SCRIPT_DIR/agent-distro/setup.sh"
 VERIFY="$SCRIPT_DIR/agent-distro/verify.sh"
+VERIFY_LIB="$SCRIPT_DIR/agent-distro/verify-sondas.sh"
 VSOCK_PROBE="$SCRIPT_DIR/agent-distro/vsock-probe.sh"
 # PATH do sistema sem nada do Windows: só os falsos entram antes dele.
 SYS_PATH="/usr/bin:/bin"
@@ -134,12 +135,14 @@ expect() { # <código> <texto> <comando...>
   [ "$STATUS" -eq "$code" ] && [[ "$OUT" == *"$text"* ]]
 }
 
-# Cópia instalada: o verify e a sonda do vsock em <root>/usr/local/lib/devstack-agent.
+# Cópia instalada: o verify, a biblioteca das sondas e a sonda do vsock em
+# <root>/usr/local/lib/devstack-agent.
 install_copy() {
-  mkdir -p "$ROOT/${COPY_REL%/*}"
-  cp "$VERIFY" "$ROOT/$COPY_REL"
-  cp "$VSOCK_PROBE" "$ROOT/${COPY_REL%/*}/vsock-probe.sh"
-  chmod 0755 "$ROOT/${COPY_REL%/*}" "$ROOT/$COPY_REL" "$ROOT/${COPY_REL%/*}/vsock-probe.sh"
+  local dir="$ROOT/${COPY_REL%/*}"
+  mkdir -p "$dir"
+  cp "$VERIFY" "$VERIFY_LIB" "$VSOCK_PROBE" "$dir/"
+  chmod 0755 "$dir" "$dir/verify.sh" "$dir/vsock-probe.sh"
+  chmod 0644 "$dir/verify-sondas.sh"
 }
 
 # Roda <verify> na raiz real, num namespace de usuário sem rede e com um

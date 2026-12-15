@@ -27,7 +27,8 @@ Vale ao mexer nos workflows, no verificador de governança, no programa de assin
 | A distro dos agentes fica sem interop, automount, WSLg, GPU e sudo | [0019](../../docs/adr/0019-distro-dos-agentes.md) |
 | O token do agente não tem permissão de administração; o operador o confere fora da distro | [0019](../../docs/adr/0019-distro-dos-agentes.md) |
 | Rode o `verify.sh` pela cópia de root, com `env -i` e sem shell de login | [0019](../../docs/adr/0019-distro-dos-agentes.md) |
-| A sonda do vsock dá FALHA se o 9P do Windows conectar e nunca `ok` sem tentar todas as portas; o ruleset só liga depois de ela sair `ok` na distro | [0019](../../docs/adr/0019-distro-dos-agentes.md) |
+| A sonda do vsock dá FALHA se o 9P do Windows conectar e só dá `ok` com código 0 e a linha de sucesso, depois de tentar cada porta uma vez; o ruleset só liga depois de ela sair `ok` na distro | [0019](../../docs/adr/0019-distro-dos-agentes.md) |
+| O `create.sh` copia o `verify.sh`, o `verify-sondas.sh` e o `vsock-probe.sh`, e o `check_self` dá FALHA se algum falta, é link ou não é de root | [0019](../../docs/adr/0019-distro-dos-agentes.md) |
 
 ## Antes de mudar
 

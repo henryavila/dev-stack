@@ -6,8 +6,11 @@
 # Saída por item: "ok", "FALHA", "não verificado" ou "AVISO" (informativo).
 # Códigos: 0 tudo ok; 1 algum item em FALHA; 2 nenhuma FALHA, mas algum item
 # não verificado, ou erro de uso ("nada foi verificado"). AVISO não muda o código.
-# O ambiente do usuário dos agentes é do agente (.bashrc, .profile). Rode sempre
-# da distro do operador, pela invocação sem shell de login do docs/agent-distro.md.
+# O ambiente do usuário dos agentes é do agente (.bashrc, .profile). Rode
+# sempre da distro do operador, sem shell de login (docs/agent-distro.md):
+#   wsl.exe -d devstack-agent -u agent --exec /usr/bin/env -i \
+#     PATH=/usr/sbin:/usr/bin:/sbin:/bin /bin/bash --noprofile --norc \
+#     /usr/local/lib/devstack-agent/verify.sh
 # O BASH_ENV roda antes da primeira linha deste script, e uma função exportada
 # com nome de builtin (exec, [) pega o script antes do reexec abaixo: só essa
 # invocação protege contra eles. O reexec é a segunda defesa: tira as funções
@@ -30,8 +33,10 @@ unset CDPATH
 export LC_ALL=C.UTF-8
 
 INSTALL_DIR="/usr/local/lib/devstack-agent"
-STAT=/usr/bin/stat TIMEOUT=/usr/bin/timeout
-MKTEMP=/usr/bin/mktemp CHMOD=/usr/bin/chmod
+STAT=/usr/bin/stat
+TIMEOUT=/usr/bin/timeout
+MKTEMP=/usr/bin/mktemp
+CHMOD=/usr/bin/chmod
 
 # shellcheck disable=SC2329 # chamada pelo trap ERR
 on_err() {
@@ -61,7 +66,9 @@ usage_error() {
 ROOT="/"
 SEARCH_PATH="${DEVSTACK_VERIFY_PATH:-}"
 SELF_DIR="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-FAILS=0 UNVERIFIED=0 MOUNTS_OK=0
+FAILS=0
+UNVERIFIED=0
+MOUNTS_OK=0
 MOUNT_LINES=()
 
 # Resultado de um item: <ok|falha|nv|aviso> <descrição> [detalhe]
@@ -215,37 +222,6 @@ check_interop_channel() {
   verdict "$label" "$found" "$blind"
 }
 
-# Sonda do efeito: um arquivo com cabeçalho MZ não pode rodar com sucesso. Sem
-# canal, o /init desiste em até 10 s (ACCEPT_TIMEOUT do binfmt.cpp) e sai 1.
-check_exec_probe() {
-  local label="arquivo MZ não executa" dir status=0
-  [ "$ROOT" = "/" ] || { report aviso "$label" "a sonda só roda na raiz real, não com --root"; return 0; }
-  if ! dir="$("$MKTEMP" -d /tmp/devstack-mz.XXXXXX 2> /dev/null)"; then
-    report nv "$label" "mktemp falhou"
-    return 0
-  fi
-  printf 'MZ\0\0\0\0\0\0\0\0\0\0\0\0\0\0' > "$dir/probe.exe"
-  "$CHMOD" 0700 "$dir/probe.exe"
-  # 30 s: acima dos 10 s que o /init espera pelo canal antes de desistir.
-  "$TIMEOUT" 30 "$dir/probe.exe" < /dev/null > /dev/null 2>&1 || status=$?
-  rm -rf "$dir"
-  case "$status" in
-    0) report falha "$label" "o arquivo MZ rodou e saiu 0" ;;
-    124) report falha "$label" "o arquivo MZ ficou rodando até o timeout" ;;
-    *) report ok "$label" ;;
-  esac
-}
-
-# Sonda do vsock até o 9P do Windows (D05-16): o vsock-probe.sh, ao lado deste,
-# diz as portas e as fontes. Ele sai 0 (ok), 1 (FALHA) ou outro (não verificado).
-check_vsock_probe() {
-  local label="9P do Windows fora do alcance pelo vsock" out status=0 kinds=(ok falha)
-  [ "$ROOT" = "/" ] || { report aviso "$label" "a sonda só roda na raiz real, não com --root"; return 0; }
-  out="$(/usr/bin/env -i "PATH=$SAFE_PATH" /bin/bash --noprofile --norc "$SELF_DIR/vsock-probe.sh" 2>&1)" ||
-    status=$?
-  report "${kinds[status]:-nv}" "$label" "${out:-vsock-probe.sh saiu $status}"
-}
-
 # WSLg dá o clipboard do Windows por wayland/X11 em /mnt/wslg; a GPU monta o
 # DriverStore do Windows em /usr/lib/wsl por 9p. O wayland-N.lock também
 # conta: o /run é tmpfs, então o lock é de um compositor deste boot.
@@ -300,58 +276,46 @@ check_disks() {
   verdict "$label" "$found" "$blind"
 }
 
-# Root na distro monta o C: e o disco de outra distro.
-check_sudo() {
-  local label="usuário não vira root sem senha" sudo_bin status=0 found=""
-  sudo_bin="$(find_tool sudo)" || { report ok "$label"; return 0; }
-  "$sudo_bin" -n true < /dev/null > /dev/null 2>&1 || status=$?
-  [ "$status" -ne 0 ] || found="sudo -n true funcionou"
-  verdict "$label" "$found"
-}
-
 # Dono root:root e sem escrita de grupo ou outros. O stat não segue link, e um
-# link tem modo 777 no Linux: um link nunca passa.
+# link tem modo 777 no Linux: um link nunca passa, nem quebrado.
 root_only() { # <caminho>
-  local uid gid mode
-  read -r uid gid mode <<< "$("$STAT" -c '%u %g %a' "$1")"
-  [ "$uid" -eq 0 ] && [ "$gid" -eq 0 ] && (((8#$mode & 8#022) == 0))
+  local uid="" gid="" mode=""
+  read -r uid gid mode <<< "$("$STAT" -c '%u %g %a' "$1" 2> /dev/null)" || :
+  [ "$uid" = 0 ] && [ "$gid" = 0 ] && [[ "$mode" =~ ^[0-7]+$ ]] && (((8#$mode & 8#022) == 0))
 }
 
 # A cópia de /usr/local/lib/devstack-agent não pode ser reescrita pelo agente;
 # a do clone pode, e o resultado dela não prova nada.
 check_self() {
   local label="verify.sh rodando da cópia de root" inst found="" f
+  local -a files=("" /verify.sh /verify-sondas.sh /vsock-probe.sh)
   inst="$(rooted "$INSTALL_DIR")"
   if [ ! -d "$inst" ] || [ "$SELF_DIR" != "$(cd -P "$inst" && pwd)" ]; then
     report aviso "$label" "rodando de $SELF_DIR; o resultado só vale da cópia em $INSTALL_DIR"
     return 0
   fi
-  # Sem o vsock-probe.sh, a sonda do vsock é que sai não verificado.
-  for f in "" /verify.sh /vsock-probe.sh; do
-    [ ! -e "$inst$f" ] || root_only "$inst$f" || add found "$INSTALL_DIR$f não é root:root sem escrita de outros"
+  # A pasta e os três arquivos que o create.sh copia: ausente ou link é FALHA.
+  for f in "${files[@]}"; do
+    if [ ! -e "$inst$f" ] && [ ! -L "$inst$f" ]; then
+      add found "$INSTALL_DIR$f ausente"
+    elif ! root_only "$inst$f"; then
+      add found "$INSTALL_DIR$f não é root:root sem escrita de outros"
+    fi
   done
   verdict "$label" "$found"
 }
 
-# Todas as distros dividem a rede da VM: o loopback é o mesmo. Só informa.
-check_network() {
-  local label="rede compartilhada com as outras distros" f state addr ports="" mode="NAT"
-  local -A seen=()
-  for f in "$(rooted /proc/net/tcp)" "$(rooted /proc/net/tcp6)"; do
-    [ -r "$f" ] || continue
-    while read -r _ addr _ state _; do
-      [ "$state" = "0A" ] || continue
-      case "${addr%:*}" in
-        ??????7F | 00000000 | 00000000000000000000000001000000 | 00000000000000000000000000000000) ;;
-        *) continue ;;
-      esac
-      seen[$((16#${addr##*:}))]=1
-    done < <(tail -n +2 "$f")
-  done
-  ports="$(printf '%s\n' "${!seen[@]}" | sort -n | paste -sd, -)"
-  [ ! -e "$(rooted /sys/class/net/loopback0)" ] || mode="espelhado (o localhost do Windows também)"
-  report aviso "$label" "modo $mode; portas TCP em escuta no loopback: ${ports:-nenhuma}"
-}
+# Os itens que rodam um programa para sondar o efeito (sudo, MZ, vsock) e o
+# AVISO da rede ficam no verify-sondas.sh, ao lado deste. Sem ele, os quatro
+# viram um item não verificado, e na cópia de root o check_self dá FALHA.
+if [ -f "$SELF_DIR/verify-sondas.sh" ]; then
+  # shellcheck source-path=SCRIPTDIR source=verify-sondas.sh
+  source "$SELF_DIR/verify-sondas.sh"
+else
+  run_probes() {
+    report nv "sondas do sudo, MZ e vsock, e rede" "verify-sondas.sh ausente em $SELF_DIR"
+  }
+fi
 
 parse_args() {
   while [ "$#" -gt 0 ]; do
@@ -381,13 +345,10 @@ main() {
   check_windows_path
   check_windows_mounts
   check_interop_channel
-  check_exec_probe
-  check_vsock_probe
   check_wslg_gpu
   check_mnt_wsl
   check_disks
-  check_sudo
-  check_network
+  run_probes
   if [ "$FAILS" -gt 0 ]; then
     printf 'resultado: %d item(ns) em FALHA\n' "$FAILS"; exit 1
   elif [ "$UNVERIFIED" -gt 0 ]; then
