@@ -14,7 +14,7 @@ Este ADR registra o que está na `main`: `scripts/wsl-ssh-sign.sh`, `scripts/wsl
 
 **Chave.** `ed25519-sk` gerada no token pelo `ssh-keygen.exe` do OpenSSH fixado, com `-O resident -O verify-required`: toque e PIN do token. O arquivo `id_ed25519_sk` do Windows é só um identificador e não assina sem o token. O `.github/allowed_signers` tem uma segunda chave, de reserva, num segundo token guardado offline; com o principal perdido, o operador aprova com a reserva e troca a chave perdida. Formato de cada linha: `<e-mail> namespaces="git" sk-ssh-ed25519@openssh.com AAAA...`.
 
-**OpenSSH do Windows fixado** em `scripts/wsl-ssh-sign.versions`, só atribuições `nome="valor"`, lidas linha a linha e nunca por `source`. Os valores abaixo são os de 2026-12-15; a fonte é o arquivo, e trocar a versão não pede ADR novo (veja Consequências):
+**OpenSSH do Windows fixado** em `scripts/wsl-ssh-sign.versions`, só atribuições `nome="valor"`, lidas linha a linha e nunca por `source`. Os valores abaixo são os de 2026-12-15; a fonte é o arquivo:
 
 | Chave | Valor |
 |---|---|
@@ -28,7 +28,7 @@ Este ADR registra o que está na `main`: `scripts/wsl-ssh-sign.sh`, `scripts/wsl
 O operador confere o SHA-256 do MSI antes de instalar (`docs/signing.md`). O script confere a versão pelo banner: o primeiro campo de `ssh.exe -V` da pasta fixada tem de ser igual a `openssh_banner`. O OpenSSH que vem com o Windows (`System32\OpenSSH`) não é usado.
 
 **`wsl-ssh-sign.sh` é o `gpg.ssh.program`.**
-- Só `-Y sign` vai ao Windows. Qualquer outra chamada (`verify`, `find-principals`, `check-novalidate`, `-l`) vai sem mudança ao `ssh-keygen` do Linux: o `git verify-commit` funciona no WSL e na CI sem o Windows.
+- Só `-Y sign` vai ao Windows. Qualquer outra chamada (`verify`, `find-principals`, `check-novalidate`, `-l`) vai sem mudança ao `ssh-keygen` do Linux: o `git verify-commit` funciona no WSL sem o Windows. Na CI o script não entra: o verificador fixa `gpg.ssh.program=ssh-keygen` (ADR 0017).
 - Para assinar: lê o `.versions`, confere a pasta e o banner, lê o `%TEMP%` do Windows por `cmd.exe`, cria nele uma pasta própria (`devstack-ssh-sign.XXXXXX`), copia a chave (e o par dela) e o conteúdo que o git entrega, converte os caminhos com `wslpath -w`, chama `ssh-keygen.exe -Y sign` e devolve o `.sig` ao lado do arquivo (sem os CR do Windows), ou no stdout quando o conteúdo veio do stdin. A pasta temporária é apagada no fim, com ou sem falha.
 - Sai com o código do `ssh-keygen.exe`, ou 2 quando nada foi assinado por erro de uso, de ambiente ou de versão (diz qual esperava e qual achou).
 - Com `user.signingkey` em forma `key::...`, o git passa `-U` e a chave precisa estar no `ssh-agent` do Windows; o caminho do arquivo é o recomendado.
@@ -49,7 +49,7 @@ O operador confere o SHA-256 do MSI antes de instalar (`docs/signing.md`). O scr
 
 - O agente, sem interop (ADR 0019), não chega ao `ssh-keygen.exe` nem ao token. O operador assina com toque, um commit por vez.
 - O código que assina e a lista de chaves aceitas mudam só quando o operador reinstala a partir da `main` conferida.
-- Trocar a versão do OpenSSH é mudar o `.versions` na `main` (caminho de governança), instalar o MSI novo e reinstalar.
+- Trocar a versão do OpenSSH passa por mudar o `.versions` na `main` (caminho de governança), instalar o MSI novo e reinstalar. Se isso pede também ADR novo está em aberto.
 - O conteúdo e o identificador da chave passam por uma pasta do `%TEMP%` do Windows durante a assinatura.
 
 ## Alternativas descartadas
@@ -62,3 +62,5 @@ O operador confere o SHA-256 do MSI antes de instalar (`docs/signing.md`). O scr
 ## Em aberto
 
 1. **Hash do OpenSSH instalado.** O `openssh_sha256` é do MSI e só é conferido à mão, antes da instalação. O script confere o banner do `ssh.exe`, não o binário do `ssh-keygen.exe`. (a) manter; (b) guardar no `.versions` o SHA-256 do `ssh-keygen.exe` instalado e conferi-lo a cada assinatura. **Recomendação:** (b): custa uma linha a mais no `.versions` e um hash por assinatura, e fecha um `ssh-keygen.exe` trocado na pasta com o mesmo banner. O risco de (a) é baixo, porque a pasta fica em `Program Files` e trocá-la pede administrador.
+2. **Trocar a versão do OpenSSH pede ADR novo?** (a) não: a decisão deste ADR é usar o OpenSSH do Windows fixado e conferido pelo banner, e o número mora no `.versions`, que é caminho de governança e só muda com aprovação assinada; (b) sim: cada troca ganha um ADR que substitui este. **Recomendação:** (a). Custo: a tabela acima envelhece e vale só como registro da data. O risco é uma troca de versão sem revisão de desenho, o que a assinatura do operador mitiga.
+3. **Divergência entre o escopo e o código: `commit -S --allow-empty` contra `commit-tree -S`.** O escopo descreve a aprovação como `git commit -S --allow-empty` no topo da branch; o `docs/signing.md` usa `git commit-tree -S "<branch>^{tree}" -p <branch>` a partir da `main` limpa. O resultado é o mesmo commit vazio, sem checkout da branch do PR, então nenhum hook nem arquivo do PR roda. **Manter o código e o doc;** o escopo é que deve passar a citar o `commit-tree`.
