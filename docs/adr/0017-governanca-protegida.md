@@ -37,7 +37,7 @@ Este ADR registra, depois do fato, o verificador que já está na `main`: `scrip
 
 **Configuração fora do repositório** (decidido pelo operador em 2026-12-15, D05-01). Sem ela o verificador roda, mas não bloqueia nada. O orquestrador prepara um passo a passo para o operador com:
 - o commit do `.github/allowed_signers` com a chave principal e a de reserva;
-- o ruleset da `main` com os checks obrigatórios `governance-verifier`, `terms-verifier` e `gate`, só merge commit, branch atualizada e a origem dos checks fixada no app do GitHub Actions, para um status publicado por outro token não satisfazer o check.
+- o ruleset da `main` com os checks obrigatórios `governance-verifier`, `terms-verifier` e `gate`, só merge commit e a origem dos checks fixada no app do GitHub Actions, para um status publicado por outro token não satisfazer o check.
 
 Quem liga é o operador, e só depois que a sonda do vsock passar ([ADR 0019](0019-distro-dos-agentes.md), D05-16). **Ainda não feito:** hoje o `.github/allowed_signers` não existe, o ruleset não está ligado e todo PR que toca governança sai `allowed-signers-ausente`.
 
@@ -82,7 +82,7 @@ Quem liga é o operador, e só depois que a sonda do vsock passar ([ADR 0019](00
    - (b) lista de códigos permitidos, na `main` em `scripts/governance/`, aceitos só com comentário de motivo na mesma linha; o resto pede ADR.
    - (c) aceitar qualquer código com comentário: o R3 deixa de valer para shell.
    - **Recomendação:** (b), começando só com o `SC2329`. Custo: manter a lista; risco: um código da lista usado para esconder outra coisa.
-2. **Branch atualizada ou fila de merge.** Exigir branch atualizada no ruleset ou usar fila de merge. **Recomendação:** branch atualizada. O `governance.yml` e o `ci.yml` não escutam `merge_group`, então na fila os checks obrigatórios ficariam pendentes; usar a fila pede mudar os dois workflows antes. O passo a passo do D05-01 já segue a recomendação; o item continua aberto até o operador decidir o D05-02.
+2. **Branch atualizada ou fila de merge.** Exigir branch atualizada no ruleset ou usar fila de merge. **Recomendação:** branch atualizada. O `governance.yml` e o `ci.yml` não escutam `merge_group`, então na fila os checks obrigatórios ficariam pendentes; usar a fila pede mudar os dois workflows antes. O passo a passo do D05-01 inclui esta opção quando o D05-02 for decidido.
 3. **Falsos positivos aceitos do R4:** `needs: [` de várias linhas com o `]` no nível das chaves do corpo do job, e `name:` de job com `\` em aspas duplas, saem `yaml-nao-suportado`. **Recomendação:** aceitar; o autor reescreve a linha (lista numa linha só ou em bloco, aspas simples). Ensinar o leitor amplia a superfície de desvio.
 4. **Head vazio.** O escopo fala em commit vazio assinado, e o verificador aceita qualquer head assinado. (a) manter: só o operador assina, e um commit dele com conteúdo também é dele; (b) exigir que a árvore do head seja a do pai: fecha o caso de o operador assinar sem querer um commit com conteúdo, ao custo de uma regra a mais. **Recomendação:** (a), com o fluxo do `docs/signing.md` (`git commit-tree -S` com a árvore do topo revisado), que já produz o commit vazio.
 5. **Divergências entre o escopo e o código**, uma por linha, com a recomendação de manter ou não o código:

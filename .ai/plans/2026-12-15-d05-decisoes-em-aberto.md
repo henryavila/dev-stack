@@ -14,7 +14,7 @@ Em todos, o operador escolheu a recomendação. Cada decisão está registrada n
 
 | # | ADR | Decisão do operador | Implementação |
 |---|---|---|---|
-| D05-01 | [0017](../../docs/adr/0017-governanca-protegida.md) | O orquestrador prepara um passo a passo para o operador: commit do `.github/allowed_signers` com a chave principal e a de reserva, e ruleset da `main` com os checks `governance-verifier`, `terms-verifier` e `gate` obrigatórios, só merge commit, branch atualizada e origem dos checks fixada no app do GitHub Actions. Quem liga é o operador, só depois que a sonda do D05-16 passar. | operador, depois da sonda |
+| D05-01 | [0017](../../docs/adr/0017-governanca-protegida.md) | O orquestrador prepara um passo a passo para o operador: commit do `.github/allowed_signers` com a chave principal e a de reserva, e ruleset da `main` com os checks `governance-verifier`, `terms-verifier` e `gate` obrigatórios, só merge commit e origem dos checks fixada no app do GitHub Actions. Quem liga é o operador, só depois que a sonda do D05-16 passar. | operador, depois da sonda |
 | D05-04 | [0016](../../docs/adr/0016-termos-proibidos.md) | O `terms-verifier` confere a árvore de cada commit de `base..head` do PR, não só a do head. | terms-verifier e pre-push |
 | D05-05 | [0016](../../docs/adr/0016-termos-proibidos.md) | O `pre-push` e o `terms-verifier` conferem também a mensagem de commit, a mensagem de tag anotada e o nome da ref, com a mesma saída sem termo. | terms-verifier e pre-push |
 | D05-06 | [0017](../../docs/adr/0017-governanca-protegida.md) | A pasta `.ai/memory/` inteira vira caminho de governança. | check-governance |
