@@ -23,6 +23,7 @@ terms_repo() { # [sem-hooks]
   new_repo
   cp -R "$SCRIPT_DIR/hooks" "$REPO/scripts/hooks"
   cp "$SCRIPT_DIR/install-hooks.sh" "$SCRIPT_DIR/check-terms.sh" "$REPO/scripts/"
+  cp -R "$SCRIPT_DIR/terms" "$REPO/scripts/terms"
   echo limpo > "$REPO/LEIA"
   commit_all base > /dev/null || return 1
   new_dir BARE
@@ -296,7 +297,7 @@ case_push_mensagem() {
   [[ "$STATUS" -eq 0 ]] || return 1
   RUIM="$(git -C "$REPO" rev-parse --short HEAD)"
   tgit push -q "$BARE" HEAD:refs/heads/main
-  push_refused "commit $RUIM: mensagem:1: termo proibido"
+  push_refused "commit $RUIM (mensagem):1: termo proibido"
 }
 
 # D05-05: termo só no nome da ref remota; o commit está limpo.
@@ -313,7 +314,33 @@ case_push_mensagem_tag() {
   "${GIT[@]}" -C "$REPO" tag -a -m "nota $TERM_X" v1 || return 1
   t="$(git -C "$REPO" rev-parse --short v1)"
   tgit push -q "$BARE" refs/tags/v1
-  push_refused "tag $t: mensagem:1: termo proibido"
+  push_refused "tag $t (mensagem):1: termo proibido"
+}
+
+# F4: o xtrace herdado pelo SHELLOPTS não mostra o nome da ref.
+case_push_xtrace() {
+  terms_repo || return 1
+  STATUS=0
+  OUT="$(cd "$REPO" && env SHELLOPTS=xtrace FORBIDDEN_TERMS="$TERM_X" \
+    "${GIT[@]}" push -q "$BARE" "HEAD:refs/heads/x-$TERM_X" 2>&1)" || STATUS=$?
+  # O xtrace estava ligado: o hook mostra a própria primeira linha.
+  [[ "$OUT" == *"+ set +"* ]] &&
+    push_refused "nome de ref oculto (registro 1): nome contém termo proibido"
+}
+
+# F5: um enxerto (git replace --graft) que pula o commit com termo não o tira
+# do push: o push leva o histórico real.
+case_push_graft() {
+  terms_repo sem-hooks || return 1
+  echo "$TERM_X" >> "$REPO/LEIA"
+  commit_all ruim > /dev/null || return 1
+  RUIM="$(git -C "$REPO" rev-parse --short HEAD)"
+  echo limpo > "$REPO/LEIA"
+  commit_all correcao > /dev/null || return 1
+  git -C "$REPO" replace --graft HEAD HEAD~2 || return 1
+  install_hooks || return 1
+  tgit push -q "$BARE" HEAD:refs/heads/main
+  push_refused
 }
 
 case_commit_a; report "pre-commit recusa termo que entra por commit -a" $?
@@ -332,4 +359,6 @@ case_push_tag_anotada; report "pre-push confere tag anotada pelo commit" $?
 case_push_mensagem; report "pre-push recusa termo só na mensagem de commit, com outra caixa" $?
 case_push_nome_ref; report "pre-push recusa termo só no nome da ref" $?
 case_push_mensagem_tag; report "pre-push recusa termo só na mensagem de tag anotada" $?
+case_push_xtrace; report "pre-push com SHELLOPTS=xtrace não mostra o nome da ref" $?
+case_push_graft; report "pre-push confere o commit que um enxerto esconde" $?
 finish

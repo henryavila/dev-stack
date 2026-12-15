@@ -1,13 +1,19 @@
 #!/usr/bin/env bash
 # Hook do git (core.hooksPath = scripts/hooks, por scripts/install-hooks.sh).
-# Confere os termos proibidos no que o push leva ao remoto: a árvore e a
-# mensagem de cada commit novo (o gate só vê o índice atual, e um commit de
-# correção por cima esconderia o termo que o histórico leva), a mensagem de
-# cada tag anotada e o nome de cada ref (ADR 0016). Depois chama o gate, o
+# Confere os termos proibidos no que o push leva ao remoto: a árvore, os
+# cabeçalhos e a mensagem de cada commit novo (o gate só vê o índice atual, e
+# um commit de correção por cima esconderia o termo que o histórico leva), os
+# de cada tag anotada e o nome de cada ref (ADR 0016). Depois chama o gate, o
 # mesmo comando que a CI roda (a CI acrescenta --ci). Sai com o pior código:
 # 2, depois 1, depois 0.
+# Antes de tudo: o xtrace herdado (SHELLOPTS) mostraria o nome da ref, que
+# pode conter o termo.
+set +xv
 set -euo pipefail
 unset CDPATH
+# Um objeto de refs/replace/ (git replace, --graft) não muda a lista de
+# commits do push: o push leva os objetos reais.
+export GIT_NO_REPLACE_OBJECTS=1
 # O git exporta GIT_DIR e GIT_INDEX_FILE para o hook (absolutos numa worktree
 # ligada); os testes que o gate roda criam repositórios próprios e não podem
 # herdá-los.
