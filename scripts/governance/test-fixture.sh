@@ -16,6 +16,9 @@ REPO="" BASE="" HEAD="" OUT="" ERR="" STATUS=0 FAILED=0
 # depende de estado que o subshell perderia.
 SUITE_TMP="$(mktemp -d)"
 trap 'rm -rf "$SUITE_TMP"' EXIT
+# Sem o core.excludesFile padrão ($XDG_CONFIG_HOME/git/ignore) do usuário:
+# um .opencode/ ignorado lá sumiria do commit da fixture.
+export XDG_CONFIG_HOME="$SUITE_TMP"
 
 new_tmp() {
   mktemp -d "$SUITE_TMP/d.XXXXXX"
