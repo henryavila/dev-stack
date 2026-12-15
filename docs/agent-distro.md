@@ -52,7 +52,7 @@ Cada item sai `ok`, `FALHA`, `não verificado` ou `AVISO`. O código é 1 se alg
 | Item | FALHA quando |
 |---|---|
 | cópia de root | o próprio `verify.sh` roda de `/usr/local/lib/devstack-agent` e ele ou a pasta não são root:root sem escrita de grupo e outros. Rodar de outro lugar dá `AVISO`. |
-| `wsl.exe`, `cmd.exe` | estão num diretório do `PATH` de quem chamou ou de `/usr/sbin:/usr/bin:/sbin:/bin`. Na invocação do passo 3, o `PATH` de quem chamou é o fixo do `env -i`, não o do shell de login do agente: o item vê só os diretórios fixos. |
+| `wsl.exe`, `cmd.exe` | estão num diretório do `PATH` de quem chamou (o de antes do reexec, ou o de `--path`). Os diretórios fixos não entram por conta própria, e com `PATH` vazio nada é procurado. Na invocação do passo 3, o `PATH` de quem chamou é o fixo do `env -i` (`/usr/sbin:/usr/bin:/sbin:/bin`), não o do shell de login do agente: ali o item vê só os diretórios fixos. |
 | PATH do Windows | o `[interop] appendWindowsPath` do `/etc/wsl.conf` não é `false` (ou `0`). Sem a chave, o WSL usa `true` e põe o `PATH` do Windows no `PATH` de login do agente. `/etc/wsl.conf` ilegível dá `não verificado`. |
 | unidades do Windows | `/mnt/c` existe, ou há montagem `drvfs`, 9p com `aname=drvfs`, `virtiofs` das etiquetas `drvfs`/`drvfsa` ou com dispositivo que é letra de unidade |
 | canal de interop | `WSL_INTEROP` está definido, ou existe socket de sessão `/run/WSL/<pid>_interop` além do `1_interop` do init (com systemd, o `1_interop` é um link para o socket do init) |

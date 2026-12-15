@@ -34,7 +34,7 @@ Cada item sai `ok`, `FALHA`, `não verificado` ou `AVISO`; o código é 0 (tudo 
 | Item | FALHA quando |
 |---|---|
 | cópia de root | a pasta ou o script não são root:root sem escrita de grupo e outros (rodar de outro lugar dá AVISO) |
-| `wsl.exe`, `cmd.exe` | estão no `PATH` de quem chamou ou nos diretórios fixos |
+| `wsl.exe`, `cmd.exe` | estão no `PATH` de quem chamou (o de antes do reexec, ou o de `--path`); os diretórios fixos não são procurados por conta própria. Na invocação acima esse `PATH` é o fixo do `env -i` |
 | PATH do Windows | `[interop] appendWindowsPath` não é `false`/`0`, lido como o WSL lê (vale a primeira ocorrência) |
 | unidades do Windows | `/mnt/c` existe, ou há montagem `drvfs`, 9P com `aname=drvfs`, `virtiofs` `drvfs`/`drvfsa` ou dispositivo com letra |
 | canal de interop | `WSL_INTEROP` definido, ou socket `/run/WSL/<pid>_interop` além do `1_interop` do init |
@@ -52,6 +52,7 @@ A rede só gera AVISO: as portas TCP em escuta no loopback e se o modo parece es
 - `scripts/agent-distro_verify_test.sh`: cada item do verify sobre uma raiz falsa (`--root`), e que ele não chama nenhum `gh`.
 - `scripts/agent-distro_verify_env_test.sh`: ambiente hostil (`BASH_ENV`, funções exportadas, `PATH` falso, marcador forjado, reexec que falha), cópia de root e sonda MZ, em namespace de usuário.
 - Nenhuma suíte chama o WSL nem o GitHub. O gate roda as três (ADR 0014). O aceite real (de dentro da distro, `wsl.exe` e `/mnt/c` não existem) é o `verify.sh` saindo 0 na distro criada, conferido pelo operador.
+- O item do aceite do D03 "nenhum arquivo do operador é legível" é coberto **de forma indireta**. Nenhum item tenta ler um arquivo do operador. O `verify.sh` prova que os caminhos conhecidos até esses arquivos estão fechados: sem unidade do Windows montada nem `/mnt/c`; sem canal de interop (nada roda no Windows); discos das outras distros ilegíveis; `/mnt/wsl` sem diretório atravessável; e sem sudo (root montaria o `C:` e os discos). O que fica fora desses caminhos está em "Não provado", no Em aberto.
 
 ## Consequências
 
@@ -69,10 +70,13 @@ A rede só gera AVISO: as portas TCP em escuta no loopback e se o modo parece es
 
 ## Em aberto
 
-1. **O que não foi provado no D03B.** O operador decide se algum item pede trabalho antes do ruleset:
+1. **Não provado pelo cartão da distro do D03.** O operador decide se algum item pede trabalho antes do ruleset:
+   - **leitura direta de arquivo do operador:** a cobertura do aceite é indireta (Como é verificado). Um caminho até os arquivos do operador que não seja um dos fechados ali não é detectado;
+   - **rede:** serviços em `127.0.0.1` e sockets unix abstratos da distro de trabalho continuam alcançáveis, e o `verify.sh` só os lista em AVISO;
    - **vsock até o 9P do Windows:** com o automount desligado, não foi provado que um processo da distro não alcança, pelo vsock da VM, o servidor 9P que o Windows usa para servir o `drvfs`. A revisão apontou isso como possível falha de desenho;
    - **NAT:** não foi provado o que a distro alcança do host Windows pela rede no modo NAT;
    - **OSC 52:** um processo com terminal pode mandar ao Windows Terminal a sequência que escreve no clipboard do Windows; não foi medido;
    - **OOBE do Ubuntu:** não foi provado como o assistente da primeira abertura da imagem se comporta numa distro criada com `--no-launch` e preparada pelo `setup.sh`.
    - **Recomendação:** provar o vsock antes de ligar o ruleset, com uma sonda no `verify.sh` que tenta conectar à porta do 9P; se conectar, o desenho muda (por exemplo, rodar os agentes noutra VM). Os outros três podem ficar registrados como limite aceito, por exporem menos (rede local, escrita no clipboard, configuração da primeira abertura).
 2. **Dependência das suítes de `unshare -r`.** A suíte do ambiente precisa de user namespace sem privilégio (`unshare -r`, `unshare -rmn`, `--map-user`, `--map-group`) e de `binfmt_misc` por namespace (kernel 6.7 ou mais novo). Num host com `apparmor_restrict_unprivileged_userns=1`, como o Ubuntu 24.04 padrão, ou com kernel mais velho, ela falha dizendo o que falta. (a) manter a falha, que é honesta, e garantir esse ambiente no host da CI; (b) marcar esses casos como "não verificado" (código 2) fora desse ambiente. **Recomendação:** (a), com o ambiente da CI definido junto com as opções de namespace do D04 (ADR 0003 e ADR 0012). O custo é configurar o runner; o risco de (b) é a prova da sonda e da cópia de root nunca rodar.
+3. **Onde o `verify.sh` procura o `wsl.exe` e o `cmd.exe`.** Hoje só no `PATH` de quem chamou. Com `PATH` vazio nada é procurado e o item sai `ok`; chamado com um `PATH` sem os diretórios fixos, um `wsl.exe` em `/usr/bin` passaria. A invocação documentada passa o `PATH` fixo, então o caso só aparece fora dela. (a) manter; (b) procurar sempre na união do `PATH` de quem chamou com `/usr/sbin:/usr/bin:/sbin:/bin`, com `PATH` vazio contando como só os fixos. **Recomendação:** (b): custa poucas linhas e um caso de teste, e o item passa a valer em qualquer invocação. Não há risco novo, porque só aumenta o que é procurado.

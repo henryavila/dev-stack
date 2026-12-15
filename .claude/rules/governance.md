@@ -4,7 +4,9 @@ paths:
   - "scripts/check-governance*"
   - "scripts/governance/**"
   - "scripts/wsl-ssh-sign*"
-  - "scripts/agent-distro/**"
+  - "scripts/agent-distro*"
+  - "docs/signing.md"
+  - "docs/agent-distro.md"
 ---
 
 # Governança, assinatura e distro dos agentes
