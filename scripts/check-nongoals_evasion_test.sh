@@ -56,8 +56,11 @@ case_testdata_compilado() {
   printf 'module example.test/x\n\ngo 1.27\n\nreplace github.com/foo/bar => ./testdata/x\n' | put go.mod
   printf 'module github.com/foo/bar\n\ngo 1.27\n' | put testdata/x/go.mod
   printf 'package x\n\nimport _ "github.com/gliderlabs/ssh"\n' | put testdata/x/x.go
+  printf 'package a\n\nimport _ "example.test/x/internal/testdata/j"\n' | put a/a_test.go
+  printf 'package j\n\nimport _ "github.com/pkg/sftp"\n' | put internal/testdata/j/j.go
   run_check
-  expect_hits "$(hit internal/testdata/k/k.go:3 NG-container import github.com/moby/moby/client)" \
+  expect_hits "$(hit internal/testdata/j/j.go:3 NG-fleet import github.com/pkg/sftp)" \
+    "$(hit internal/testdata/k/k.go:3 NG-container import github.com/moby/moby/client)" \
     "$(hit testdata/x/x.go:3 NG-fleet import github.com/gliderlabs/ssh)"
 }
 
@@ -108,6 +111,8 @@ case_literal_vizinhos() {
 package x
 
 // run("docker") só em comentário
+/* run("podman")
+   run("kubectl") */ func h() { run(/* "nerdctl" */ "x") }
 func f() { run("sshd", "docker ps", "dockerd", "/usr/sbin/sshd") } // "podman"
 func run(s ...string) {}
 EOF
@@ -186,6 +191,15 @@ case_repeticao_e_controle() {
   expect_hits "$(hit 'a/x?y.go:3' NG-container literal docker)"
 }
 
+# A saída sai em ordem de caminho, não na ordem de dependência do go list.
+case_ordem() {
+  new_module
+  printf 'package a\n\nimport _ "example.test/x/z"\n\nvar s = "docker"\n' | put a/a.go
+  printf 'package z\n\nvar s = "podman"\n' | put z/z.go
+  run_check
+  expect_hits "$(hit a/a.go:5 NG-container literal docker)" "$(hit z/z.go:3 NG-container literal podman)"
+}
+
 case_framework_palavra; report "framework como palavra, camelCase e sigla (F08)" $?
 case_import_formas_raras; report "F03 formas raras de import" $?
 case_testdata_compilado; report "F01 testdata compilado" $?
@@ -198,6 +212,7 @@ case_gomod; report "F05 require e replace do go.mod" $?
 case_testdata_solto; report "módulo de testdata/ solto não conta" $?
 case_erro_tolerado; report "erro de build constraint não sai 2" $?
 case_repeticao_e_controle; report "achado repetido sai uma vez; controle vira ?" $?
+case_ordem; report "saída em ordem de caminho" $?
 
 if [ "$FAILED" -ne 0 ]; then
   exit 1
