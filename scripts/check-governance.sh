@@ -294,7 +294,7 @@ rule_homonym() {
   local files f c ids names line unsupported i out
   local -A changed=()
   for i in "${!RAW_PATH[@]}"; do
-    [ "${RAW_STATUS[i]}" = D ] || changed["${RAW_PATH[i]}"]=1
+    changed["${RAW_PATH[i]}"]=1
   done
   files="$(workflows_at "$MERGED")"
   while IFS= read -r f; do
