@@ -83,21 +83,26 @@ EOF
 
 # Runtimes, construtores e clusters locais de container contam como
 # literal, pelo basename; vizinhos com o nome dentro de outra palavra, não.
+# kind fica fora da tabela: é nome comum de campo (json:"kind").
 case_literal_container_mais() {
   new_module
   put a/a.go <<'EOF'
 package a
 
 var a = []string{"runc", "/usr/bin/buildah", "ctr images ls", "minikube.exe"}
-var b = []string{"kind create cluster", "k3s", "k3d"}
-var c = []string{"kindle", "ctrl", "crun", "runcx", "kinder", "k3sup", "k3", "buildah2"}
+var b = []string{"k3s", "k3d"}
+var c = []string{"kindle", "ctrl", "crun", "runcx", "k3sup", "k3", "buildah2"}
+var d = []string{"kind", "kind create cluster"}
+
+type T struct {
+	Kind string `json:"kind" toml:"kind"`
+}
 EOF
   run_check
   expect_hits "$(hit a/a.go:3 NG-container literal runc)" \
     "$(hit a/a.go:3 NG-container literal buildah /usr/bin/buildah)" \
     "$(hit a/a.go:3 NG-container literal ctr 'ctr images ls')" \
     "$(hit a/a.go:3 NG-container literal minikube minikube.exe)" \
-    "$(hit a/a.go:4 NG-container literal kind 'kind create cluster')" \
     "$(hit a/a.go:4 NG-container literal k3s)" \
     "$(hit a/a.go:4 NG-container literal k3d)"
 }
@@ -231,7 +236,7 @@ EOF
 case_literal; report "F04/F06 literal, basename e declaração indentada" $?
 case_literal_vizinhos; report "literal em comentário ou vizinho passa" $?
 case_literal_palavras; report "F04 palavra, basename, .exe, .sock e escape" $?
-case_literal_container_mais; report "runc, buildah, ctr, minikube, kind, k3s e k3d contam" $?
+case_literal_container_mais; report "runc, buildah, ctr, minikube, k3s e k3d contam; kind não" $?
 case_cgo_e_generate; report "preâmbulo cgo e go:generate são lidos" $?
 case_cgo_pkg_config; report "toolkit de GUI no #cgo pkg-config conta" $?
 case_string_sem_fim; report "string sem fim é lida" $?
