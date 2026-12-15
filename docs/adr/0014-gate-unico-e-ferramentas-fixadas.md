@@ -1,0 +1,78 @@
+# 0014. Gate único e ferramentas fixadas
+
+- **Status:** Proposto (2026-12-15)
+- **Substitui:** nenhum
+- **Origem:** escopo v2 (seções: Qualidade e governança, Governança protegida (AP-9), Marcos M0 D01; decisões do operador: n.º 19)
+
+## Contexto
+
+No mesh, o hook local, a CI e o que o agente rodava à mão eram coisas diferentes. Um passo podia passar num lugar e falhar no outro, e o "verde" não dizia o que tinha sido conferido. Ferramenta sem versão fixada muda o resultado sozinha: um lint novo acusa o que ontem passava, ou deixa de acusar. E o caminho mais curto para um gate vermelho era afrouxá-lo (AP-9).
+
+Este ADR registra, depois do fato, o gate que já está na `main`.
+
+## Decisão
+
+**Um comando só.** `bash scripts/gate.sh` é o gate inteiro. O `pre-commit` e o `pre-push` (`scripts/hooks/`) o chamam sem argumentos. A CI (`.github/workflows/ci.yml`, job `gate`, em `push` para a `main` e em `pull_request`) roda `bash scripts/tools.sh` e depois `bash scripts/gate.sh --ci`. O `scripts/install-hooks.sh` aponta o `core.hooksPath` do clone para `scripts/hooks`.
+
+**Passos, nesta ordem.** Todos rodam, mesmo que um falhe:
+
+| Passo | O que faz |
+|---|---|
+| `check-terms`, `check-limits`, `check-coverage`, `check-nongoals` | os verificadores de `scripts/` (ADRs 0016, 0015 e 0020) |
+| `shellcheck` | com `--norc`, sobre todo `.sh` rastreado, todo `scripts/hooks/*` e todo arquivo com shebang de `sh`, `bash`, `dash` ou `ksh` |
+| testes de scripts | cada `scripts/*_test.sh` da raiz de `scripts/` |
+| pacotes permitidos | a pasta de cada `.go` rastreado (fora de `testdata/`) precisa ser uma raiz de `scripts/gate-packages.txt` ou ficar abaixo dela; `*` casa qualquer nome |
+| arquivos Go fora do build | `.go` rastreado (fora de `testdata/`) que não entra em `GoFiles`, `CgoFiles`, `TestGoFiles` nem `XTestGoFiles` do `go list` de nenhum GOOS é achado |
+| `go vet` | para GOOS `linux`, `darwin` e `windows` |
+| `go test ./...` | só no sistema nativo |
+| `golangci-lint run` | com `.golangci.yml`, para GOOS `linux`, `darwin` e `windows` |
+
+**Códigos de saída.** Cada passo sai 0 (passou), 1 (achou violação) ou outro código (incompleto). O gate sai 2 se algum passo saiu com código fora de 0 e 1, ou se faltou verificador, ferramenta, `go.mod` ou `.golangci.yml`; senão 1 se algum achou violação; senão 0. Fora da raiz de um repositório git, sai 2 sem verificar nada. O gate não escreve no repositório.
+
+**Ambiente fixo.** O gate apaga `GOOS` e `GOARCH` do chamador e exporta `GOTOOLCHAIN=local`, `GOFLAGS=''`, `GOENV=off`, `GOWORK=off`, com `.tools/bin` na frente do `PATH`. Também apaga as variáveis `GIT_*` que o git exporta dentro de um hook, para os testes de `scripts/` não agirem sobre o repositório.
+
+**Ferramentas fixadas.** `scripts/tools.versions` é a única fonte, com versão, arquivo, URL e SHA-256 de cada uma, para `linux-amd64`:
+
+| Ferramenta | Versão | Uso |
+|---|---|---|
+| Go | 1.27.5 | toolchain (o `go.mod` declara `go 1.27.5`) |
+| golangci-lint | 2.16.0 | lint de Go |
+| shellcheck | 0.12.0 | lint de shell |
+| shfmt | 3.15.0 | parser de `.sh` do `check-limits` (não formata nada) |
+
+O `scripts/tools.sh` baixa para `.tools/` (fora do git) e confere o SHA-256 de cada arquivo antes de extrair, inclusive o que já estava no cache. Hash diferente apaga o arquivo e sai 1. Host que não é Linux x86_64, arquivo de versões ausente ou declaração incompleta saem 2, antes de qualquer efeito. Variáveis do ambiente com os mesmos nomes das chaves são apagadas antes de ler o arquivo. As actions da CI são fixadas por SHA de commit.
+
+**Lint de Go.** `.golangci.yml` no formato v2: o conjunto `standard` mais `depguard`, `dupl` (limiar 150), `funlen` (ADR 0015) e `nolintlint` com `require-specific` e `require-explanation`. Todo `//nolint` nomeia o linter e diz o motivo; a exigência de ADR para cada um fica com o verificador de governança (ADR 0017). Só o cabeçalho canônico de gerado exclui um arquivo (`generated: strict`). Sem teto de achados (`max-issues-per-linter: 0`, `max-same-issues: 0`). As regras do `depguard` e a lista de pacotes permitidos seguem a tabela de dependência do ADR 0002; um pacote novo muda `scripts/gate-packages.txt` no mesmo commit do ADR que o cria.
+
+**`--ci`.** Pula só o `check-terms`, que na CI roda no job `terms-verifier` pelo `pull_request_target`, com o verificador da `main` e o segredo da lista (ADR 0016). O job `gate` roda código do PR e não recebe segredo. `--ci` só é aceito com `GITHUB_ACTIONS=true`; fora disso o gate sai 2. Os hooks nunca passam `--ci`. Flag desconhecida sai 2.
+
+## Como é verificado
+
+- `scripts/gate_test.sh`: códigos 0, 1 e 2, verificador ou ferramenta ausente, falha que não para os outros passos, `--ci` só na CI e só sem o `check-terms`, `ci.yml` sem o segredo, shellcheck com `--norc`, hook sem extensão e shebang, pacotes permitidos.
+- `scripts/gate-go_test.sh`: `funlen`, `nolintlint`, `dupl`, `depguard`, gerado, `GOFLAGS`, `GOENV` e `go.work` do chamador ignorados, os três GOOS, `.go` fora do build, `go.mod` e `.golangci.yml` ausentes, `go list` que falha, sem teto de achados.
+- `scripts/tools_test.sh` (hash errado, cache adulterado, plataforma, declaração incompleta, link quebrado) e `scripts/hooks_test.sh` (os hooks chamam o gate sem argumento e sem `GIT_*`).
+- O verificador de governança (ADR 0017) recusa PR que tire uma linha de comando do `gate.sh`, apague um hook ou um job, ou acrescente exclusão ao `.golangci.yml` sem ADR novo.
+
+## Consequências
+
+- O hook, a CI e o agente rodam o mesmo comando e veem o mesmo resultado, salvo o `check-terms`, que na CI muda de job.
+- Trocar uma versão é mudar `scripts/tools.versions`, com o SHA-256 novo, num PR de governança.
+- O gate só roda completo num host Linux x86_64: em outro, as ferramentas faltam e ele sai 2. O `check-coverage` ainda exige compilador C (ADR 0015).
+- O `go test` roda só no GOOS nativo. Os outros GOOS passam por `go vet` e `golangci-lint`, sem executar teste.
+- O gate roda todos os passos sempre: fica lento à medida que os testes de scripts crescem.
+
+## Alternativas descartadas
+
+- **Um script por contexto (hook, CI).** É o desvio do mesh: dois "verdes" que não conferem a mesma coisa.
+- **Ferramentas do `PATH` do sistema.** A versão muda com a máquina e com o tempo; o resultado deixa de ser reproduzível.
+- **Parar no primeiro passo vermelho.** Esconde os outros achados e obriga a rodar o gate várias vezes.
+- **`check-terms` no job `gate` da CI.** O job roda código do PR; dar a ele o segredo da lista permitiria a um PR vazá-la.
+
+## Em aberto
+
+1. **Imagem do runner sem versão.** O job `gate` usa `runs-on: ubuntu-latest`, que muda sozinha; os jobs do `governance.yml` fixam `ubuntu-24.04`. O git, o bash, o awk e o compilador C do gate vêm dessa imagem.
+   - Opção A, fixar `ubuntu-24.04` no `ci.yml` (recomendada): custo de uma linha; o risco é a imagem envelhecer e a troca virar PR explícito.
+   - Opção B, manter `ubuntu-latest`: sem custo agora; o risco é a CI mudar de resultado sem commit.
+2. **Lints do D01 que ainda não existem.** O escopo pede no gate os lints de plataforma, caminho absoluto, segredo, AP-2, AP-5, AP-14 e assert de texto. Nenhum está no `.golangci.yml` nem em `scripts/`.
+   - Opção A, um cartão próprio que os entrega com fixtures negativas junto com o esqueleto do D06 (recomendada): o código Go nasce já sob os lints; custa um cartão a mais no M0.
+   - Opção B, cada lint chega com o primeiro código que ele vigia: menos trabalho agora; o risco é o código nascer fora da regra e o lint chegar com dívida.
