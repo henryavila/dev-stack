@@ -154,10 +154,12 @@ check_package() {
 }
 
 # Grava em $list_tmp um pacote por linha de ./$1/...: caminho de importação,
-# pasta, número de .go de produção e de teste, separados por tab.
+# número de .go de produção, de teste e de teste externo, E quando o go
+# acusou erro, e a pasta, separados por 0x1f (separador que não é espaço, para
+# campo vazio não sumir no read).
 list_packages() {
   local status=0
-  "$GO" list -e -f '{{.ImportPath}}{{"\t"}}{{.Dir}}{{"\t"}}{{len .GoFiles}}{{"\t"}}{{len .TestGoFiles}}{{"\t"}}{{len .XTestGoFiles}}' \
+  "$GO" list -e -f '{{.ImportPath}}{{"\x1f"}}{{len .GoFiles}}{{"\x1f"}}{{len .TestGoFiles}}{{"\x1f"}}{{len .XTestGoFiles}}{{"\x1f"}}{{if .Error}}E{{end}}{{"\x1f"}}{{.Dir}}' \
     "./$1/..." > "$list_tmp" 2> "$log_tmp" || status=$?
   if [ "$status" -ne 0 ]; then
     cat "$log_tmp" >&2
@@ -167,10 +169,17 @@ list_packages() {
 
 # Mede os pacotes da pasta $1 da lista, a partir da raiz $2.
 check_root() {
-  local root_dir="$1" root="$2" pkg dir src test xtest label found=0
+  local root_dir="$1" root="$2" pkg dir src test xtest err label found=0
   list_packages "$root_dir"
-  while IFS=$'\t' read -r pkg dir src test xtest; do
-    [ -n "$pkg" ] && [ "$src" -gt 0 ] || continue
+  while IFS=$'\x1f' read -r pkg src test xtest err dir; do
+    [ -n "$pkg" ] || continue
+    # Erro sem arquivo de produção é o go sem conseguir ler a pasta (padrão
+    # fora do módulo, go.mod aninhado): nada foi medido.
+    if [ -n "$err" ] && [ "$src" -eq 0 ]; then
+      "$GO" list "$pkg" >&2 || :
+      fail_closed "go list não conseguiu ler $root_dir"
+    fi
+    [ "$src" -gt 0 ] || continue
     found=1
     label="$pkg"
     case "$dir" in
