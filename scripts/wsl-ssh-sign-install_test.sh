@@ -137,6 +137,37 @@ case_pr_nao_roda() { # <dir>
   [[ "$calls" == "sign" ]] || { echo "a aprovação não passou pelo ssh-keygen.exe: '$calls'"; return 1; }
 }
 
+# O fluxo do docs/signing.md: aprovar com `git commit-tree -S` sobre o topo do
+# PR, sem checkout. Nem o script nem hooks do PR rodam, mesmo com o clone
+# apontando core.hooksPath para uma pasta versionada.
+case_aprova_sem_checkout() { # <dir>
+  local dir=$1 work="$1/work" aprov
+  setup_fakes "$dir"
+  use_real_exe "$dir" || return 1
+  make_key "$dir" chave || return 1
+  make_clone "$dir" "op@example.invalid namespaces=\"git\" $(cat "$dir/home/chave.pub")" || return 1
+  git -C "$work" switch -q -c pr && mkdir -p "$work/.githooks" || return 1
+  printf '#!/usr/bin/env bash\ntouch "%s/PR-CODE-RAN"\nexec ssh-keygen "$@"\n' "$dir" >"$work/scripts/wsl-ssh-sign.sh"
+  printf '#!/usr/bin/env bash\ntouch "%s/PR-HOOK-RAN"\n' "$dir" | tee "$work/.githooks/pre-commit" >"$work/.githooks/commit-msg"
+  chmod +x "$work/.githooks/"*
+  git -C "$work" add -A && git -C "$work" commit -q -m pr && git -C "$work" push -q "$dir/origin.git" pr 2>/dev/null ||
+    return 1
+  aprov="$(
+    export PATH="$dir/fakebin:$SAFE_PATH"
+    cd "$dir/clone" || exit 1
+    git config core.hooksPath .githooks
+    bash <(git show origin/main:scripts/wsl-ssh-sign-install.sh) --apply-git-config >/dev/null || exit 1
+    git config --global user.signingkey "$dir/home/chave"
+    git fetch -q origin || exit 1
+    aprov="$(git commit-tree -S "origin/pr^{tree}" -p origin/pr -m "aprova: pr")" || exit 1
+    git verify-commit "$aprov" 2>/dev/null || exit 1
+    git push -q origin "$aprov:refs/heads/pr" 2>/dev/null || exit 1
+    printf '%s' "$aprov"
+  )" || { echo "fluxo de aprovação falhou"; return 1; }
+  [[ "$(git -C "$dir/origin.git" rev-parse pr)" == "$aprov" ]] || { echo "o topo do PR não é a aprovação"; return 1; }
+  [[ ! -e "$dir/PR-CODE-RAN" && ! -e "$dir/PR-HOOK-RAN" ]] || { echo "código do PR rodou no host"; return 1; }
+}
+
 tmp="$(mktemp -d)"
 ( trap 'rm -rf "$tmp"' EXIT; case_ref_inexistente "$tmp" )
 report "ref inexistente sai 2 sem criar nada" $?
@@ -152,5 +183,8 @@ report "destino dentro de repositório git sai 2" $?
 tmp="$(mktemp -d)"
 ( trap 'rm -rf "$tmp"' EXIT; case_pr_nao_roda "$tmp" )
 report "aprovar a branch de um PR não roda o script nem aceita a chave do PR" $?
+tmp="$(mktemp -d)"
+( trap 'rm -rf "$tmp"' EXIT; case_aprova_sem_checkout "$tmp" )
+report "aprovar por commit-tree -S sem checkout não roda script nem hook do PR" $?
 
 exit $((FAILED > 0))
