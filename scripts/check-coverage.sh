@@ -8,6 +8,9 @@
 #     quando é symlink; testdata, _* e .* ficam fora, como no go); para cada
 #     um com .go que não é teste, roda `go test -coverprofile` e exige
 #     cobertura >= 90,0%;
+#   - .go com cgo conta como código; pasta com .go de produção que o go list
+#     não dá como pacote (o build exclui todos no linux) é achado, porque a
+#     cobertura dela não é medida;
 #   - pacote sem arquivo de teste conta como 0,0%;
 #   - `go test` que falha (teste quebrado ou que não compila) é achado;
 #   - perfil sem bloco nenhum (TestMain que não chama m.Run) com instruções no
@@ -105,6 +108,7 @@ new_tmp() {
 
 count=0
 GO=""
+declare -A LISTED=() # pasta de cada pacote com código que o go list deu
 
 finding() {
   printf '%s\n' "$1"
@@ -116,7 +120,7 @@ finding() {
 source_statements() {
   local pkg="$1" file sum n=0 status=0
   local -a files=()
-  mapfile -t files < <("$GO" list -f '{{range .GoFiles}}{{$.Dir}}/{{.}}{{"\n"}}{{end}}' "$pkg" 2>/dev/null) || :
+  mapfile -t files < <("$GO" list -f '{{range .GoFiles}}{{$.Dir}}/{{.}}{{"\n"}}{{end}}{{range .CgoFiles}}{{$.Dir}}/{{.}}{{"\n"}}{{end}}' "$pkg" 2>/dev/null) || :
   for file in "${files[@]}"; do
     [ -n "$file" ] || continue
     sum="$("$GO" tool cover -mode=set -var=DevstackCover "$file" 2>/dev/null | awk "$NUMSTMT_AWK")" || status=$?
@@ -165,12 +169,12 @@ check_package() {
 }
 
 # Grava em $list_tmp um pacote por linha de ./$1/...: caminho de importação,
-# número de .go de produção, de teste e de teste externo, E quando o go
-# acusou erro, e a pasta, separados por 0x1f (separador que não é espaço, para
-# campo vazio não sumir no read).
+# número de .go de produção, de .go com cgo, de teste e de teste externo, E
+# quando o go acusou erro, e a pasta, separados por 0x1f (separador que não é
+# espaço, para campo vazio não sumir no read).
 list_packages() {
   local status=0
-  "$GO" list -e -f '{{.ImportPath}}{{"\x1f"}}{{len .GoFiles}}{{"\x1f"}}{{len .TestGoFiles}}{{"\x1f"}}{{len .XTestGoFiles}}{{"\x1f"}}{{if .Error}}E{{end}}{{"\x1f"}}{{.Dir}}' \
+  "$GO" list -e -f '{{.ImportPath}}{{"\x1f"}}{{len .GoFiles}}{{"\x1f"}}{{len .CgoFiles}}{{"\x1f"}}{{len .TestGoFiles}}{{"\x1f"}}{{len .XTestGoFiles}}{{"\x1f"}}{{if .Error}}E{{end}}{{"\x1f"}}{{.Dir}}' \
     "./$1/..." > "$list_tmp" 2> "$log_tmp" || status=$?
   if [ "$status" -ne 0 ]; then
     cat "$log_tmp" >&2
@@ -178,12 +182,39 @@ list_packages() {
   fi
 }
 
+# Dá como achado cada pasta sob $1 (raiz $2) com .go de produção que o go list
+# não deu como pacote com código: o build exclui todos no linux (_windows.go,
+# //go:build ignore). testdata, _* e .* ficam fora, como no go. Retorna 0 se
+# achou alguma.
+check_unlisted() {
+  local root_dir="$1" root="$2" file dir label status=0 found=1
+  local -A seen=()
+  local -a files=()
+  find -H "$root/$root_dir" -mindepth 1 \( -name testdata -o -name '_*' -o -name '.*' \) -prune \
+    -o -type f -name '*.go' ! -name '*_test.go' -print0 2> "$log_tmp" | sort -z > "$list_tmp" || status=$?
+  if [ "$status" -ne 0 ]; then
+    cat "$log_tmp" >&2
+    fail_closed "find falhou (código $status) em $root_dir"
+  fi
+  mapfile -d '' -t files < "$list_tmp"
+  for file in "${files[@]}"; do
+    dir="${file%/*}"
+    [ -z "${LISTED[$dir]+x}" ] && [ -z "${seen[$dir]+x}" ] || continue
+    seen[$dir]=1
+    label="${dir#"$root"/}"
+    finding "${label//[[:cntrl:]]/?}: pacote sem arquivos para linux; cobertura não medida"
+    found=0
+  done
+  return "$found"
+}
+
 # Mede os pacotes da pasta $1 da lista, a partir da raiz $2.
 check_root() {
-  local root_dir="$1" root="$2" pkg dir src test xtest err label found=0
+  local root_dir="$1" root="$2" pkg dir src cgo test xtest err label found=0
   list_packages "$root_dir"
-  while IFS=$'\x1f' read -r pkg src test xtest err dir; do
+  while IFS=$'\x1f' read -r pkg src cgo test xtest err dir; do
     [ -n "$pkg" ] || continue
+    src=$((src + cgo))
     # Erro sem arquivo de produção é o go sem conseguir ler a pasta (padrão
     # fora do módulo, go.mod aninhado): nada foi medido.
     if [ -n "$err" ] && [ "$src" -eq 0 ]; then
@@ -192,12 +223,16 @@ check_root() {
     fi
     [ "$src" -gt 0 ] || continue
     found=1
+    LISTED[$dir]=1
     label="$pkg"
     case "$dir" in
       "$root"/*) label="${dir#"$root"/}" ;;
     esac
     check_package "$pkg" "${label//[[:cntrl:]]/?}" $((test + xtest))
   done < "$list_tmp"
+  if check_unlisted "$root_dir" "$root"; then
+    found=1
+  fi
   if [ "$found" -eq 0 ]; then
     printf '%s: sem pacote Go\n' "$root_dir"
   fi
