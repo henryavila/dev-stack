@@ -279,7 +279,7 @@ EOF
 
 case_link_quebrado() { # <dir>
   local dir=$1
-  local pkg="$dir/pkg" fakebin="$dir/fakebin" sha rc=0
+  local pkg="$dir/pkg" fakebin="$dir/fakebin" sha bin_real rc=0
   fake_curl "$fakebin"
   mkdir -p "$pkg/bin"
   printf '#!/usr/bin/env bash\necho fixture-v1\n' >"$pkg/bin/shellcheck"
@@ -293,8 +293,10 @@ case_link_quebrado() { # <dir>
   PATH="$fakebin:$PATH" "$tools_sh" --versions "$dir/versions" --dest "$dir/dest" \
     >"$dir/out" 2>"$dir/err" || rc=$?
   [[ $rc -eq 1 ]] || { echo "código $rc, esperado 1"; return 1; }
-  grep -F "quebrado" "$dir/err" >/dev/null ||
-    { echo "stderr não cita o link quebrado"; cat "$dir/err"; return 1; }
+  # O texto fixo da mensagem já diz "quebrado"; o que prova é o caminho do link.
+  bin_real="$(cd "$dir/dest/bin" && pwd -P)" || return 1
+  grep -F -- "$bin_real/quebrado" "$dir/err" >/dev/null ||
+    { echo "stderr não cita o caminho do link quebrado"; cat "$dir/err"; return 1; }
 }
 
 run_case() { # <nome> <código>
