@@ -1,98 +1,19 @@
 #!/usr/bin/env bash
-# Testes de comportamento de scripts/wsl-ssh-sign.sh.
-# Nenhum binário do Windows roda: wslpath, cmd.exe, ssh.exe e ssh-keygen.exe
-# são falsos, e o "C:" é uma pasta temporária. O PATH dos casos não tem
-# entradas de /mnt, para não alcançar o Windows de verdade.
+# Testes de comportamento de scripts/wsl-ssh-sign.sh, com os falsos do
+# Windows de wsl-ssh-sign_testlib.sh.
 set -uo pipefail
 unset CDPATH
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-SIGN="$SCRIPT_DIR/wsl-ssh-sign.sh"
-VERSIONS="$SCRIPT_DIR/wsl-ssh-sign.versions"
-WIN_TEMP='C:\Users\Fulano de Tal\AppData\Local\Temp'
-MARKER="conteudo-assinado-marcador"
-REAL_KEYGEN="$(type -P ssh-keygen || true)"
-FAILED=0
-STATUS=0
+# shellcheck source=/dev/null
+source "$SCRIPT_DIR/wsl-ssh-sign_testlib.sh"
 
-SAFE_PATH=""
-IFS=: read -ra path_parts <<<"$PATH"
-for part in "${path_parts[@]}"; do
-  [[ "$part" == /mnt/* ]] || SAFE_PATH+="${SAFE_PATH:+:}$part"
-done
-
-# Valor de uma chave do arquivo de versões real (o banner esperado).
-versions_value() { # <nome>
-  local line
-  while IFS= read -r line; do
-    if [[ "$line" =~ ^$1=\"([^\"]*)\"$ ]]; then
-      printf '%s' "${BASH_REMATCH[1]}"
-      return 0
-    fi
-  done <"$VERSIONS"
-  return 1
-}
-BANNER="$(versions_value openssh_banner)" || { echo "FAIL openssh_banner ausente em $VERSIONS"; exit 1; }
-
-# Monta o C: falso, o %TEMP% com espaço e os falsos no $1/fakebin.
-setup_fakes() { # <dir>
-  local dir=$1 openssh="$1/c/Program Files/OpenSSH"
-  mkdir -p "$dir/fakebin" "$openssh" "$dir/c/Users/Fulano de Tal/AppData/Local/Temp"
-  export FAKE_ROOT="$dir" FAKE_WIN_TEMP="$WIN_TEMP" FAKE_SSH_BANNER="$BANNER"
-  cat >"$dir/fakebin/wslpath" <<'EOF'
-#!/usr/bin/env bash
-root="$FAKE_ROOT/c"
-case "${1:-}" in
-  -u) p=$2; [[ "$p" == [Cc]:\\* ]] || exit 1; rest=${p:3}; printf '%s/%s\n' "$root" "${rest//\\//}" ;;
-  -w) p=$2
-      if [[ "$p" != "$root"/* ]]; then printf '\\\\wsl.localhost\\Fake%s\n' "${p//\//\\}"; exit 0; fi
-      rest=${p#"$root"/}; printf 'C:\\%s\n' "${rest//\//\\}" ;;
-  *) exit 1 ;;
-esac
-EOF
-  cat >"$dir/fakebin/cmd.exe" <<'EOF'
-#!/usr/bin/env bash
-printf '%s\n' "$*" >>"$FAKE_ROOT/cmd.log"
-[[ "$*" != *'%TEMP%'* ]] || printf '%s\r\n' "$FAKE_WIN_TEMP"
-EOF
-  cat >"$openssh/ssh.exe" <<'EOF'
-#!/usr/bin/env bash
-printf '%s, LibreSSL 4.3.3\r\n' "$FAKE_SSH_BANNER" >&2
-EOF
-  # Grava argv, o que recebeu como conteúdo e chave, e escreve um .sig com CRLF.
-  cat >"$openssh/ssh-keygen.exe" <<'EOF'
-#!/usr/bin/env bash
-to_linux() { local p=${1:3}; printf '%s/c/%s' "$FAKE_ROOT" "${p//\\//}"; }
-printf '%s\n' "$@" >"$FAKE_ROOT/exe.argv"
-pwd >"$FAKE_ROOT/exe.cwd"
-buf="$(to_linux "${*: -1}")"
-cp "$buf" "$FAKE_ROOT/exe.buffer"
-prev=""
-for a in "$@"; do [[ "$prev" != -f ]] || cp "$(to_linux "$a")" "$FAKE_ROOT/exe.key"; prev=$a; done
-if [[ "${FAKE_KEYGEN_RC:-0}" -ne 0 ]]; then echo "falha do ssh-keygen.exe falso" >&2; exit "$FAKE_KEYGEN_RC"; fi
-[[ -n "${FAKE_KEYGEN_NOSIG:-}" ]] || printf 'ASSINATURA-FALSA\r\nlinha-2\r\n' >"$buf.sig"
-EOF
-  cat >"$dir/fakebin/ssh-keygen" <<'EOF'
-#!/usr/bin/env bash
-printf '%s\n' "$@" >"$FAKE_ROOT/linux.argv"
-cat >"$FAKE_ROOT/linux.stdin"
-exit "${FAKE_LINUX_RC:-0}"
-EOF
-  chmod +x "$dir/fakebin/"* "$openssh/"*.exe
-  printf 'ASSINATURA-FALSA\nlinha-2\n' >"$dir/expected.sig"
-  mkdir -p "$dir/git tmp"
-  printf 'tree 123\n\n%s\n' "$MARKER" >"$dir/git tmp/buffer"
-  printf 'chave-falsa\n' >"$dir/git tmp/minha chave"
-}
-
-temp_dir() { printf '%s' "$1/c/Users/Fulano de Tal/AppData/Local/Temp"; }
-
-# Roda o script (ou $SIGN_UNDER_TEST) com stdin de $2; saída em $1/out e $1/err.
+# Roda a cópia $SIGN_UNDER_TEST com stdin de $2; saída em $1/out e $1/err.
 run_sign() { # <dir> <stdin> <args...>
   local dir=$1 input=$2
   shift 2
   STATUS=0
-  PATH="$dir/fakebin:$SAFE_PATH" "${SIGN_UNDER_TEST:-$SIGN}" "$@" \
+  PATH="$dir/fakebin:$SAFE_PATH" "$SIGN_UNDER_TEST" "$@" \
     <"$input" >"$dir/out" 2>"$dir/err" || STATUS=$?
 }
 
@@ -137,8 +58,45 @@ case_assina_arquivo() { # <dir>
   check_exe_argv "$dir" || return 1
   cmp -s "$dir/exe.buffer" "$buf" || { echo "ssh-keygen.exe não recebeu o conteúdo"; return 1; }
   cmp -s "$dir/exe.key" "$dir/git tmp/minha chave" || { echo "ssh-keygen.exe não recebeu a chave"; return 1; }
+  cmp -s "$dir/exe.pair" "$dir/git tmp/minha chave.pub" || { echo "o .pub não foi junto com a chave"; return 1; }
+  [[ "$(cat "$dir/exe.keymode")" == 600 ]] || { echo "chave copiada com modo $(cat "$dir/exe.keymode")"; return 1; }
   [[ ! -s "$dir/out" ]] || { echo "stdout não vazio ao assinar arquivo"; return 1; }
   temp_empty "$dir" && no_marker "$dir"
+}
+
+# -f <chave>.pub, como a doc do GitHub sugere: a privada ao lado vai junto.
+case_assina_com_pub() { # <dir>
+  local dir=$1 buf="$1/git tmp/buffer"
+  local -a argv
+  setup_fakes "$dir"
+  run_sign "$dir" /dev/null -Y sign -n git -f "$dir/git tmp/minha chave.pub" "$buf"
+  expect_status "$dir" 0 || return 1
+  cmp -s "$buf.sig" "$dir/expected.sig" || { echo ".sig errado ou ausente"; return 1; }
+  check_exe_argv "$dir" || return 1
+  mapfile -t argv <"$dir/exe.argv"
+  [[ "${argv[-2]}" == *'\key.pub' ]] || { echo "-f perdeu o .pub: ${argv[-2]}"; return 1; }
+  cmp -s "$dir/exe.key" "$dir/git tmp/minha chave.pub" || { echo "-f não é a pública"; return 1; }
+  cmp -s "$dir/exe.pair" "$dir/git tmp/minha chave" || { echo "a privada não foi junto"; return 1; }
+  temp_empty "$dir"
+}
+
+# Dentro de um repositório git, o script pode ser o de uma branch de PR: recusa
+# assinar e verificar.
+case_recusa_dentro_de_repo() { # <dir>
+  local dir=$1 buf="$1/git tmp/buffer"
+  setup_fakes "$dir"
+  git init -q "$dir/clone" || return 1
+  mkdir -p "$dir/clone/scripts"
+  cp "$SIGN" "$VERSIONS" "$dir/clone/scripts/"
+  SIGN_UNDER_TEST="$dir/clone/scripts/wsl-ssh-sign.sh" \
+    run_sign "$dir" /dev/null -Y sign -n git -f "$dir/git tmp/minha chave" "$buf"
+  expect_status "$dir" 2 || return 1
+  [[ "$(cat "$dir/err")" == *"repositório git"* ]] || { cat "$dir/err"; return 1; }
+  SIGN_UNDER_TEST="$dir/clone/scripts/wsl-ssh-sign.sh" \
+    run_sign "$dir" /dev/null -Y verify -n git -f "$dir/allowed" -I x -s "$dir/x.sig"
+  expect_status "$dir" 2 || return 1
+  [[ ! -e "$dir/exe.argv" && ! -e "$dir/linux.argv" && ! -e "$buf.sig" ]] ||
+    { echo "rodou de dentro do repositório"; return 1; }
 }
 
 case_assina_chave_literal() { # <dir>
@@ -157,7 +115,7 @@ case_assina_stdin() { # <dir>
   setup_fakes "$dir"
   run_sign "$dir" "$dir/git tmp/buffer" -Y sign -n git -f "$dir/git tmp/minha chave"
   expect_status "$dir" 0 || return 1
-  cmp -s "$dir/out" "$dir/expected.sig" || { echo "stdout não é a assinatura"; return 1; }
+  cmp -s "$dir/out" "$dir/expected.sig" || { echo "stdout não é só a assinatura"; return 1; }
   cmp -s "$dir/exe.buffer" "$dir/git tmp/buffer" || { echo "ssh-keygen.exe não recebeu o stdin"; return 1; }
   check_exe_argv "$dir" && temp_empty "$dir"
 }
@@ -248,55 +206,43 @@ case_repassa_ao_linux() { # <dir>
 }
 
 # Ponta a ponta: o ssh-keygen do Linux de verdade faz o papel do .exe, e o
-# git assina e verifica um commit num repositório temporário.
+# git assina e verifica commits num repositório temporário, com a chave pelo
+# caminho da privada e pelo da pública.
 case_ponta_a_ponta() { # <dir>
   local dir=$1 repo="$1/repo com espaço" calls
-  [[ -n "$REAL_KEYGEN" ]] || { echo "ssh-keygen do Linux ausente"; return 1; }
   setup_fakes "$dir"
-  export REAL_KEYGEN
-  cat >"$dir/c/Program Files/OpenSSH/ssh-keygen.exe" <<'EOF'
-#!/usr/bin/env bash
-args=()
-for a in "$@"; do
-  if [[ "$a" == C:\\* ]]; then p=${a:3}; a="$FAKE_ROOT/c/${p//\\//}"; fi
-  args+=("$a")
-done
-printf 'sign\n' >>"$FAKE_ROOT/exe.calls"
-exec "$REAL_KEYGEN" "${args[@]}"
-EOF
-  rm -f "$dir/fakebin/ssh-keygen"
-  mkdir -p "$dir/home"
-  "$REAL_KEYGEN" -q -t ed25519 -N '' -C e2e -f "$dir/home/chave" </dev/null || return 1
+  use_real_exe "$dir" || return 1
+  make_key "$dir" || return 1
   printf 'e2e@example.invalid namespaces="git" %s\n' "$(cat "$dir/home/chave.pub")" >"$dir/allowed"
   (
     export PATH="$dir/fakebin:$SAFE_PATH" HOME="$dir/home" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
     git init -q "$repo" && cd "$repo" || exit 1
     git config user.name e2e && git config user.email e2e@example.invalid
     git config gpg.format ssh && git config user.signingkey "$dir/home/chave"
-    git config gpg.ssh.program "${SIGN_UNDER_TEST:-$SIGN}"
+    git config gpg.ssh.program "$SIGN_UNDER_TEST"
     git config gpg.ssh.allowedSignersFile "$dir/allowed"
     git commit -q --allow-empty -m "sem assinatura" || exit 1
     if git verify-commit HEAD 2>/dev/null; then echo "commit sem assinatura passou"; exit 1; fi
     git commit -q -S --allow-empty -m "aprovação" || exit 1
     git verify-commit HEAD 2>"$dir/verify.err" || { echo "verify-commit falhou"; cat "$dir/verify.err"; exit 1; }
+    git config user.signingkey "$dir/home/chave.pub"
+    git commit -q -S --allow-empty -m "aprovação pela .pub" || exit 1
+    git verify-commit HEAD 2>"$dir/verify.err" || { echo "verify-commit (.pub) falhou"; cat "$dir/verify.err"; exit 1; }
   ) || return 1
   calls="$(cat "$dir/exe.calls" 2>/dev/null)"
-  [[ "$calls" == "sign" ]] || { echo "a assinatura não passou pelo ssh-keygen.exe: '$calls'"; return 1; }
+  [[ "$calls" == $'sign\nsign' ]] || { echo "a assinatura não passou pelo ssh-keygen.exe: '$calls'"; return 1; }
   temp_empty "$dir"
-}
-
-report() { # <nome> <código>
-  if [[ $2 -eq 0 ]]; then
-    echo "ok $1"
-  else
-    echo "FAIL $1"
-    FAILED=$((FAILED + 1))
-  fi
 }
 
 tmp="$(mktemp -d)"
 ( trap 'rm -rf "$tmp"' EXIT; case_assina_arquivo "$tmp" )
 report "sign por arquivo devolve o .sig ao lado, com caminhos com espaço" $?
+tmp="$(mktemp -d)"
+( trap 'rm -rf "$tmp"' EXIT; case_assina_com_pub "$tmp" )
+report "sign com -f <chave>.pub leva a privada ao lado" $?
+tmp="$(mktemp -d)"
+( trap 'rm -rf "$tmp"' EXIT; case_recusa_dentro_de_repo "$tmp" )
+report "recusa rodar de dentro de um repositório git" $?
 tmp="$(mktemp -d)"
 ( trap 'rm -rf "$tmp"' EXIT; case_assina_chave_literal "$tmp" )
 report "sign com -U (chave literal) repassa -U e converte a chave" $?
