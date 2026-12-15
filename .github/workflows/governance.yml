@@ -1,0 +1,68 @@
+# Verificadores da main (escopo v2, "Governança protegida (AP-9)", decisões
+# 25 e 26). Roda pelo pull_request_target: este workflow e o código dos
+# verificadores vêm da main. O conteúdo do PR é baixado pelo SHA do head em
+# pr/, com token só de leitura e sem credencial persistida, e nunca é
+# executado: os verificadores só leem o git dele.
+#
+# Os ids e os names dos jobs são os checks obrigatórios do ruleset. O
+# check-governance.sh recusa PR que use esses nomes em outro workflow (R4).
+name: governance
+
+on:
+  pull_request_target:
+    branches: [main]
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+
+jobs:
+  governance-verifier:
+    name: governance-verifier
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout da main (código do verificador)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: verifier
+          persist-credentials: false
+      - name: Checkout do PR pelo SHA do head (nunca executado)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: pr
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verificar governança (R1-R5)
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: >-
+          bash verifier/scripts/check-governance.sh --repo pr
+          --base "$BASE_SHA" --head "$HEAD_SHA" --event "$GITHUB_EVENT_PATH"
+
+  terms-verifier:
+    name: terms-verifier
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout da main (código do verificador)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: verifier
+          persist-credentials: false
+      - name: Checkout do PR pelo SHA do head (nunca executado)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: pr
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verificar termos proibidos
+        working-directory: pr
+        env:
+          FORBIDDEN_TERMS: ${{ secrets.FORBIDDEN_TERMS }}
+        run: bash ../verifier/scripts/check-terms.sh
