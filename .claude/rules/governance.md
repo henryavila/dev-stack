@@ -1,0 +1,33 @@
+---
+paths:
+  - ".github/**"
+  - "scripts/check-governance*"
+  - "scripts/governance/**"
+  - "scripts/wsl-ssh-sign*"
+  - "scripts/agent-distro*"
+  - "scripts/agent-distro/**"
+  - "docs/signing.md"
+  - "docs/agent-distro.md"
+---
+
+# Governança, assinatura e distro dos agentes
+
+Vale ao mexer nos workflows, no verificador de governança, no programa de assinatura do WSL ou na distro `devstack-agent`.
+
+| Decisão | ADR |
+|---|---|
+| Rode os verificadores em `pull_request_target`, com o código da `main`; nunca execute o conteúdo do PR | [0017](../../docs/adr/0017-governanca-protegida.md) |
+| Não crie job com `id` ou `name:` `governance-verifier` ou `terms-verifier` fora do `governance.yml` | [0017](../../docs/adr/0017-governanca-protegida.md) |
+| Caminho de governança só entra com o head assinado por chave do `allowed_signers` da base | [0017](../../docs/adr/0017-governanca-protegida.md) |
+| Não desligue controle (job, `if:`, `continue-on-error`, hook, passo do gate, `//nolint`, `shellcheck disable`, exclusão de lint) sem ADR novo | [0017](../../docs/adr/0017-governanca-protegida.md) |
+| YAML que o verificador não lê falha fechado; não afrouxe essa recusa | [0017](../../docs/adr/0017-governanca-protegida.md) |
+| PR de fork é recusado | [0017](../../docs/adr/0017-governanca-protegida.md) |
+| Assine só pelo `ssh-keygen.exe` do OpenSSH fixado no `.versions`, com chave `ed25519-sk` e toque | [0018](../../docs/adr/0018-assinatura-de-commit-no-wsl.md) |
+| O programa de assinatura roda da cópia instalada fora do clone, nunca do clone | [0018](../../docs/adr/0018-assinatura-de-commit-no-wsl.md) |
+| A distro dos agentes fica sem interop, automount, WSLg, GPU e sudo | [0019](../../docs/adr/0019-distro-dos-agentes.md) |
+| O token do agente não tem permissão de administração; o operador o confere fora da distro | [0019](../../docs/adr/0019-distro-dos-agentes.md) |
+| Rode o `verify.sh` pela cópia de root, com `env -i` e sem shell de login | [0019](../../docs/adr/0019-distro-dos-agentes.md) |
+
+## Antes de mudar
+
+Regra nova do verificador, caminho de governança novo, outro meio de assinar ou outra chave do `wsl.conf` pedem ADR novo que substitui o anterior, e esta regra muda no mesmo commit (`keeping-rules-current`).
