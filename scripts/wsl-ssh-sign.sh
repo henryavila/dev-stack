@@ -10,6 +10,9 @@
 #
 # Saída: o código do ssh-keygen; 2 quando nada foi assinado por erro de uso,
 # de ambiente ou de versão do OpenSSH do Windows.
+#
+# Roda só da cópia que scripts/wsl-ssh-sign-install.sh instala fora do clone:
+# dentro de um repositório git, o script pode ser o de uma branch de PR.
 set -euo pipefail
 unset CDPATH
 
@@ -28,6 +31,22 @@ work=""
 die() {
   printf '%s: %s\n' "$prog" "$1" >&2
   exit 2
+}
+
+# Verdadeiro quando o diretório, ou um acima dele, tem `.git`. Só olha o disco,
+# sem chamar o git, para GIT_DIR e afins não mudarem a resposta.
+in_git_tree() { # <dir absoluto>
+  local d=$1
+  while true; do
+    if [[ -e "$d/.git" ]]; then
+      return 0
+    fi
+    if [[ "$d" == / || -z "$d" ]]; then
+      return 1
+    fi
+    d="${d%/*}"
+    d="${d:-/}"
+  done
 }
 
 # Verdadeiro quando a chamada pede `-Y sign`, em qualquer posição.
@@ -120,20 +139,34 @@ cleanup() {
   fi
 }
 
-# Copia a chave (e o .pub ao lado, se existir) e o conteúdo para $work.
-stage() { # <chave> <arquivo ou vazio para stdin>
-  local key=$1 file=$2
-  cp -- "$key" "$work/key" || die "não consegui copiar a chave $key"
-  if [[ -f "$key.pub" ]]; then
-    cp -- "$key.pub" "$work/key.pub" || die "não consegui copiar $key.pub"
+# Copia a chave e o par dela para $work, como o ssh-keygen os acha: -f
+# <privada> com <privada>.pub ao lado, ou -f <chave>.pub com a privada (ou o
+# identificador FIDO2) sem o .pub. Imprime o nome da cópia que vai no -f.
+stage_key() { # <chave>
+  local key=$1 name=key pair="$1.pub" pair_name=key.pub
+  if [[ "$key" == *.pub ]]; then
+    name=key.pub pair=${key%.pub} pair_name=key
   fi
+  cp -- "$key" "$work/$name" || die "não consegui copiar a chave $key"
+  if [[ -f "$pair" ]]; then
+    cp -- "$pair" "$work/$pair_name" || die "não consegui copiar $pair"
+  fi
+  # O ssh-keygen recusa chave privada legível por outros.
+  chmod 600 "$work/$name" || die "não consegui ajustar as permissões em $work"
+  if [[ -f "$work/$pair_name" ]]; then
+    chmod 600 "$work/$pair_name" || die "não consegui ajustar as permissões em $work"
+  fi
+  printf '%s' "$name"
+}
+
+# Copia o conteúdo a assinar para $work/buffer.
+stage_buffer() { # <arquivo ou vazio para stdin>
+  local file=$1
   if [[ -n "$file" ]]; then
     cp -- "$file" "$work/buffer" || die "não consegui copiar o arquivo a assinar"
   else
     cat >"$work/buffer" || die "não consegui ler o conteúdo da entrada padrão"
   fi
-  # O ssh-keygen recusa chave privada legível por outros.
-  chmod 600 "$work/key" "$work/buffer" || die "não consegui ajustar as permissões em $work"
 }
 
 # Entrega a assinatura onde o ssh-keygen entregaria: <arquivo>.sig, ou a
@@ -153,7 +186,7 @@ deliver() { # <arquivo ou vazio>
 }
 
 sign() {
-  local key="" rc=0 temp win_key win_buf
+  local key="" rc=0 temp key_name win_key win_buf
   local -a pass=() files=()
   while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -186,8 +219,9 @@ sign() {
   trap 'exit 130' INT
   trap 'exit 143' TERM
   work="$(mktemp -d "$temp/devstack-ssh-sign.XXXXXX")" || die "não consegui criar pasta temporária em $temp"
-  stage "$key" "${files[0]}"
-  win_key="$(wslpath -w "$work/key")" || die "wslpath -w falhou para $work/key"
+  key_name="$(stage_key "$key")" || exit 2
+  stage_buffer "${files[0]}"
+  win_key="$(wslpath -w "$work/$key_name")" || die "wslpath -w falhou para $work/$key_name"
   win_buf="$(wslpath -w "$work/buffer")" || die "wslpath -w falhou para $work/buffer"
 
   # A saída do ssh-keygen.exe vai para o stderr: o stdout é só da assinatura.
@@ -199,6 +233,9 @@ sign() {
 }
 
 main() {
+  if in_git_tree "${self%/*}"; then
+    die "recuso rodar de dentro de um repositório git (${self%/*}): instale com scripts/wsl-ssh-sign-install.sh (docs/signing.md)"
+  fi
   if is_sign "$@"; then
     sign "$@"
   else
