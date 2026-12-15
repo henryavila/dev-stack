@@ -112,11 +112,13 @@ case_base_sem_allowed_signers() {
 # --- R4: job homônimo ---------------------------------------------------
 
 case_job_homonimo() {
-  local wf
-  for wf in '  governance-verifier:' "  'governance-verifier':" '  outro:'; do
+  local wf name
+  for wf in '  governance-verifier:' "  'governance-verifier':" '  outro:' '  Terms-Verifier:'; do
+    name='    name: Governance-Verifier'
+    [ "$wf" != '  Terms-Verifier:' ] || name='    name: outro'
     new_fixture
     w .github/workflows/outro.yml 'on: pull_request' 'jobs:' "$wf" \
-      '    name: Governance-Verifier' '    runs-on: ubuntu-latest' '    steps:' '      - run: "true"'
+      "$name" '    runs-on: ubuntu-latest' '    steps:' '      - run: "true"'
     pr_commit
     sign operador
     run_gov
@@ -184,6 +186,23 @@ case_pacote_existente() {
 
 # --- Nada do PR é executado ---------------------------------------------
 
+# F08: assinatura SSH válida não salva um head que também traz um cabeçalho
+# PGP (gpgsig-sha256): todo gpgsig tem de ser SSH.
+case_assinatura_mista() {
+  local c
+  new_fixture
+  w scripts/util.sh '#!/usr/bin/env bash' 'echo util 2'
+  pr_commit
+  sign operador
+  c="$(g cat-file commit "$HEAD" | awk '
+    !done && $0 == "" { print "gpgsig-sha256 -----BEGIN PGP SIGNATURE-----"
+      print " "; print " iQ=="; print " -----END PGP SIGNATURE-----"; done = 1 }
+    { print }' | g hash-object -t commit -w --stdin)"
+  HEAD="$c"
+  run_gov
+  expect 1 assinatura
+}
+
 case_conteudo_hostil() {
   local mark evil
   new_fixture
@@ -206,6 +225,8 @@ case_conteudo_hostil() {
   git -C "$REPO" config filter.evil.clean "$evil"
   git -C "$REPO" config filter.evil.smudge "$evil"
   git -C "$REPO" config gpg.ssh.program "$REPO/tools/evil-ssh.sh"
+  mkdir -p "$REPO/.git/info"
+  printf '* diff=evil filter=evil\n' > "$REPO/.git/info/attributes"
   run_gov
   expect 0 || return 1
   [ ! -e "$mark" ]
@@ -337,6 +358,7 @@ case_pacote_de_topo_cmd; report "R5 pacote de topo novo em cmd/" $?
 case_estrutura_fora_do_lugar; report "F06 go.work, go.mod aninhado e .go fora de internal/ e cmd/" $?
 case_pacote_existente; report "R5 arquivo novo em pacote existente" $?
 case_assinatura_nao_ssh; report "F08 assinatura PGP ou X.509 não vale e nada do repo roda" $?
+case_assinatura_mista; report "F08 SSH válida com cabeçalho PGP junto é recusada" $?
 case_conteudo_hostil; report "conteúdo do PR nunca é executado" $?
 case_argumentos_ausentes; report "argumentos ausentes saem 2" $?
 case_sha_inexistente; report "SHA inexistente ou inválido sai 2" $?
