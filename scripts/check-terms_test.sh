@@ -10,7 +10,8 @@ case_sem_lista() {
   new_repo
   run_check env -u FORBIDDEN_TERMS DEVSTACK_FORBIDDEN_TERMS="$REPO/ausente.txt" bash "$CHECK"
   [ "$STATUS" -eq 2 ] || return 1
-  [[ "$ERR" == *"arquivo $REPO/ausente.txt"* ]] && [[ "$ERR" == *ilegível* ]]
+  [[ "$ERR" == *"arquivo de DEVSTACK_FORBIDDEN_TERMS"* ]] && [[ "$ERR" == *ausente* ]] &&
+    [[ "$ERR" != *"$REPO"* ]]
 }
 
 case_lista_sem_termo() {
@@ -18,11 +19,41 @@ case_lista_sem_termo() {
   printf '# só comentário\n\n   \n# outro\n' > "$REPO/terms.txt"
   run_check env -u FORBIDDEN_TERMS DEVSTACK_FORBIDDEN_TERMS="$REPO/terms.txt" bash "$CHECK"
   [ "$STATUS" -eq 2 ] || return 1
-  [[ "$ERR" == *"arquivo $REPO/terms.txt"* ]] || return 1
+  [[ "$ERR" == *"arquivo de DEVSTACK_FORBIDDEN_TERMS"* ]] || return 1
+  [[ "$ERR" != *"$REPO"* ]] || return 1
   [[ "$ERR" == *"nenhum termo válido"* ]] || return 1
   run_check env FORBIDDEN_TERMS=$'\n  \n# x\n' bash "$CHECK"
   [ "$STATUS" -eq 2 ] || return 1
   [[ "$ERR" == *"variável FORBIDDEN_TERMS"* ]] && [[ "$ERR" == *"nenhum termo válido"* ]]
+}
+
+# F21: a mensagem de falha fechada diz a fonte da lista, nunca o valor de
+# DEVSTACK_FORBIDDEN_TERMS, que pode conter o termo ou ser o próprio termo.
+case_fonte_sem_valor() {
+  local home
+  new_repo
+  mkdir "$REPO/$T_A-dir"
+  run_check env -u FORBIDDEN_TERMS DEVSTACK_FORBIDDEN_TERMS="$REPO/$T_A-dir/ausente.txt" bash "$CHECK"
+  [ "$STATUS" -eq 2 ] || return 1
+  no_term "$ERR" "$T_A" || return 1
+  [[ "$ERR" == *"arquivo de DEVSTACK_FORBIDDEN_TERMS"* ]] && [[ "$ERR" == *ausente* ]] || return 1
+
+  run_check env -u FORBIDDEN_TERMS DEVSTACK_FORBIDDEN_TERMS="$T_A" bash "$CHECK"
+  [ "$STATUS" -eq 2 ] || return 1
+  no_term "$ERR" "$T_A" || return 1
+
+  run_check env -u FORBIDDEN_TERMS DEVSTACK_FORBIDDEN_TERMS="$REPO/$T_A-dir" bash "$CHECK"
+  [ "$STATUS" -eq 2 ] || return 1
+  no_term "$ERR" "$T_A" || return 1
+  [[ "$ERR" == *ilegível* ]] || return 1
+
+  # Sem a variável, vale o caminho padrão: ele aparece com ~, nunca o HOME.
+  home="$REPO/$T_A-home"
+  mkdir "$home"
+  run_check env -u FORBIDDEN_TERMS -u DEVSTACK_FORBIDDEN_TERMS HOME="$home" bash "$CHECK"
+  [ "$STATUS" -eq 2 ] || return 1
+  no_term "$ERR" "$T_A" || return 1
+  [[ "$ERR" == *"arquivo padrão ~/.config/devstack-dev/forbidden-terms.txt"* ]]
 }
 
 case_termo_em_arquivo() {
@@ -207,6 +238,7 @@ case_termos_fora_do_repo() {
 
 case_sem_lista; report "sem lista falha fechado" $?
 case_lista_sem_termo; report "lista só com comentários falha fechado" $?
+case_fonte_sem_valor; report "F21 falha fechada sem o valor da variável" $?
 case_termo_em_arquivo; report "termo em arquivo rastreado" $?
 case_caixa_diferente; report "caixa diferente da lista" $?
 case_nao_rastreado; report "termo só em arquivo não rastreado" $?
