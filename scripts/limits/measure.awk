@@ -1,6 +1,6 @@
 # Programa awk do scripts/check-limits.sh (medida de linhas e de funções
 # PowerShell; as funções .sh vêm do shfmt). Lê o arquivo no stdin, com
-# -v KIND=go|sh|ps1 e -v MAXF=<limite de corpo>, e escreve um registro por
+# -v KIND=go|sh|ps1|awk e -v MAXF=<limite de corpo>, e escreve um registro por
 # linha, separado por tab: L<n> (linhas), R<linha> (primeira com CR sem
 # LF), G (gerado), F<linha><corpo><nome>, N<linha> (forma não
 # reconhecida) e, no PowerShell, S<linha> ($( em string), Q<linha> (aspas
@@ -12,7 +12,7 @@ END {
   printf "L\t%d\n", NR
   if (cr) printf "R\t%d\n", cr
   n = "[A-Za-z_][A-Za-z0-9_:.@-]*"
-  if (KIND == "sh") exit
+  if (KIND == "sh" || KIND == "awk") exit
   if (KIND == "go") {
     for (i = 1; i <= NR; i++) {
       if (line[i] ~ /^[ \t]*$/ || line[i] ~ /^\/\/go:build/) continue

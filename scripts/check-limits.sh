@@ -1,16 +1,23 @@
 #!/usr/bin/env bash
 # Limites duros da decisão 19 sobre os arquivos rastreados pelo git.
 #
-#   - arquivo .go, .sh ou PowerShell com mais de 400 linhas;
-#   - função .sh ou PowerShell com mais de 60 linhas de corpo (em Go é o
-#     funlen do golangci): as linhas entre a linha da definição e a da `}`
-#     final, sem as duas, com comentários e brancos;
-#   - hook bash (.sh sob catalog/ ou packs/) com mais de 150 linhas;
+#   - arquivo .go, .sh, shell sem .sh, PowerShell ou .awk com mais de 400
+#     linhas;
+#   - função .sh, shell sem .sh ou PowerShell com mais de 60 linhas de corpo
+#     (em Go é o funlen do golangci): as linhas entre a linha da definição e
+#     a da `}` final, sem as duas, com comentários e brancos; a função .awk
+#     não é medida (pediria um parser de awk);
+#   - hook bash (.sh ou shell sem .sh sob catalog/ ou packs/) com mais de
+#     150 linhas;
 #   - núcleo com mais de 15.000 linhas de Go: .go sob internal/, sem _test.go,
 #     sem internal/testkit/ e sem gerado.
 #
-# Extensões: .go com caixa (o go só compila .go); .sh, .ps1, .psm1 e .psd1 em
-# qualquer caixa.
+# Extensões: .go com caixa (o go só compila .go); .sh, .ps1, .psm1, .psd1 e
+# .awk em qualquer caixa. Como no shellcheck do gate.sh, todo arquivo sob
+# scripts/hooks/ e todo arquivo sem uma dessas extensões que o shell_shebang
+# de scripts/shell/shebang.sh (a mesma função do gate.sh) reconhece como
+# shell são medidos como .sh; um arquivo sem extensão medida que não pode
+# ser lido, ou cujo shebang não dá para classificar, sai 2.
 #
 # Gerado: .go cuja primeira linha que não é vazia nem //go:build casa com
 # ^// Code generated .* DO NOT EDIT\.$. Fica fora dos limites de linhas e do
@@ -21,7 +28,7 @@
 # Linhas: as do arquivo da árvore de trabalho; a última conta mesmo sem \n;
 # BOM UTF-8 e CR do fim da linha são tirados. CR sem LF (o arquivo viraria
 # uma linha só e fugiria dos limites) é achado "fim de linha CR sem LF" na
-# primeira linha onde aparece, em .go, .sh e PowerShell. Symlink e submódulo
+# primeira linha onde aparece, em todos os tipos medidos. Symlink e submódulo
 # não são medidos; arquivo rastreado que sumiu da árvore de trabalho também
 # não (não há o que medir).
 #
@@ -146,6 +153,15 @@ fail_closed() {
 MEASURE_AWK="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/limits/measure.awk"
 readonly MEASURE_AWK
 
+# Reconhecimento do shell pelo shebang, o mesmo do shellcheck do gate.sh
+# (scripts/shell/shebang.sh, ADR 0021). Sem ele, nada é medido.
+SHEBANG_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/shell/shebang.sh"
+if [ ! -f "$SHEBANG_LIB" ]; then
+  fail_closed "auxiliar ausente: scripts/shell/shebang.sh"
+fi
+# shellcheck source=/dev/null # biblioteca comum com o gate.sh, ao lado deste script
+source "$SHEBANG_LIB"
+
 # $1 é o nome da variável global que recebe o caminho do temporário.
 new_tmp() {
   local p status=0
@@ -186,7 +202,7 @@ measure_sh() {
   fi
 }
 
-# Mede um arquivo e emite os achados. $1 caminho, $2 tipo (go, sh, ps1).
+# Mede um arquivo e emite os achados. $1 caminho, $2 tipo (go, sh, ps1, awk).
 check_file() {
   local path="$1" kind="$2" label lines=0 gen=0 status=0 tag a b c
   label="${path//[[:cntrl:]]/?}"
@@ -252,12 +268,22 @@ list_files() {
       *) fail_closed "modo git inesperado ($mode) em ${path//[[:cntrl:]]/?}" ;;
     esac
     case "$path" in
+      scripts/hooks/*) kind='sh' ;; # como no shellcheck do gate.sh, com ou sem shebang
       *.go) kind='go' ;;
       *)
         case "${path,,}" in
           *.sh) kind='sh' ;;
           *.ps1 | *.psm1 | *.psd1) kind='ps1' ;;
-          *) continue ;;
+          *.awk) kind='awk' ;;
+          *)
+            status=0
+            shell_shebang "$path" || status=$?
+            if [ "$status" -eq 2 ]; then
+              fail_closed "não foi possível classificar o shebang de ${path//[[:cntrl:]]/?} (arquivo ilegível ou opção do env desconhecida)"
+            fi
+            [ "$status" -eq 0 ] || continue
+            kind='sh'
+            ;;
         esac
         ;;
     esac

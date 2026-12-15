@@ -33,8 +33,10 @@ PACKAGES="$script_dir/gate-packages.txt"
 ci=0
 go_status=0
 tracked_status=0
+shebang_status=0
 sh_files=()
 test_files=()
+misplaced_tests=()
 go_files=()
 step_names=()
 step_codes=()
@@ -43,14 +45,17 @@ err() {
   printf 'gate: erro: %s\n' "$1" >&2
 }
 
-# O passo "pacotes permitidos" mora em scripts/gate/packages.sh (ADR 0021).
-# Sem ele, nada é verificado.
-if [[ ! -f "$script_dir/gate/packages.sh" ]]; then
-  err "auxiliar ausente: scripts/gate/packages.sh; nada foi verificado"
-  exit 2
-fi
-# shellcheck source=/dev/null # biblioteca do gate, ao lado dele
-source "$script_dir/gate/packages.sh"
+# O passo "pacotes permitidos" mora em scripts/gate/packages.sh, e o
+# reconhecimento do shell pelo shebang, comum com o check-limits.sh, em
+# scripts/shell/shebang.sh (ADR 0021). Sem eles, nada é verificado.
+for lib in gate/packages.sh shell/shebang.sh; do
+  if [[ ! -f "$script_dir/$lib" ]]; then
+    err "auxiliar ausente: scripts/$lib; nada foi verificado"
+    exit 2
+  fi
+  # shellcheck source=/dev/null # bibliotecas do gate, ao lado dele
+  source "$script_dir/$lib"
+done
 
 usage() {
   echo "uso: gate.sh [--ci]" >&2
@@ -100,19 +105,12 @@ check_step() { # <verificador>
   bash "$path"
 }
 
-# Verdadeiro quando a primeira linha é um shebang de sh, bash, dash ou ksh
-# (os shells que o shellcheck suporta), direto ou por env [-S]. zsh fica fora.
-shell_shebang() { # <arquivo>
-  local first
-  local re='^#![[:space:]]*(/usr(/local)?)?/bin/(env[[:space:]]+(-S[[:space:]]+)?)?(sh|bash|dash|ksh)([[:space:]]|$)'
-  [[ -f "$1" && ! -L "$1" ]] || return 1
-  first="$(head -c 64 -- "$1" 2>/dev/null | head -n 1)" || return 1
-  [[ "$first" =~ $re ]]
-}
-
-# Lê uma vez os arquivos rastreados e separa shell, testes e Go.
+# Lê uma vez os arquivos rastreados e separa shell, testes e Go. O shell sem
+# .sh vem do shell_shebang (scripts/shell/shebang.sh), depois da extensão
+# (PowerShell nunca vai ao shellcheck); arquivo ilegível ou shebang que não
+# dá para classificar deixa o shellcheck incompleto (2).
 load_tracked() {
-  local list f
+  local list f status
   local -a all=()
   list="$(mktemp)" || { tracked_status=2; return 0; }
   if ! git ls-files -z > "$list"; then
@@ -127,9 +125,21 @@ load_tracked() {
     case "$f" in
       *.sh | scripts/hooks/*) sh_files+=("$f") ;;
       *.go) [[ "/$f" == */testdata/* ]] || go_files+=("$f") ;;
-      *) ! shell_shebang "$f" || sh_files+=("$f") ;;
+      *.[pP][sS]1 | *.[pP][sS][mM]1 | *.[pP][sS][dD]1) ;; # PowerShell pela extensão, como no check-limits
+      *)
+        status=0
+        shell_shebang "$f" || status=$?
+        if [[ "$status" -eq 0 ]]; then
+          sh_files+=("$f")
+        elif [[ "$status" -eq 2 ]]; then
+          err "não foi possível classificar o shebang de $f (arquivo ilegível ou opção do env desconhecida)"
+          shebang_status=2
+        fi
+        ;;
     esac
-    if [[ "$f" == scripts/*_test.sh && "$f" != scripts/*/* ]]; then
+    if [[ "$f" == scripts/*/*_test.sh ]]; then
+      misplaced_tests+=("$f")
+    elif [[ "$f" == scripts/*_test.sh ]]; then
       test_files+=("$f")
     fi
   done
@@ -138,6 +148,7 @@ load_tracked() {
 # shellcheck disable=SC2329 # chamada por run_step, pelo nome
 shellcheck_step() {
   [[ "$tracked_status" -eq 0 ]] || return "$tracked_status"
+  [[ "$shebang_status" -eq 0 ]] || return "$shebang_status"
   need_tool shellcheck || return 2
   if [[ ${#sh_files[@]} -eq 0 ]]; then
     echo "nenhum arquivo shell rastreado"
@@ -147,12 +158,25 @@ shellcheck_step() {
   "$tools/shellcheck" --norc -- "${sh_files[@]}"
 }
 
+# Teste em subpasta de scripts/ nunca roda (só os da raiz rodam): é achado,
+# não passa calado (ADR 0021, D05-24).
+# shellcheck disable=SC2329 # chamada por run_step, pelo nome
+misplaced_tests_step() {
+  local f
+  for f in "${misplaced_tests[@]}"; do
+    printf '%s: teste em subpasta de scripts/ não roda; mova para a raiz de scripts/\n' "$f"
+  done
+  printf 'total: %d achado(s)\n' "${#misplaced_tests[@]}"
+  [[ ${#misplaced_tests[@]} -eq 0 ]]
+}
+
 test_steps() {
   local f
   if [[ "$tracked_status" -ne 0 ]]; then
     run_step "testes de scripts" failed "$tracked_status"
     return 0
   fi
+  run_step "testes fora da raiz de scripts/" misplaced_tests_step
   for f in "${test_files[@]}"; do
     run_step "teste $f" bash "$f"
   done

@@ -3,7 +3,11 @@
 # scripts/hooks/* roda direto (bash scripts/x.sh ou ./scripts/x.sh, e o git
 # chama o hook): 100755. A biblioteca que os testes carregam por `source`
 # (scripts/*_testlib.sh) e um .sh sem shebang não rodam sozinhos: 100644.
-# As subpastas de scripts/ (governance/, nongoals/, agent-distro/) ficam fora.
+# Nas outras subpastas de scripts/ vale a lista de entradas (ADR 0021,
+# D05-23): só os pontos de entrada da distro dos agentes (AGENT_DISTRO_ENTRIES)
+# ficam em 100755; todo o resto (bibliotecas, programas awk, dados, inclusive
+# o que estiver dentro de scripts/hooks/<pasta>/) fica em 100644. Uma entrada
+# nova numa subpasta muda a lista no mesmo commit.
 # Confere o repositório real e, para provar que a conferência acusa, um
 # repositório temporário com modos errados.
 # Uso: modes_test.sh [repositório]. Com o argumento, só confere esse
@@ -19,6 +23,7 @@ GIT=(git -c user.name=modes-test -c user.email=modes-test@example.invalid
 OUT=""
 STATUS=0
 FAILED=0
+AGENT_DISTRO_ENTRIES=(create.sh setup.sh verify.sh vsock-probe.sh)
 
 # shellcheck disable=SC2329 # chamada pelo trap
 cleanup() {
@@ -32,11 +37,21 @@ trap cleanup EXIT
 # Modo que o arquivo <caminho> de <repositório> deve ter no índice, ou vazio
 # quando ele está fora da regra.
 want_mode() { # <repositório> <caminho>
-  local first=""
+  local first="" entry
   case "$2" in
-    scripts/hooks/*/*) return 0 ;;
+    scripts/hooks/*/*) echo 100644; return 0 ;;
     scripts/hooks/*) echo 100755; return 0 ;;
-    scripts/*/*) return 0 ;;
+    scripts/agent-distro/*)
+      for entry in "${AGENT_DISTRO_ENTRIES[@]}"; do
+        if [[ "${2#scripts/agent-distro/}" == "$entry" ]]; then
+          echo 100755
+          return 0
+        fi
+      done
+      echo 100644
+      return 0
+      ;;
+    scripts/*/*) echo 100644; return 0 ;;
     scripts/*_testlib.sh) echo 100644; return 0 ;;
     scripts/*.sh) ;;
     *) return 0 ;;
@@ -95,7 +110,8 @@ case_repositorio() {
 }
 
 # Script com shebang em 100644, biblioteca em 100755 e hook em 100644 são
-# achados; script certo, .sh sem shebang em 100644 e subpasta, não.
+# achados; script certo, .sh sem shebang em 100644 e auxiliar de subpasta em
+# 100644, não.
 case_modos_errados() {
   local r f
   r="$(mktemp -d)"
@@ -112,6 +128,33 @@ case_modos_errados() {
   run_modes "$r"
   [[ "$STATUS" -eq 1 ]] || return 1
   [[ "$OUT" == "scripts/a.sh: modo 100644, esperado 100755"$'\n'"scripts/b_testlib.sh: modo 100755, esperado 100644"$'\n'"scripts/hooks/pre-x: modo 100644, esperado 100755" ]] ||
+    { printf '  obtido: %q\n' "$OUT"; return 1; }
+}
+
+# D05-23: nas subpastas, só as entradas da distro dos agentes ficam em
+# 100755; auxiliar executável e entrada sem o bit são achados. A lista casa
+# por igualdade: um nome com espaço que junta duas entradas não é entrada.
+case_subpastas() {
+  local r f
+  r="$(mktemp -d)"
+  TMPDIRS+=("$r")
+  git -C "$r" init -q
+  mkdir -p "$r/scripts/agent-distro/sub" "$r/scripts/gate" "$r/scripts/terms" "$r/scripts/hooks/lib"
+  for f in agent-distro/create.sh agent-distro/setup.sh agent-distro/verify.sh \
+    agent-distro/vsock-probe.sh agent-distro/verify-sondas.sh agent-distro/sub/create.sh \
+    'agent-distro/create.sh setup.sh' gate/packages.sh terms/objects.sh terms/x.awk hooks/lib/comum; do
+    printf '#!/usr/bin/env bash\nexit 0\n' > "$r/scripts/$f"
+  done
+  git -C "$r" add -A
+  git -C "$r" update-index --chmod=+x scripts/agent-distro/create.sh scripts/agent-distro/setup.sh \
+    scripts/agent-distro/verify.sh scripts/agent-distro/verify-sondas.sh \
+    scripts/agent-distro/sub/create.sh scripts/terms/x.awk scripts/hooks/lib/comum \
+    'scripts/agent-distro/create.sh setup.sh'
+  git -C "$r" update-index --chmod=-x scripts/agent-distro/vsock-probe.sh \
+    scripts/gate/packages.sh scripts/terms/objects.sh
+  run_modes "$r"
+  [[ "$STATUS" -eq 1 ]] || { printf '  código %s: %q\n' "$STATUS" "$OUT"; return 1; }
+  [[ "$OUT" == "scripts/agent-distro/create.sh setup.sh: modo 100755, esperado 100644"$'\n'"scripts/agent-distro/sub/create.sh: modo 100755, esperado 100644"$'\n'"scripts/agent-distro/verify-sondas.sh: modo 100755, esperado 100644"$'\n'"scripts/agent-distro/vsock-probe.sh: modo 100644, esperado 100755"$'\n'"scripts/hooks/lib/comum: modo 100755, esperado 100644"$'\n'"scripts/terms/x.awk: modo 100755, esperado 100644" ]] ||
     { printf '  obtido: %q\n' "$OUT"; return 1; }
 }
 
@@ -145,6 +188,7 @@ fi
 
 case_repositorio; report "modos dos scripts do repositório" $?
 case_modos_errados; report "modo errado de script, biblioteca e hook é achado" $?
+case_subpastas; report "D05-23 lista de entradas nas subpastas" $?
 case_rm_commit_a; report "F03 script apagado com rm não trava o commit -a" $?
 
 if [[ "$FAILED" -ne 0 ]]; then
