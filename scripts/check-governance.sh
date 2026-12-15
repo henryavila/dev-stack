@@ -30,7 +30,10 @@
 #      tem de ter assinatura SSH (PGP e X.509 não valem) e passar no git
 #      verify-commit contra o .github/allowed_signers lido do commit base.
 #   R3 desligar controle sem ADR novo no mesmo PR (com ADR, segue para o R2).
-#   R4 job homônimo de um check dos verificadores fora do governance.yml.
+#   R4 job homônimo de um check dos verificadores fora do governance.yml; num
+#      workflow novo ou alterado, YAML que o R4 não lê (jobs ou job em
+#      fluxo, name: de job em bloco, ver governance/name-values.awk) é
+#      recusado como yaml-nao-suportado.
 #   R5 estrutura nova (domain, raiz de host/provider, go.mod ou go.work em
 #      qualquer pasta, pacote de topo, .go novo fora de internal/ e cmd/ ou em
 #      pasta _x/.x) sem ADR novo e sem mudança em .claude/rules/*.md.
@@ -284,16 +287,34 @@ ssh_signed() {
 
 # R4: nenhum workflow fora do governance.yml tem job com o id de um check dos
 # verificadores, nem name: de job cujo valor contenha esse nome (sem caixa).
-# Comentário, comando e o name: do workflow ou de passo não contam.
+# Comentário, comando e o name: do workflow ou de passo não contam. Num
+# workflow novo ou alterado, a forma de YAML que o name-values.awk não lê
+# (jobs ou job em fluxo, name: em bloco, entre outras) é recusada.
 rule_homonym() {
-  local files f c ids names
+  local files f c ids names line unsupported i out
+  local -A changed=()
+  for i in "${!RAW_PATH[@]}"; do
+    changed["${RAW_PATH[i]}"]=1
+  done
   files="$(workflows_at "$MERGED")"
   while IFS= read -r f; do
     is_workflow "$f" || continue
     [ "$f" != "$VERIFIER_WORKFLOW" ] || continue
     ids="$(job_ids "$MERGED" "$f")"
     ids=$'\n'"${ids,,}"$'\n'
-    names="$(blob_of "$MERGED" "$f" | awk -v q="'" -f "$GOV_DIR/name-values.awk")"
+    # Fora de <(...): uma falha do awk cai no trap ERR (sai 2). LC_ALL=C: o
+    # awk procura NEL, U+2028 e U+2029 byte a byte.
+    out="$(blob_of "$MERGED" "$f" | LC_ALL=C awk -v q="'" -f "$GOV_DIR/name-values.awk")"
+    names="" unsupported=""
+    while IFS= read -r line; do
+      case "$line" in
+        'n '*) names+="${line#n }"$'\n' ;;
+        'u '*) unsupported="${unsupported:-${line#u }}" ;;
+      esac
+    done <<< "$out"
+    if [ -n "$unsupported" ] && [ -n "${changed[$f]:-}" ]; then
+      refuse yaml-nao-suportado "$(show "$f"): $unsupported; o R4 não lê essa forma de YAML"
+    fi
     names="${names,,}"
     for c in "${VERIFIER_CHECKS[@]}"; do
       if [[ "$ids" == *$'\n'"$c"$'\n'* || "$names" == *"$c"* ]]; then

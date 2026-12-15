@@ -65,6 +65,8 @@ rule_workflows() {
 # Shell como o gate classifica: extensão .sh/.bash/.ksh (sem caixa),
 # scripts/hooks/ ou primeira linha (até 64 bytes) com shebang de sh, bash,
 # dash ou ksh, direto ou por env [-S], lida da árvore do merge. Link não conta.
+# testdata/ só tira o .go (o go build e o lint não olham a pasta); o shell e
+# o .shellcheckrc de lá contam como em qualquer pasta.
 SHELL_SHEBANG_RE='^#![[:space:]]*(/usr(/local)?)?/bin/(env[[:space:]]+(-S[[:space:]]+)?)?(sh|bash|dash|ksh)([[:space:]]|$)'
 
 file_kind() { # <caminho> <modo novo>
@@ -74,8 +76,7 @@ file_kind() { # <caminho> <modo novo>
     return 0
   fi
   case "$1" in
-    testdata/* | */testdata/*) return 0 ;;
-    *.go) printf go; return 0 ;;
+    *.go) [[ "/$1" == */testdata/* ]] || printf go; return 0 ;;
     .shellcheckrc | */.shellcheckrc) printf shellcheckrc; return 0 ;;
   esac
   case "${1,,}" in

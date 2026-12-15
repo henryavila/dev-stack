@@ -138,6 +138,28 @@ case_shell_como_o_gate() {
   expect 0
 }
 
+# Rodada 3: o gate passa o shellcheck em shell de qualquer pasta, testdata/
+# também; só o .go de testdata/ fica fora (go build e lint não olham). O
+# .shellcheckrc de testdata/ também conta (rodada 4, F04).
+case_shell_em_testdata() {
+  local spec p first
+  for spec in 'testdata/x.sh|#!/usr/bin/env bash' 'internal/app/testdata/y.sh|' \
+    'tools/testdata/run|#!/bin/sh'; do
+    p="${spec%%|*}" first="${spec#*|}"
+    new_fixture
+    w "$p" "$first" '# shellcheck disable=SC2086' 'echo ok'
+    pr_commit
+    run_gov
+    expect 1 controle-desligado || { OUT="$p: $OUT"; return 1; }
+  done
+  new_fixture
+  w internal/app/testdata/.shellcheckrc 'disable=SC2086'
+  pr_commit
+  sign operador
+  run_gov
+  expect 1 controle-desligado
+}
+
 # F09: renomear o hook para fora de scripts/hooks/ é apagá-lo; o diff não
 # pode juntar os dois lados numa renomeação.
 case_hook_renomeado() {
@@ -275,6 +297,7 @@ case_shellcheck_disable; report "R3 shellcheck disable novo" $?
 case_exclusao_golangci; report "R3 exclusão nova no .golangci.yml" $?
 
 case_shell_como_o_gate; report "shell pela extensão em qualquer caixa, hooks ou shebang, como o gate" $?
+case_shell_em_testdata; report "shell disable e .shellcheckrc novos em testdata/ são pegos como nas outras pastas" $?
 case_hook_renomeado; report "F09 hook renomeado para fora conta como apagado" $?
 case_shellcheckrc_e_golangci; report "F09 disable= no .shellcheckrc e .golangci.yml apagado" $?
 case_atributos_nao_cegam; report "F01 atributos e NUL não escondem linha nova" $?
