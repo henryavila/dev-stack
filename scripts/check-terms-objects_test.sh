@@ -140,6 +140,23 @@ case_gpgsig() {
   done
 }
 
+# Aprovação F1: só sai a linha que é exatamente "tree|parent|object <sha>";
+# um cabeçalho extra com a mesma chave e o termo no valor (também depois de
+# um sha) é conferido. Os
+# objetos passam pelo hash-object comum (com a checagem do fsck).
+case_chave_sha_falsa() {
+  local c t
+  base_repo || return 1
+  c="$(printf 'tree %s\nauthor a <a@x.invalid> 1 +0000\ncommitter a <a@x.invalid> 1 +0000\ntree %s %s\n\nlimpo\n' \
+    "$(rev 'HEAD^{tree}')" "$(rev 'HEAD^{tree}')" "$T_A" | git -C "$REPO" hash-object -t commit -w --stdin)" || return 1
+  run_objects "commit $c"$'\n'
+  found "commit $(short "$c") (cabeçalho):3: termo proibido" || return 1
+  t="$(printf 'object %s\ntype commit\ntag v1\ntagger a <a@x.invalid> 1 +0000\nobject %s\n\nlimpa\n' \
+    "$(rev HEAD)" "$T_A" | git -C "$REPO" hash-object -t tag -w --stdin)" || return 1
+  run_objects "tag $t"$'\n'
+  found "tag $(short "$t") (cabeçalho):4: termo proibido"
+}
+
 # Re-revisão F3: o cache de caminho não pula o blob. O mesmo caminho, limpo
 # no primeiro commit e com o termo no segundo, acusa no segundo.
 case_cache_caminho() {
@@ -226,6 +243,7 @@ case_cabecalho_extra; report "--objects: termo em cabeçalho extra do commit" $?
 case_rotulo_mensagem; report "--objects: arquivo (mensagem) não se confunde com a mensagem" $?
 case_tag_assinatura_falsa; report "--objects: marcador de assinatura falso na tag não esconde o termo" $?
 case_gpgsig; report "--objects: termo no gpgsig e na continuação dele" $?
+case_chave_sha_falsa; report "--objects: cabeçalho tree ou object sem sha é conferido" $?
 case_cache_caminho; report "--objects: caminho em cache ainda confere o blob" $?
 case_encoding_hostil; report "--objects: logOutputEncoding hostil não muda a leitura" $?
 case_registro_invalido; report "--objects: registro malformado sai 2 sem o valor" $?
