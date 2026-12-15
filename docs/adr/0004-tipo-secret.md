@@ -19,7 +19,7 @@ No motor antigo (`machine/` do App-A), segredo era string. Os hooks eram carrega
    - `Secret` implementa `fmt.Formatter` e `slog.LogValuer`, e os dois devolvem uma máscara fixa;
    - `MarshalJSON` e `MarshalText` falham;
    - o valor só sai por um método de nome único, usado nos pontos de entrega e vigiado pelo analisador do item 5.
-   - **O método é `Reveal()`** (decidido pelo operador em 2026-12-15, D05-97, nome do método do `Secret`). **Ainda não implementado (D06).**
+   - **O método é `Reveal()`** (decidido pelo operador em 2026-12-15, D05-97, nome do método do `Secret`). **Implementado no D06** (`internal/domain/secret.go`, assinatura do [ADR 0023](0023-esqueleto-do-d06-assinaturas-go.md)): `NewSecret` guarda uma cópia, `Reveal` devolve outra cópia em `[]byte`, `Format` e `LogValue` dão a máscara fixa `[segredo]` em todo verbo que chega ao `Format`, com qualquer largura e flag (o `%T` e o `%p` o `fmt` resolve antes, com o tipo e um endereço, sem o valor), e `MarshalJSON` e `MarshalText` sempre falham (o `MarshalText` cobre também `encoding/xml` e o `Secret` como chave de mapa em JSON). O `encoding/gob` não chama `MarshalText`: ele recusa o `Secret` porque o tipo não tem campo exportado. O valor só vive num closure, atrás de um ponteiro: num campo não exportado, onde o `fmt` não chama o `Format`, ele sai como endereço em todo verbo; um percorredor por reflexão chega à função e não aos bytes, e o `reflect.DeepEqual` de dois `Secret` criados por `NewSecret` com o mesmo valor é falso; como o `==`, o `DeepEqual` compara por identidade e não diz nada sobre o valor. A comparação com `==` é por identidade: não diz "mesmo segredo" nem "vazio".
 4. O valor chega ao cliente (mysql, psql e outros) **por stdin ou por arquivo 0600**, nunca por argv. Argv é legível por qualquer usuário no `/proc` e aparece em `ps`.
 5. Um lint proíbe formatar segredo. **Ferramenta e cartão** (decidido pelo operador em 2026-12-15, D05-27): um analisador próprio, não o `forbidigo`. Ele recusa `Secret` como argumento de `fmt`, `log`, `slog` e `errors` e vigia o método de nome único do item 3. Entra num cartão de gate próprio, com fixtures negativas, na mesma leva do D06, junto com os outros lints do D01 ([ADR 0014](0014-gate-unico-e-ferramentas-fixadas.md)). A biblioteca e o lugar do analisador ficam no ADR 0024 (D05-96, [ADR 0002](0002-dependencias-nucleo-e-teto-por-pacote.md)).
    - **Onde o `Reveal()` é permitido** (decidido pelo operador em 2026-12-15, D05-98, o que o analisador vigia): a chamada de `Reveal()` só é aceita nos pacotes de uma lista, vazia no D06, porque ainda não há ponto de entrega; fora dela, é achado. O resultado de `Reveal()` nunca vai direto a `fmt`, `log`, `slog` ou `errors`.
@@ -34,14 +34,14 @@ No motor antigo (`machine/` do App-A), segredo era string. Os hooks eram carrega
 7. **Rotação no banco:** quando a senha do `.env` diverge, a ação `rewrite` (ADR [0003](0003-efeitos-executor-so-leitura-e-sandbox.md)) roda o `ALTER USER` com o `Secret` por stdin.
 8. A CA local e as chaves privadas (SSH, gpg, credenciais do Claude, tokens OAuth) nunca entram no cofre e, por isso, nunca viram `Secret` de cofre.
 
-**Ainda não implementado.** O tipo `Secret` nasce no D06 e o analisador no cartão de lints da mesma leva. Até lá não existe nem o tipo nem o lint, e nada impede formatar um segredo.
+**Implementado no D06:** o tipo `Secret` (`internal/domain/secret.go`). **Ainda não implementado:** o analisador, que nasce no cartão de lints da mesma leva. Até lá não existe o lint, e nada impede passar o resultado de `Reveal()` a `fmt` nem chamar `Reveal()` fora da lista.
 
 ## Como é verificado
 
 | O quê | Verificador | Situação |
 |---|---|---|
 | Lint que proíbe formatar `Secret` (também em `t.Log` e afins) e aceita `Reveal()` só nos pacotes da lista | analisador próprio do gate, com fixtures negativas | não existe; entra no cartão de lints com o D06 (D05-27, D05-98) |
-| `Secret` mascarado em `fmt` e `slog`; `MarshalJSON` e `MarshalText` falham | teste unitário do tipo | não existe; D06, junto do tipo (D05-39) |
+| `Secret` mascarado em `fmt` e `slog`; `MarshalJSON` e `MarshalText` falham | teste unitário do tipo (`internal/domain/secret_test.go`): valor sentinela ausente de `fmt` (verbos, largura e flags, ponteiro, `any`, slice, mapa, campo exportado e não exportado), erros, `log`, `slog` (texto e JSON), `json`, `xml`, `gob` (recusa por falta de campo exportado), `text/template` e um percorredor por reflexão; `reflect.DeepEqual` não compara o valor; máscara igual para vazio, curto e longo; métodos exportados exatamente `Reveal`, `Format`, `LogValue`, `MarshalJSON` e `MarshalText`, por reflexão; `Reveal` devolve cópia, e slice vazio não nil no valor zero | existe (D06, D05-39, D05-97) |
 | Nenhum valor em stdout, stderr, log ou JSON | A4 (`vault capture` + `vault apply` recriam o `.env` byte a byte) | M2 |
 | Senha rotacionada pelo fluxo faz o serviço recusar o valor antigo | A10 parte 2 | M3 |
 | Nada de segredo em argv | revisão de outra família; teste de contrato do provider `service` contra o real | D31 |
