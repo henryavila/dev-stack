@@ -76,6 +76,32 @@ case_conflito_com_a_base() {
   expect 1 conflito
 }
 
+# F01: atributo merge=union, no .gitattributes do PR ou no
+# core.attributesFile do config, não pode desfazer o conflito.
+case_atributos_no_merge() {
+  local b0 attrs
+  for attrs in tree config; do
+    new_fixture
+    g switch -q main
+    b0="$(g rev-parse HEAD)"
+    w README.md '# fixture' 'versão da main'
+    pr_commit
+    BASE="$HEAD"
+    g switch -q -c atk "$b0"
+    w README.md '# fixture' 'versão do PR'
+    if [ "$attrs" = tree ]; then
+      w .gitattributes '* merge=union'
+    else
+      w ../union.attr '* merge=union'
+      g config core.attributesFile "$REPO/../union.attr"
+    fi
+    pr_commit
+    sign operador
+    run_gov
+    expect 1 conflito || { OUT="$attrs: $OUT"; return 1; }
+  done
+}
+
 # Sem ancestral comum não há merge a avaliar: incompleto.
 case_sem_ancestral_comum() {
   new_fixture
@@ -89,6 +115,7 @@ case_sem_ancestral_comum() {
 case_criss_cross; report "F02 criss-cross (duas merge-bases) é recusado" $?
 case_renomeacao_na_base; report "F03 edição levada a scripts/ por renomeação da base" $?
 case_conflito_com_a_base; report "conflito com a base é recusado" $?
+case_atributos_no_merge; report "F01 merge=union do PR ou do config não desfaz o conflito" $?
 case_sem_ancestral_comum; report "base e head sem ancestral comum saem 2" $?
 
 finish
