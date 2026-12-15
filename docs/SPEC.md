@@ -45,6 +45,6 @@ O sinal pega a forma direta. Escapam, e ficam com a revisão: nome montado em te
 
 ## Exceções
 
-Uma exceção a um sinal exige um ADR que a justifique e muda `scripts/nongoals/rules.txt` (ou o verificador) e esta tabela no mesmo commit. Hoje não há exceção. Duas já são previstas:
+Uma exceção a um sinal, ou tirar ou estreitar um sinal, exige um ADR que a justifique ([ADR 0020](adr/0020-nao-objetivos-e-sinais.md)) e muda `scripts/nongoals/rules.txt` (ou o verificador) e esta tabela no mesmo commit. Hoje não há exceção. Duas já são previstas:
 - a integração de chaves SSH, depois do M4, deve precisar de `golang.org/x/crypto/ssh`;
 - o serviço sshd (M3): no Ubuntu a unit se chama `ssh`, e o literal `"ssh"` é hoje sinal de frota.

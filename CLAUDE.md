@@ -6,7 +6,7 @@ CLI pública de plataforma de desenvolvimento. Cada repositório declara em `.de
 
 ## Estado
 
-M0 em andamento: o gate (`scripts/gate.sh`, verificadores `check-*`, hooks e CI), a assinatura de commit no WSL e a distro do agente estão na main; ainda não há código Go de produto nem ADR (os ADRs nascem no D05). O plano vigente é `.ai/plans/2026-12-14-devstack-escopo.md`, fonte única de decisões, arquitetura, qualidade e marcos. Não começar um marco sem o sim do operador.
+M0 em andamento: o gate (`scripts/gate.sh`, verificadores `check-*`, hooks e CI), a assinatura de commit no WSL e a distro do agente estão na main; os ADRs transversais (`docs/adr/`, D05) estão propostos e esperam o aceite do operador; ainda não há código Go de produto. O plano vigente é `.ai/plans/2026-12-14-devstack-escopo.md`, fonte única de decisões, arquitetura, qualidade e marcos. Não começar um marco sem o sim do operador.
 
 ## Onde fica cada coisa
 
@@ -33,8 +33,17 @@ M0 em andamento: o gate (`scripts/gate.sh`, verificadores `check-*`, hooks e CI)
 |---|---|
 | `.claude/rules/keeping-rules-current.md` | Sempre (always-on). Depois de mudar contrato ou padrão. |
 | `.claude/rules/placement.md` | Ao criar plano, pesquisa, memória, ADR ou doc. |
+| `.claude/rules/architecture.md` | `internal/**`, `cmd/**`: modelo, dependências, plataforma, execução (ADRs 0001, 0002, 0009, 0010). |
+| `.claude/rules/providers.md` | `internal/{domain,provider,platform,host,app}/**`: efeitos, sandbox, `Secret`, motor de hooks (ADRs 0003–0005). |
+| `.claude/rules/hooks.md` | `catalog/**`, `packs/**`: hooks como processo (ADR 0005). |
+| `.claude/rules/output.md` | `internal/{ui,app}/**`, `cmd/**`: schema 1 e códigos 0/1/2 (ADR 0006). |
+| `.claude/rules/config-state.md` | `internal/{config,resolve,state,plan,provider,app}/**`, `catalog/**`, `packs/**`: TOML, locks e estado (ADRs 0007, 0008). |
+| `.claude/rules/cli-api.md` | `internal/{app,ui}/**`: CLI pública como API (ADR 0011). |
+| `.claude/rules/testing.md` | `**/*_test.go`, `internal/testkit/**`, `e2e/**`: estratégia de testes (ADR 0012). |
+| `.claude/rules/gate.md` | `scripts/**`, `.github/**`, `.golangci*`, `docs/SPEC.md`: gate, limites, termos, não-objetivos, modos (ADRs 0014–0016, 0020, 0021). |
+| `.claude/rules/governance.md` | `.github/**`, verificador de governança, assinatura, distro: ADRs 0017–0019. |
 
-As regras por caminho do código nascem junto com o ADR de cada uma: as transversais no M0 (D05); a de site na abertura do M1, a de cofre (`internal/provider/vault/**`) na do M2, a de worker na do M3 e a de `files` na do M5. Cada regra nova ganha linha na tabela acima. A regra aponta para o ADR; não repete o texto dele.
+As regras por caminho do código nascem junto com o ADR de cada uma. As transversais nasceram no D05 (índice em `docs/adr/README.md`); a dos hooks de IA nasce no D08, a de site na abertura do M1, a de cofre (`internal/provider/vault/**`) na do M2, a de worker na do M3 e a de `files` na do M5. Cada regra nova ganha linha na tabela acima. A regra aponta para o ADR; não repete o texto dele.
 
 ## Comandos
 
