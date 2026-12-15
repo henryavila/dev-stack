@@ -1,5 +1,6 @@
 # Valores da chave "name:" de cada job de um workflow (a que vira o nome do
-# check), um por linha como "n <valor>", sem as aspas de fora (com '' lido
+# check), um por linha como "n <id do job> <valor>" (o id sem aspas, como no
+# job-ids.awk), sem as aspas de fora do valor (com '' lido
 # como ' entre aspas simples) e sem o comentário do fim da linha. O name: do
 # workflow, o de passo e o de uma chave dentro do job não contam. Corpo do
 # job: linhas mais fundas que o id; o nível dele é o da primeira. Lê o YAML
@@ -17,6 +18,7 @@
 # Uso: LC_ALL=C awk -v q="'" -f name-values.awk < workflow.yml
 function indent(s) { match(s, /^ */); return RLENGTH }
 function strip(s) { sub(/(^|[ \t]+)#.*$/, "", s); gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
+function jobid(k) { sub(/[ ]*:[ ]?$/, "", k); gsub("[\"" q "]", "", k); return k }
 function bad(what) { print "u " what " (linha " NR ")" }
 BEGIN { key = "^[\"" q "]?[A-Za-z0-9_.-]+[\"" q "]?[ ]*:([ ]|$)" }
 { sub(/\r$/, "") }
@@ -38,8 +40,10 @@ match($0, "^(jobs|\"jobs\"|" q "jobs" q ")[ ]*:([ ]|$)") {
     bind = -1
     if (ind < jind) next
     k = substr($0, ind + 1)
-    if (!match(k, key)) bad("linha no nível dos jobs que não é chave em bloco")
-    else if (strip(substr(k, RLENGTH + 1)) != "") bad("job com valor na mesma linha (fluxo, âncora ou alias)")
+    id = ""
+    if (!match(k, key)) { bad("linha no nível dos jobs que não é chave em bloco"); next }
+    id = jobid(substr(k, 1, RLENGTH))
+    if (strip(substr(k, RLENGTH + 1)) != "") bad("job com valor na mesma linha (fluxo, âncora ou alias)")
     next
   }
   if (bind < 0) bind = ind
@@ -59,7 +63,7 @@ match($0, "^(jobs|\"jobs\"|" q "jobs" q ")[ ]*:([ ]|$)") {
     }
     if (c == "\"" && index(e ? substr(rest, 1, e - 1) : rest, "\\")) { bad("name: de job com escape em aspas duplas"); next }
     if (!e || strip(substr(rest, e + 1)) != "") { bad("name: de job com aspas que não fecham na linha"); next }
-    print "n " v substr(rest, 1, e - 1)
+    print "n " id " " v substr(rest, 1, e - 1)
     next
   }
   v = strip(v)
@@ -67,6 +71,6 @@ match($0, "^(jobs|\"jobs\"|" q "jobs" q ")[ ]*:([ ]|$)") {
   if (v ~ /^[|>]/) { bad("name: de job em bloco (| ou >)"); next }
   if (v ~ /^\*/) { bad("name: de job por alias"); next }
   gsub("[\"" q "]", "", v)
-  print "n " v
+  print "n " id " " v
 }
 END { if (!seen) bad("workflow sem jobs: na coluna 0") }

@@ -232,23 +232,6 @@ case_hook_sem_execucao() {
   expect 1 controle-desligado
 }
 
-case_gate_perde_passo() {
-  new_fixture
-  w scripts/gate.sh '#!/usr/bin/env bash' 'set -euo pipefail' '  go test ./...' 'shellcheck x.sh'
-  pr_commit
-  sign operador
-  run_gov
-  expect 1 controle-desligado || return 1
-  [[ "$OUT" == *"golangci-lint run"* ]] || return 1
-  new_fixture
-  w scripts/gate.sh '#!/usr/bin/env bash' 'set -euo pipefail' '  go test ./...' \
-    '# lint' 'golangci-lint run' 'shellcheck x.sh'
-  pr_commit
-  sign operador
-  run_gov
-  expect 0
-}
-
 case_shellcheck_disable() {
   new_fixture
   w scripts/util.sh '#!/usr/bin/env bash' '# shellcheck disable=SC2086' 'echo util'
@@ -260,6 +243,55 @@ case_shellcheck_disable() {
   new_fixture
   w scripts/util.sh '#!/usr/bin/env bash' '# o R3 recusa "# shellcheck disable" novo' \
     "echo '# shellcheck disable=SC2086'"
+  pr_commit
+  sign operador
+  run_gov
+  expect 0
+}
+
+# D05-07: "# shellcheck disable=" de um código só da lista
+# governance/shellcheck-allowed.txt, com motivo na mesma linha, entra sem ADR.
+case_shellcheck_permitido() {
+  local l
+  local -a bad=('# shellcheck disable=SC2329' '# shellcheck disable=SC2329 #'
+    '# shellcheck disable=SC2329 #   ' '# shellcheck disable=SC2086 # motivo'
+    '# shellcheck disable=SC2329,SC2086 # motivo' '# shellcheck disable=SC23290 # motivo'
+    '# shellcheck disable=SC2329 disable=SC2086 # motivo' '# shellcheck disable=SC2329# motivo')
+  for l in "${bad[@]}"; do
+    new_fixture
+    w scripts/util.sh '#!/usr/bin/env bash' "$l" 'f() { :; }'
+    pr_commit
+    sign operador
+    run_gov
+    expect 1 controle-desligado || { OUT="$l: $OUT"; return 1; }
+  done
+  new_fixture
+  w scripts/util.sh '#!/usr/bin/env bash' '# shellcheck disable=SC2329 # chamada por trap' \
+    'f() { :; }' '  #shellcheck disable=SC2329 # chamada pelo nome' 'g() { :; }'
+  pr_commit
+  sign operador
+  run_gov
+  expect 0
+}
+
+# D05-95: shell: e defaults: novos ou alterados em workflow pedem ADR novo;
+# um shell: que já está na base e não muda não conta.
+case_shell_e_defaults() {
+  local ed
+  for ed in 's/^jobs:$/defaults:\n  run:\n    shell: true {0}\njobs:/' \
+    's/^jobs:$/defaults:\n  run:\n    working-directory: tmp\njobs:/' \
+    's/^  test:$/  test:\n    defaults:\n      run:\n        shell: true {0}/' \
+    's/^      - run: bash scripts\/gate.sh$/&\n        shell: bash/' \
+    's/^      - run: echo lint$/      - {run: echo lint, shell: bash}/'; do
+    r3_workflow "$ed" || { OUT="$ed: $OUT"; return 1; }
+  done
+  new_fixture
+  g switch -q main
+  sed -i 's/^      - run: echo lint$/&\n        shell: bash/' "$REPO/.github/workflows/ci.yml"
+  g commit -q -am 'shell na base'
+  BASE="$(g rev-parse HEAD)"
+  g switch -q -C pr
+  sed -i 's/^      - run: echo lint$/      - run: echo lint2/' "$REPO/.github/workflows/ci.yml"
   pr_commit
   sign operador
   run_gov
@@ -292,9 +324,10 @@ case_go_que_foge_da_analise; report "F05 gerado, build ignore, t.Skip sem issue,
 case_adr_que_nao_libera; report "R3 ADR alterado ou fora do padrão não libera" $?
 case_hook_apagado; report "R3 hook apagado" $?
 case_hook_sem_execucao; report "R3 hook sem bit de execução" $?
-case_gate_perde_passo; report "R3 passo removido do gate.sh" $?
 case_shellcheck_disable; report "R3 shellcheck disable novo" $?
 case_exclusao_golangci; report "R3 exclusão nova no .golangci.yml" $?
+case_shellcheck_permitido; report "D05-07 shellcheck disable da lista com motivo passa; sem motivo, fora da lista ou combinado não" $?
+case_shell_e_defaults; report "D05-95 shell: e defaults: novos em workflow pedem ADR" $?
 
 case_shell_como_o_gate; report "shell pela extensão em qualquer caixa, hooks ou shebang, como o gate" $?
 case_shell_em_testdata; report "shell disable e .shellcheckrc novos em testdata/ são pegos como nas outras pastas" $?

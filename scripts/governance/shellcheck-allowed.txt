@@ -1,0 +1,11 @@
+# Códigos de "# shellcheck disable=" que o R3 do check-governance.sh aceita
+# sem ADR novo (ADR 0017, D05-07). Só na forma
+#   # shellcheck disable=<código> # <motivo>
+# com um código só e o motivo na mesma linha; código fora da lista, lista
+# combinada (SC2329,SC2086) ou sem motivo continuam pedindo ADR novo. Um
+# código por linha, "SC" e quatro dígitos; linha vazia e comentário não
+# contam. Mudar a lista é caminho de governança (R2, assinatura).
+#
+# SC2329: função chamada por trap ou pelo nome (run_step), que o shellcheck
+# acha que nunca roda.
+SC2329

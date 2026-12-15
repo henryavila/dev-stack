@@ -51,7 +51,7 @@ new_fixture() {
   w .github/workflows/governance.yml 'name: governance' 'on: pull_request_target' 'jobs:' \
     '  governance-verifier:' '    name: governance-verifier' '    runs-on: ubuntu-latest' \
     '    steps:' '      - run: echo ok'
-  w scripts/gate.sh '#!/usr/bin/env bash' 'set -euo pipefail' 'go test ./...' 'golangci-lint run'
+  base_gate
   w scripts/util.sh '#!/usr/bin/env bash' 'echo util'
   w scripts/hooks/pre-push '#!/usr/bin/env bash' 'bash scripts/gate.sh'
   chmod +x "$REPO/scripts/hooks/pre-push"
@@ -71,6 +71,28 @@ new_fixture() {
   BASE="$(git -C "$REPO" rev-parse HEAD)"
   git -C "$REPO" switch -q -c pr
   HEAD="$BASE"
+}
+
+# gate.sh da base: passos pelo run_step, com nomes de laço sobre um array
+# literal (check-a.sh, check-b.sh) e sobre palavras (lint linux, lint darwin).
+base_gate() {
+  mkdir -p "$REPO/scripts"
+  cat > "$REPO/scripts/gate.sh" << 'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+run_step() { # <nome> <comando...>
+  shift
+  "$@"
+}
+CHECKS=(check-a.sh check-b.sh)
+for c in "${CHECKS[@]}"; do
+  run_step "$c" bash "scripts/$c"
+done
+run_step "go test" go test ./...
+for goos in linux darwin; do
+  run_step "lint $goos" golangci-lint run
+done
+EOF
 }
 
 pr_commit() {

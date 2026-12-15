@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Testes de comportamento de scripts/check-governance.sh para o R4 (job
-# homônimo de um check dos verificadores) e o R5 (estrutura nova). Mesma
+# homônimo de um check obrigatório: os dos verificadores e o gate) e o R5 (estrutura nova). Mesma
 # fixture do check-governance_test.sh.
 set -uo pipefail
 unset CDPATH
@@ -218,7 +218,8 @@ case_yaml_comum_e_base() {
 
 # Mutante vivo da rodada 2 (!injobs): um name: no nível do workflow, em
 # defaults: ou env:, antes ou depois de jobs:, não é name: de job. Depois de
-# jobs: os níveis do último job ainda estão guardados.
+# jobs: os níveis do último job ainda estão guardados. O ADR novo tira o R3
+# (defaults: novo, D05-95) do caminho: o caso é só do R4.
 case_name_fora_de_jobs() {
   local top
   local -a parts jobs=('jobs:' '  outro:' '    runs-on: ubuntu-latest' '    steps:' '      - run: "true"')
@@ -228,11 +229,62 @@ case_name_fora_de_jobs() {
     w .github/workflows/outro.yml 'on: pull_request' "${parts[0]}" "${parts[1]}" \
       '    name: governance-verifier' "${jobs[@]}" "${parts[2]}" "${parts[3]}" \
       '    name: terms-verifier'
+    add_adr
     pr_commit
     sign operador
     run_gov
     expect 0 || { OUT="$top: $OUT"; return 1; }
   done
+}
+
+# D05-90: gate é nome reservado como os dos verificadores, aceito só no job
+# gate do ci.yml. $1 caminho, o resto são as linhas dos jobs.
+gate_refused() {
+  new_fixture
+  if [ "$1" = .github/workflows/ci.yml ]; then
+    printf '%s\n' "${@:2}" >> "$REPO/$1"
+  else
+    w "$1" 'on: pull_request' 'jobs:' "${@:2}"
+  fi
+  pr_commit
+  sign operador
+  run_gov
+  expect 1 job-homonimo && [[ "$OUT" == *"usa o nome reservado 'gate'"* ]]
+}
+
+case_gate_reservado() {
+  local -a body=('    runs-on: ubuntu-latest' '    steps:' '      - run: "true"')
+  gate_refused .github/workflows/outro.yml '  gate:' "${body[@]}" || return 1
+  gate_refused .github/workflows/outro.yml '  Gate:' "${body[@]}" || return 1
+  gate_refused .github/workflows/outro.yml '  outro:' '    name: Gate (linux)' "${body[@]}" || return 1
+  gate_refused .github/workflows/ci.yml '  outro:' '    name: gate' "${body[@]}" || return 1
+  gate_refused .github/workflows/ci.yml '  GATE:' "${body[@]}" || return 1
+  gate_refused .github/workflows/governance.yml '  gate:' "${body[@]}" || return 1
+  # No job gate do ci.yml, o nome (e o name: com gate) é aceito.
+  new_fixture
+  printf '%s\n' '  gate:' '    name: gate (linux)' "${body[@]}" >> "$REPO/.github/workflows/ci.yml"
+  pr_commit
+  sign operador
+  run_gov
+  expect 0
+}
+
+# O ci.yml e o governance.yml reais passam no R4 (e o ci.yml alterado não
+# tem YAML que o leitor recusa).
+case_gate_ci_atual() {
+  local wf
+  new_fixture
+  for wf in ci.yml governance.yml; do
+    cp "$SCRIPT_DIR/../.github/workflows/$wf" "$REPO/.github/workflows/$wf"
+  done
+  g commit -q -am 'workflows reais'
+  BASE="$(g rev-parse HEAD)"
+  printf '%s\n' '# fim' >> "$REPO/.github/workflows/ci.yml"
+  printf '%s\n' '# fim' >> "$REPO/.github/workflows/governance.yml"
+  pr_commit
+  sign operador
+  run_gov
+  expect 0
 }
 
 # --- R5: estrutura nova -------------------------------------------------
@@ -290,6 +342,8 @@ case_yaml_quebra_de_linha; report "R4 recusa CR solto, NEL, U+2028, U+2029 e lin
 case_yaml_aspas; report "R4 lê '' em aspas simples e recusa escape em aspas duplas com motivo próprio" $?
 case_yaml_comum_e_base; report "R4 aceita workflow comum e workflow em fluxo intocado da base" $?
 case_name_fora_de_jobs; report "R4 ignora name: em defaults: ou env: do workflow" $?
+case_gate_reservado; report "D05-90 gate reservado fora do job gate do ci.yml" $?
+case_gate_ci_atual; report "D05-90 o ci.yml e o governance.yml reais passam no R4" $?
 case_domain; report "R5 internal/domain" $?
 case_pacote_de_topo_internal; report "R5 pacote de topo novo em internal/" $?
 case_pacote_de_topo_cmd; report "R5 pacote de topo novo em cmd/" $?

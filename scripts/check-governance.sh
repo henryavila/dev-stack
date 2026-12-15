@@ -31,16 +31,18 @@
 #      passar no git verify-commit contra o .github/allowed_signers lido do
 #      commit base.
 #   R3 desligar controle sem ADR novo no mesmo PR (com ADR, segue para o R2).
-#   R4 job homônimo de um check dos verificadores fora do governance.yml; num
-#      workflow novo ou alterado, YAML que o R4 não lê (jobs ou job em
-#      fluxo, name: de job em bloco, ver governance/name-values.awk) é
-#      recusado como yaml-nao-suportado.
+#   R4 job homônimo de um check dos verificadores fora do governance.yml, ou
+#      do check gate fora do job gate do ci.yml; num workflow novo ou
+#      alterado, YAML que o R4 não lê (jobs ou job em fluxo, name: de job em
+#      bloco, ver governance/name-values.awk) é recusado como
+#      yaml-nao-suportado.
 #   R5 estrutura nova (domain, raiz de host/provider, go.mod ou go.work em
 #      qualquer pasta, pacote de topo, .go novo fora de internal/ e cmd/ ou em
 #      pasta _x/.x) sem ADR novo e sem mudança em .claude/rules/*.md.
 #
 # A detecção do R3 e o que ela não pega estão no topo de governance/controls.sh;
-# as listas de caminhos do R2 e o R5, em governance/paths.sh.
+# as listas de caminhos do R2 e o R5, em governance/paths.sh. Sem um desses
+# auxiliares, ou se ele não carrega, sai 2 (D05-26).
 #
 # Segurança: todo git passa por git_ro, com hooks e fsmonitor desligados,
 # programa ssh fixo, gpg e x509 em false, e atributos lidos da árvore vazia
@@ -55,15 +57,16 @@ export LC_ALL=C.UTF-8
 
 VERIFIER_WORKFLOW=.github/workflows/governance.yml
 VERIFIER_CHECKS=(governance-verifier terms-verifier)
+# O check gate do ruleset (D05-90): só o job gate do ci.yml usa o nome.
+GATE_CHECK=gate GATE_WORKFLOW=.github/workflows/ci.yml
 ADR_RE='^docs/adr/[0-9]{4}-[^/]+\.md$'
 RULE_RE='^\.claude/rules/[^/]+\.md$'
-# O R3, o R5, os caminhos, os programas awk e a tabela ficam ao lado, no
+# O R3, o R5, os caminhos, os programas awk e as tabelas ficam ao lado, no
 # código da main.
 GOV_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/governance"
-# shellcheck source-path=SCRIPTDIR source=governance/paths.sh
-source "$GOV_DIR/paths.sh"
-# shellcheck source-path=SCRIPTDIR source=governance/controls.sh
-source "$GOV_DIR/controls.sh"
+GOV_LIBS=(paths.sh controls.sh)
+GOV_DATA=(gate-steps.awk golangci-exclusions.awk job-ids.awk name-values.awk
+  patch-lines.awk disabling-lines.tsv shellcheck-allowed.txt)
 
 REPO="" BASE="" HEAD="" EVENT="" TMP_DIR="" EMPTY_TREE=""
 # Árvore do merge de HEAD em BASE: o que de fato entra na main.
@@ -82,6 +85,20 @@ incomplete() {
   printf 'erro: %s; nada foi verificado\n' "$1" >&2
   exit 2
 }
+
+# D05-26 (ADR 0021): sem um auxiliar de governance/ (ausente, link ou não
+# arquivo regular) ou com uma biblioteca que não carrega, nada é verificado.
+for gov_aux in "${GOV_LIBS[@]}" "${GOV_DATA[@]}"; do
+  [ -f "$GOV_DIR/$gov_aux" ] && [ ! -L "$GOV_DIR/$gov_aux" ] ||
+    incomplete "auxiliar ausente ou não é arquivo regular: scripts/governance/$gov_aux"
+done
+# shellcheck source-path=SCRIPTDIR source=governance/paths.sh
+source "$GOV_DIR/paths.sh" || incomplete "a biblioteca scripts/governance/paths.sh não carrega"
+# shellcheck source-path=SCRIPTDIR source=governance/controls.sh
+source "$GOV_DIR/controls.sh" || incomplete "a biblioteca scripts/governance/controls.sh não carrega"
+for gov_aux in is_gov_path rule_structure rule_controls job_ids is_workflow workflows_at; do
+  declare -F "$gov_aux" > /dev/null || incomplete "as bibliotecas de scripts/governance/ não definem $gov_aux"
+done
 
 usage_error() {
   printf 'uso: check-governance.sh --repo <dir> --base <sha> --head <sha> [--event <event.json>]\n' >&2
@@ -287,12 +304,13 @@ ssh_signed() {
 }
 
 # R4: nenhum workflow fora do governance.yml tem job com o id de um check dos
-# verificadores, nem name: de job cujo valor contenha esse nome (sem caixa).
-# Comentário, comando e o name: do workflow ou de passo não contam. Num
-# workflow novo ou alterado, a forma de YAML que o name-values.awk não lê
+# verificadores, nem name: de job cujo valor contenha esse nome (sem caixa);
+# o nome gate (D05-90) vale assim em todo workflow, salvo no job gate do
+# ci.yml. Comentário, comando e o name: do workflow ou de passo não contam.
+# Num workflow novo ou alterado, a forma de YAML que o name-values.awk não lê
 # (jobs ou job em fluxo, name: em bloco, entre outras) é recusada.
 rule_homonym() {
-  local files f c ids names line unsupported i out
+  local files f i
   local -A changed=()
   for i in "${!RAW_PATH[@]}"; do
     changed["${RAW_PATH[i]}"]=1
@@ -300,29 +318,47 @@ rule_homonym() {
   files="$(workflows_at "$MERGED")"
   while IFS= read -r f; do
     is_workflow "$f" || continue
-    [ "$f" != "$VERIFIER_WORKFLOW" ] || continue
-    ids="$(job_ids "$MERGED" "$f")"
-    ids=$'\n'"${ids,,}"$'\n'
-    # Fora de <(...): uma falha do awk cai no trap ERR (sai 2). LC_ALL=C: o
-    # awk procura NEL, U+2028 e U+2029 byte a byte.
-    out="$(blob_of "$MERGED" "$f" | LC_ALL=C awk -v q="'" -f "$GOV_DIR/name-values.awk")"
-    names="" unsupported=""
-    while IFS= read -r line; do
-      case "$line" in
-        'n '*) names+="${line#n }"$'\n' ;;
-        'u '*) unsupported="${unsupported:-${line#u }}" ;;
-      esac
-    done <<< "$out"
-    if [ -n "$unsupported" ] && [ -n "${changed[$f]:-}" ]; then
-      refuse yaml-nao-suportado "$(show "$f"): $unsupported; o R4 não lê essa forma de YAML"
-    fi
-    names="${names,,}"
-    for c in "${VERIFIER_CHECKS[@]}"; do
-      if [[ "$ids" == *$'\n'"$c"$'\n'* || "$names" == *"$c"* ]]; then
-        refuse job-homonimo "$(show "$f") usa o nome reservado '$c' de um check dos verificadores"
-      fi
-    done
+    homonyms_in "$f" "${changed[$f]:-}"
   done <<< "$files"
+}
+
+# O job <id> do <workflow> pode usar o nome reservado <check>.
+reserved_ok() { # <workflow> <id> <check>
+  [ "$3" = "$GATE_CHECK" ] && [ "$1" = "$GATE_WORKFLOW" ] && [ "$2" = "$GATE_CHECK" ]
+}
+
+homonyms_in() { # <workflow> <alterado (vazio se não)>
+  local f="$1" c id v line ids out unsupported=""
+  local -a reserved=("$GATE_CHECK")
+  local -A hit=()
+  [ "$f" = "$VERIFIER_WORKFLOW" ] || reserved+=("${VERIFIER_CHECKS[@]}")
+  ids="$(job_ids "$MERGED" "$f")"
+  while IFS= read -r id; do
+    for c in "${reserved[@]}"; do
+      [ -z "$id" ] || [ "${id,,}" != "$c" ] || reserved_ok "$f" "$id" "$c" || hit[$c]=1
+    done
+  done <<< "$ids"
+  # Fora de <(...): uma falha do awk cai no trap ERR (sai 2). LC_ALL=C: o
+  # awk procura NEL, U+2028 e U+2029 byte a byte.
+  out="$(blob_of "$MERGED" "$f" | LC_ALL=C awk -v q="'" -f "$GOV_DIR/name-values.awk")"
+  while IFS= read -r line; do
+    case "$line" in
+      'n '*)
+        line="${line#n }" id="${line%% *}" v="${line#* }"
+        for c in "${reserved[@]}"; do
+          [[ "${v,,}" != *"$c"* ]] || reserved_ok "$f" "$id" "$c" || hit[$c]=1
+        done
+        ;;
+      'u '*) unsupported="${unsupported:-${line#u }}" ;;
+    esac
+  done <<< "$out"
+  if [ -n "$unsupported" ] && [ -n "$2" ]; then
+    refuse yaml-nao-suportado "$(show "$f"): $unsupported; o R4 não lê essa forma de YAML"
+  fi
+  for c in "${reserved[@]}"; do
+    [ -z "${hit[$c]:-}" ] ||
+      refuse job-homonimo "$(show "$f") usa o nome reservado '$c' de um check obrigatório"
+  done
 }
 
 main() {
