@@ -16,7 +16,12 @@
 # Regras (escopo v2: "Governança protegida (AP-9)", "Governo do escopo",
 # decisões 25 e 26):
 #   R1 fork: head.repo diferente de base.repo no evento. Sem --event, não roda.
-#   R2 caminho de governança (GOV_PATHS, GOV_NAMES) no diff: o commit head
+#   R2 caminho de governança no diff: .github/, scripts/, docs/adr/, config
+#      de lint e, em qualquer pasta, instrução e configuração de agente
+#      (CLAUDE.md, AGENTS.md, GEMINI.md, .claude/, .opencode/, opencode.json,
+#      .codex/, .gemini/, .cursor/, .cursorrules, .windsurfrules, .mcp.json
+#      na raiz, .github/copilot-instructions.md), .shellcheckrc e
+#      .gitattributes (lista em governance/paths.sh). O commit head
 #      tem de ter assinatura SSH (PGP e X.509 não valem) e passar no git
 #      verify-commit contra o .github/allowed_signers lido do commit base.
 #   R3 desligar controle sem ADR novo no mesmo PR (com ADR, segue para o R2).

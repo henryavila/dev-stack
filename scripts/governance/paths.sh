@@ -5,10 +5,14 @@
 
 # Caminhos de governança (escopo v2, "Governança protegida (AP-9)"). Prefixo
 # terminado em / vale para a pasta; o resto é caminho exato. .golangci.* vale
-# para qualquer formato da config de lint. GOV_NAMES vale em qualquer pasta:
-# instruções de agente e configs que mudam o que as ferramentas veem.
-GOV_PATHS=(.github/ scripts/ .golangci.yml .claude/ .mcp.json docs/adr/ docs/consumers.md)
-GOV_NAMES=(CLAUDE.md AGENTS.md CLAUDE.local.md .shellcheckrc .gitattributes)
+# para qualquer formato da config de lint. GOV_NAMES (arquivo) e GOV_DIRS
+# (pasta) valem em qualquer nível: são instrução e configuração de agente
+# (Claude, opencode, Codex, Gemini, Cursor, Windsurf; o Copilot lê de
+# .github/) e configs que mudam o que as ferramentas veem.
+GOV_PATHS=(.github/ scripts/ .golangci.yml .mcp.json docs/adr/ docs/consumers.md)
+GOV_NAMES=(CLAUDE.md AGENTS.md CLAUDE.local.md GEMINI.md opencode.json opencode.jsonc
+  .cursorrules .windsurfrules .shellcheckrc .gitattributes)
+GOV_DIRS=(.claude .opencode .codex .gemini .cursor)
 GOV_GOLANGCI_RE='^\.golangci\.[^/]+$'
 
 is_gov_path() {
@@ -16,6 +20,9 @@ is_gov_path() {
   [[ "$p" =~ $GOV_GOLANGCI_RE ]] && return 0
   for g in "${GOV_NAMES[@]}"; do
     [ "${p##*/}" = "$g" ] && return 0
+  done
+  for g in "${GOV_DIRS[@]}"; do
+    [[ "/$p" == */"$g"/* ]] && return 0
   done
   for g in "${GOV_PATHS[@]}"; do
     case "$g" in
