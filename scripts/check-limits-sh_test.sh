@@ -297,6 +297,7 @@ case_biblioteca_comum() {
   mkdir -p "$d/limits"
   cp "$CHECK" "$d/"
   cp "$SCRIPT_DIR/limits/measure.awk" "$d/limits/"
+  cp "$SCRIPT_DIR/limits/ceilings.tsv" "$d/limits/"
   new_repo
   write_func a.sh 'a() {' 1
   git -C "$REPO" add -A
