@@ -7,7 +7,7 @@
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 ROOT="$(cd -- "$SCRIPT_DIR/.." && pwd -P)"
 TOOLS="$(readlink -f -- "$ROOT/.tools" || true)"
-CHECKS=(check-terms.sh check-limits.sh check-coverage.sh check-nongoals.sh)
+CHECKS=(check-terms.sh check-limits.sh check-coverage.sh check-nongoals.sh check-shell-lints.sh)
 GIT=(git -c user.name=gate-test -c user.email=gate-test@example.invalid
   -c commit.gpgsign=false)
 MODULE=github.com/henryavila/dev-stack
@@ -47,9 +47,10 @@ fake_check() { # <nome> <código>
     "$1" "$MARKS" "$2" > "$REPO/scripts/$1"
 }
 
-# Repositório com cópia do gate (com scripts/gate/ e scripts/shell/), da lista de pacotes, do
-# go.mod e do .golangci.yml reais, .tools ligado ao real e os quatro
-# verificadores falsos saindo com 0.
+# Repositório com cópia do gate (com scripts/gate/ e scripts/shell/), da
+# lista de pacotes e do .golangci.yml reais, um go.mod mínimo (o módulo e a
+# versão do Go do real, sem require: o passo "módulos Go" passa sem rede),
+# .tools ligado ao real e os verificadores falsos saindo com 0.
 new_repo() {
   local c
   new_dir REPO
@@ -58,7 +59,8 @@ new_repo() {
   mkdir -p "$REPO/scripts"
   cp "$SCRIPT_DIR/gate.sh" "$SCRIPT_DIR/gate-packages.txt" "$REPO/scripts/"
   cp -R "$SCRIPT_DIR/gate" "$SCRIPT_DIR/shell" "$REPO/scripts/"
-  cp "$ROOT/go.mod" "$ROOT/.golangci.yml" "$REPO/"
+  cp "$ROOT/.golangci.yml" "$REPO/"
+  printf 'module %s\n\n%s\n' "$MODULE" "$(grep -m1 '^go ' "$ROOT/go.mod")" > "$REPO/go.mod"
   ln -s "$TOOLS" "$REPO/.tools"
   for c in "${CHECKS[@]}"; do
     fake_check "$c" 0
@@ -107,7 +109,14 @@ go_func() { # <nome> <n>
   printf '\treturn x\n}\n'
 }
 
+# Arquivo Go no repositório temporário. O primeiro também cria um gatelint
+# falso, que compila e sai 0: os passos do gatelint passam, e os testes do
+# próprio passo trocam o main dele.
 go_file() { # <caminho relativo> <pacote> <corpo>
+  if [[ ! -e "$REPO/gatelint" ]]; then
+    mkdir -p "$REPO/gatelint"
+    printf 'package main\n\nfunc main() {}\n' > "$REPO/gatelint/main.go"
+  fi
   mkdir -p "$REPO/$(dirname "$1")"
   printf '%s\n' "$3" > "$REPO/$1"
   sed -i "1i package $2\n" "$REPO/$1"

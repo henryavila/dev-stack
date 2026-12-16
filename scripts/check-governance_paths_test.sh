@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Testes de comportamento de scripts/check-governance.sh para a lista de
-# caminhos do R2 (governance/paths.sh): a .ai/memory/ da D05-06 e a entrada
-# com o nome exato de um prefixo da raiz. Mesma fixture do
+# caminhos do R2 (governance/paths.sh): a .ai/memory/ da D05-06, a
+# gatelint/ do ADR 0024 e a entrada com o nome exato de um prefixo da raiz. Mesma fixture do
 # check-governance_test.sh.
 set -uo pipefail
 unset CDPATH
@@ -91,8 +91,30 @@ case_entrada_exata_do_prefixo() {
   done
 }
 
+# ADR 0024: gatelint/ inteira é governança, sem caixa; nome parecido não é.
+case_gatelint() {
+  local c
+  for c in gatelint/notas.txt Gatelint/notas.txt gatelint/testdata/x.txt; do
+    new_fixture
+    w "$c" 'nota'
+    pr_commit
+    run_gov
+    expect 1 assinatura || { OUT="$c: $OUT"; return 1; }
+    sign operador
+    run_gov
+    expect 0 || { OUT="$c assinado: $OUT"; return 1; }
+  done
+  new_fixture
+  w gatelintx/notas.txt 'nota'
+  w docs/gatelint.txt 'nota'
+  pr_commit
+  run_gov
+  expect 0
+}
+
 case_memoria_sem_aprovacao; report "D05-06 .ai/memory/ pede aprovação: novo, índice, apagado, rename, modo, symlink" $?
 case_memoria_nome_parecido; report "D05-06 caminho parecido com .ai/memory/ não é governança" $?
 case_entrada_exata_do_prefixo; report "F1 .ai/memory e scripts com o nome exato, sem a barra" $?
+case_gatelint; report "ADR 0024 gatelint/ pede aprovação; nome parecido não" $?
 
 finish

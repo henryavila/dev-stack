@@ -4,7 +4,8 @@
 # gate confere a pasta dos .go rastreados e o grafo do go list (testdata/
 # importado é pacote) e recusa symlink rastreado sob internal/ e cmd/.
 # Vem das tabelas de pacotes e de providers do ADR 0001, da árvore fechada
-# do ADR 0002 e dos adaptadores do ADR 0009.
+# do ADR 0002 e dos adaptadores do ADR 0009; o gatelint, analisador do gate
+# fora do núcleo, vem do ADR 0024.
 # Pacote novo, de topo ou subpacote, exige ADR: esta lista só muda no mesmo
 # commit do ADR. Linha com espaço, "./", "..", glob, acento, barra no começo
 # ou no fim, ou repetida, e byte NUL fazem o passo sair 2.
@@ -33,3 +34,4 @@ internal/platform/macos
 internal/app
 internal/ui/cli
 internal/testkit
+gatelint

@@ -51,7 +51,7 @@ O devstack segue o ciclo desejado → observado → plano → aplicar. Duas cois
 9. O `doctor` do projeto só roda no `check` se o projeto declarar `doctor.read_only = true`.
 10. **Sem `bwrap` usável**, o código do projeto não roda e o item sai "não verificado", com o código 2 ([0006](0006-saida-schema-1-e-codigos-de-saida.md)). A CI trata o código 2 como falha.
 
-**Lint do vocabulário de `Effect`** (decidido pelo operador em 2026-12-15, D05-27): o lint de AP-5, que recusa literal solto no lugar do tipo, entra num cartão de gate próprio, com fixtures negativas, na mesma leva do D06, junto com os outros lints do D01 ([ADR 0014](0014-gate-unico-e-ferramentas-fixadas.md)). **Ainda não implementado:** até esse cartão, nenhum lint confere o vocabulário.
+**Lint do vocabulário de `Effect`** (decidido pelo operador em 2026-12-15, D05-27): o lint de AP-5, que recusa literal solto no lugar do tipo, entra num cartão de gate próprio, com fixtures negativas, na mesma leva do D06, junto com os outros lints do D01 ([ADR 0014](0014-gate-unico-e-ferramentas-fixadas.md)). **Implementado** no cartão de lints do D06: o L-AP5 do `gatelint` ([ADR 0024](0024-analisador-proprio-do-gate.md)) recusa, fora de `internal/domain` e dos testes dele, a expressão constante cujo tipo é de vocabulário e que não é a constante declarada em `domain`, como `domain.Effect("read")` ou o `"read"` passado onde se espera um `Effect`. **O que deixa passar:** o texto guardado numa `string` sem tipo (`if s == "read"`) e a conversão de uma variável `string` (`domain.Effect(s)`).
 
 **O que o devstack garante:** o `check` não muda arquivos, serviços nem pacotes do host. Os dados do banco ficam sob o contrato do projeto, que declara `doctor.read_only`.
 
@@ -60,7 +60,7 @@ O devstack segue o ciclo desejado → observado → plano → aplicar. Duas cois
 | O quê | Verificador | Situação |
 |---|---|---|
 | Toda ação `read` deixa o fake igual; toda ação que muda o fake declara outro efeito | teste de contrato no harness do `testkit` | não existe; o harness nasce no D06 e roda em cada provider do D13 em diante |
-| Vocabulário de `Effect` sem literal solto | lint de AP-5 | não existe; entra no cartão de lints com o D06 (D05-27) |
+| Vocabulário de `Effect` sem literal solto | L-AP5 do `gatelint`, nos passos "gatelint" do gate; testes com fixture que viola (1), que cumpre (0) e que quebra (2), e desligar a regra derruba o teste | existe (cartão de lints do D06) |
 | Valor zero de `Effect` recusado | testes de tabela de `domain` (`TestEffects` e `TestActionValidate`) | existe desde o D06 (D05-38) |
 | `Observe` só com portas de leitura, em todo comando | o tipo da interface de provider | não existe; D06 (D05-37) |
 | Estado do host igual antes e depois do `check` | A11: parte 1 (providers do M1), parte 2 (`step.check` e `doctor` no `bwrap`, sem `bwrap` sai 2) e parte 3 (`check --profile=prod` não roda código do projeto) | M1, M3 e M4 |

@@ -286,12 +286,11 @@ case_ilegivel() {
   [ "$STATUS" -eq 2 ] && [ -z "$OUT" ] || { echo "  env desconhecido: código $STATUS"; return 1; }
 }
 
-# O reconhecimento é a biblioteca comum com o gate.sh: nenhum dos dois tem
-# uma cópia própria, e sem ela o check-limits sai 2 sem medir.
+# O reconhecimento é a biblioteca comum com o gate.sh: sem ela o
+# check-limits sai 2 sem medir (o lado do gate.sh está no gate_test.sh).
+# Prova pelo comportamento, sem ler o texto dos scripts (AP-11).
 case_biblioteca_comum() {
   local d
-  ! grep -q '^shell_shebang()' "$CHECK" "$SCRIPT_DIR/gate.sh" || return 1
-  grep -q 'shell/shebang.sh' "$CHECK" && grep -q 'shell/shebang.sh' "$SCRIPT_DIR/gate.sh" || return 1
   d="$(mktemp -d)"
   TMPDIRS+=("$d")
   mkdir -p "$d/limits"

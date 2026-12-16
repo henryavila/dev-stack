@@ -323,6 +323,80 @@ linters:
           deny:
             - pkg: github.com/henryavila/dev-stack/internal/testkit
               desc: testkit é importado só por _test.go
+        # Pureza (D05-29; ADR 0023, regra 4): a lista de negação, que casa o
+        # caminho exato (pkg$) e traz com barra (pkg/) só as árvores de IO.
+        # Vale em domain, plan e resolve, no código que não é teste.
+        purity:
+          list-mode: lax
+          files:
+            - "**/internal/domain/**"
+            - "**/internal/plan/**"
+            - "**/internal/resolve/**"
+            - "!$test"
+          deny: &hostio
+            - pkg: os$
+              desc: IO do host fora da porta (ADR 0023, regra 4)
+            - pkg: os/exec$
+              desc: IO do host fora da porta (ADR 0023, regra 4)
+            - pkg: os/signal$
+              desc: IO do host fora da porta (ADR 0023, regra 4)
+            - pkg: os/user$
+              desc: IO do host fora da porta (ADR 0023, regra 4)
+            - pkg: net$
+              desc: IO do host fora da porta (ADR 0023, regra 4)
+            - pkg: net/http$
+              desc: IO do host fora da porta (ADR 0023, regra 4)
+            - pkg: net/http/
+              desc: IO do host fora da porta (ADR 0023, regra 4)
+            - pkg: net/rpc$
+              desc: IO do host fora da porta (ADR 0023, regra 4)
+            - pkg: net/rpc/
+              desc: IO do host fora da porta (ADR 0023, regra 4)
+            - pkg: net/smtp$
+              desc: IO do host fora da porta (ADR 0023, regra 4)
+            - pkg: syscall$
+              desc: IO do host fora da porta (ADR 0023, regra 4)
+            - pkg: io/ioutil$
+              desc: IO do host fora da porta (ADR 0023, regra 4)
+            - pkg: log/syslog$
+              desc: IO do host fora da porta (ADR 0023, regra 4)
+            - pkg: crypto/tls$
+              desc: IO do host fora da porta (ADR 0023, regra 4)
+            - pkg: golang.org/x/sys/unix$
+              desc: IO do host fora da porta (ADR 0023, regra 4)
+            - pkg: golang.org/x/sys/windows$
+              desc: IO do host fora da porta (ADR 0023, regra 4)
+            - pkg: golang.org/x/sys/windows/
+              desc: IO do host fora da porta (ADR 0023, regra 4)
+            - pkg: go/build$
+              desc: IO do host fora da porta (ADR 0023, regra 4)
+            - pkg: go/importer$
+              desc: IO do host fora da porta (ADR 0023, regra 4)
+            - pkg: plugin$
+              desc: IO do host fora da porta (ADR 0023, regra 4)
+        # Efeito no host só pelas portas (ADR 0023, regra 6): a mesma lista em
+        # provider/** e platform/**, inclusive nos testes.
+        ports:
+          list-mode: lax
+          files:
+            - "**/internal/provider/**"
+            - "**/internal/platform/**"
+          deny: *hostio
+        # O gatelint não importa nada do módulo (ADR 0024, item 3).
+        gatelint:
+          list-mode: lax
+          files:
+            - "**/gatelint/**"
+          deny: *module
+        # Só o gatelint importa golang.org/x/tools (ADR 0024, item 3).
+        x-tools:
+          list-mode: lax
+          files:
+            - "$all"
+            - "!**/gatelint/**"
+          deny:
+            - pkg: golang.org/x/tools
+              desc: só o gatelint importa golang.org/x/tools (ADR 0024)
   exclusions:
     # Só o cabeçalho canônico "// Code generated ... DO NOT EDIT." exclui.
     generated: strict

@@ -10,7 +10,10 @@
 # (Claude, opencode, Codex, Gemini, Cursor, Windsurf; o Copilot lê de
 # .github/) e configs que mudam o que as ferramentas veem. .ai/memory/ entra
 # inteira (ADR 0017, D05-06): o harness carrega a memória em toda sessão.
-GOV_PATHS=(.github/ scripts/ .golangci.yml .mcp.json docs/adr/ docs/consumers.md .ai/memory/)
+# gatelint/ entra inteira (ADR 0024): é o analisador do gate, e mudar a
+# análise é mudar o gate.
+GOV_PATHS=(.github/ scripts/ gatelint/ .golangci.yml .mcp.json docs/adr/ docs/consumers.md
+  .ai/memory/)
 GOV_NAMES=(CLAUDE.md AGENTS.md CLAUDE.local.md GEMINI.md opencode.json opencode.jsonc
   .cursorrules .windsurfrules .shellcheckrc .gitattributes)
 GOV_DIRS=(.claude .opencode .codex .gemini .cursor)
