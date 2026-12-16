@@ -98,7 +98,7 @@ function lints(    s, r, at) {
   }
 }
 
-FNR == 1 { reset_file(); is_test = (FILENAME ~ /_test(lib)?\.sh$/) }
+FNR == 1 { reset_file(); is_test = (FILENAME ~ /_test\.sh$/) }
 {
   sub(/\r$/, "")
   if (indoc) {

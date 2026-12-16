@@ -46,7 +46,19 @@ run_check() {
   local errfile
   errfile="$(mktemp)"
   STATUS=0
-  OUT="$(cd "$REPO" && bash scripts/check-shell-lints.sh 2> "$errfile")" || STATUS=$?
+  OUT="$(cd "$REPO" && bash scripts/check-shell-lints.sh "$@" 2> "$errfile")" || STATUS=$?
+  ERR="$(<"$errfile")"
+  rm -f -- "$errfile"
+}
+
+# Roda o verificador com o stdout em <destino> (ex.: /dev/full): a saída não
+# cabe, então nada garante que verificou e o código tem de ser 2.
+run_check_stdout() { # <destino> [argumento...]
+  local dest=$1 errfile
+  shift
+  errfile="$(mktemp)"
+  STATUS=0
+  (cd "$REPO" && bash scripts/check-shell-lints.sh "$@" > "$dest" 2> "$errfile") || STATUS=$?
   ERR="$(<"$errfile")"
   rm -f -- "$errfile"
 }
@@ -137,9 +149,30 @@ EOF
   new_repo
   put scripts/x_test.sh <<< "$body"
   put scripts/x.sh <<< "$body"
+  put scripts/x_testlib.sh <<< "$body"
   run_check
   expect 1 "scripts/x_test.sh:1: [L-TXT]" "scripts/x_test.sh:2: [L-TXT]" \
     "scripts/x_test.sh:3: [L-TXT]" "scripts/x_test.sh:8: [L-TXT]"
+}
+
+# O contrato de códigos do gate: sem argumentos; argumento extra é erro (2).
+case_argumento() {
+  new_repo
+  printf 'echo ok\n' | put a.sh
+  run_check extra
+  [[ "$STATUS" -eq 2 && "$ERR" == *"uso"* ]] || { echo "  argumento extra: $STATUS $ERR"; return 1; }
+}
+
+# Falha de escrita no stdout é incompleto (2), não achado (1), nos dois
+# caminhos de saída: com arquivos e sem nenhum.
+case_stdout() {
+  new_repo
+  printf 'eval x\n' | put a.sh
+  run_check_stdout /dev/full
+  [[ "$STATUS" -eq 2 ]] || { echo "  stdout cheio com arquivos: $STATUS"; return 1; }
+  new_repo
+  run_check_stdout /dev/full
+  [[ "$STATUS" -eq 2 ]] || { echo "  stdout cheio sem arquivos: $STATUS"; return 1; }
 }
 
 # Quais arquivos entram: os do shellcheck do gate.
@@ -208,6 +241,8 @@ case_grepq; report "L-GREPQ: grep -q e afins em pipe" $?
 case_tee; report "L-AP13: | tee" $?
 case_txt; report "L-TXT: grep em script só em *_test.sh, sem o padrão nem o redirecionamento" $?
 case_arquivos; report "arquivos de shell como no gate (shebang, hooks, sem PowerShell)" $?
+case_argumento; report "argumento extra sai 2" $?
+case_stdout; report "falha de escrita no stdout sai 2" $?
 case_limpo; report "sem achado sai 0" $?
 case_incompleto; report "shebang ilegível, auxiliar ausente, git e awk falhando saem 2" $?
 

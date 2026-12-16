@@ -37,6 +37,15 @@ err() {
   printf 'check-shell-lints: erro: %s\n' "$1" >&2
 }
 
+# Escreve uma linha da saída. Stdout fechado ou cheio é incompleto (2), não
+# achado (1): sem a saída inteira, nada garante que verificou.
+emit() { # <texto>
+  printf '%s\n' "$1" || {
+    err "não foi possível escrever a saída"
+    exit 2
+  }
+}
+
 # O programa awk mora em scripts/shell-lints/rules.awk e o reconhecimento do
 # shell pelo shebang, comum com o gate.sh, em scripts/shell/shebang.sh (ADR
 # 0021). Sem eles, nada é verificado.
@@ -85,6 +94,10 @@ shell_files() {
 main() {
   local listfile out status=0
   local -a files=()
+  if [[ "$#" -ne 0 ]]; then
+    err "uso: check-shell-lints.sh (sem argumentos)"
+    exit 2
+  fi
   listfile="$(mktemp)" || exit 2
   if ! shell_files > "$listfile"; then
     rm -f -- "$listfile"
@@ -93,7 +106,7 @@ main() {
   mapfile -d '' -t files < "$listfile"
   rm -f -- "$listfile"
   if [[ ${#files[@]} -eq 0 ]]; then
-    echo "total: 0 achado(s)"
+    emit "total: 0 achado(s)"
     exit 0
   fi
   out="$(cd -- "$root" && awk -f "$rules" -- "${files[@]}")" || status=$?
@@ -106,7 +119,7 @@ main() {
     err "awk terminou sem a linha total; nada garante que verificou"
     exit 2
   fi
-  printf '%s\n' "$out"
+  emit "$out"
   [[ "$last" == "total: 0 achado(s)" ]] || exit 1
 }
 
