@@ -61,6 +61,18 @@ func write() {
 	log.SetFlags(0)               // want "L-AP2a. log.SetFlags"
 	log.SetPrefix("")             // want "L-AP2a. log.SetPrefix"
 }
+
+func rangeWrite(xs []error) {
+	for _, other.ErrX = range xs { // want "L-AP2a. atribuição à variável de pacote other.ErrX"
+	}
+	for other.ErrX = range map[error]bool{} { // want "L-AP2a. atribuição à variável de pacote other.ErrX"
+	}
+	for range xs {
+	}
+	for _, v := range xs {
+		_ = v
+	}
+}
 `
 
 const ap2aWriteTest = `package app
@@ -91,6 +103,16 @@ func TestW(t *testing.T) {
 	x := 1
 	x++
 	_ = x
+}
+
+var rangeTestErr error
+
+func rangeTest(xs []error) {
+	for _, rangeTestErr = range xs { // want "L-AP2a. atribuição à variável de pacote app.rangeTestErr"
+	}
+	for _, v := range xs {
+		_ = v
+	}
 }
 `
 

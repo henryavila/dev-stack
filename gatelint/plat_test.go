@@ -14,6 +14,9 @@ import "runtime"
 func plat() {
 	_ = runtime.GOOS == "linux"` + w + `
 	_ = "darwin" != runtime.GOOS` + w + `
+	_ = runtime.GOOS < "windows"` + w + `
+	_ = runtime.GOOS >= "windows"` + w + `
+	_ = runtime.GOOS + "x"
 	switch runtime.GOOS {` + w + `
 	case "windows":` + w + `
 	}

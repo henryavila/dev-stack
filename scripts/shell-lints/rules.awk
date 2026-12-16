@@ -98,7 +98,7 @@ function lints(    s, r, at) {
   }
 }
 
-FNR == 1 { reset_file(); is_test = (FILENAME ~ /_test\.sh$/) }
+FNR == 1 { reset_file(); is_test = (FILENAME ~ /_test\.sh$/); pend = ""; pendraw = ""; pending = 0 }
 {
   sub(/\r$/, "")
   if (indoc) {
@@ -108,8 +108,22 @@ FNR == 1 { reset_file(); is_test = (FILENAME ~ /_test\.sh$/) }
     next
   }
   scan($0)
+  if (pending) { CODE = pend CODE; RAW = pendraw RAW }
+  if (continues()) {
+    if (CODE ~ /\\$/) { CODE = substr(CODE, 1, length(CODE) - 1); RAW = substr(RAW, 1, length(RAW) - 1) }
+    pend = CODE; pendraw = RAW; pending = 1
+    next
+  }
+  pending = 0
   if (depth == 0 || stack[depth] == "P") heredocs()
   lints()
   if (ndoc > 0) indoc = 1
+}
+
+# A linha lógica continua na seguinte: `\` no fim (fora de aspa simples) ou
+# `|`/`|&` no fim, fora de aspa e de comentário.
+function continues() {
+  if (CODE ~ /\\$/) return 1
+  return CODE ~ /\|&?[ \t]*$/
 }
 END { printf "total: %d achado(s)\n", found + 0 }

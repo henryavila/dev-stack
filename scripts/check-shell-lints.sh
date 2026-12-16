@@ -19,9 +19,11 @@
 # Como o texto é lido (sem parser de shell): o conteúdo entre aspas simples,
 # duplas e $'...' não é código, salvo o $(...) dentro de aspas duplas; o
 # comentário vai do # em começo de palavra até o fim da linha; o corpo de
-# heredoc é dado. A aspa aberta numa linha continua na seguinte. O que fica
-# de fora: o comando montado em variável ou passado a bash -c, sh -c ou
-# xargs (ali é texto entre aspas), o grep que lê o script pelo stdin
+# heredoc é dado. A aspa aberta numa linha continua na seguinte, e a linha
+# que termina em \ (fora de aspa simples) ou em | continua na seguinte: o
+# comando é analisado inteiro e o achado sai na linha em que ele termina. O
+# que fica de fora: o comando montado em variável ou passado a bash -c, sh -c
+# ou xargs (ali é texto entre aspas), o grep que lê o script pelo stdin
 # (cat x.sh | grep) e o nome do script guardado numa variável no L-TXT.
 #
 # Saída: `caminho:linha: [L-X] mensagem` e, no fim, `total: N achado(s)`.

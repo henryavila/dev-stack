@@ -38,7 +38,7 @@ func platCompares(pass *analysis.Pass, f *ast.File) {
 	ast.Inspect(f, func(n ast.Node) bool {
 		switch x := n.(type) {
 		case *ast.BinaryExpr:
-			if (x.Op == token.EQL || x.Op == token.NEQ) && (platExpr(pass, x.X) || platExpr(pass, x.Y)) {
+			if (x.Op == token.EQL || x.Op == token.NEQ || x.Op == token.LSS || x.Op == token.LEQ || x.Op == token.GTR || x.Op == token.GEQ) && (platExpr(pass, x.X) || platExpr(pass, x.Y)) {
 				report(pass, x.Pos(), "L-PLAT", "comparação de plataforma fora de internal/platform")
 			}
 		case *ast.SwitchStmt:

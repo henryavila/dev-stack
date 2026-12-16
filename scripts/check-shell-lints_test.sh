@@ -91,9 +91,13 @@ FIM
 z='
 eval numa aspa de várias linhas
 '; eval z
+e\
+val true
+e\
+cho ok
 EOF
   run_check
-  expect 1 "a.sh:1: [L-EVAL]" "a.sh:2: [L-EVAL]" "a.sh:3: [L-EVAL]" "a.sh:4: [L-EVAL]" "a.sh:12: [L-EVAL]"
+  expect 1 "a.sh:1: [L-EVAL]" "a.sh:2: [L-EVAL]" "a.sh:3: [L-EVAL]" "a.sh:4: [L-EVAL]" "a.sh:12: [L-EVAL]" "a.sh:14: [L-EVAL]"
 }
 
 case_grepq() {
@@ -111,10 +115,17 @@ a | grep x
 a | grep -- -q
 a | grep 'x -q'
 a | grep -e -q x
+printf x |
+  grep -q x
+printf x | \
+  grep -q x
+printf x |
+  grep x
 EOF
   run_check
   expect 1 "b.sh:1: [L-GREPQ]" "b.sh:2: [L-GREPQ]" "b.sh:3: [L-GREPQ]" "b.sh:4: [L-GREPQ]" \
-    "b.sh:5: [L-GREPQ]" "b.sh:6: [L-GREPQ]" "b.sh:7: [L-GREPQ]" "b.sh:12: [L-GREPQ]"
+    "b.sh:5: [L-GREPQ]" "b.sh:6: [L-GREPQ]" "b.sh:7: [L-GREPQ]" "b.sh:12: [L-GREPQ]" \
+    "b.sh:14: [L-GREPQ]" "b.sh:16: [L-GREPQ]"
 }
 
 case_tee() {
@@ -193,6 +204,10 @@ case_limpo() {
   put a.sh <<'EOF'
 set -euo pipefail
 if grep -q x arquivo; then echo "| grep -q e | tee"; fi
+printf x |
+  grep x
+e\
+cho ok
 EOF
   run_check
   expect 0

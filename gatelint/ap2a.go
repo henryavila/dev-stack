@@ -32,8 +32,7 @@ func newAP2a(_ config) *analysis.Analyzer {
 }
 
 func globalLogFuncs() map[string]bool {
-	return set("log/slog.SetDefault", "log/slog.SetLogLoggerLevel",
-		"log.SetOutput", "log.SetFlags", "log.SetPrefix")
+	return set("log/slog.SetDefault", "log/slog.SetLogLoggerLevel", "log.SetOutput", "log.SetFlags", "log.SetPrefix")
 }
 
 func packageVars(pass *analysis.Pass, f *ast.File) {
@@ -92,7 +91,7 @@ func assertVar(pass *analysis.Pass, vs *ast.ValueSpec) bool {
 	return isNil
 }
 
-// packageWrites acusa a atribuição (=, op=, ++ e --) a variável de pacote.
+// packageWrites acusa a atribuição (=, op=, ++, -- e range com =) a variável de pacote.
 func packageWrites(pass *analysis.Pass, f *ast.File) {
 	ast.Inspect(f, func(n ast.Node) bool {
 		switch s := n.(type) {
@@ -105,12 +104,20 @@ func packageWrites(pass *analysis.Pass, f *ast.File) {
 			}
 		case *ast.IncDecStmt:
 			packageWrite(pass, s.X)
+		case *ast.RangeStmt:
+			if s.Tok != token.DEFINE {
+				packageWrite(pass, s.Key)
+				packageWrite(pass, s.Value)
+			}
 		}
 		return true
 	})
 }
 
 func packageWrite(pass *analysis.Pass, e ast.Expr) {
+	if e == nil {
+		return
+	}
 	var id *ast.Ident
 	switch x := ast.Unparen(e).(type) {
 	case *ast.Ident:
