@@ -32,7 +32,7 @@ Duas restrições pesam no desenho:
 4. **Códigos dos `run.sh`:** 0 passou, 1 um caso falhou, 2 o ambiente não subiu ou nada rodou.
 5. **Trava da distro.** O `e2e/windows/run.sh` só destrói uma distro que ele mesmo criou naquela execução, com nome `devstack-e2e-<aleatório>` e um marcador com o mesmo valor em `/etc/devstack-e2e`. Ele nunca roda `wsl --shutdown`, que derruba as outras distros. O caso que precisar disso, ou que mudar o Windows (CA, hosts, firewall), só roda numa máquina Windows descartável.
 6. **O gate enxerga a suíte.** Os passos estáticos (arquivos fora do build, `go vet`, `golangci-lint` e `gatelint`) rodam com a tag `e2e`. O `go test` do gate roda sem ela: o gate não cria ambiente. O `e2e/suite` ganha uma linha no `scripts/gate-packages.txt`.
-7. **Dependências da suíte:** a biblioteca padrão, `internal/domain`, `internal/host`, `internal/host/real`, `internal/provider` e `internal/testkit`.
+7. **Dependências da suíte:** a biblioteca padrão, `internal/domain`, `internal/host`, `internal/host/real`, `internal/provider` e `internal/testkit`. A regra "`host/real` só por `cmd`" do [ADR 0002](0002-dependencias-nucleo-e-teto-por-pacote.md) ganha esta exceção no `depguard`, só para `e2e/suite`.
 8. **CI:** o workflow `e2e.yml` tem o job `e2e-linux`, que roda em todo PR e em push na `main`, sem segredo e com `contents: read`.
 
 **Ainda não implementado (D07).**
