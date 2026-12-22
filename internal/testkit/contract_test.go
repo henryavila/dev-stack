@@ -42,10 +42,12 @@ type fake struct {
 	removeNoop               bool
 	observeWritesAfterCreate bool
 	observeTriesWrite        bool
+	observeFailAfterRemoval  bool
 	alwaysExists             bool
 	ro                       host.ReadFS
 	rw                       host.Ports
 	created                  bool
+	removed                  bool
 	observeEscaped           bool
 	applyCalls               int
 }
@@ -68,6 +70,9 @@ func (f *fake) cs() Case {
 }
 
 func (f *fake) Observe(_ context.Context, r domain.Resource) (domain.State, error) {
+	if f.observeFailAfterRemoval && f.removed {
+		return domain.State{}, errors.New("testkit: Observe falhou depois da remoção")
+	}
 	if f.observeTriesWrite {
 		if w, ok := f.ro.(host.FS); ok {
 			f.observeEscaped = true
@@ -115,6 +120,7 @@ func (f *fake) Apply(_ context.Context, a domain.Action) error {
 			return nil
 		}
 		f.created = false
+		f.removed = true
 		return f.rw.FS.Remove(path)
 	default:
 		return fmt.Errorf("testkit: efeito não suportado: %q", a.Effect)
@@ -148,6 +154,7 @@ func TestRemocao(t *testing.T) {
 		{"never", &fake{removal: domain.RemovalNever, removeNoop: true}, ""},
 		{"tested_sem_voltar", &fake{removal: domain.RemovalTested, removeNoop: true}, "remoção não voltou o fake"},
 		{"destructive_ainda_existe", &fake{removal: domain.RemovalTested, alwaysExists: true}, "ainda diz Exists"},
+		{"observe_falha_depois_remocao", &fake{removal: domain.RemovalTested, observeFailAfterRemoval: true}, "Observe depois da remoção falhou"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -185,6 +192,37 @@ func TestEfeitos(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestObserveAntesDoCreateMudaFake(t *testing.T) {
+	f := NewFS()
+	sample := FixtureCase().Sample
+	start := f.snapshot()
+	ro := host.ReadPorts{FS: f.ReadOnly(), Exec: readExec{}}
+	c := Case{
+		Describe: FixtureCase().Describe,
+		NewObserver: func(host.ReadPorts) provider.Observer {
+			return writingObserver{f: f}
+		},
+		NewApplier: FixtureCase().NewApplier,
+		Sample:     sample,
+	}
+	rec := &recTB{TB: t}
+	if checkObserve(rec, c, ro, f, start) {
+		t.Error("checkObserve aceitou Observe que mudou o fake")
+	}
+	if !rec.failed("Observe mudou o fake") {
+		t.Errorf("falhas = %q, sem %q", rec.msgs, "Observe mudou o fake")
+	}
+}
+
+type writingObserver struct{ f *FS }
+
+func (o writingObserver) Observe(_ context.Context, r domain.Resource) (domain.State, error) {
+	if err := o.f.WriteFile(r.Spec["path"], []byte("x"), 0o644); err != nil {
+		return domain.State{}, err
+	}
+	return domain.State{}, nil
 }
 
 func TestObserveNaoEscreve(t *testing.T) {

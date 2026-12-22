@@ -200,7 +200,11 @@ func checkRemoval(t testing.TB, c Case, ro host.ReadPorts, rw host.Ports, f *FS,
 		t.Errorf("contrato: %s: remoção não voltou o fake ao começo", c.Sample.Kind)
 		return
 	}
-	st, _ := c.NewObserver(ro).Observe(context.Background(), c.Sample)
+	st, err := c.NewObserver(ro).Observe(context.Background(), c.Sample)
+	if err != nil {
+		t.Errorf("contrato: %s: Observe depois da remoção falhou: %v", c.Sample.Kind, err)
+		return
+	}
 	if st.Exists {
 		t.Errorf("contrato: %s: Observe depois da remoção ainda diz Exists", c.Sample.Kind)
 	}

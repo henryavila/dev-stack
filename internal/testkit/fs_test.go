@@ -20,6 +20,7 @@ func TestFS(t *testing.T) {
 		{"escrita_caminho_vazio", fsWriteEmptyPath},
 		{"escrita_copia_slice", fsWriteCopiesSlice},
 		{"leitura_copia_slice", fsReadCopiesSlice},
+		{"snapshot_copia_funda", fsSnapshotDeepCopy},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -100,6 +101,42 @@ func fsReadCopiesSlice(t *testing.T, f *FS) {
 	}
 	got[0] = 'X'
 	checkContent(t, f, "a.txt", "original")
+}
+
+func fsSnapshotDeepCopy(t *testing.T, f *FS) {
+	t.Helper()
+	mustWrite(t, f, "a.txt", "abc", 0o644)
+	snap := f.snapshot()
+	stored := f.files["a.txt"]
+	stored.data[0] = 'X'
+	if got := string(snap["a.txt"].data); got != "abc" {
+		t.Errorf("snapshot mudou com a cópia guardada: %q, quer %q", got, "abc")
+	}
+}
+
+func TestEqual(t *testing.T) {
+	a := map[string]file{"a.txt": {data: []byte("x"), perm: 0o644}}
+	withB := map[string]file{
+		"a.txt": {data: []byte("x"), perm: 0o644},
+		"b.txt": {data: []byte("y"), perm: 0o644},
+	}
+	cases := []struct {
+		name string
+		a, b map[string]file
+		want bool
+	}{
+		{"iguais", a, map[string]file{"a.txt": {data: []byte("x"), perm: 0o644}}, true},
+		{"conteudo_diferente", a, map[string]file{"a.txt": {data: []byte("y"), perm: 0o644}}, false},
+		{"permissao_diferente", a, map[string]file{"a.txt": {data: []byte("x"), perm: 0o600}}, false},
+		{"arquivo_a_mais", a, withB, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := equal(c.a, c.b); got != c.want {
+				t.Errorf("equal = %v, quer %v", got, c.want)
+			}
+		})
+	}
 }
 
 func TestReadOnlyNaoEFS(t *testing.T) {
