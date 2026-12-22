@@ -89,7 +89,7 @@ O devstack segue o ciclo desejado → observado → plano → aplicar. Duas cois
 
 ## Em aberto
 
-Os D05-36, 37 e 38 foram decididos pelo operador em 2026-12-15 e estão na Decisão: o D05-38 está implementado desde o D06, e os D05-36 e 37 dizem "Ainda não implementado (D06)". Continuam em aberto:
+Os D05-36, 37 e 38 foram decididos pelo operador em 2026-12-15 e estão na Decisão, implementados no D06 na parte que cada um descreve. Continuam em aberto:
 
 1. **Opções do `bwrap` e do container (pendência do D04).** As flags exatas do `bwrap` e as opções do container e do host da CI (seccomp, AppArmor, com o perfil `bwrap-userns-restrict` do Ubuntu 26.04, e namespace de usuário) saem do experimento do D04, que ainda não rodou. Este ADR **só pode ser aceito com esse resultado**, escrito aqui. Recomendação: o D04 roda antes do aceite e entrega a linha de comando do `bwrap` que cumpre as propriedades da decisão 8, com um teste negativo de cada uma.
 2. **Como "`bwrap` usável" é decidido.** Opções: (a) rodar um comando trivial no `bwrap` com as mesmas opções antes do código do projeto; (b) só procurar o binário. Recomendação: (a). Custo: um processo a mais por `check`. Risco de (b): o binário existe e o AppArmor o bloqueia, e o erro vira falha do projeto em vez de 2.

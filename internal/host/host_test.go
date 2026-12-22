@@ -87,16 +87,38 @@ func TestPortasPorFase(t *testing.T) {
 	}
 }
 
-// TestCallLimit prova que toda chamada carrega o limite, e só ele além do
-// argv (D05-68).
-func TestCallLimit(t *testing.T) {
-	got := fields(reflect.TypeFor[host.Call]())
-	want := map[string]reflect.Type{
-		"Argv":  reflect.TypeFor[[]string](),
-		"Limit": reflect.TypeFor[time.Duration](),
+// TestCallResult prova que toda chamada carrega o limite, e só ele além do
+// argv (D05-68), e que o resultado traz o código e as duas saídas.
+func TestCallResult(t *testing.T) {
+	cases := []struct {
+		name string
+		typ  reflect.Type
+		want map[string]reflect.Type
+	}{
+		{
+			name: "Call",
+			typ:  reflect.TypeFor[host.Call](),
+			want: map[string]reflect.Type{
+				"Argv":  reflect.TypeFor[[]string](),
+				"Limit": reflect.TypeFor[time.Duration](),
+			},
+		},
+		{
+			name: "Result",
+			typ:  reflect.TypeFor[host.Result](),
+			want: map[string]reflect.Type{
+				"Code":   reflect.TypeFor[int](),
+				"Stdout": reflect.TypeFor[[]byte](),
+				"Stderr": reflect.TypeFor[[]byte](),
+			},
+		},
 	}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("Call = %v, quer %v", got, want)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := fields(tc.typ); !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("%s = %v, quer %v", tc.name, got, tc.want)
+			}
+		})
 	}
 }
 
