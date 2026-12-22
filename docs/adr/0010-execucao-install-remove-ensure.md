@@ -36,7 +36,7 @@ O uninstall do mesh não funciona e dá muito erro. A revisão do escopo achou q
 | recurso já igual ao desejado, sem entrada no journal | adotado |
 
 **Timeout.** Toda chamada da porta `Exec` tem limite. Estourar o limite ou cancelar encerra o processo e toda a árvore de filhos.
-- **Sem padrão implícito** (decidido pelo operador em 2026-12-15, D05-68): cada chamada declara o seu limite, e o provider o declara junto com os comandos de observação ([ADR 0003](0003-efeitos-executor-so-leitura-e-sandbox.md), D05-36). **Ainda não implementado (D06):** o limite entra na assinatura da porta `Exec` do D06.
+- **Sem padrão implícito** (decidido pelo operador em 2026-12-15, D05-68): cada chamada declara o seu limite, e o provider o declara junto com os comandos de observação ([ADR 0003](0003-efeitos-executor-so-leitura-e-sandbox.md), D05-36). **Implementado no D06:** `host.Call.Limit`, sem valor padrão, e `host.ErrNoLimit`, que toda implementação devolve com `Limit <= 0` antes de rodar; o fake do `testkit` prova a recusa, e o `host/real` (D12), o encerramento no limite.
 
 **Remoção** (o comando `remove` chega no M4; `project remove` também):
 1. Só remove o que a devstack criou, registrado no estado do host com a origem e o hash do que foi escrito.
