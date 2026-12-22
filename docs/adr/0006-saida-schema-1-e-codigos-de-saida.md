@@ -38,7 +38,7 @@ Falta um código para "não deu para verificar". Sem ele, um `check` que não ro
 6. **Quem emite schema 1:** todo comando da CLI com `--json`, os hooks (ADR 0005) e o `doctor` do projeto. O devstack valida o schema 1 que recebe de hooks e do `doctor`.
 7. **Segredo nunca aparece** no JSON nem no texto (ADR [0004](0004-tipo-secret.md)).
 8. O primeiro emissor é `devstack version --json`, do D06.
-9. **Envelope** (decidido pelo operador em 2026-12-15, D05-40). Obrigatórios: `schema`, `exit` e `items`. Em cada item, obrigatórios `id` e `state`; opcionais `label`, `detail`, `hint` e `data`. `command` é opcional e fica no lugar do `script` do motor antigo; `scope` sai, porque o perfil de projeto já vem da linha de comando. O `doctor` do App-A ajusta o nome de um campo na migração (Em aberto 2). **Ainda não implementado (D06):** o envelope nasce com o `version --json`. Exemplo:
+9. **Envelope** (decidido pelo operador em 2026-12-15, D05-40). Obrigatórios: `schema`, `exit` e `items`. Em cada item, obrigatórios `id` e `state`; opcionais `label`, `detail`, `hint` e `data`. `command` é opcional e fica no lugar do `script` do motor antigo; `scope` sai, porque o perfil de projeto já vem da linha de comando. O `doctor` do App-A ajusta o nome de um campo na migração (Em aberto 2). **Implementado no D06:** `cli.Envelope` e `cli.Item` em `internal/ui/cli`, com `items` sempre lista; conferido por `TestJSONGolden`. Exemplo:
 
    ```json
    {
@@ -53,14 +53,14 @@ Falta um código para "não deu para verificar". Sem ele, um `check` que não ro
    }
    ```
 10. **Número do schema** (decidido pelo operador em 2026-12-15, D05-41): o schema 1 do devstack é uma definição nova, que reaproveita o número porque o motor antigo sai de cena (o `doctor` do App-A migra no M4 e o motor sai no D44). O escopo e a CLI pública ([ADR 0011](0011-cli-publica-como-api.md)) já o nomeiam assim. Na transição, um documento com `"schema": 1` pode estar no formato antigo; o devstack só aceita o `doctor` do App-A depois da migração (Em aberto 2). Só texto.
-11. **Valores de `state`** (decidido pelo operador em 2026-12-15, D05-49): `ok`, `fail`, `warn`, `skip`, `action` e `unverified`, que é o "não verificado". O sentido exato de `action` no motor antigo se confirma no relatório do D10. **Ainda não implementado (D06).**
+11. **Valores de `state`** (decidido pelo operador em 2026-12-15, D05-49): `ok`, `fail`, `warn`, `skip`, `action` e `unverified`, que é o "não verificado". O sentido exato de `action` no motor antigo se confirma no relatório do D10. **Implementado no D06:** `domain.ItemStates()`, que dá o `enum` de `state` no schema gerado (`TestSchema`).
 12. **`exit` a partir dos itens** (decidido pelo operador em 2026-12-15, D05-50): 2 se algum item é `unverified`; senão 1 se algum é `fail`; senão 0. `warn` e `skip` não mudam o código. É a mesma regra do `scripts/gate.sh`.
     - **Onde a regra mora** (decidido pelo operador em 2026-12-15, D05-105, regra do código de saída): em `domain`, como função pura; `ui/cli` e os casos de uso a chamam, e a UI continua sem regra (item 5).
     - **Lista vazia** (D05-105): uma lista de itens vazia sai 2, porque nada foi verificado.
     - **Estado inválido** ([ADR 0023](0023-esqueleto-do-d06-assinaturas-go.md)): um item com estado fora da lista do item 11, inclusive `""`, sai 2.
     - **Implementado no D06:** `domain.ExitFor`, função pura, conferida pelo teste de tabela `TestExitFor`. Quem a chama no D06 é o `Output.Close` de `ui/cli` (D06-OUT).
 13. **Erro de uso e falha inesperada** (decidido pelo operador em 2026-12-15, D05-51) saem 2, como o `scripts/gate.sh` faz com opção inválida: nada foi verificado. **Ainda não implementado (D06):** vale desde o `cmd` mínimo.
-14. **JSON Schema da saída gerado do código** (decidido pelo operador em 2026-12-15, D05-42): gerado das structs de `ui/cli`, publicado em `docs/` e conferido pela CI contra o gerado (fonte única). **Ainda não implementado (D06):** o gerador e o passo da CI nascem no D06.
+14. **JSON Schema da saída gerado do código** (decidido pelo operador em 2026-12-15, D05-42): gerado das structs de `ui/cli`, publicado em `docs/` e conferido pela CI contra o gerado (fonte única). **Implementado no D06:** `docs/schema/output-1.schema.json`, gerado por reflexão no `TestSchema` de `internal/ui/cli`, que o `go test` do gate roda e que falha na diferença; regenera-se com `go test ./internal/ui/cli -run TestSchema -update`.
 
 ## Como é verificado
 
@@ -69,7 +69,7 @@ Falta um código para "não deu para verificar". Sem ele, um `check` que não ro
 | `devstack version --json` em schema 1 | teste do `cmd` mínimo e hello do D07 | D06 e D07 |
 | `exit` a partir dos itens, inclusive a lista vazia (D05-50, D05-105) | teste de tabela da função de `domain` (`TestExitFor`) | existe desde o D06 |
 | Erro de uso sai 2 (D05-51) | teste do `cmd` mínimo | D06 |
-| JSON Schema publicado igual ao gerado (D05-42) | passo da CI que regenera e compara | D06 |
+| JSON Schema publicado igual ao gerado (D05-42) | `TestSchema` de `internal/ui/cli`, rodado pelo `go test` do gate (local e CI) | existe desde o D06 |
 | Código 2 sem `bwrap` | A11 parte 2 | M3 |
 | `check --profile=prod` sai 0 no saudável e 1 com a explicação | A16 | M4 |
 | `doctor` do projeto validado em schema 1 | A17 | M3 e M4 |
