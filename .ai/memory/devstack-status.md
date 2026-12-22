@@ -1,20 +1,21 @@
 ---
 name: devstack-status
-description: "Estado do projeto devstack, com o que está feito e o próximo passo. Reescrever, não acumular."
+description: estado do projeto e próximo passo
 metadata:
   node_type: memory
   type: project
   originSessionId: 04badf5a-c2c0-4d9e-b217-a07aec39bf85
-  modified: 2026-12-16
+  modified: 2026-12-22
 ---
 
-**Estado em 2026-12-16:** M0; D06 integrado na `m0/d06` (87012de, local, sem push): DOM, SEC, LIMITS e LINT aprovados. Gate da árvore integrada no host: 0. `gatelint` em 1500/1500 linhas (teto do ADR 0024, folga 0).
-- **Leva fechada:** D06-LINT, duas rodadas de correção com `savant` executando e `codex-review` revisando; a rev-6 deu 0 MAJOR (1 MEDIUM, 3 MINOR em aberto).
-- **Próxima leva:** D06-OUT e D06-PORTS (`handoff/20`, `21`), depois CMD (`30`), KIT (`31`) e o PR único `m0/d06` → `main` (`40`).
-- **Em aberto do LINT (próxima leva):** F04 MEDIUM `scripts/gate/gatelint.sh:57` (módulos Go ignora falha de escrita); F01 MINOR `rules.awk:42` (heredoc com hífen); F02 MINOR `rules.awk:126` (barra dupla/EOF); F03 MINOR `gatelint/secsink.go:57` (receptor de `t.Run`).
-- **Decisão pendente:** teto do `gatelint` sem folga; novo cartão no `gatelint` pede ADR de limite com o operador.
-- **D04:** medido na `m0/d04-experimento` (9931623); faltam os ✋2/✋3 do operador e as decisões N16, D05-80, D05-81 e C6 (cartão `50`).
-- **D07/D08:** não começaram; pedem decisões do operador e ADR (cartão `60`).
-- **Pendente do operador:** `allowed_signers` e ruleset (D05-01); `create.sh --refresh` e sonda do vsock; hash do `ssh-keygen.exe`.
+**Estado em 2026-12-22:** M0; D06 inteiro na `m0/d06`, no PR para a `main` (o merge é do operador).
+- **D06:** DOM, SEC, LIMITS, LINT, OUT, PORTS, `action` sai 1, CMD (`devstack version`) e KIT, cada um com gate 0 e revisão de outra família. O `gatelint` está em 1500/1500 linhas: cartão que mexa nele pede ADR de limite.
+- **Regra N15:** o D06 fecha pelo check `gate` no SHA do PR; se o hello do D07 falhar, ele reabre.
+- **Decisões do D05 e D04:** o operador decidiu em 2026-12-22 todos os itens abertos; o texto está na `m0/decisoes`, com o ADR 0025 (harness do e2e), e vai num PR depois deste.
+- **Contrato com o motor antigo da app-a:** `.ai/research/2026-12-22-contrato-motor-antigo/`; o `doctor` dela já passa no schema 1.
+- **ADRs:** 0022 Aceito; os outros Propostos, à espera do aceite do operador.
+- **Pendente do operador:** `create.sh --refresh` e sonda do vsock; hash do `ssh-keygen.exe`; `allowed_signers` e ruleset (D05-01).
 
-**Próximo:** o operador aprova a onda B (OUT+PORTS); o condutor segue o `00-CONDUTOR.md`.
+**Próximo:** merge do D06, D07 (e2e no container e no WSL), D08, abertura do M1.
+
+Este arquivo é reescrito a cada mudança de fase e tem no máximo 30 linhas ([[antipatterns]]).

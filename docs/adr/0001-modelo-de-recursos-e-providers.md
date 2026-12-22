@@ -94,4 +94,4 @@ A devstack precisa de um modelo único, em que todo recurso do host passa pelo m
 
 ## Em aberto
 
-Nenhum item. Os dois que havia (D05-29, pureza de `plan`, `resolve` e `domain`, e D05-35, tipo ↔ provider) foram decididos pelo operador em 2026-12-15 e estão na Decisão, com "Ainda não implementado (D06)". O aceite deste ADR é do operador.
+Nenhum item. Os dois que havia (D05-29, pureza de `plan`, `resolve` e `domain`, e D05-35, tipo ↔ provider) foram decididos pelo operador em 2026-12-15 e estão na Decisão, implementados no D06. O aceite deste ADR é do operador.
