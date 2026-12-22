@@ -59,7 +59,7 @@ O devstack segue o ciclo desejado → observado → plano → aplicar. Duas cois
 
 | O quê | Verificador | Situação |
 |---|---|---|
-| Toda ação `read` deixa o fake igual; toda ação que muda o fake declara outro efeito | teste de contrato no harness do `testkit` | não existe; o harness nasce no D06 e roda em cada provider do D13 em diante |
+| Toda ação `read` deixa o fake igual; toda ação que muda o fake declara outro efeito | teste de contrato no harness do `testkit` | existe desde o D06 (`testkit.Contract`, passo 5); roda em cada provider do D13 em diante |
 | Vocabulário de `Effect` sem literal solto | L-AP5 do `gatelint`, nos passos "gatelint" do gate; testes com fixture que viola (1), que cumpre (0) e que quebra (2), e desligar a regra derruba o teste | existe (cartão de lints do D06) |
 | Valor zero de `Effect` recusado | testes de tabela de `domain` (`TestEffects` e `TestActionValidate`) | existe desde o D06 (D05-38) |
 | `Observe` só com portas de leitura, em todo comando | o tipo da interface de provider | existe desde o D06 (`internal/host/host_test.go`, `internal/provider/provider_test.go`) |
