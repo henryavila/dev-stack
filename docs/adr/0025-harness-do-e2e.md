@@ -1,0 +1,61 @@
+# ADR 0025: Harness do e2e
+
+- **Status:** Proposto
+- **Data:** 2026-12-22
+- **Origem:** D05-74 e D05-80, decididos pelo operador em 2026-12-22; relatório do D04; ADR [0012](0012-estrategia-de-testes.md); escopo v2, D07.
+
+## Contexto
+
+O e2e roda o `devstack` de verdade em dois ambientes: um container Linux e uma distro WSL. O D05-74 fixou testes Go em `e2e/`, com build tag. Faltava dizer como os dois ambientes usam os mesmos testes, e como o gate vê um arquivo que só compila com a tag.
+
+Duas restrições pesam no desenho:
+- o [ADR 0020](0020-nao-objetivos-e-sinais.md) recusa o literal `podman` em qualquer `.go`, inclusive em teste;
+- o passo "arquivos Go fora do build" do gate recusa o `.go` que nenhum alvo compila, e um arquivo só com a tag `e2e` cairia nele.
+
+## Decisão
+
+1. **Uma suíte só, dentro do ambiente.** O pacote `e2e/suite` só tem `_test.go`, todos com `//go:build e2e`. O teste compilado roda dentro do container ou da distro e não sabe quem os criou.
+2. **O shell cria e destrói o ambiente.** `e2e/linux/run.sh` cuida do container e `e2e/windows/run.sh` cuida da distro WSL descartável. Os dois fazem o mesmo:
+   1. constroem o `devstack` e o teste (`go test -c -tags e2e`) com o Go de `.tools`;
+   2. criam o ambiente do zero;
+   3. copiam os dois binários e rodam a suíte com um usuário comum;
+   4. destroem o ambiente, também quando algo falha.
+3. **Contrato de entrada da suíte**, por variáveis de ambiente:
+
+   | Variável | Valor |
+   |---|---|
+   | `DEVSTACK_BINARY` | caminho absoluto do binário sob teste |
+   | `DEVSTACK_SHA256` | SHA-256 esperado desse binário |
+   | `DEVSTACK_E2E_ENV` | `container` ou `wsl` |
+
+   Faltou uma, ou o hash não bate: a suíte falha. Nenhum caso é pulado em silêncio. O caso que só existe num ambiente é escolhido pela lista de casos daquele ambiente, e a suíte imprime quantos casos rodou.
+4. **Códigos dos `run.sh`:** 0 passou, 1 um caso falhou, 2 o ambiente não subiu ou nada rodou.
+5. **Trava da distro.** O `e2e/windows/run.sh` só destrói uma distro que ele mesmo criou naquela execução, com nome `devstack-e2e-<aleatório>` e um marcador com o mesmo valor em `/etc/devstack-e2e`. Ele nunca roda `wsl --shutdown`, que derruba as outras distros. O caso que precisar disso, ou que mudar o Windows (CA, hosts, firewall), só roda numa máquina Windows descartável.
+6. **O gate enxerga a suíte.** Os passos estáticos (arquivos fora do build, `go vet`, `golangci-lint` e `gatelint`) rodam com a tag `e2e`. O `go test` do gate roda sem ela: o gate não cria ambiente. O `e2e/suite` ganha uma linha no `scripts/gate-packages.txt`.
+7. **Dependências da suíte:** a biblioteca padrão, `internal/domain`, `internal/host`, `internal/host/real`, `internal/provider` e `internal/testkit`.
+8. **CI:** o workflow `e2e.yml` tem o job `e2e-linux`, que roda em todo PR e em push na `main`, sem segredo e com `contents: read`.
+
+**Ainda não implementado (D07).**
+
+## Como é verificado
+
+- A suíte do hello passa no container, na CI, e numa distro WSL descartável.
+- Um teste de `scripts/` prova que o gate recusa um erro de `go vet` num arquivo com a tag `e2e`.
+- Um binário com SHA trocado faz a suíte falhar.
+- Depois do `run.sh`, também depois de uma falha, não sobra container nem distro `devstack-e2e-*`.
+
+## Consequências
+
+- O mesmo caso vale nos dois ambientes sem cópia.
+- O e2e do WSL roda no computador de quem desenvolve, sem VM, enquanto o caso não mudar o Windows.
+- A preparação do ambiente fica em shell, com shellcheck, e não tem teste próprio além do e2e.
+
+## Alternativas descartadas
+
+- **Teste Go que chama o Podman de fora:** pediria uma exceção ao sinal de container do ADR 0020 e uma segunda implementação para o WSL.
+- **Scripts em bash para tudo:** leriam o JSON da saída em bash.
+- **Sem build tag, pulando sem o ambiente:** um caso pulado parece verde.
+
+## Em aberto
+
+1. **Onde rodam os casos que mudam o Windows** (CA, hosts, firewall, `wsl --shutdown`). O escopo pede uma VM própria. O D07 mede antes se o runner Windows do GitHub sobe uma distro WSL 2: ele é descartável por natureza e dispensaria a VM e o orquestrador do D11. Até a decisão, nenhum caso desses existe.

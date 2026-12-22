@@ -40,6 +40,12 @@ Os dois lados precisam de um contrato que não dependa de onde os arquivos estã
 
 **Casos de uso** ficam em `internal/app`: `validate`, `install`, `check`, `remove`, `doctor`, `ensure`, `step`, `vault`, `identity`, `project`, `profile`, `files` e `version`. Só os quatro da tabela acima e o `version --json` (D05-43) são API pública estável neste ADR.
 
+**Decisões de 2026-12-22**
+
+- **Política de transição** (decidido pelo operador em 2026-12-22, D05-70): a CLI segue semver. Mudança de API só em versão maior, e o comando antigo é aceito, com aviso, por uma versão menor antes.
+- **Flags** (decidido pelo operador em 2026-12-22, D05-71): `ensure`, `step run`, `check` e `doctor` aceitam `--project <pasta>` (padrão: a pasta atual) e `--json`; `--profile` só existe no `check`. **Ainda não implementado (D12).**
+- **Nome do serviço em `ensure`** (decidido pelo operador em 2026-12-22, D05-72): o id da seção `services` do `devstack.toml` (`mysql`, `postgres`), validado contra o catálogo. **Ainda não implementado (M3).**
+
 ## Como é verificado
 
 - **Imports de `ui` e `app`:** o `depguard` do `.golangci.yml` já tem as regras desses pacotes.
@@ -70,8 +76,4 @@ Os dois lados precisam de um contrato que não dependa de onde os arquivos estã
 
 ## Em aberto
 
-Os D05-43, 73 e 102 foram decididos pelo operador em 2026-12-15 e estão na Decisão. Continuam em aberto:
-
-1. **Política de transição.** O escopo diz "API versionada", mas não diz como se anuncia uma mudança. Recomendação: semver do devstack; mudança de API só em versão maior, com o comando antigo aceito e avisando por uma versão menor antes. Custo: manter dois caminhos por um tempo. Risco sem política: a app-a quebra num deploy.
-2. **Flags de `step run` e `doctor`.** O escopo não fixa `--project`, `--profile` e `--json` em todos os quatro. Recomendação: os quatro aceitam `--project <pasta>` (padrão: a pasta atual) e `--json`; `--profile` só no `check`. Decidir no D12.
-3. **Nome do serviço em `ensure`.** Recomendação: o id da seção `services` do `devstack.toml` (`mysql`, `postgres`), validado contra o catálogo.
+Nenhum item.

@@ -63,6 +63,19 @@ Os campos de `sites`, `workers` e `vault` acima são os que o escopo já fixa. O
 
 **Perfil pessoal.** O `profile.toml` seleciona ferramentas, arquivos e o cofre pessoal. Ele, o `profile.lock` e o provider `file` (modos `overwrite`, `once` e `managed_block`, templates por SO, `files capture`; decisão 11) chegam no M5, com o ADR de `files` aberto naquele marco.
 
+**Decisões de 2026-12-22**
+
+- **Faixa do devstack** (decidido pelo operador em 2026-12-22, D05-53): a chave é `project.devstack`, por exemplo `">=0.3,<0.4"`.
+- **Faixa com vários projetos** (decidido pelo operador em 2026-12-22, D05-54): em desenvolvimento, o binário instalado cabe na faixa de todos os projetos registrados, e o `validate` acusa quem não cabe. Em prod vale a versão exata do `devstack.lock`. Um projeto atrasado segura a atualização dos outros; dois binários disputariam o mesmo estado.
+- **Schema ou chave desconhecidos** (decidido pelo operador em 2026-12-22, D05-55): os dois são erro do `validate`, com o caminho da chave.
+- **Desligar uma seção** (decidido pelo operador em 2026-12-22, D05-56): com `inherit = true`, o perfil lista as seções em `disable`, por exemplo `disable = ["workers"]`. Cada seção mantém um tipo só no schema. Nome que não é seção, `project` ou seção que o mesmo perfil também declara são erro do `validate`.
+- **`prod` com `inherit = true`** (decidido pelo operador em 2026-12-22, D05-57): erro do `validate`.
+- **`devstack.lock` na lista de escrita** (decidido pelo operador em 2026-12-22, D05-58): o `.devstack/devstack.lock` entra no que o devstack escreve no projeto, só pelo `devstack update`, nunca por `install` ou `check`.
+- **Comando que atualiza os locks** (decidido pelo operador em 2026-12-22, D05-59): `devstack update`. Ele resolve de novo as versões e grava os locks; não aplica nada no host.
+- **Efeito do step** (consequência do D05-44, [ADR 0003](0003-efeitos-executor-so-leitura-e-sandbox.md)): cada item de `steps` declara em `effects` os efeitos além de `read`; sem declaração, o `step run` recusa.
+
+Tudo desta lista: **ainda não implementado (D12)**.
+
 ## Como é verificado
 
 - **Pureza do `config`:** o `depguard` do `.golangci.yml` (regra `pure`) já recusa import de `config` fora de `domain`.
@@ -91,10 +104,4 @@ Os campos de `sites`, `workers` e `vault` acima são os que o escopo já fixa. O
 
 ## Em aberto
 
-1. **Nome da chave da faixa do devstack em `project`.** Recomendação: `project.devstack` (ex.: `">=0.3,<0.4"`), como no exemplo do relatório de consumidores. Custo baixo; o risco é só de nome.
-2. **Faixa × lock entre projetos.** Com vários projetos registrados que pedem faixas diferentes, qual binário vale na máquina de desenvolvimento? Opções: (a) o binário instalado precisa caber na faixa de todos, e o `validate` acusa quem não cabe; (b) o lock de cada projeto manda. Recomendação: (a) em desenvolvimento e versão exata do lock em prod (o `preflight/fetch.sh`, que chega no D15, baixa a versão fixada). Custo de (a): um projeto atrasado segura a atualização dos outros. Risco de (b): dois binários no mesmo host disputando o mesmo estado.
-3. **Schema desconhecido e chave desconhecida.** O escopo não diz o que o devstack faz com `schema = 2` ou com uma chave que ele não conhece. Recomendação: os dois são erro do `validate`, que diz o caminho da chave. Custo: projeto com chave nova não roda num devstack velho. Risco de só avisar: erro de digitação silencioso.
-4. **Como o perfil de projeto desliga uma seção** com `inherit = true` (ex.: `workers = false`?). Recomendação: decidir no D12, com teste de tabela; a forma escolhida entra no schema gerado.
-5. **`profiles.prod` com `inherit = true` explícito.** Recomendação: erro do `validate`, em vez de trocar o valor em silêncio.
-6. **O `devstack.lock` fora da lista de escrita.** O escopo lista o que o devstack escreve no projeto e não inclui o `.devstack/devstack.lock`, que o comando explícito de atualização grava. É lacuna do escopo. Recomendação: incluir o lock na lista, escrito só por esse comando, nunca por `install` ou `check`. Custo: nenhum. Risco de não incluir: o comando de atualização viola o contrato que este ADR declara.
-7. **Nome do comando que atualiza os locks.** O escopo só diz que é explícito. Recomendação: decidir no D12; o comando entra no help gerado da CLI ([0011](0011-cli-publica-como-api.md)).
+Nenhum item.

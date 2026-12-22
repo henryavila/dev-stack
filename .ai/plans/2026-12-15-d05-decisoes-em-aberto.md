@@ -139,54 +139,58 @@ Decidido pelo operador em 2026-12-15, a partir do plano da leva do D06. É proce
 
 ## Antes do M1
 
-| # | ADR | Decisão | Recomendação | Custo e risco |
-|---|---|---|---|---|
-| D05-44 | [0003](../../docs/adr/0003-efeitos-executor-so-leitura-e-sandbox.md), [0007](../../docs/adr/0007-toml-schema-precedencia-e-locks.md) | Efeitos permitidos por comando além do `check` e do `doctor --fix`. | A tabela do 0003: `install` sem `destructive` salvo plano e confirmação, `ensure` só sobe, `step run` declara o efeito, `remove` só com `--apply`. | O `step` passa a declarar efeito no TOML (muda o 0007); sem tabela, o `install` pode remover sem plano. |
-| D05-45 | [0005](../../docs/adr/0005-hooks-como-processo.md) | Formato da entrada do hook. | JSON no stdin, com envelope versionado; env só para o mínimo (pasta do projeto, id do step). | Hook em shell precisa ler JSON; só env vira texto reinterpretado por cada hook. |
-| D05-46 | [0005](../../docs/adr/0005-hooks-como-processo.md) | Hook pode chamar sudo no `run` e no `script`? | Não; o que precisa de privilégio vira driver, pelas regras de sudoers e polkit. | Alguns steps viram Go; com sudo, o hook vira caminho de elevação sem efeito declarado. |
-| D05-47 | [0005](../../docs/adr/0005-hooks-como-processo.md) | Como tratar código fora de 0, 1 e 2, morte por sinal e timeout do hook. | Os três saem 2, "não verificado". | Baixo; tratar como 1 faz um hook quebrado parecer achado do projeto. |
-| D05-48 | [0005](../../docs/adr/0005-hooks-como-processo.md) | Hook com saída que não é schema 1 válido. | O item sai 2 e a mensagem cita o hook, sem repetir a saída bruta. | Menos detalhe para depurar; repetir a saída pode vazar segredo. |
-| D05-52 | [0006](../../docs/adr/0006-saida-schema-1-e-codigos-de-saida.md) | O que conta como mudança compatível do schema. | Campo opcional novo e `state` novo com regra de código definida não mudam o número. | O consumidor precisa ignorar o que não conhece. |
-| D05-53 | [0007](../../docs/adr/0007-toml-schema-precedencia-e-locks.md) | Nome da chave da faixa do devstack em `project`. | `project.devstack`. | Custo baixo; risco só de nome. |
-| D05-54 | [0007](../../docs/adr/0007-toml-schema-precedencia-e-locks.md) | Faixa × lock com vários projetos registrados. | Em desenvolvimento o binário cabe na faixa de todos; em prod vale a versão exata do lock. | Um projeto atrasado segura os outros; lock por projeto põe dois binários no mesmo estado. |
-| D05-55 | [0007](../../docs/adr/0007-toml-schema-precedencia-e-locks.md) | Schema desconhecido e chave desconhecida no TOML. | Os dois são erro do `validate`, com o caminho da chave. | Projeto com chave nova não roda num devstack velho; só avisar esconde erro de digitação. |
-| D05-56 | [0007](../../docs/adr/0007-toml-schema-precedencia-e-locks.md) | Como o perfil de projeto com `inherit = true` desliga uma seção. | Decidir no D12, com teste de tabela; a forma entra no schema gerado. | Adiado para o D12. |
-| D05-57 | [0007](../../docs/adr/0007-toml-schema-precedencia-e-locks.md) | `profiles.prod` com `inherit = true` explícito. | Erro do `validate`. | Baixo; trocar o valor em silêncio engana o autor. |
-| D05-58 | [0007](../../docs/adr/0007-toml-schema-precedencia-e-locks.md) | Incluir o `.devstack/devstack.lock` na lista do que o devstack escreve no projeto. | Incluir, escrito só pelo comando de atualização. | Sem custo; sem isso o comando viola o contrato do 0007. |
-| D05-59 | [0007](../../docs/adr/0007-toml-schema-precedencia-e-locks.md), [0011](../../docs/adr/0011-cli-publica-como-api.md) | Nome do comando que atualiza os locks. | Decidir no D12; entra no help gerado. | Adiado para o D12. |
-| D05-60 | [0008](../../docs/adr/0008-estado-do-host.md) | Formato e versão dos arquivos de estado. | JSON, um arquivo por item, com campo `schema` e migração só pelo `state`. | Escrever migração quando mudar; sem versão, um binário novo lê estado velho errado. |
-| D05-62 | [0008](../../docs/adr/0008-estado-do-host.md) | Dois registros com o mesmo `project.id` em pastas diferentes. | O `project add` recusa. | Um segundo clone do mesmo projeto precisa de outro id. |
-| D05-63 | [0008](../../docs/adr/0008-estado-do-host.md) | Retenção do journal. | Guardar a última operação completa e as incompletas; decidir no D12. | Adiado para o D12. |
-| D05-64 | [0009](../../docs/adr/0009-contrato-de-plataforma.md) | Como o `wsl` reusa o `linux`, se o `depguard` proíbe a importação. | Composição no `cmd`: o `wsl` recebe o `linux` pelo construtor e delega. | O contrato expõe o que o `wsl` delega; liberar a importação acopla adaptadores. |
-| D05-69 | [0010](../../docs/adr/0010-execucao-install-remove-ensure.md) | Encerramento da árvore de processos no limite. | Grupo próprio; SIGTERM ao grupo, espera curta e SIGKILL; a espera se fixa no D12. | Baixo; o número da espera fica para o D12. |
-| D05-70 | [0011](../../docs/adr/0011-cli-publica-como-api.md) | Política de transição da CLI como API. | Semver; mudança só em versão maior, com o comando antigo aceito e avisando por uma versão menor antes. | Dois caminhos por um tempo; sem política, a app-a quebra num deploy. |
-| D05-71 | [0011](../../docs/adr/0011-cli-publica-como-api.md) | Flags de `ensure`, `step run`, `check` e `doctor`. | Os quatro aceitam `--project` e `--json`; `--profile` só no `check`; decidir no D12. | Baixo; sem fixar, a API pública fica desigual. |
-| D05-72 | [0011](../../docs/adr/0011-cli-publica-como-api.md) | Nome do serviço em `ensure`. | O id da seção `services` do `devstack.toml`, validado contra o catálogo. | Baixo. |
-| D05-74 | [0012](../../docs/adr/0012-estrategia-de-testes.md) | Onde mora o harness do e2e Linux (bloqueia o D07). | Testes Go em `e2e/` com build tag, com a raiz no `gate-packages.txt` por ADR. | Um ADR e uma linha; scripts em bash fariam parse de JSON em bash. |
-| D05-75 | [0012](../../docs/adr/0012-estrategia-de-testes.md) | Cartão do seletor do conjunto afetado do e2e WSL. | D11, junto com o orquestrador da VM. | Baixo. |
-| D05-76 | [0013](../../docs/adr/0013-hooks-de-ia.md) | Linguagem e lugar dos hooks de IA (D08). | Bash em `scripts/`, chamado pelo `gate.sh`. | Limite de 400 linhas e testes em shell; Go pediria raiz nova e ADR. |
-| D05-77 | [0013](../../docs/adr/0013-hooks-de-ia.md) | O `adversarial-review` aceita `//nolint` com ADR no mesmo diff? | Sim, pelo mesmo critério do verificador de governança. | Reler a regra do R3; recusar ensina o agente a contornar o hook. |
-| D05-78 | [0013](../../docs/adr/0013-hooks-de-ia.md) | Hook do Claude Code para os hooks de IA. | Hook pós-edição que chama o mesmo script com o arquivo editado. | Baixo; o caminho já é de governança. |
-| D05-79 | [0013](../../docs/adr/0013-hooks-de-ia.md) | Saída para humano dos hooks de IA. | Aceitam `--json`; sem ele imprimem `caminho: mensagem`. | Baixo; mantém o gate legível. |
+Nenhum item em aberto. Decididos pelo operador em 2026-12-22 (seção "Decididos em 2026-12-22").
 
 ## Dependem do D04 (experimento do container e do bwrap)
 
-| # | ADR | Decisão | Recomendação | Custo e risco |
-|---|---|---|---|---|
-| D05-80 | [0003](../../docs/adr/0003-efeitos-executor-so-leitura-e-sandbox.md), [0012](../../docs/adr/0012-estrategia-de-testes.md) | Flags do `bwrap` e opções do container e do host da CI (seccomp, AppArmor, namespace de usuário). | Rodar o D04 antes do aceite e escrever o resultado nos dois ADRs, com um teste negativo de cada propriedade. | Os dois ADRs não podem ser aceitos antes; se já aceitos, pede ADR novo. |
-| D05-81 | [0003](../../docs/adr/0003-efeitos-executor-so-leitura-e-sandbox.md) | Como decidir que o `bwrap` está usável. | Rodar um comando trivial no `bwrap` com as mesmas opções antes do código do projeto. | Um processo a mais por `check`; só procurar o binário vira falha do projeto quando o AppArmor bloqueia. |
+Nenhum item em aberto. Decididos pelo operador em 2026-12-22 (seção "Decididos em 2026-12-22").
 
 ## Podem esperar o marco que usa (M2+)
 
-| # | ADR | Decisão | Recomendação | Custo e risco |
-|---|---|---|---|---|
-| D05-83 | [0004](../../docs/adr/0004-tipo-secret.md) | `Secret` em variável de ambiente ou argv de hook. | Proibir; o hook recebe por stdin ou arquivo 0600. | Clientes que só leem env pedem arquivo de opções; env é legível no `/proc`. |
-| D05-84 | [0004](../../docs/adr/0004-tipo-secret.md) | Zerar o valor do segredo na memória. | Não prometer, porque o Go não garante que a cópia some. | Sem custo; prometer seria falso. |
-| D05-85 | [0005](../../docs/adr/0005-hooks-como-processo.md) | Hook de catálogo em PowerShell. | Não permitir até haver consumidor; a parte Windows fica no adaptador `wsl`. | Sem custo; adiado. |
-| D05-86 | [0006](../../docs/adr/0006-saida-schema-1-e-codigos-de-saida.md) | Migração do `doctor` da app-a para o novo código 2 e os novos campos. | Cartão da decisão 21 no M4, antes da A17-M4. | Durante a transição, um `"schema": 1` pode estar no formato antigo. |
-| D05-87 | [0009](../../docs/adr/0009-contrato-de-plataforma.md) | Código de "plataforma não suportada" no `macos`. | Erro tipado de `domain`, traduzido para código 1 antes de qualquer efeito. | Baixo; o código 2 confundiria falta de suporte com verificação incompleta. |
-| D05-88 | [0010](../../docs/adr/0010-execucao-install-remove-ensure.md) | Nome das flags de `destructive` na retomada e no `remove`. | Uma flag por classe (`--include-packages`, `--include-data`, `--include-adopted`) e confirmação por item no TTY; sem TTY, recusa; ADR novo no M4. | Um ADR novo que complementa o 0011. |
-| D05-89 | [0020](../../docs/adr/0020-nao-objetivos-e-sinais.md) | Exceções previstas ao sinal de frota: sshd do M3 e chaves SSH depois do M4. | Um ADR de exceção na abertura de cada marco, com o escopo mais estreito possível. | Atrito por marco; tirar `ssh` da tabela perde o sinal de frota mais comum. |
+Nenhum item em aberto. Decididos pelo operador em 2026-12-22 (seção "Decididos em 2026-12-22").
+
+## Decididos em 2026-12-22
+
+O operador aceitou as recomendações, com os ajustes nos D05-56, 59, 63, 69 e 87 mostrados a ele. O texto que vale está no ADR de cada um, em "Decisões de 2026-12-22". Na mesma resposta ele aceitou dois pontos do D04 sem número: Podman sem root como runtime do container (N16) e o polkit testado no WSL e no runner, fora do container (C6).
+
+| # | ADR | Pergunta | Decisão |
+|---|---|---|---|
+| D05-44 | [0003](../../docs/adr/0003-efeitos-executor-so-leitura-e-sandbox.md), [0007](../../docs/adr/0007-toml-schema-precedencia-e-locks.md) | Efeitos permitidos por comando além do `check` e do `doctor --fix`. | A tabela do 0003: `install` sem `destructive` salvo plano e confirmação, `ensure` só sobe, `step run` declara o efeito, `remove` só com `--apply`. |
+| D05-45 | [0005](../../docs/adr/0005-hooks-como-processo.md) | Formato da entrada do hook. | JSON no stdin, com envelope versionado; env só para o mínimo (pasta do projeto, id do step). |
+| D05-46 | [0005](../../docs/adr/0005-hooks-como-processo.md) | Hook pode chamar sudo no `run` e no `script`? | Não; o que precisa de privilégio vira driver, pelas regras de sudoers e polkit. |
+| D05-47 | [0005](../../docs/adr/0005-hooks-como-processo.md) | Como tratar código fora de 0, 1 e 2, morte por sinal e timeout do hook. | Os três saem 2, "não verificado". |
+| D05-48 | [0005](../../docs/adr/0005-hooks-como-processo.md) | Hook com saída que não é schema 1 válido. | O item sai 2 e a mensagem cita o hook, sem repetir a saída bruta. |
+| D05-52 | [0006](../../docs/adr/0006-saida-schema-1-e-codigos-de-saida.md) | O que conta como mudança compatível do schema. | Campo opcional novo e `state` novo com regra de código definida não mudam o número. |
+| D05-53 | [0007](../../docs/adr/0007-toml-schema-precedencia-e-locks.md) | Nome da chave da faixa do devstack em `project`. | `project.devstack`. |
+| D05-54 | [0007](../../docs/adr/0007-toml-schema-precedencia-e-locks.md) | Faixa × lock com vários projetos registrados. | Em desenvolvimento o binário cabe na faixa de todos; em prod vale a versão exata do lock. |
+| D05-55 | [0007](../../docs/adr/0007-toml-schema-precedencia-e-locks.md) | Schema desconhecido e chave desconhecida no TOML. | Os dois são erro do `validate`, com o caminho da chave. |
+| D05-56 | [0007](../../docs/adr/0007-toml-schema-precedencia-e-locks.md) | Como o perfil de projeto com `inherit = true` desliga uma seção. | `disable = ["<seção>"]` no perfil; o `validate` recusa nome inválido. |
+| D05-57 | [0007](../../docs/adr/0007-toml-schema-precedencia-e-locks.md) | `profiles.prod` com `inherit = true` explícito. | Erro do `validate`. |
+| D05-58 | [0007](../../docs/adr/0007-toml-schema-precedencia-e-locks.md) | Incluir o `.devstack/devstack.lock` na lista do que o devstack escreve no projeto. | Incluir, escrito só pelo comando de atualização. |
+| D05-59 | [0007](../../docs/adr/0007-toml-schema-precedencia-e-locks.md), [0011](../../docs/adr/0011-cli-publica-como-api.md) | Nome do comando que atualiza os locks. | `devstack update`. |
+| D05-60 | [0008](../../docs/adr/0008-estado-do-host.md) | Formato e versão dos arquivos de estado. | JSON, um arquivo por item, com campo `schema` e migração só pelo `state`. |
+| D05-62 | [0008](../../docs/adr/0008-estado-do-host.md) | Dois registros com o mesmo `project.id` em pastas diferentes. | O `project add` recusa. |
+| D05-63 | [0008](../../docs/adr/0008-estado-do-host.md) | Retenção do journal. | A última operação completa e todas as incompletas. |
+| D05-64 | [0009](../../docs/adr/0009-contrato-de-plataforma.md) | Como o `wsl` reusa o `linux`, se o `depguard` proíbe a importação. | Composição no `cmd`: o `wsl` recebe o `linux` pelo construtor e delega. |
+| D05-69 | [0010](../../docs/adr/0010-execucao-install-remove-ensure.md) | Encerramento da árvore de processos no limite. | Grupo próprio; SIGTERM ao grupo, 5 segundos e SIGKILL. |
+| D05-70 | [0011](../../docs/adr/0011-cli-publica-como-api.md) | Política de transição da CLI como API. | Semver; mudança só em versão maior, com o comando antigo aceito e avisando por uma versão menor antes. |
+| D05-71 | [0011](../../docs/adr/0011-cli-publica-como-api.md) | Flags de `ensure`, `step run`, `check` e `doctor`. | Os quatro aceitam `--project` e `--json`; `--profile` só no `check`; decidir no D12. |
+| D05-72 | [0011](../../docs/adr/0011-cli-publica-como-api.md) | Nome do serviço em `ensure`. | O id da seção `services` do `devstack.toml`, validado contra o catálogo. |
+| D05-74 | [0012](../../docs/adr/0012-estrategia-de-testes.md) | Onde mora o harness do e2e Linux (bloqueia o D07). | Testes Go em `e2e/` com build tag, com a raiz no `gate-packages.txt` por ADR. |
+| D05-75 | [0012](../../docs/adr/0012-estrategia-de-testes.md) | Cartão do seletor do conjunto afetado do e2e WSL. | D11, junto com o orquestrador da VM. |
+| D05-76 | [0013](../../docs/adr/0013-hooks-de-ia.md) | Linguagem e lugar dos hooks de IA (D08). | Bash em `scripts/`, chamado pelo `gate.sh`. |
+| D05-77 | [0013](../../docs/adr/0013-hooks-de-ia.md) | O `adversarial-review` aceita `//nolint` com ADR no mesmo diff? | Sim, pelo mesmo critério do verificador de governança. |
+| D05-78 | [0013](../../docs/adr/0013-hooks-de-ia.md) | Hook do Claude Code para os hooks de IA. | Hook pós-edição que chama o mesmo script com o arquivo editado. |
+| D05-79 | [0013](../../docs/adr/0013-hooks-de-ia.md) | Saída para humano dos hooks de IA. | Aceitam `--json`; sem ele imprimem `caminho: mensagem`. |
+| D05-80 | [0003](../../docs/adr/0003-efeitos-executor-so-leitura-e-sandbox.md), [0012](../../docs/adr/0012-estrategia-de-testes.md) | Flags do `bwrap` e opções do container e do host da CI (seccomp, AppArmor, namespace de usuário). | Rodar o D04 antes do aceite e escrever o resultado nos dois ADRs, com um teste negativo de cada propriedade. |
+| D05-81 | [0003](../../docs/adr/0003-efeitos-executor-so-leitura-e-sandbox.md) | Como decidir que o `bwrap` está usável. | Rodar um comando trivial no `bwrap` com as mesmas opções antes do código do projeto. |
+| D05-83 | [0004](../../docs/adr/0004-tipo-secret.md) | `Secret` em variável de ambiente ou argv de hook. | Proibir; o hook recebe por stdin ou arquivo 0600. |
+| D05-84 | [0004](../../docs/adr/0004-tipo-secret.md) | Zerar o valor do segredo na memória. | Não prometer, porque o Go não garante que a cópia some. |
+| D05-85 | [0005](../../docs/adr/0005-hooks-como-processo.md) | Hook de catálogo em PowerShell. | Não permitir até haver consumidor; a parte Windows fica no adaptador `wsl`. |
+| D05-86 | [0006](../../docs/adr/0006-saida-schema-1-e-codigos-de-saida.md) | Migração do `doctor` da app-a para o novo código 2 e os novos campos. | Cartão da decisão 21 no M4, antes da A17-M4. |
+| D05-87 | [0009](../../docs/adr/0009-contrato-de-plataforma.md) | Código de "plataforma não suportada" no `macos`. | Erro tipado de `domain`; a CLI sai 2 antes de qualquer efeito (a recomendação registrada era 1). |
+| D05-88 | [0010](../../docs/adr/0010-execucao-install-remove-ensure.md) | Nome das flags de `destructive` na retomada e no `remove`. | Uma flag por classe (`--include-packages`, `--include-data`, `--include-adopted`) e confirmação por item no TTY; sem TTY, recusa; ADR novo no M4. |
+| D05-89 | [0020](../../docs/adr/0020-nao-objetivos-e-sinais.md) | Exceções previstas ao sinal de frota: sshd do M3 e chaves SSH depois do M4. | Um ADR de exceção na abertura de cada marco, com o escopo mais estreito possível. |
 
 ## Contagem
 
@@ -194,9 +198,10 @@ Decidido pelo operador em 2026-12-15, a partir do plano da leva do D06. É proce
 |---|---|
 | Antes de ligar o ruleset | 0 |
 | Antes do D06 (esqueleto) | 0 |
-| Antes do M1 | 27 |
-| Dependem do D04 | 2 |
-| Podem esperar o marco que usa (M2+) | 7 |
-| **Em aberto** | **36** |
+| Antes do M1 | 0 |
+| Dependem do D04 | 0 |
+| Podem esperar o marco que usa (M2+) | 0 |
+| **Em aberto** | **0** |
 | Decididos (2026-12-15) | 70 |
+| Decididos (2026-12-22) | 36 |
 | **Total** | **106** |

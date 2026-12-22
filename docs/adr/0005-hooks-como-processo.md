@@ -36,6 +36,14 @@ O núcleo em Go resolve isso dentro do núcleo. O risco que sobra é o catálogo
 11. **Forma do `step` no TOML:** `check` + `run` ou `script`, com `after`. `run` é um comando; `script` é um arquivo do projeto (por exemplo, `.devstack/steps/*.sh`).
 12. **Extensão do hook** (decidido pelo operador em 2026-12-15, D05-22). O `check-limits` e o shellcheck do `gate.sh` escolhem os arquivos de jeitos diferentes: um hook sem extensão, com shebang, escapa do teto de 150 linhas, e um `catalog/x.SH` sem shebang escapa do shellcheck. Todo hook de `catalog/` e `packs/` usa a extensão `.sh`, em minúsculas, conferida pelo `check-limits` quando o primeiro hook entrar; fora do catálogo, o shell sem extensão passa a ser medido pelo shebang ([ADR 0015](0015-limites-e-cobertura.md)). **Implementado em parte:** o `check-limits` já mede pelo shebang de shell o arquivo sem `.sh`, com a mesma função do shellcheck (`scripts/shell/shebang.sh`, ADR 0015) e os tetos do `.sh`, e em `catalog/` ou `packs/` com o de 150; um hook sem extensão, com shebang, não escapa mais do teto (caso em `scripts/check-limits-sh_test.sh`). **Ainda não implementado:** a exigência do `.sh` minúsculo no catálogo, que entra com o primeiro hook; não há hook em `catalog/` nem em `packs/` ainda.
 
+**Decisões de 2026-12-22**
+
+- **Formato da entrada** (decidido pelo operador em 2026-12-22, D05-45), que fixa o item 3: JSON no stdin, com um envelope versionado; por env vai só o mínimo que o shell usa sem ler JSON (a pasta do projeto e o id do step). **Ainda não implementado (M1).**
+- **Sem sudo** (decidido pelo operador em 2026-12-22, D05-46): nenhum hook chama sudo, nem no `run` e no `script`. O que precisa de privilégio vira driver em Go, pelas regras de sudoers e polkit que o devstack instala.
+- **Hook que quebra** (decidido pelo operador em 2026-12-22, D05-47): código fora de 0, 1 e 2, morte por sinal e fim do tempo saem 2, "não verificado". **Ainda não implementado (M1).**
+- **Saída inválida** (decidido pelo operador em 2026-12-22, D05-48): se a saída não é schema 1 válido, o item sai 2 e a mensagem cita o hook. A saída bruta não é repetida, porque pode conter segredo. **Ainda não implementado (M1).**
+- **PowerShell** (decidido pelo operador em 2026-12-22, D05-85): o catálogo não aceita hook em PowerShell até haver consumidor; a parte Windows fica no adaptador `wsl` ([ADR 0009](0009-contrato-de-plataforma.md)).
+
 ## Como é verificado
 
 | O quê | Verificador | Situação |
@@ -64,8 +72,4 @@ O núcleo em Go resolve isso dentro do núcleo. O risco que sobra é o catálogo
 
 ## Em aberto
 
-1. **Formato exato da entrada.** O escopo diz "env/JSON" sem fixar. Opções: (a) JSON no stdin, com um envelope versionado; (b) só variáveis `DEVSTACK_*`; (c) as duas. Recomendação: (a), com o mesmo número de schema da saída, e env só para o mínimo que o shell usa sem `jq` (pasta do projeto, id do step). Risco de (b): listas e mapas viram texto que cada hook reinterpreta.
-2. **Sudo no `run` e no `script`.** O escopo só fixa o `check` sem sudo. Opções: (a) nenhum hook chama sudo; o que precisa de privilégio vira driver, pelas regras de sudoers e polkit que o devstack instala; (b) o `run` pode chamar sudo. Recomendação: (a). Custo: alguns steps viram driver em Go. Risco de (b): o hook vira um caminho de elevação sem efeito declarado (ADR 0003).
-3. **Código fora de 0, 1 e 2, morte por sinal e timeout.** Recomendação: o devstack trata os três como 2, "não verificado". O precedente cobre só parte disso: o `scripts/gate.sh` transforma em 2 todo código de passo fora de 0 e 1, e a morte por sinal chega a ele como 128+n, então cai nessa regra; o `gate.sh` não tem timeout. O timeout do hook vem da porta `Exec` (ADR 0010). Risco de tratar como 1: um hook que quebrou parece um achado real do projeto.
-4. **Saída que não é schema 1 válido.** Recomendação: o item sai 2 e a mensagem cita o hook; a saída bruta não é repetida, porque pode conter segredo.
-5. **Hook de catálogo em PowerShell.** O escopo fala só de hook bash. Recomendação: não permitir até haver consumidor; a parte Windows fica no adaptador `wsl` (ADR 0009).
+Nenhum item.

@@ -53,6 +53,13 @@ O devstack mexe no host: apt, systemd, polkit, CA, hosts e firewall do Windows. 
 - Check obrigatório que só vale para alguns caminhos decide por condição dentro do job e reporta sucesso quando não se aplica; nunca por `paths:` no workflow.
 - O cartão fecha consultando os check runs no SHA final (`gh api repos/<repo>/commits/<sha>/check-runs`): o check da área precisa estar `success` naquele SHA. Pulado, cancelado ou sem casos não conta.
 
+**Decisões de 2026-12-22**
+
+- **Container do e2e** (decidido pelo operador em 2026-12-22, D05-80), pelo [relatório do D04](../../.ai/research/2026-12-15-d04-container-bwrap/README.md): Podman sem root, `podman run --cgroupns=private`, sem `seccomp` nem `apparmor` `unconfined`. O modo systemd do Podman dá os `tmpfs` e o cgroup gravável. O Docker com root foi descartado: só sobe o systemd com `--privileged` ou com a árvore de cgroup do host. No host da CI, o `bwrap` direto só passa no Ubuntu 24.04 com o namespace de usuário liberado; no 26.04, que a CI fixa, passa sem ajuste. **Ainda não implementado (D07).**
+- **Polkit fora do container** (decidido pelo operador em 2026-12-22, a partir do C6 do D04): o `polkitd` não sobe no container. As regras de polkit são testadas no e2e do WSL e num job direto no runner, com os dois lados: a unit permitida sobe e a negada é recusada. O lado negado ainda não foi medido. O container prova só o sudoers. **Ainda não implementado (primeiro cartão que instala regra de polkit).**
+- **Lugar do harness** (decidido pelo operador em 2026-12-22, D05-74): testes Go em `e2e/`, com build tag, e uma linha por pacote no `gate-packages.txt`, pelo [ADR 0025](0025-harness-do-e2e.md). **Ainda não implementado (D07).**
+- **Seletor do conjunto afetado do e2e WSL** (decidido pelo operador em 2026-12-22, D05-75): cartão D11.
+
 ## Como é verificado
 
 - **`testkit` só em testes:** o `depguard` (regra `testkit-importers` do `.golangci.yml`) já recusa.
@@ -82,6 +89,4 @@ O devstack mexe no host: apt, systemd, polkit, CA, hosts e firewall do Windows. 
 
 ## Em aberto
 
-1. **Opções do container e do host da CI** (seccomp, AppArmor com o perfil `bwrap-userns-restrict` do Ubuntu 26.04, namespace de usuário). Pendência do D04, que ainda não rodou. Quando ele rodar, as opções entram aqui e no ADR 0003, se ainda estiverem propostos; se já estiverem aceitos, num ADR novo que os substitui.
-2. **Onde mora o harness do e2e Linux.** O escopo só nomeia `e2e/windows/`. O `scripts/gate-packages.txt` não tem `e2e`, e o `check-governance` trata `.go` novo fora de `internal/` e `cmd/` como estrutura nova. Opções: (a) testes Go em `e2e/` com build tag, com uma linha por pacote no `gate-packages.txt`, num ADR; (b) scripts em `e2e/linux/` que só chamam o binário. Recomendação: (a), porque o e2e lê a saída `--json` com tipos. Custo: um ADR e uma linha por pacote no `gate-packages.txt`. Risco de (b): parse de JSON em bash.
-3. **Seletor do conjunto afetado do e2e WSL.** O escopo pede teste próprio, mas não diz o cartão. Recomendação: D11, junto com o orquestrador da VM.
+Nenhum item.

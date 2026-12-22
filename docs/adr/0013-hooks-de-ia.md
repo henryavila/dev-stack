@@ -35,6 +35,15 @@ O `adversarial-review` é aviso cedo, não substitui nada: o verificador de gove
 
 A regra por caminho destes hooks nasce com o código, no D08.
 
+**Decisões de 2026-12-22**
+
+- **Linguagem e lugar** (decidido pelo operador em 2026-12-22, D05-76): bash em `scripts/`, chamado pelo `gate.sh`.
+- **Exceção legítima** (decidido pelo operador em 2026-12-22, D05-77): o `adversarial-review` aceita `//nolint` com um ADR novo no mesmo diff, pelo critério do R3 do verificador de governança.
+- **Hook do Claude Code** (decidido pelo operador em 2026-12-22, D05-78): hook pós-edição que chama o mesmo script com o arquivo editado.
+- **Saída para pessoas** (decidido pelo operador em 2026-12-22, D05-79): sem opção, `caminho: mensagem`; com `--json`, o schema 1.
+
+Os quatro: **ainda não implementado (D08)**.
+
 ## Como é verificado
 
 - **Os dois verificadores ainda não existem.** O D08 os entrega, pelo delegate, com as fixtures negativas.
@@ -58,7 +67,4 @@ A regra por caminho destes hooks nasce com o código, no D08.
 
 ## Em aberto
 
-1. **Linguagem e lugar.** Opções: (a) bash em `scripts/`, chamado pelo `gate.sh` como os `check-*`; (b) Go, num binário de ferramenta. Recomendação: (a), porque o gate e os hooks já são bash e os verificadores leem texto. Custo: limite de 400 linhas e testes em `scripts/*_test.sh`. Risco de (b): uma linha por pacote no `gate-packages.txt` e um ADR.
-2. **Exceção legítima.** Um `//nolint` com ADR no mesmo diff é aceito pelo verificador de governança. Recomendação: o `adversarial-review` aceita a mesma exceção, pelo mesmo critério (ADR novo no diff), para os dois não divergirem. Custo: reler a regra do R3. Risco de não aceitar: o agente aprende a contornar o hook.
-3. **Hook do Claude Code.** O repositório ainda não tem `.claude/settings.json`. Recomendação: hook pós-edição que chama o mesmo script com o arquivo editado; o caminho do hook entra como caminho de governança (já é: `.claude/`).
-4. **Saída para humano.** Schema 1 é JSON. Recomendação: os dois aceitam `--json` e, sem ele, imprimem `caminho: mensagem` como os `check-*`, para o gate ficar legível.
+Nenhum item.

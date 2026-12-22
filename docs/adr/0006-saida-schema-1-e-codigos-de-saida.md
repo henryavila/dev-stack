@@ -62,6 +62,11 @@ Falta um código para "não deu para verificar". Sem ele, um `check` que não ro
 13. **Erro de uso e falha inesperada** (decidido pelo operador em 2026-12-15, D05-51) saem 2, como o `scripts/gate.sh` faz com opção inválida: nada foi verificado. **Implementado no D06:** o `run` de `cmd/devstack` sai 2 sem argumento, com comando ou flag desconhecidos, com pânico e com erro de escrita, com a mensagem só no stderr (`TestRunUso`, `TestRunErroDeEscrita`, `TestRunPanico`, `TestBinarioReal`).
 14. **JSON Schema da saída gerado do código** (decidido pelo operador em 2026-12-15, D05-42): gerado das structs de `ui/cli`, publicado em `docs/` e conferido pela CI contra o gerado (fonte única). **Implementado no D06:** `docs/schema/output-1.schema.json`, gerado por reflexão no `TestSchema` de `internal/ui/cli`, que o `go test` do gate roda e que falha na diferença; regenera-se com `go test ./internal/ui/cli -run TestSchema -update`.
 
+**Decisões de 2026-12-22**
+
+- **Mudança compatível** (decidido pelo operador em 2026-12-22, D05-52): campo opcional novo e valor novo de `state` com regra de código definida não mudam o número do schema. O consumidor ignora o que não conhece.
+- **Migração do `doctor` do App-A** (decidido pelo operador em 2026-12-22, D05-86): cartão da decisão 21 no M4, antes da A17-M4. O `doctor` dele já passa no JSON Schema deste ADR ([prova](../../.ai/research/2026-12-22-contrato-motor-antigo/README.md)); falta o sentido novo do código 2.
+
 ## Como é verificado
 
 | O quê | Verificador | Situação |
@@ -100,7 +105,4 @@ Falta um código para "não deu para verificar". Sem ele, um `check` que não ro
 
 ## Em aberto
 
-Os D05-40, 41, 42, 49, 50 e 51 e o D05-105 foram decididos pelo operador em 2026-12-15 e estão na Decisão (itens 9 a 14). Continuam em aberto:
-
-1. **Mudança compatível.** Recomendação: campo opcional novo e valor novo de `state` com regra de código já definida não mudam o número do schema; o consumidor ignora o que não conhece.
-2. **Migração do `doctor` do App-A** para o novo sentido do código 2 e os campos do envelope (Decisão 9): cartão da decisão 21 no M4, antes da A17-M4.
+Nenhum item.

@@ -42,6 +42,11 @@ A primeira plataforma a provar é o WSL, mas o `wsl` não é um sistema à parte
   - **Exceção do lint de plataforma** (decidido pelo operador em 2026-12-15, D05-99, exceções de AP-2 e de plataforma): build constraint (`//go:build linux`) e o sufixo `_linux.go` no nome do arquivo são aceitos fora de `internal/platform/` só em `internal/host/real`, que vai precisar deles para encerrar a árvore de processos (D05-69, ADR 0010). A exceção do AP-2 está no [ADR 0002](0002-dependencias-nucleo-e-teto-por-pacote.md). **Implementado** no L-PLAT (b).
 - Um adaptador não importa outro adaptador nem um provider; um provider não importa um adaptador ([ADR 0002](0002-dependencias-nucleo-e-teto-por-pacote.md)).
 
+**Decisões de 2026-12-22**
+
+- **Como o `wsl` reusa o `linux`** (decidido pelo operador em 2026-12-22, D05-64): o `cmd` constrói o `linux` e o passa ao construtor do `wsl`, que delega a ele o que não é Windows. A regra do `depguard` entre adaptadores fica como está. **Ainda não implementado (D14).**
+- **`macos`** (decidido pelo operador em 2026-12-22, D05-87): toda operação devolve um erro tipado de `domain`, e a CLI sai 2 com "plataforma não suportada", antes de qualquer efeito. O código é 2 porque nada foi verificado ([ADR 0006](0006-saida-schema-1-e-codigos-de-saida.md)). **Ainda não implementado (D12).**
+
 ## Como é verificado
 
 | O quê | Verificador | Situação |
@@ -72,7 +77,4 @@ A primeira plataforma a provar é o WSL, mas o `wsl` não é um sistema à parte
 
 ## Em aberto
 
-Os D05-65, 99 e 104 foram decididos pelo operador em 2026-12-15 e estão na Decisão. Continuam em aberto:
-
-1. **Como o `wsl` é "o `linux` mais as partes Windows".** O `.golangci.yml` proíbe `platform/wsl` de importar `platform/linux`, e o `scripts/depguard_test.sh` tem uma fixture que exige essa falha. O escopo não diz o mecanismo. Opções: (a) composição no `cmd`: o `wsl` recebe pelo construtor um `Platform` (o `linux`) e delega a ele o que não é Windows. Custo: o contrato precisa expor tudo o que o `wsl` delega. Risco: baixo, e o lint fica como está. (b) liberar a importação `platform/wsl` → `platform/linux` no `depguard`. Custo: mudar a regra e a fixture por ADR. Risco: abre caminho para adaptadores se acoplarem. **Recomendação:** (a).
-2. **O que é "não suportado" no `macos`.** O escopo não fixa o código de saída. Recomendação: toda operação do `macos` devolve um erro tipado de `domain`, que a CLI traduz pelo ADR 0006 para o código 1 com a mensagem "plataforma não suportada", antes de qualquer efeito. Alternativa: código 2 ("não verificado"), que confundiria falta de suporte com verificação incompleta.
+Nenhum item.

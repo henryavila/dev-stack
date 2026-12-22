@@ -39,7 +39,7 @@ M0 em andamento: o gate (`scripts/gate.sh`, verificadores `check-*`, hooks e CI)
 | `.claude/rules/output.md` | `internal/{ui,app}/**`, `cmd/**`: schema 1 e códigos 0/1/2 (ADRs 0006, 0023). |
 | `.claude/rules/config-state.md` | `internal/{config,resolve,state,plan,provider,app}/**`, `catalog/**`, `packs/**`: TOML, locks e estado (ADRs 0007, 0008). |
 | `.claude/rules/cli-api.md` | `internal/{app,ui}/**`: CLI pública como API (ADR 0011). |
-| `.claude/rules/testing.md` | `**/*_test.go`, `internal/testkit/**`, `e2e/**`: estratégia de testes (ADR 0012). |
+| `.claude/rules/testing.md` | `**/*_test.go`, `internal/testkit/**`, `e2e/**`: estratégia de testes e harness do e2e (ADRs 0012, 0025). |
 | `.claude/rules/gate.md` | `scripts/**`, `.github/**`, `.golangci*`, `docs/SPEC.md`, `gatelint/**`, `go.mod`, `go.sum`: gate, limites, termos, não-objetivos, modos, analisador próprio (ADRs 0014–0016, 0020, 0021, 0024). |
 | `.claude/rules/governance.md` | `.github/**`, verificador de governança, assinatura, distro, `.ai/memory/**`: ADRs 0017–0019. |
 

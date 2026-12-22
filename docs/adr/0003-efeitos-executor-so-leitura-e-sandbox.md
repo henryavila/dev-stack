@@ -27,7 +27,7 @@ O devstack segue o ciclo desejado → observado → plano → aplicar. Duas cois
 
    **Valor zero inválido** (decidido pelo operador em 2026-12-15, D05-38): o valor zero de `Effect` não é nenhum dos cinco, e o executor recusa a `Action` que o tem. Uma `Action` montada como literal sem `Effect` não passa. **Implementado no D06:** `domain.Effect` tem base `string` e os cinco valores; `Effect.Valid` é falso para `""`, e `Action.Validate` recusa a ação com o efeito zero com `ErrInvalidEffect` ([ADR 0023](0023-esqueleto-do-d06-assinaturas-go.md)). Quem chama `Validate` antes de todo `Apply` são o harness do `testkit` (D06-KIT) e o executor (D12).
 
-2. `Apply` só é chamado pelo executor. O executor recebe o conjunto de efeitos que o comando permite e recusa a ação com efeito fora dele. O escopo fixa o conjunto só para o `doctor --fix` (item 3) e para o `check` (itens 5 e 6); os outros comandos estão em "Em aberto" 3.
+2. `Apply` só é chamado pelo executor. O executor recebe o conjunto de efeitos que o comando permite e recusa a ação com efeito fora dele. O escopo fixa o conjunto só para o `doctor --fix` (item 3) e para o `check` (itens 5 e 6); os outros comandos estão na tabela "Efeitos permitidos por comando", abaixo.
 3. `doctor --fix` só aplica `start`. Nunca aplica `create`, `rewrite` nem `destructive`. Ampliar esse conjunto exige ADR novo.
 4. Ação `destructive` nunca roda sozinha numa retomada de `install` (ADR 0010).
 
@@ -54,6 +54,31 @@ O devstack segue o ciclo desejado → observado → plano → aplicar. Duas cois
 **Lint do vocabulário de `Effect`** (decidido pelo operador em 2026-12-15, D05-27): o lint de AP-5, que recusa literal solto no lugar do tipo, entra num cartão de gate próprio, com fixtures negativas, na mesma leva do D06, junto com os outros lints do D01 ([ADR 0014](0014-gate-unico-e-ferramentas-fixadas.md)). **Implementado** no cartão de lints do D06: o L-AP5 do `gatelint` ([ADR 0024](0024-analisador-proprio-do-gate.md)) recusa, fora de `internal/domain` e dos testes dele, a expressão constante cujo tipo é de vocabulário e que não é a constante declarada em `domain`, como `domain.Effect("read")` ou o `"read"` passado onde se espera um `Effect`. **O que deixa passar:** o texto guardado numa `string` sem tipo (`if s == "read"`) e a conversão de uma variável `string` (`domain.Effect(s)`).
 
 **O que o devstack garante:** o `check` não muda arquivos, serviços nem pacotes do host. Os dados do banco ficam sob o contrato do projeto, que declara `doctor.read_only`.
+
+**Decisões de 2026-12-22**
+
+- **Opções do `bwrap`** (decidido pelo operador em 2026-12-22, D05-80), medidas no D04 no runner da CI, no Podman e no WSL ([relatório do D04](../../.ai/research/2026-12-15-d04-container-bwrap/README.md)):
+
+  ```
+  bwrap --ro-bind / / --dev /dev --tmpfs /run --ro-bind /run/<banco> /run/<banco> \
+    --tmpfs /tmp --tmpfs <scratch> --die-with-parent --unshare-pid <comando>
+  ```
+
+  `--die-with-parent` e `--unshare-pid` andam juntos: sem os dois, um processo em segundo plano sobrevive ao `check`; só com o segundo, quem lê a saída trava. Cada propriedade do item 8 tem um teste negativo no e2e. **Ainda não implementado (M1).**
+  - **Limite aceito:** a rede do host fica, então os sockets Unix abstratos do host continuam alcançáveis de dentro.
+  - **Windows:** no WSL, o `.exe` não roda de dentro, porque o socket do interop fica no `/run`, que a sandbox esconde. O e2e no WSL confere.
+  - **Terminal:** não se usa `--new-session`. O kernel dos três ambientes já nega o TIOCSTI (`dev.tty.legacy_tiocsti=0`).
+- **`bwrap` usável** (decidido pelo operador em 2026-12-22, D05-81): antes do código do projeto, o devstack roda `bwrap <as mesmas opções> true`. Se falhar, vale o item 10. Só achar o binário não basta: no D04 o `bwrap` instalado falhou com `setting up uid map: Permission denied`. O custo medido é de 3 a 10 ms por `check`. **Ainda não implementado (M1).**
+- **Efeitos permitidos por comando** (decidido pelo operador em 2026-12-22, D05-44). **Ainda não implementado (D12):**
+
+  | Comando | Efeitos permitidos | Observação |
+  |---|---|---|
+  | `check` (inclusive `--profile=prod`) | `read` | `ReadOnlyExecutor` |
+  | `doctor --fix` | `read`, `start` | item 3 |
+  | `install` | `read`, `create`, `start`, `rewrite` | `destructive` só com o plano mostrado e confirmação; nunca na retomada (ADR 0010) |
+  | `ensure` | `read`, `create`, `start` | sobe o serviço pedido; não reescreve nem remove |
+  | `step run` | `read` e os efeitos que o step declara | sem declaração no TOML (ADR 0007), recusa |
+  | `remove` | `read`, `destructive` | só com `--apply`; dados e recursos "adotados" só com flag e confirmação por item |
 
 ## Como é verificado
 
@@ -89,19 +114,4 @@ O devstack segue o ciclo desejado → observado → plano → aplicar. Duas cois
 
 ## Em aberto
 
-Os D05-36, 37 e 38 foram decididos pelo operador em 2026-12-15 e estão na Decisão, implementados no D06 na parte que cada um descreve. Continuam em aberto:
-
-1. **Opções do `bwrap` e do container (pendência do D04).** As flags exatas do `bwrap` e as opções do container e do host da CI (seccomp, AppArmor, com o perfil `bwrap-userns-restrict` do Ubuntu 26.04, e namespace de usuário) saem do experimento do D04, que ainda não rodou. Este ADR **só pode ser aceito com esse resultado**, escrito aqui. Recomendação: o D04 roda antes do aceite e entrega a linha de comando do `bwrap` que cumpre as propriedades da decisão 8, com um teste negativo de cada uma.
-2. **Como "`bwrap` usável" é decidido.** Opções: (a) rodar um comando trivial no `bwrap` com as mesmas opções antes do código do projeto; (b) só procurar o binário. Recomendação: (a). Custo: um processo a mais por `check`. Risco de (b): o binário existe e o AppArmor o bloqueia, e o erro vira falha do projeto em vez de 2.
-3. **Efeitos permitidos por comando.** O escopo só fixa o `doctor --fix` e o `check`. Recomendação:
-
-   | Comando | Efeitos permitidos | Observação |
-   |---|---|---|
-   | `check` (inclusive `--profile=prod`) | `read` | fixado pelo escopo; `ReadOnlyExecutor` |
-   | `doctor --fix` | `read`, `start` | fixado pelo escopo |
-   | `install` | `read`, `create`, `start`, `rewrite` | `destructive` só com o plano mostrado e confirmação; nunca na retomada (ADR 0010) |
-   | `ensure` | `read`, `create`, `start` | sobe o serviço pedido; não reescreve nem remove |
-   | `step run` | `read` e os efeitos que o step declara | o step precisa declarar o efeito; sem declaração, recusa |
-   | `remove` | `read`, `destructive` | só com `--apply`; dados e recursos "adotados" só com flag e confirmação por item |
-
-   Custo: o `step` passa a declarar efeito no TOML, o que muda o ADR 0007. Risco de não fixar: cada caso de uso escolhe o seu conjunto e o `install` pode remover sem plano.
+Nenhum item.

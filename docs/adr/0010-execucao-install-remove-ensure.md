@@ -49,6 +49,11 @@ O uninstall do mesh não funciona e dá muito erro. A revisão do escopo achou q
 
 A diferença é intencional: o `install` para na primeira falha, porque a ação seguinte pode depender dela; o `remove` continua, porque tirar um item não depende de tirar outro, e parar no meio deixaria mais resto.
 
+**Decisões de 2026-12-22**
+
+- **Fim da árvore de processos** (decidido pelo operador em 2026-12-22, D05-69): cada processo roda em grupo próprio. No limite, o devstack manda SIGTERM ao grupo, espera 5 segundos e manda SIGKILL. **Ainda não implementado (D12).**
+- **Flags de remoção** (decidido pelo operador em 2026-12-22, D05-88): `--include-packages`, `--include-data` e `--include-adopted`, mais a confirmação por item no TTY; sem TTY, recusa. Valem também para o `destructive` na retomada. Um ADR do M4 as acrescenta à CLI pública do 0011, quando o `remove` for desenhado.
+
 ## Como é verificado
 
 | O quê | Prova | Marco |
@@ -83,7 +88,4 @@ Nenhum desses verificadores existe ainda; todos nascem com o código que provam.
 
 ## Em aberto
 
-Os D05-66, 67, 68 e 73 foram decididos pelo operador em 2026-12-15 e estão na Decisão. Continuam em aberto:
-
-1. **Encerramento da árvore.** Recomendação: o processo roda em grupo próprio; no limite, SIGTERM ao grupo, uma espera curta e SIGKILL. A espera é número a fixar no D12.
-2. **"Pedido explícito" de `destructive` na retomada e as flags de remoção do item 4.** O escopo não dá nomes. Recomendação: uma flag por classe (`--include-packages`, `--include-data`, `--include-adopted`) mais confirmação por item no TTY; sem TTY, recusa. Os nomes entram num ADR novo que complementa o 0011, quando o `remove` for desenhado (M4).
+Nenhum item.

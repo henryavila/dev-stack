@@ -52,6 +52,12 @@ Uma operação que morre no meio precisa deixar rastro suficiente para a próxim
 
 A trava global e a retomada pelo journal são do ADR 0010.
 
+**Decisões de 2026-12-22**
+
+- **Formato** (decidido pelo operador em 2026-12-22, D05-60): JSON, um arquivo por item da tabela, com um campo `schema`. Só o pacote `state` migra de uma versão para outra. **Ainda não implementado (D12).**
+- **`project.id` repetido** (decidido pelo operador em 2026-12-22, D05-62): o `project add` recusa o segundo registro com o mesmo id em outra pasta que não seja worktree do mesmo repositório. **Ainda não implementado (D12).**
+- **Retenção do journal** (decidido pelo operador em 2026-12-22, D05-63): ficam as entradas da última operação completa e de todas as incompletas. **Ainda não implementado (D12).**
+
 ## Como é verificado
 
 - **Imports do `state`:** o `depguard` (regras `state` e `state-test` do `.golangci.yml`) já existe.
@@ -81,8 +87,4 @@ A trava global e a retomada pelo journal são do ADR 0010.
 
 ## Em aberto
 
-Os D05-61 e 103 foram decididos pelo operador em 2026-12-15 e estão na Decisão. Continuam em aberto:
-
-1. **Formato e versão dos arquivos de estado.** Recomendação: JSON, um arquivo por item da tabela, cada um com campo `schema` e migração feita só pelo `state`. Custo: escrever a migração quando o formato mudar. Risco de não versionar: um binário novo lê estado velho errado.
-2. **Dois registros com o mesmo `project.id`** em pastas diferentes (que não são worktrees do mesmo repositório). Recomendação: o `project add` recusa. Custo: um clone extra do mesmo projeto precisa de outro id.
-3. **Retenção do journal.** Recomendação: guardar as entradas da última operação completa e das incompletas; decidir no D12.
+Nenhum item.

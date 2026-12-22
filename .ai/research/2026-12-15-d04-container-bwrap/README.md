@@ -3,7 +3,7 @@
 - **Cartão:** M0-D04, leva 5. Só descoberta: mede e relata, não decide e não edita ADR.
 - **Fecha:** o "Em aberto" 1 do [ADR 0003](../../../docs/adr/0003-efeitos-executor-so-leitura-e-sandbox.md) e do [ADR 0012](../../../docs/adr/0012-estrategia-de-testes.md); alimenta D05-80 e D05-81 (`.ai/plans/2026-12-15-d05-decisoes-em-aberto.md`).
 - **Branches:** `m0/d04-experimento` (este relatório e os scripts, a partir da `main` 38534a9) e `exp/d04-ci` (a mesma árvore mais `.github/workflows/d04-experimento.yml`; descartável, nunca integrada).
-- **Situação:** H3 medido. H1 e H1b medidos em três runs (seção "Runs do H1"). O host, o `bwrap` direto, o Podman sem root e o Docker estão fechados. O C6 (polkit) não é medível em container: o `polkitd` não sobe em nenhum dos dois runtimes, e o relatório o registra como limite. **Pronto para a decisão do operador** sobre N16, D05-80 e D05-81. H2 medido em 2026-12-22 numa distro WSL descartável, com zero falhas (`h2-saidas.txt`).
+- **Situação:** H3 medido. H1 e H1b medidos em três runs (seção "Runs do H1"). O host, o `bwrap` direto, o Podman sem root e o Docker estão fechados. O C6 (polkit) não é medível em container: o `polkitd` não sobe em nenhum dos dois runtimes, e o relatório o registra como limite. N16, D05-80 e D05-81 foram decididos em 2026-12-22. H2 medido em 2026-12-22 numa distro WSL descartável, com zero falhas (`h2-saidas.txt`).
 
 ## Arquivos
 
@@ -274,7 +274,7 @@ Os limites do workflow não mudaram. No run 2, cada passo do Docker levou cerca 
    Sem `--unshare-pid`, o código do projeto deixa um processo vivo depois do `check`. Só com `--unshare-pid`, o init do namespace segura o pipe da saída enquanto o filho vive, e o chamador que lê a saída trava (um primeiro teste com `$(...)` travou até o filho ser morto). Só a combinação das duas encerrou o filho e fechou o pipe. **Confirmado no H1 e no H1b:** as 7 medidas do run (runner e Podman, antes e depois) deram a mesma tabela. No H2, a mesma tabela.
 2. **B11, TIOCSTI.** No H3 o kernel já nega (`dev.tty.legacy_tiocsti=0`), com ou sem `--new-session`. Num kernel com `legacy_tiocsti=1`, sem `--new-session`, o código da sandbox pode escrever no terminal de quem chamou. No H1 e no H1b, `legacy_tiocsti=0` também (runner e container). No H2 também: `legacy_tiocsti=0`, negado com e sem `--new-session`.
 3. **B2a, sockets Unix abstratos.** Como a rede fica (B6), os sockets abstratos do host (`@...`) continuam alcançáveis de dentro; o `--tmpfs /run` não os esconde. O script conta quantos são e quantos têm `dbus` ou `systemd` no nome. H1: 8 no runner 26.04 (5 de `dbus`/`systemd`), 7 no 24.04 (5), 3 no Podman (3). H2: 14 (12).
-4. **W3, `/mnt/c` só leitura**, e **W4, `.exe` de dentro**. No H3, o binfmt `WSLInterop` aparece de dentro e o `WSL_INTEROP` passa para dentro; só o `/run/WSL` some. Se o W4 mostrar que o `.exe` roda, a sandbox tem saída para o Windows e pode pedir `--unsetenv WSL_INTEROP` ou outra medida. Aguarda ✋ 2 e 3.
+4. **W3, `/mnt/c` só leitura**, e **W4, `.exe` de dentro**. No H3, o binfmt `WSLInterop` aparece de dentro e o `WSL_INTEROP` passa para dentro; só o `/run/WSL` some. Se o W4 mostrar que o `.exe` roda, a sandbox tem saída para o Windows e pode pedir `--unsetenv WSL_INTEROP` ou outra medida. Medido no H2: o W4 saiu 1, o `.exe` não roda de dentro.
 5. **Ambiente do H3 diferente do ADR 0019.** A distro onde este executor rodou tem `WSL_INTEROP` definido, `/run/WSL`, binfmt `WSLInterop` ligado e `/mnt/c` montado. O ADR 0019 diz que a distro dos agentes fica sem interop e sem automount. Ou o executor não rodou na distro dos agentes, ou ela não está como o ADR diz. O executor não investigou além dessa leitura; o operador confere.
 
 ## O que "não cabe" até aqui
@@ -357,4 +357,4 @@ git branch -D exp/d04-ci
 
 ## Próximo passo
 
-Medição completa (H1, H1b, H2 e H3). Falta a decisão do operador sobre N16, D05-80, D05-81 e a saída do C6.
+Medição completa (H1, H1b, H2 e H3). O operador decidiu N16, D05-80, D05-81 e a saída do C6 em 2026-12-22, pelas recomendações; os ADRs 0003 e 0012 têm o texto.
