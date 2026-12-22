@@ -1,0 +1,301 @@
+package testkit
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/henryavila/dev-stack/internal/domain"
+	"github.com/henryavila/dev-stack/internal/host"
+	"github.com/henryavila/dev-stack/internal/provider"
+)
+
+type recTB struct {
+	testing.TB
+	msgs []string
+}
+
+func (r *recTB) Errorf(format string, args ...any) {
+	r.msgs = append(r.msgs, fmt.Sprintf(format, args...))
+}
+func (r *recTB) Helper() {}
+
+func (r *recTB) failed(sub string) bool {
+	for _, m := range r.msgs {
+		if strings.Contains(m, sub) {
+			return true
+		}
+	}
+	return false
+}
+
+type fake struct {
+	removal                  domain.Removal
+	obs                      []domain.Observation
+	readWrites               bool
+	createNoop               bool
+	removeNoop               bool
+	observeWritesAfterCreate bool
+	observeTriesWrite        bool
+	alwaysExists             bool
+	ro                       host.ReadFS
+	rw                       host.Ports
+	created                  bool
+	observeEscaped           bool
+	applyCalls               int
+}
+
+func (f *fake) cs() Case {
+	return Case{
+		Describe: func() provider.Descriptor {
+			return provider.Descriptor{Kind: domain.KindFile, Removal: f.removal, Observations: f.obs}
+		},
+		NewObserver: func(ro host.ReadPorts) provider.Observer {
+			f.ro = ro.FS
+			return f
+		},
+		NewApplier: func(rw host.Ports) provider.Applier {
+			f.rw = rw
+			return f
+		},
+		Sample: FixtureCase().Sample,
+	}
+}
+
+func (f *fake) Observe(_ context.Context, r domain.Resource) (domain.State, error) {
+	if f.observeTriesWrite {
+		if w, ok := f.ro.(host.FS); ok {
+			f.observeEscaped = true
+			_ = w.WriteFile("devstack-fixture/escape.txt", []byte("x"), 0o644)
+		}
+	}
+	if f.alwaysExists {
+		return domain.State{Exists: true}, nil
+	}
+	data, err := f.ro.ReadFile(r.Spec["path"])
+	if errors.Is(err, fs.ErrNotExist) {
+		return domain.State{}, nil
+	}
+	if err != nil {
+		return domain.State{}, err
+	}
+	if f.observeWritesAfterCreate && f.created {
+		if err := f.rw.FS.WriteFile("devstack-fixture/extra.txt", []byte("x"), 0o644); err != nil {
+			return domain.State{}, err
+		}
+	}
+	return domain.State{Exists: true, Spec: map[string]string{"path": r.Spec["path"], "content": string(data)}}, nil
+}
+
+func (f *fake) Apply(_ context.Context, a domain.Action) error {
+	f.applyCalls++
+	if err := a.Validate(); err != nil {
+		return err
+	}
+	path := a.Resource.Spec["path"]
+	switch a.Effect {
+	case domain.EffectRead:
+		if f.readWrites {
+			return f.rw.FS.WriteFile("devstack-fixture/read.txt", []byte("x"), 0o644)
+		}
+		return nil
+	case domain.EffectCreate, domain.EffectRewrite:
+		if f.createNoop {
+			return nil
+		}
+		f.created = true
+		return f.rw.FS.WriteFile(path, []byte(a.Resource.Spec["content"]), 0o644)
+	case domain.EffectDestructive:
+		if f.removeNoop {
+			return nil
+		}
+		f.created = false
+		return f.rw.FS.Remove(path)
+	default:
+		return fmt.Errorf("testkit: efeito não suportado: %q", a.Effect)
+	}
+}
+
+func pendingExceptFile() []domain.ResourceKind {
+	return slices.DeleteFunc(domain.ResourceKinds(), func(k domain.ResourceKind) bool {
+		return k == domain.KindFile
+	})
+}
+
+func TestFixturePassa(t *testing.T) {
+	rec := &recTB{TB: t}
+	useObserverCtor(FixtureCase().NewObserver)
+	Contract(rec, []Case{FixtureCase()}, pendingExceptFile())
+	if len(rec.msgs) != 0 {
+		t.Errorf("falhas = %q, quer vazio", rec.msgs)
+	}
+}
+
+func useObserverCtor(func(host.ReadPorts) provider.Observer) {}
+
+func TestRemocao(t *testing.T) {
+	cases := []struct {
+		name string
+		f    *fake
+		want string
+	}{
+		{"zero", &fake{}, "remoção inválida"},
+		{"never", &fake{removal: domain.RemovalNever, removeNoop: true}, ""},
+		{"tested_sem_voltar", &fake{removal: domain.RemovalTested, removeNoop: true}, "remoção não voltou o fake"},
+		{"destructive_ainda_existe", &fake{removal: domain.RemovalTested, alwaysExists: true}, "ainda diz Exists"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			rec := &recTB{TB: t}
+			Contract(rec, []Case{c.f.cs()}, pendingExceptFile())
+			if c.want == "" {
+				if len(rec.msgs) != 0 {
+					t.Errorf("falhas = %q, quer vazio", rec.msgs)
+				}
+				return
+			}
+			if !rec.failed(c.want) {
+				t.Errorf("falhas = %q, sem %q", rec.msgs, c.want)
+			}
+		})
+	}
+}
+
+func TestEfeitos(t *testing.T) {
+	cases := []struct {
+		name string
+		f    *fake
+		want string
+	}{
+		{"read_muda", &fake{removal: domain.RemovalTested, readWrites: true}, "ação read mudou o fake"},
+		{"create_nao_muda", &fake{removal: domain.RemovalTested, createNoop: true}, "ação create não mudou o fake"},
+		{"observe_escreve_depois_do_create", &fake{removal: domain.RemovalTested, observeWritesAfterCreate: true}, "Observe depois do create mudou o fake"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			rec := &recTB{TB: t}
+			Contract(rec, []Case{c.f.cs()}, pendingExceptFile())
+			if !rec.failed(c.want) {
+				t.Errorf("falhas = %q, sem %q", rec.msgs, c.want)
+			}
+		})
+	}
+}
+
+func TestObserveNaoEscreve(t *testing.T) {
+	f := &fake{removal: domain.RemovalTested, observeTriesWrite: true}
+	rec := &recTB{TB: t}
+	Contract(rec, []Case{f.cs()}, pendingExceptFile())
+	if len(rec.msgs) != 0 {
+		t.Errorf("falhas = %q, quer vazio", rec.msgs)
+	}
+	if f.observeEscaped {
+		t.Error("Observe conseguiu converter ReadFS em host.FS")
+	}
+}
+
+func TestDeclaracao(t *testing.T) {
+	cases := []struct {
+		name string
+		obs  domain.Observation
+	}{
+		{"programa_vazio", domain.Observation{Limit: time.Second}},
+		{"programa_com_barra", domain.Observation{Program: "/bin/ls", Limit: time.Second}},
+		{"sh", domain.Observation{Program: "sh", Limit: time.Second}},
+		{"bash", domain.Observation{Program: "bash", Limit: time.Second}},
+		{"env", domain.Observation{Program: "env", Limit: time.Second}},
+		{"sudo", domain.Observation{Program: "sudo", Limit: time.Second}},
+		{"xargs", domain.Observation{Program: "xargs", Limit: time.Second}},
+		{"limite_zero", domain.Observation{Program: "ls"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := &fake{removal: domain.RemovalTested, obs: []domain.Observation{c.obs}}
+			rec := &recTB{TB: t}
+			Contract(rec, []Case{f.cs()}, pendingExceptFile())
+			if !rec.failed("observação inválida") {
+				t.Errorf("falhas = %q, sem observação inválida", rec.msgs)
+			}
+		})
+	}
+}
+
+func TestDeclaracaoValida(t *testing.T) {
+	f := &fake{removal: domain.RemovalTested, obs: []domain.Observation{{Program: "ls", Prefix: []string{"-1"}, Limit: time.Second}}}
+	rec := &recTB{TB: t}
+	Contract(rec, []Case{f.cs()}, pendingExceptFile())
+	if len(rec.msgs) != 0 {
+		t.Errorf("falhas = %q, quer vazio", rec.msgs)
+	}
+}
+
+func TestEffectZero(t *testing.T) {
+	f := &fake{removal: domain.RemovalTested}
+	rw := host.Ports{FS: NewFS(), Exec: refuseExec{}}
+	ap := f.cs().NewApplier(rw)
+	rec := &recTB{TB: t}
+	sample := FixtureCase().Sample
+	if applyChecked(rec, ap, domain.Action{Resource: sample}, sample.Kind) {
+		t.Error("applyChecked aceitou ação com efeito zero")
+	}
+	if !rec.failed("ação inválida") {
+		t.Errorf("falhas = %q, sem ação inválida", rec.msgs)
+	}
+	if f.applyCalls != 0 {
+		t.Errorf("Apply chamado %d vezes, quer 0", f.applyCalls)
+	}
+}
+
+func TestTipos(t *testing.T) {
+	cases := []struct {
+		name string
+		make func() ([]Case, []domain.ResourceKind)
+		want string
+	}{
+		{"sem_provider", func() ([]Case, []domain.ResourceKind) { return nil, pendingExceptFile() }, "tipo sem provider"},
+		{"pending_com_provider", func() ([]Case, []domain.ResourceKind) {
+			return []Case{FixtureCase()}, domain.ResourceKinds()
+		}, "tipo em pending tem provider"},
+		{"duplicado", func() ([]Case, []domain.ResourceKind) {
+			return []Case{FixtureCase(), FixtureCase()}, pendingExceptFile()
+		}, "tipo repetido"},
+		{"kind_invalido", func() ([]Case, []domain.ResourceKind) {
+			return []Case{invalidKindCase()}, domain.ResourceKinds()
+		}, "tipo inválido"},
+		{"sample_outro_kind", func() ([]Case, []domain.ResourceKind) {
+			return []Case{wrongSampleKindCase()}, pendingExceptFile()
+		}, "exemplo"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			cs, pending := c.make()
+			rec := &recTB{TB: t}
+			Contract(rec, cs, pending)
+			if !rec.failed(c.want) {
+				t.Errorf("falhas = %q, sem %q", rec.msgs, c.want)
+			}
+		})
+	}
+}
+
+func invalidKindCase() Case {
+	c := FixtureCase()
+	var zero domain.ResourceKind
+	c.Describe = func() provider.Descriptor {
+		return provider.Descriptor{Kind: zero, Removal: domain.RemovalTested}
+	}
+	c.Sample.Kind = zero
+	return c
+}
+
+func wrongSampleKindCase() Case {
+	c := FixtureCase()
+	var zero domain.ResourceKind
+	c.Sample.Kind = zero
+	return c
+}
