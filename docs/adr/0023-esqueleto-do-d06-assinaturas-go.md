@@ -149,7 +149,7 @@ func (k EventKind) Valid() bool
 func ExitFor(states []ItemState) ExitCode
 ```
 
-Em ordem: lista vazia → `ExitIncomplete` (nada foi verificado; D05-105); algum estado inválido, inclusive `""` → `ExitIncomplete`; algum `unverified` → `ExitIncomplete`; senão, algum `fail` → `ExitFail`; senão → `ExitOK` (`ok`, `warn`, `skip` e `action` não mudam o código). O erro de uso e a falha inesperada saem `ExitIncomplete` (D05-51); quem os decide é o `cmd`, não esta função.
+Em ordem: lista vazia → `ExitIncomplete` (nada foi verificado; D05-105); algum estado inválido, inclusive `""` → `ExitIncomplete`; algum `unverified` → `ExitIncomplete`; senão, algum `fail` ou `action` → `ExitFail`; senão → `ExitOK` (`ok`, `warn` e `skip` não mudam o código). O erro de uso e a falha inesperada saem `ExitIncomplete` (D05-51); quem os decide é o `cmd`, não esta função.
 
 **Recurso, estado observado e ação.**
 
