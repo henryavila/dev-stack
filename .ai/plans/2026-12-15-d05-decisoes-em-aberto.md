@@ -71,7 +71,7 @@ Em todos, o operador escolheu a recomendação. Cada decisão está registrada n
 | D05-42 | [0006](../../docs/adr/0006-saida-schema-1-e-codigos-de-saida.md) | JSON Schema da saída gerado das structs de `ui/cli`, publicado em `docs/` e conferido na CI. | D06, cartão da saída (ADR 0006) |
 | D05-43 | [0011](../../docs/adr/0011-cli-publica-como-api.md) | `devstack version --json` entra na API estável, com o schema 1. | D06, cartão do `cmd` (ADR 0011) |
 | D05-49 | [0006](../../docs/adr/0006-saida-schema-1-e-codigos-de-saida.md) | `unverified` é o `state` do "não verificado", junto de `ok`, `fail`, `warn`, `skip` e `action`. | D06, cartões de `domain` e da saída (ADR 0006) |
-| D05-50 | [0006](../../docs/adr/0006-saida-schema-1-e-codigos-de-saida.md) | `exit` é 2 se algum item é `unverified`; senão 1 se algum é `fail`; senão 0. | D06, cartão de `domain` (ADR 0006; lugar e lista vazia no D05-105) |
+| D05-50 | [0006](../../docs/adr/0006-saida-schema-1-e-codigos-de-saida.md) | `exit` é 2 se algum item é `unverified`; senão 1 se algum é `fail` ou `action`; senão 0. | D06, cartão de `domain` (ADR 0006; lugar e lista vazia no D05-105) |
 | D05-51 | [0006](../../docs/adr/0006-saida-schema-1-e-codigos-de-saida.md) | Erro de uso e falha inesperada saem 2. | D06, cartão do `cmd` (ADR 0006) |
 | D05-61 | [0008](../../docs/adr/0008-estado-do-host.md) | O `cmd` lê `XDG_STATE_HOME` e passa a raiz ao `state` pelo construtor (AP-2). | D12, com o `state` (ADR 0008) |
 | D05-65 | [0009](../../docs/adr/0009-contrato-de-plataforma.md) | O `cmd` detecta o WSL pelo kernel; sem interop, as partes Windows saem 2 no `check` e o `install` para antes delas. | D14, com o adaptador `wsl` (ADR 0009) |

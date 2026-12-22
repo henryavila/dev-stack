@@ -53,8 +53,8 @@ Falta um código para "não deu para verificar". Sem ele, um `check` que não ro
    }
    ```
 10. **Número do schema** (decidido pelo operador em 2026-12-15, D05-41): o schema 1 do devstack é uma definição nova, que reaproveita o número porque o motor antigo sai de cena (o `doctor` do App-A migra no M4 e o motor sai no D44). O escopo e a CLI pública ([ADR 0011](0011-cli-publica-como-api.md)) já o nomeiam assim. Na transição, um documento com `"schema": 1` pode estar no formato antigo; o devstack só aceita o `doctor` do App-A depois da migração (Em aberto 2). Só texto.
-11. **Valores de `state`** (decidido pelo operador em 2026-12-15, D05-49): `ok`, `fail`, `warn`, `skip`, `action` e `unverified`, que é o "não verificado". O sentido exato de `action` no motor antigo se confirma no relatório do D10. **Implementado no D06:** `domain.ItemStates()`, que dá o `enum` de `state` no schema gerado (`TestSchema`).
-12. **`exit` a partir dos itens** (decidido pelo operador em 2026-12-15, D05-50): 2 se algum item é `unverified`; senão 1 se algum é `fail`; senão 0. `warn` e `skip` não mudam o código. É a mesma regra do `scripts/gate.sh`.
+11. **Valores de `state`** (decidido pelo operador em 2026-12-15, D05-49): `ok`, `fail`, `warn`, `skip`, `action` e `unverified`, que é o "não verificado". No motor antigo, `action` quer dizer que falta uma pessoa agir; aqui o sentido é o mesmo. **Implementado no D06:** `domain.ItemStates()`, que dá o `enum` de `state` no schema gerado (`TestSchema`).
+12. **`exit` a partir dos itens** (decidido pelo operador em 2026-12-22, mudando o D05-50): 2 se algum item é `unverified`; senão 1 se algum é `fail` ou `action`; senão 0. `warn` e `skip` não mudam o código. É a mesma regra do `scripts/gate.sh`.
     - **Onde a regra mora** (decidido pelo operador em 2026-12-15, D05-105, regra do código de saída): em `domain`, como função pura; `ui/cli` e os casos de uso a chamam, e a UI continua sem regra (item 5).
     - **Lista vazia** (D05-105): uma lista de itens vazia sai 2, porque nada foi verificado.
     - **Estado inválido** ([ADR 0023](0023-esqueleto-do-d06-assinaturas-go.md)): um item com estado fora da lista do item 11, inclusive `""`, sai 2.
@@ -91,6 +91,8 @@ Falta um código para "não deu para verificar". Sem ele, um `check` que não ro
 - **Manter `script` e `scope` do motor antigo** (D05-40): `script` não diz nada fora do motor em bash, e o perfil de projeto já vem da linha de comando.
 - **Começar no schema 2** (D05-41): o número nunca teria dois sentidos, mas o schema seria renomeado em todo o escopo e no contrato com o App-A.
 - **Deixar o 1 vencer o 2** (D05-50): uma falha real esconderia que parte do host nem foi vista.
+- **`action` sai 0:** um `install` à espera de uma pessoa pareceria verde.
+- **`action` sai 2, como no motor antigo:** o 2 diz que a verificação não aconteceu, e ela aconteceu.
 - **A regra do código em `ui/cli` ou em `app`** (D05-105): em `ui/cli`, a UI teria regra; em `app`, cada caso de uso a repetiria. Em `domain`, ela é uma função pura testada por tabela.
 - **Lista vazia sai 0** (D05-105): um comando que não verificou nada pareceria verde.
 - **Erro de uso sai 1** (D05-51): diria que algo foi verificado e falhou.
