@@ -2,7 +2,7 @@
 
 Data: 2026-12-22. Leitura de código dos dois lados, sem mudar a app-a. Base da devstack: `m0/d06` (c883a02) e o schema gerado na `m0/d06-out` (d92cc5d). Base da app-a: a `development` local, com o motor em `machine/`.
 
-**Não provado:** o `doctor` da app-a não rodou, porque a máquina não tem PHP no PATH. O que se diz dele vem do código. `ensure`, `step run`, `check` e `doctor` da devstack ainda não existem; o que se compara é o que os ADRs prometem.
+**Provado por execução:** `php artisan doctor --json` da app-a (PHP 8.5) saiu 1, com 16 `ok` e 1 `fail`, e o documento passou no JSON Schema da `m0/d06-out` sem erro. **Não provado:** `ensure`, `step run`, `check` e `doctor` da devstack ainda não existem; o que se compara é o que os ADRs prometem.
 
 ## Onde os dois se tocam
 
