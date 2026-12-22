@@ -114,6 +114,24 @@ func TestRunErroDeEscrita(t *testing.T) {
 	}
 }
 
+// escritaPanico é um io.Writer cujo Write entra em pânico.
+type escritaPanico struct{}
+
+func (escritaPanico) Write([]byte) (int, error) {
+	panic("pânico no stdout")
+}
+
+func TestRunPanico(t *testing.T) {
+	var errb bytes.Buffer
+	code := run([]string{"version", "--json"}, escritaPanico{}, &errb)
+	if code != domain.ExitIncomplete {
+		t.Errorf("código = %d, quer %d", code, domain.ExitIncomplete)
+	}
+	if !strings.Contains(errb.String(), "pânico no stdout") {
+		t.Errorf("stderr = %q, quer a mensagem do pânico", errb.String())
+	}
+}
+
 func TestProvidersVazio(t *testing.T) {
 	if got := len(providers()); got != 0 {
 		t.Errorf("providers() tem %d itens, quer 0", got)

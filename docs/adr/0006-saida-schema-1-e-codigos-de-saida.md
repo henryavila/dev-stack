@@ -59,7 +59,7 @@ Falta um código para "não deu para verificar". Sem ele, um `check` que não ro
     - **Lista vazia** (D05-105): uma lista de itens vazia sai 2, porque nada foi verificado.
     - **Estado inválido** ([ADR 0023](0023-esqueleto-do-d06-assinaturas-go.md)): um item com estado fora da lista do item 11, inclusive `""`, sai 2.
     - **Implementado no D06:** `domain.ExitFor`, função pura, conferida pelo teste de tabela `TestExitFor`. Quem a chama no D06 é o `Output.Close` de `ui/cli` (D06-OUT).
-13. **Erro de uso e falha inesperada** (decidido pelo operador em 2026-12-15, D05-51) saem 2, como o `scripts/gate.sh` faz com opção inválida: nada foi verificado. **Implementado no D06:** o `run` de `cmd/devstack` sai 2 sem argumento, com comando ou flag desconhecidos, com pânico e com erro de escrita, com a mensagem só no stderr (`TestRunUso`, `TestRunErroDeEscrita`, `TestBinarioReal`).
+13. **Erro de uso e falha inesperada** (decidido pelo operador em 2026-12-15, D05-51) saem 2, como o `scripts/gate.sh` faz com opção inválida: nada foi verificado. **Implementado no D06:** o `run` de `cmd/devstack` sai 2 sem argumento, com comando ou flag desconhecidos, com pânico e com erro de escrita, com a mensagem só no stderr (`TestRunUso`, `TestRunErroDeEscrita`, `TestRunPanico`, `TestBinarioReal`).
 14. **JSON Schema da saída gerado do código** (decidido pelo operador em 2026-12-15, D05-42): gerado das structs de `ui/cli`, publicado em `docs/` e conferido pela CI contra o gerado (fonte única). **Implementado no D06:** `docs/schema/output-1.schema.json`, gerado por reflexão no `TestSchema` de `internal/ui/cli`, que o `go test` do gate roda e que falha na diferença; regenera-se com `go test ./internal/ui/cli -run TestSchema -update`.
 
 ## Como é verificado
