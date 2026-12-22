@@ -19,6 +19,7 @@ Vale ao mexer nos casos de uso (`internal/app`) ou na saída da CLI (`internal/u
 | `ui/*` importa só `app` e `domain` | [0011](../../docs/adr/0011-cli-publica-como-api.md) |
 | Preserve o TTY: nunca rode o motor atrás de `\| tee` (AP-13) | [0011](../../docs/adr/0011-cli-publica-como-api.md) |
 | Gere o help da CLI do código; não o escreva à mão | [0011](../../docs/adr/0011-cli-publica-como-api.md) |
+| `version --json` é API estável em schema 1; a versão vem de `debug.ReadBuildInfo`, nunca de `-ldflags -X` | [0011](../../docs/adr/0011-cli-publica-como-api.md), [0023](../../docs/adr/0023-esqueleto-do-d06-assinaturas-go.md) |
 
 ## Antes de mudar
 
