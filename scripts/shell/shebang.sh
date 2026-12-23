@@ -28,11 +28,12 @@
 SHELL_SHEBANG_NAMES=(sh bash dash ash ksh oksh bats)
 
 shell_shebang() { # <arquivo>
-  local first="" rest cmd base name i=0
+  local first="" data="" rest cmd base name i=0
   local -a w=()
   [[ -f "$1" && ! -L "$1" ]] || return 1
   [[ -r "$1" ]] || return 2
-  IFS= read -r first < <(head -c 8192 -- "$1" 2>/dev/null | LC_ALL=C tr -d '\000') || :
+  data="$(head -c 8192 -- "$1" 2>/dev/null | LC_ALL=C tr -d '\000')" || :
+  first="${data%%$'\n'*}"
   first="${first#$'\xef\xbb\xbf'}"
   first="${first%$'\r'}"
   [[ "$first" == '#!'* ]] || return 1

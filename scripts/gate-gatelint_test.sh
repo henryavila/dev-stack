@@ -2,9 +2,9 @@
 # Testes dos passos "módulos Go", "gatelint (compilação)" e "gatelint
 # (<goos>)" de scripts/gate.sh (ADR 0024, itens 7 a 10). Cada caso monta um
 # módulo temporário (gate_testlib.sh). Sem rede: os módulos vêm do proxy de
-# arquivo scripts/gate/testdata/modproxy (o example.com/mini v1.0.0), com
-# GOSUMDB=off e um GOMODCACHE próprio em mktemp -d; o gatelint é um main
-# falso do repositório temporário.
+# arquivo scripts/gate/testdata/modproxy (o example.com/mini v1.0.0, cujo
+# teste importa o example.com/tiny v1.0.0), com GOSUMDB=off e um GOMODCACHE
+# próprio em mktemp -d; o gatelint é um main falso do repositório temporário.
 set -uo pipefail
 unset CDPATH
 
@@ -51,7 +51,7 @@ untouched() {
     [[ -z "$(ls -A -- "$SCRATCH")" ]]
 }
 
-case_completo() {
+case_modulo_com_teste() {
   mini_repo || return 1
   run_gate
   if ! { [[ "$STATUS" -eq 0 ]] && step_is "módulos Go" 0 && untouched; }; then
@@ -165,7 +165,7 @@ case_gatelint_nao_compila() {
   fi
 }
 
-case_completo; report "módulos Go: go.mod e go.sum completos dão 0, sem mexer na árvore" $?
+case_modulo_com_teste; report "módulos Go: módulo cujo teste importa outro módulo, cache vazio, dá 0 sem mexer na árvore" $?
 case_sum_sem_h1; report "módulos Go: go.sum sem a linha h1 do módulo dá 1" $?
 case_sem_go_sum; report "módulos Go: sem go.sum dá 1 e o go.sum não nasce na árvore" $?
 case_require_sobrando; report "módulos Go: require que nenhum pacote usa dá 1" $?

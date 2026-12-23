@@ -18,9 +18,9 @@ gatelint_cleanup() {
   fi
 }
 
-# Baixa os módulos do go.mod para o cache, numa cópia fora da árvore: o
-# go mod download sem -modfile gravaria no go.sum da árvore. Falha aqui é
-# rede, proxy ou banco de somas: 2.
+# Baixa os módulos do go.mod e os dos testes das dependências (`all`) para o
+# cache, numa cópia fora da árvore: o go mod download sem -modfile gravaria no
+# go.sum da árvore. Falha aqui é rede, proxy ou banco de somas: 2.
 modules_download() {
   local tmp status=0
   tmp="$(mktemp -d)" || return 2
@@ -33,7 +33,7 @@ modules_download() {
     err "não foi possível copiar o go.mod e o go.sum para $tmp"
     return 2
   fi
-  "${tools:?}/go" mod download -modfile="$tmp/go.mod" || status=$?
+  "${tools:?}/go" mod download -modfile="$tmp/go.mod" all || status=$?
   rm -rf -- "$tmp"
   if [[ "$status" -ne 0 ]]; then
     err "go mod download falhou (código $status): sem rede, proxy ou banco de somas; nada foi verificado"
