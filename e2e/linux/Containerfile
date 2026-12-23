@@ -3,7 +3,7 @@ ENV container=docker \
     DEBIAN_FRONTEND=noninteractive \
     LC_ALL=C.UTF-8
 RUN apt-get update \
- && apt-get install -y --no-install-recommends systemd dbus bubblewrap sudo \
+ && apt-get install -y --no-install-recommends systemd dbus bubblewrap sudo libpam-systemd \
  && apt-get clean \
  && rm -rf /var/lib/apt/lists/* \
  && useradd --create-home --shell /bin/bash devstack \

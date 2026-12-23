@@ -83,12 +83,26 @@ start_container() {
   podman cp "$work/suite.test" "$name:$test_path" > /dev/null || return 1
 }
 
+diagnose() { # <unit opcional>
+  local unit="${1:-}"
+  echo "e2e/linux: unidades com falha:" >&2
+  podman exec "$name" systemctl --failed --no-legend --no-pager >&2 || true
+  echo "e2e/linux: últimas 20 linhas do journal:" >&2
+  if [[ -n "$unit" ]]; then
+    podman exec "$name" journalctl -b --no-pager -n 20 -u "$unit" >&2 || true
+  else
+    podman exec "$name" journalctl -b --no-pager -n 20 >&2 || true
+  fi
+  return 0
+}
+
 wait_systemd() {
   local i out
   for ((i = 0; i < 45; i++)); do
     out="$(podman inspect --format '{{.State.Running}}' "$name" 2>/dev/null || true)"
     if [[ "$out" != true ]]; then
       echo "e2e/linux: o container parou antes do systemd" >&2
+      diagnose
       return 1
     fi
     out="$(podman exec "$name" systemctl is-system-running 2>/dev/null || true)"
@@ -98,6 +112,7 @@ wait_systemd() {
     sleep 2
   done
   echo "e2e/linux: systemd não ficou pronto em 90 s (último: ${out:-vazio})" >&2
+  diagnose
   return 1
 }
 
@@ -120,6 +135,11 @@ wait_user_manager() {
     --env "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus")
   for ((i = 0; i < 45; i++)); do
     out="$(podman exec "$name" systemctl is-active "user@$uid.service" 2>/dev/null || true)"
+    if [[ "$out" == failed ]]; then
+      echo "e2e/linux: user@$uid.service falhou" >&2
+      diagnose "user@$uid.service"
+      return 1
+    fi
     if [[ "$out" == active ]]; then
       out="$(podman exec -u devstack "${env_args[@]}" "$name" \
         systemctl --user is-system-running 2>/dev/null || true)"
@@ -130,6 +150,7 @@ wait_user_manager() {
     sleep 2
   done
   echo "e2e/linux: user@$uid não ficou pronto em 90 s" >&2
+  diagnose "user@$uid.service"
   return 1
 }
 
