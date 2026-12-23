@@ -48,7 +48,7 @@ A coluna "Módulo" segue a tabela do [ADR 0002](0002-dependencias-nucleo-e-teto-
 | `internal/ui/cli` | `domain`; `app` é permitido e não é usado no D06 | `encoding/json`, `fmt`, `io` | OUT | ADR 0011 |
 | `internal/testkit` | `domain`, `host`, `provider`; só `_test.go` o importa | `testing`, `io/fs` | KIT | ADR 0012 |
 | `cmd/devstack` | todos | `flag`, `io`, `os`, `runtime/debug` | CMD | ADR 0002 |
-| `internal/host/real`, `state`, `config`, `resolve`, `plan` | — | — | sem código no D06 | D07, D12 e seguintes |
+| `internal/host/real`, `state`, `config`, `resolve`, `plan` | — | — | `FS` de `host/real` nasceu no D07, verificado em `fs_test.go`; o resto sem código no D06 | D07, D12 e seguintes |
 | `internal/provider/<tipo>`, `internal/platform/*` | — | sem a lista de negação da regra 4, sem as funções do L-PORT e sem cgo (regra 6) | sem código no D06; a regra do `depguard`, o L-PORT e o L-CGO entram com o D06-LINT | D12, D13 e seguintes |
 
 ### `internal/domain` (cartões D06-DOM e D06-SEC)
