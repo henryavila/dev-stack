@@ -300,11 +300,27 @@ linters:
             - github.com/henryavila/dev-stack/internal/provider$
             - github.com/henryavila/dev-stack/internal/testkit$
             - github.com/henryavila/dev-stack/internal/testkit/
-        # host/real é importado só por <módulo>/cmd/... (e pelos próprios
-        # testes). O depguard casa caminho absoluto e não ancora na raiz do
-        # módulo; por isso a regra nega em todo internal/, e o passo
-        # "pacotes permitidos" do gate recusa pacote fora de internal/ e de
-        # cmd/devstack (scripts/gate-packages.txt).
+        # A suíte do e2e (ADR 0025, item 7) importa host/real, exceção à
+        # regra host-real-importers, e só estes pacotes do módulo (além da
+        # biblioteca padrão). As entradas casam o pacote exato (pkg$):
+        # subpacote, como internal/provider/tool, fica de fora.
+        suite:
+          list-mode: lax
+          files:
+            - "**/e2e/suite/**"
+          deny: *module
+          allow:
+            - github.com/henryavila/dev-stack/internal/domain$
+            - github.com/henryavila/dev-stack/internal/host$
+            - github.com/henryavila/dev-stack/internal/host/real$
+            - github.com/henryavila/dev-stack/internal/provider$
+            - github.com/henryavila/dev-stack/internal/testkit$
+        # host/real é importado só por <módulo>/cmd/... e pela suíte do e2e
+        # (ADR 0025, item 7), além dos próprios testes. O depguard casa
+        # caminho absoluto e não ancora na raiz do módulo; por isso a regra
+        # nega em todo internal/, e o passo "pacotes permitidos" do gate
+        # recusa pacote fora de internal/, de cmd/devstack e de e2e/suite
+        # (scripts/gate-packages.txt).
         host-real-importers:
           list-mode: lax
           files:

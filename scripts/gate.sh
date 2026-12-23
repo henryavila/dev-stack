@@ -29,6 +29,9 @@ tools="$root/.tools/bin"
 CHECKS=(check-terms.sh check-limits.sh check-coverage.sh check-nongoals.sh check-shell-lints.sh)
 GOOSES=(linux darwin windows)
 PACKAGES="$script_dir/gate-packages.txt"
+# ADR 0025, item 6: os passos estáticos enxergam //go:build e2e; o go test
+# roda sem a tag. GOFLAGS do gate é fixado aqui, nunca vem do chamador.
+ANALYSIS_GOFLAGS='-tags=e2e'
 
 ci=0
 go_status=0
@@ -193,13 +196,14 @@ prepare_go() {
   fi
 }
 
-# go list para um GOOS; falha do go list é passo incompleto, nunca "vazio".
+# go list para um GOOS e um GOFLAGS fixados pelo gate; falha do go list é
+# passo incompleto, nunca "vazio".
 # shellcheck disable=SC2329 # chamada pelos passos Go, que run_step chama
-go_list() { # <goos> <argumentos de go list...>
-  local goos=$1 out status=0 errfile
-  shift
+go_list() { # <goos> <goflags> <argumentos de go list...>
+  local goos=$1 goflags=$2 out status=0 errfile
+  shift 2
   errfile="$(mktemp)" || return 2
-  out="$(GOOS="$goos" "$tools/go" list "$@" 2> "$errfile")" || status=$?
+  out="$(GOOS="$goos" GOFLAGS="$goflags" "$tools/go" list "$@" 2> "$errfile")" || status=$?
   if [[ "$status" -ne 0 ]]; then
     cat "$errfile" >&2
     err "go list falhou para GOOS=$goos (código $status)"
@@ -210,17 +214,17 @@ go_list() { # <goos> <argumentos de go list...>
 }
 
 # shellcheck disable=SC2329 # chamada por run_step, pelo nome
-go_step() { # <goos> <ferramenta> <argumentos...>
-  local goos=$1 tool=$2 pkgs
-  shift 2
+go_step() { # <goos> <goflags> <ferramenta> <argumentos...>
+  local goos=$1 goflags=$2 tool=$3 pkgs
+  shift 3
   [[ "$go_status" -eq 0 ]] || return "$go_status"
-  pkgs="$(go_list "$goos" ./...)" || return 2
+  pkgs="$(go_list "$goos" "$goflags" ./...)" || return 2
   if [[ -z "$pkgs" ]]; then
     echo "sem pacotes Go"
     return 0
   fi
   need_tool "$tool" || return 2
-  GOOS="$goos" "$tools/$tool" "$@"
+  GOOS="$goos" GOFLAGS="$goflags" "$tools/$tool" "$@"
 }
 
 # shellcheck disable=SC2329 # chamada por run_step, pelo nome
@@ -229,7 +233,7 @@ lint_step() { # <goos>
     err ".golangci.yml ausente na raiz do repositório"
     return 2
   fi
-  go_step "$1" golangci-lint run --config "$root/.golangci.yml" ./...
+  go_step "$1" "$ANALYSIS_GOFLAGS" golangci-lint run --config "$root/.golangci.yml" ./...
 }
 
 # Arquivo .go rastreado (fora de testdata/) que não entra no build de nenhum
@@ -249,7 +253,7 @@ orphans_step() {
   fi
   [[ "$go_status" -eq 0 ]] || return "$go_status"
   for goos in "${GOOSES[@]}"; do
-    out="$(go_list "$goos" -e -f "$t" ./...)" || return 2
+    out="$(go_list "$goos" "$ANALYSIS_GOFLAGS" -e -f "$t" ./...)" || return 2
     while IFS= read -r line; do
       [[ -z "$line" ]] || built["$line"]=1
     done <<< "$out"
@@ -339,10 +343,10 @@ main() {
     "${go_files[@]}"
   run_step "arquivos Go fora do build" orphans_step
   for goos in "${GOOSES[@]}"; do
-    run_step "go vet ($goos)" go_step "$goos" go vet ./...
+    run_step "go vet ($goos)" go_step "$goos" "$ANALYSIS_GOFLAGS" go vet ./...
   done
-  # GOOS vazio: o go test roda só no sistema nativo.
-  run_step "go test" go_step "" go test ./...
+  # GOOS e GOFLAGS vazios: o go test roda só no sistema nativo, sem a tag e2e.
+  run_step "go test" go_step "" "" go test ./...
   for goos in "${GOOSES[@]}"; do
     run_step "golangci-lint ($goos)" lint_step "$goos"
   done

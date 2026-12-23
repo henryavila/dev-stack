@@ -193,6 +193,94 @@ case_fora_do_build() {
     [[ "$OUT" != *"testdata/x.go:1:"* ]] && step_is "pacotes permitidos" 0
 }
 
+# ADR 0025, item 6: arquivo com //go:build e2e entra nos passos estáticos e
+# não no go test (o gate não cria ambiente).
+case_e2e_vet() {
+  new_repo
+  go_file internal/domain/d.go domain ""
+  go_file e2e/suite/v_test.go suite_test 'import (
+	"fmt"
+	"testing"
+)
+
+func TestVet(t *testing.T) { fmt.Printf("%d\n", "texto") }'
+  sed -i '1i //go:build e2e\n' "$REPO/e2e/suite/v_test.go"
+  git -C "$REPO" add internal e2e
+  run_gate
+  [[ "$STATUS" -eq 1 ]] && step_is "arquivos Go fora do build" 0 &&
+    step_is "go vet (linux)" 1 && step_is "go vet (darwin)" 1 &&
+    step_is "go vet (windows)" 1 && step_is "go test" 0 &&
+    [[ "$OUT" == *"e2e/suite/v_test.go"* ]]
+}
+
+case_e2e_test_nao_roda() {
+  new_repo
+  go_file internal/domain/d.go domain ""
+  go_file e2e/suite/t_test.go suite_test 'import "testing"
+
+func TestFalha(t *testing.T) { t.Fatal("falha de propósito") }'
+  sed -i '1i //go:build e2e\n' "$REPO/e2e/suite/t_test.go"
+  git -C "$REPO" add internal e2e
+  run_gate
+  [[ "$STATUS" -eq 0 ]] && step_is "go test" 0 &&
+    step_is "arquivos Go fora do build" 0
+}
+
+case_e2e_outra_tag() {
+  new_repo
+  go_file internal/domain/d.go domain ""
+  go_file internal/domain/o.go domain ""
+  sed -i '1i //go:build integracao\n' "$REPO/internal/domain/o.go"
+  git -C "$REPO" add internal
+  run_gate
+  [[ "$STATUS" -eq 1 ]] && step_is "arquivos Go fora do build" 1 &&
+    [[ "$OUT" == *$'\n'"internal/domain/o.go:1: arquivo .go fora de todo build (tag ou GOOS)"$'\n'* ]] &&
+    step_is "go vet (linux)" 0 && step_is "go test" 0
+}
+
+case_e2e_depguard() {
+  new_repo
+  go_file internal/domain/d.go domain ""
+  go_file internal/app/a.go app ""
+  go_file e2e/suite/s_test.go suite_test "import _ \"$MODULE/internal/app\""
+  sed -i '1i //go:build e2e\n' "$REPO/e2e/suite/s_test.go"
+  git -C "$REPO" add internal e2e
+  run_gate
+  [[ "$STATUS" -eq 1 ]] && step_is "arquivos Go fora do build" 0 &&
+    step_is "go vet (linux)" 0 && lint_is 1 && [[ "$OUT" == *"(depguard)"* ]]
+}
+
+case_e2e_gatelint() {
+  new_repo
+  go_file internal/domain/d.go domain ""
+  go_file e2e/suite/p_test.go suite_test 'import "testing"
+
+func TestP(t *testing.T) {}'
+  sed -i '1i //go:build e2e\n' "$REPO/e2e/suite/p_test.go"
+  cat > "$REPO/gatelint/main.go" << 'GO'
+package main
+
+import (
+	"fmt"
+	"os"
+)
+
+func main() {
+	if os.Getenv("GOFLAGS") != "-tags=e2e" {
+		return
+	}
+	fmt.Println("gatelint recebeu a tag e2e")
+	os.Exit(1)
+}
+GO
+  git -C "$REPO" add internal e2e
+  run_gate
+  [[ "$STATUS" -eq 1 ]] && step_is "arquivos Go fora do build" 0 &&
+    step_is "gatelint (linux)" 1 && step_is "gatelint (darwin)" 1 &&
+    step_is "gatelint (windows)" 1 &&
+    [[ "$OUT" == *"gatelint recebeu a tag e2e"* ]]
+}
+
 case_go_mod_ausente() {
   new_repo
   rm "$REPO/go.mod"
@@ -251,6 +339,11 @@ case_goenv; report "arquivo GOENV do chamador é ignorado" $?
 case_gowork; report "go.work presente é ignorado" $?
 case_outros_goos; report "go vet e golangci rodam em linux, darwin e windows" $?
 case_fora_do_build; report "arquivo fora de todo build é achado; testdata fica fora" $?
+case_e2e_vet; report "tag e2e: erro de vet derruba o gate; go test não roda a suíte" $?
+case_e2e_test_nao_roda; report "tag e2e: t.Fatal não roda e o gate passa" $?
+case_e2e_outra_tag; report "outra tag continua fora de todo build" $?
+case_e2e_depguard; report "tag e2e: e2e/suite importando internal/app é achado do depguard" $?
+case_e2e_gatelint; report "tag e2e: gatelint analisa o arquivo" $?
 case_go_mod_ausente; report "go.mod ausente dá 2" $?
 case_golangci_ausente; report ".golangci.yml ausente dá 2" $?
 case_go_list_falha; report "go list que falha dá 2" $?

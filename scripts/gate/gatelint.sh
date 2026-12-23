@@ -74,7 +74,7 @@ modules_step() {
 gatelint_build_step() {
   local pkgs
   [[ "${go_status:?}" -eq 0 ]] || return "$go_status"
-  pkgs="$(go_list "" ./...)" || return 2
+  pkgs="$(go_list "" "$ANALYSIS_GOFLAGS" ./...)" || return 2
   if [[ -z "$pkgs" ]]; then
     echo "sem pacotes Go"
     return 0
@@ -93,7 +93,7 @@ gatelint_build_step() {
 gatelint_step() { # <goos>
   local goos=$1 pkgs status=0
   [[ "${go_status:?}" -eq 0 ]] || return "$go_status"
-  pkgs="$(go_list "$goos" ./...)" || return 2
+  pkgs="$(go_list "$goos" "$ANALYSIS_GOFLAGS" ./...)" || return 2
   if [[ -z "$pkgs" ]]; then
     echo "sem pacotes Go"
     return 0
@@ -102,7 +102,7 @@ gatelint_step() { # <goos>
     err "gatelint ausente (a compilação falhou); nada foi verificado"
     return 2
   fi
-  GOOS="$goos" "$gatelint_bin" ./... || status=$?
+  GOOS="$goos" GOFLAGS="$ANALYSIS_GOFLAGS" "$gatelint_bin" ./... || status=$?
   if [[ "$status" -ne 0 && "$status" -ne 1 ]]; then
     err "gatelint saiu $status para GOOS=$goos; nada garante que verificou"
     return 2

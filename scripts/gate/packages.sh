@@ -111,7 +111,7 @@ graph_dirs() { # <raiz>
     cache=""
   fi
   for goos in "${GOOSES[@]}"; do
-    out="$(go_list "$goos" -mod=readonly -deps -test -f "$t" ./...)" || return 2
+    out="$(go_list "$goos" "$ANALYSIS_GOFLAGS" -mod=readonly -deps -test -f "$t" ./...)" || return 2
     while IFS=$'\t' read -r ip d; do
       [[ -n "$ip" ]] || continue
       if [[ -z "$d" ]]; then
