@@ -31,11 +31,11 @@ Duas restrições pesam no desenho:
    Faltou uma, ou o hash não bate: a suíte falha. Nenhum caso é pulado em silêncio. O caso que só existe num ambiente é escolhido pela lista de casos daquele ambiente, e a suíte imprime quantos casos rodou.
 4. **Códigos dos `run.sh`:** 0 passou, 1 um caso falhou, 2 o ambiente não subiu ou nada rodou.
 5. **Trava da distro.** O `e2e/windows/run.sh` só destrói uma distro que ele mesmo criou naquela execução, com nome `devstack-e2e-<aleatório>` e um marcador com o mesmo valor em `/etc/devstack-e2e`. Ele nunca roda `wsl --shutdown`, que derruba as outras distros. O caso que precisar disso, ou que mudar o Windows (CA, hosts, firewall), só roda numa máquina Windows descartável.
-6. **O gate enxerga a suíte.** Os passos estáticos (arquivos fora do build, `go vet`, `golangci-lint` e `gatelint`) rodam com a tag `e2e`. O `go test` do gate roda sem ela: o gate não cria ambiente. O `e2e/suite` ganha uma linha no `scripts/gate-packages.txt`.
+6. **O gate enxerga a suíte.** Os passos estáticos (arquivos fora do build, `go vet`, `golangci-lint`, `gatelint` e pacotes permitidos) rodam com a tag `e2e`. O `go test` do gate roda sem ela: o gate não cria ambiente. O `e2e/suite` ganha uma linha no `scripts/gate-packages.txt`. **Implementado (M0-D07-GATE):** os passos estáticos usam `-tags=e2e` fixado pelo gate (o `GOFLAGS` do chamador continua ignorado) e o `go test` roda sem a tag; `e2e/suite` está em `scripts/gate-packages.txt`; `scripts/gate-go_test.sh` prova um erro de `go vet` com a tag derrubando o gate, o `t.Fatal` da suíte sem rodar e outra tag ainda fora de todo build, e `scripts/depguard_test.sh` prova os imports do `e2e/suite`.
 7. **Dependências da suíte:** a biblioteca padrão, `internal/domain`, `internal/host`, `internal/host/real`, `internal/provider` e `internal/testkit`. A regra "`host/real` só por `cmd`" do [ADR 0002](0002-dependencias-nucleo-e-teto-por-pacote.md) ganha esta exceção no `depguard`, só para `e2e/suite`.
 8. **CI:** o workflow `e2e.yml` tem o job `e2e-linux`, que roda em todo PR e em push na `main`, sem segredo e com `contents: read`.
 
-**Ainda não implementado (D07).**
+**Ainda não implementado (D07):** o harness (itens 1 a 5 e 8); o item 6 e a exceção do `depguard` no item 7 estão no M0-D07-GATE.
 
 ## Como é verificado
 

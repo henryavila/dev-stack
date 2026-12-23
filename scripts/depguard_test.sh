@@ -113,6 +113,7 @@ internal/ui/cli u.go internal/app internal/domain
 internal/ui/cli u_test.go internal/ui/cli internal/testkit
 internal/testkit k.go internal/domain internal/host internal/provider
 internal/testkit/fake f.go internal/testkit internal/domain
+e2e/suite s_test.go internal/domain internal/host internal/host/real internal/provider internal/testkit
 internal/novo n.go
 internal/novo/cmd c.go
 internal/domainx x.go
@@ -170,6 +171,8 @@ internal/app v.go internal/host/real app|host-real-importers
 internal/app v.go internal/provider/tool app
 internal/ui/cli v.go internal/state ui
 internal/testkit v.go internal/state testkit
+e2e/suite v_test.go internal/app suite
+e2e/suite v_test.go internal/provider/tool suite
 internal/novo v.go internal/host/real host-real-importers
 internal/novo v.go internal/testkit testkit-importers
 EOF

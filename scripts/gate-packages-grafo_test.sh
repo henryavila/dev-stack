@@ -298,9 +298,23 @@ case_pasta_com_ponto_ponto() {
   step_is "pacotes permitidos" 0 && found 0
 }
 
+# ADR 0025, item 6: o grafo do go list usa -tags=e2e; o pacote que só existe
+# com a tag e importa testdata/ vira achado pelo grafo.
+case_e2e_tag_no_grafo() {
+  new_repo
+  go_file internal/domain/d.go domain ""
+  go_file internal/domain/testdata/evil/e.go evil ""
+  go_file e2e/suite/e_test.go suite_test "import _ \"$MODULE/internal/domain/testdata/evil\""
+  sed -i '1i //go:build e2e\n' "$REPO/e2e/suite/e_test.go"
+  git -C "$REPO" add internal e2e
+  run_gate
+  step_is "pacotes permitidos" 1 && outside internal/domain/testdata/evil
+}
+
 case_testdata_importado; report "testdata/ importado é achado pelo grafo" $?
 case_testdata_importado_so_no_windows; report "grafo de cada GOOS: importado só no windows é achado" $?
 case_testdata_importado_por_teste; report "grafo com testes: testdata/ importado por _test.go é achado" $?
+case_e2e_tag_no_grafo; report "tag e2e: pacote que só existe com a tag entra no grafo do pacotes permitidos" $?
 case_grafo_falha; report "go list do grafo que falha dá 2" $?
 case_symlink_para_pacote_listado; report "symlink para pacote listado é achado" $?
 case_modulo_aninhado_replace; report "módulo aninhado em testdata/ por replace é achado" $?

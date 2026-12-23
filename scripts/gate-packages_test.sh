@@ -26,12 +26,13 @@ package_is() { # <pasta> <código>
 case_pacotes_permitidos() {
   local d
   for d in internal/domain internal/host/real internal/provider/vault \
-    internal/platform/wsl internal/ui/cli cmd/devstack; do
+    internal/platform/wsl internal/ui/cli cmd/devstack e2e/suite; do
     package_is "$d" 0 || return 1
   done
 }
 
-# As raízes internal/platform e internal/ui e o e2e não estão na lista.
+# As raízes internal/platform e internal/ui e o e2e/ (além de e2e/suite) não
+# estão na lista.
 case_pacotes_fora_da_lista() {
   local d
   for d in internal/domainx internal/ui internal/platform e2e pkg/novo \
@@ -49,7 +50,7 @@ case_arvore_fechada_listada() {
     internal/host internal/host/real internal/provider internal/testkit \
     internal/provider/{package,tool,php,service,worker,site,ca,file,vault,step} \
     internal/platform/{linux,wsl,macos} internal/ui/cli \
-    internal/provider/tool/testdata
+    internal/provider/tool/testdata e2e/suite
   add_go internal/domain/x_test.go p_test ""
   printf '  # comentário recuado\n \t \n\n' >> "$LIST"
   run_gate
