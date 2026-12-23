@@ -1,0 +1,29 @@
+# E2E do hello Linux no container (ADR 0025). Roda em todo PR e em push na
+# main; sem segredo, com token só de leitura. O Podman sem root já vem na
+# imagem do runner ubuntu-26.04; o bwrap dentro dele não depende do
+# ci-userns (ADR 0012, D05-80).
+name: e2e
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  e2e-linux:
+    name: e2e-linux
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .tools/cache
+          key: tools-${{ runner.os }}-${{ hashFiles('scripts/tools.versions') }}
+      - run: bash scripts/tools.sh
+      - run: bash e2e/linux/run.sh
