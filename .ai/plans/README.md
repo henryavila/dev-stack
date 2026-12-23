@@ -6,9 +6,10 @@ Os planos e as pesquisas da devstack. **Para executar, comece pelo `2026-12-23-e
 - `2026-12-14-devstack-escopo.md`: escopo v2. É a fonte única de arquitetura, qualidade e marcos.
 - `2026-12-14-devstack-postmortem-mesh.md`: por que o mesh decaiu e o risco de repetir.
 - `2026-12-15-d05-decisoes-em-aberto.md`: os itens que o D05 deixou em aberto; todos decididos em 2026-12-22 e gravados nos ADRs.
-- `2026-12-23-execucao-restante.md`: ordem, cartões e critério de fim do M0 e do M1, para um condutor de modelo menor.
+- `2026-12-23-execucao-restante.md`: ordem, cartões e critério de fim do M0 ao M6, para um condutor de modelo menor.
 - `archive/`: planos encerrados.
 - `../research/2026-12-23-m1-desenho/`: os ADRs do M1 prontos para entrar com o código.
+- `../research/2026-12-23-m2-a-m6-desenho/`: os do M2 ao M5, escritos antes do código do M1.
 - `../research/2026-12-14-devstack/`: os relatórios de investigação em que os planos se apoiam (01–07) e a revisão adversarial do escopo v2 (08).
 
 Este repositório é público. Nomes da organização e dos projetos dela foram trocados por nomes neutros:

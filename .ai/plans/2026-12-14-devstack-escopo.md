@@ -507,12 +507,12 @@ Na abertura, o ADR de worker (isolamento por worktree, `singleton`).
 - **D30. Provider `php`:**
   - versões da Sury em paralelo, um FPM e um socket por versão;
   - extensões por versão, inclusive as que os serviços exigem;
-  - `sqlsrv` e `pdo_sqlsrv`, de fora da Sury, pelo repositório e pela chave da Microsoft, com o driver ODBC, que a app-a usa no 8.5;
+  - `sqlsrv` e `pdo_sqlsrv`, que a app-a usa no 8.5: medido em 2026-12-23, a Sury já os tem; do repositório da Microsoft só vem o driver ODBC, com o aceite da licença pelo projeto;
   - `~/.local/share/devstack/php/<versão>/bin` com links para os binários da Sury (`php`, `php-fpm`, `phpize`, `php-config`), apresentado ao mise por `mise link php@<versão>`, e o bloco gerenciado do `mise.local.toml`;
   - atualização: patches da Sury entram pelo `apt upgrade` normal; a versão menor só muda pelo TOML; depois de um upgrade, o `check` acusa FPM parado ou extensão desativada, e o `install` reinicia o FPM e reativa as extensões;
   - workers chamam o binário da versão do projeto.
 - **D31. Serviços** mysql, postgres, mongod, mailpit e sshd (o nginx veio no M1):
-  - start `demand` e `manual`, polkit, parada por ociosidade, `ensure` com trava;
+  - start `demand` e `manual`, permissão por regra de sudoers de texto exato (rascunho do ADR 0033; era polkit, e o operador confirma ao abrir o M3), parada por ociosidade, `ensure` com trava;
   - banco e usuário a partir de chaves do `.env`, com `Secret` por stdin;
   - senha divergente: observar tenta entrar com o valor do `.env`; se falha, a ação é `rewrite` (`ALTER USER` com `Secret` por stdin). É assim que a rotação chega ao banco;
   - faixa de versão e conflito de serviço único, com explicação.

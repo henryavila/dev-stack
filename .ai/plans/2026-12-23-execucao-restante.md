@@ -1,8 +1,8 @@
-# Execução do que falta: M0 e M1, para um condutor de modelo menor
+# Execução do que falta: M0 a M6, para um condutor de modelo menor
 
 Escrito em 2026-12-23. Substitui o `archive/2026-12-15-m0-handoff.md`. O escopo `2026-12-14-devstack-escopo.md` continua a fonte de decisões e marcos; este plano diz em que ordem executar e o que já foi decidido.
 
-**Quem conduz não desenha.** O operador delegou em 2026-12-23 as decisões difíceis ao orquestrador, que as fechou nos ADRs 0013 e 0025 e nos rascunhos de `.ai/research/2026-12-23-m1-desenho/`. Elas estão marcadas como decididas pelo orquestrador, e o aceite dos ADRs continua do operador.
+**Quem conduz não desenha.** O operador delegou em 2026-12-23 as decisões difíceis ao orquestrador, que as fechou nos ADRs 0013 e 0025 e nos rascunhos de `.ai/research/2026-12-23-m1-desenho/` e `.ai/research/2026-12-23-m2-a-m6-desenho/`. Elas estão marcadas como decididas pelo orquestrador, e o aceite dos ADRs continua do operador.
 
 **Onde está o quê:**
 
@@ -10,6 +10,7 @@ Escrito em 2026-12-23. Substitui o `archive/2026-12-15-m0-handoff.md`. O escopo 
 |---|---|
 | Roteiro do condutor, script, cartões, lista do operador | `~/.local/share/devstack-orquestracao/2026-12-23-execucao/`, começando pelo `00-LEIA-PRIMEIRO.md` |
 | Desenho do M1 (ADRs 0026 a 0030) | `.ai/research/2026-12-23-m1-desenho/` |
+| Desenho do M2 ao M5 (ADRs 0031 a 0039) | `.ai/research/2026-12-23-m2-a-m6-desenho/` |
 | Decisões do D08 e do e2e no Windows | `docs/adr/0013-hooks-de-ia.md` e `docs/adr/0025-harness-do-e2e.md` |
 
 Se este plano contradiz um ADR, vale o ADR. Se dois ADRs se contradizem, o condutor para e pergunta ao operador.
@@ -23,7 +24,7 @@ Se este plano contradiz um ADR, vale o ADR. Se dois ADRs se contradizem, o condu
 | D06 (esqueleto Go) | no PR 1 (`m0/d06`), com o check `gate` verde; espera o merge do operador |
 | D07 (e2e do hello) | na `m0/decisoes`: container 7 de 7 e distro WSL 9 de 9, medidos nesta máquina. Na CI, o `e2e-linux` nunca rodou, e o `e2e-wsl` não existe |
 | D08 (hooks de IA) | desenhado, sem código |
-| M1 | desenhado, sem código |
+| M1 a M6 | desenhados, com cartões, sem código |
 | Lista real de termos proibidos | não existe nesta máquina nem no GitHub. O 0 do `check-terms` até aqui não prova nada, e por isso a `m0/decisoes` não foi enviada |
 
 ## 2. Ordem
@@ -75,15 +76,29 @@ O M0 fecha quando tudo isto é verdade:
 
 ## 5. Do M2 ao M6
 
-Não têm cartões, de propósito: o desenho de cada um depende do código do anterior. **O condutor não os desenha.** No fim de cada marco ele para e pede ao operador uma sessão de desenho com um modelo forte, que entrega o mesmo que este plano: ADR, cartões e linhas no `cartoes.tsv`.
+Desenhados e com cartões desde 2026-12-23. Os ADRs estão em `.ai/research/2026-12-23-m2-a-m6-desenho/`. **Cada marco pede o sim do operador para abrir.**
 
-| Marco | O ADR de abertura fecha | Depende do operador |
-|---|---|---|
-| M2 Cofre | recipients, identidade, recuperação, saída com rotação, `apply` seguro | sim de abertura; guarda da chave de recuperação |
-| M3 PHP, serviços, workers | isolamento por worktree, `singleton`, regra de sudoers e polkit do `ensure`, trava com espera e token, `bwrap`, formato do step | sim de abertura |
-| M4 Migração dos apps | remoção e as flags dela, máquina das provas assistidas | sim; cartões nos repositórios da org |
-| M5 Perfil pessoal | `files`, `profile.toml` e `profile.lock` | sim |
-| M6 Aposentar o mesh | nada novo | sim, item por item: apaga coisa desta máquina |
+| # | Branch | Entrega | Cartões | ADR | Provas |
+|---|---|---|---|---|---|
+| 7 | `m2/d20` | cofre | M2-01 a M2-10 | 0031 | A1-M2, A4, A10 parte 1, A12 |
+| 8 | `m3/d30` | catálogo, PHP, composer | M3-01 a M3-07 | 0032 | A3 (sem os sites) |
+| 9 | `m3/d31` | serviços, bancos, `ensure`, ociosidade | M3-10 a M3-18 | 0033 | A10 parte 2, A13 itens 1 a 6 |
+| 10 | `m3/d33` | steps, `doctor`, sandbox | M3-20 a M3-23 | 0034 | A11 parte 2, A17-M3 |
+| 11 | `m3/d32` | sites, workers, worktrees | M3-30 a M3-36 | 0035 | A2 completa, A3, A13 itens 7 a 10 |
+| 12 | `m4/d43` | remoção | M4-01 a M4-03 | 0036 | A8, A14 |
+| 13 | `m4/d41` | produção, `update` | M4-10 a M4-12 | 0037 | A11 parte 3, A16 |
+| 14 | outros repositórios | app-a, app-b, app-c, cofre do time, saída do motor antigo | M4-20 a M4-27, do operador | — | A1-M4, A17-M4, aceite do D41 |
+| 15 | `m5/d50` | arquivos e perfil | M5-01 a M5-04 | 0038 | A8b |
+| 16 | `m5/d51` | workstation, cofre pessoal | M5-10 a M5-13 | 0039 | A1-M5, A5, A19 |
+| 17 | repositório pessoal | vira o perfil | M5-20, do operador | — | A5 e A19 reais |
+| 18 | `m6/d60` | notas do Mac | M6-01 | — | — |
+| 19 | esta máquina e o GitHub | máquina nova, arquivar, limpar | M6-02 a M6-05, do operador | — | A7, A15 |
+
+**Diferenças de ordem para o escopo:** o D33 vem antes do D32, porque o worker do Laravel precisa do `vendor/` que um step cria. O filtro por máquina do cofre passa do M2 para o M5, com o nome da máquina.
+
+**O que protege de um desenho feito antes do código.** Estes textos supõem nomes que o M1 ainda vai criar. O `conduzir.sh base` confere a lista de premissas contra a `main` e para se uma falta. Ele acha nome ausente; não acha nome igual com outro comportamento. Isso quem acha é o teste de cada cartão e a revisão.
+
+**Cartões do operador** não passam pelo runner: mudam repositório da org, dados reais ou apagam coisa. O condutor os segue com ele e grava a prova.
 
 ## 6. Riscos que o condutor vigia
 
