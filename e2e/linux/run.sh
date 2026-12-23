@@ -6,8 +6,11 @@ set -euo pipefail
 unset CDPATH
 
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
-root="$(cd -- "$script_dir/../.." && pwd -P)"
-go="$root/.tools/bin/go"
+export E2E_ENV=linux
+# shellcheck source=/dev/null # biblioteca comum do e2e, ao lado desta pasta
+source "$script_dir/../lib.sh"
+
+go="$E2E_GO"
 disk_full=/mnt/e2e-disk-full
 bin_path=/opt/e2e/devstack
 test_path=/opt/e2e/suite.test
@@ -30,14 +33,10 @@ cleanup() {
 }
 
 die() {
-  echo "e2e/linux: $1" >&2
-  exit 2
+  e2e_die "$1"
 }
 
-if [[ "$#" -ne 0 ]]; then
-  echo "uso: bash e2e/linux/run.sh" >&2
-  exit 2
-fi
+e2e_no_args "$@"
 if ! command -v podman > /dev/null 2>&1; then
   echo "e2e/linux: podman ausente no PATH; nada foi executado" >&2
   exit 2
@@ -49,23 +48,19 @@ fi
 
 trap cleanup EXIT
 trap 'exit 2' INT TERM HUP
-if ! work="$(mktemp -d "${TMPDIR:-/tmp}/devstack-e2e.XXXXXX")"; then
-  die "não criou pasta temporária"
-fi
+e2e_new_work
+work="$E2E_WORK"
 
 new_name() {
-  local hex
-  hex="$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')" || return 1
-  [[ -n "$hex" ]] || return 1
-  name="devstack-e2e-$hex"
-  image="devstack-e2e:$hex"
+  local status=0
+  e2e_new_name 8 || status=$?
+  [[ "$status" -eq 0 ]] || return 1
+  name="$E2E_NAME"
+  image="devstack-e2e:${name#devstack-e2e-}"
 }
 
 build_binaries() {
-  (cd "$root" && env CGO_ENABLED=0 GOTOOLCHAIN=local GOENV=off GOWORK=off GOFLAGS= \
-    "$go" build -o "$work/devstack" ./cmd/devstack) || return 1
-  (cd "$root" && env CGO_ENABLED=0 GOTOOLCHAIN=local GOENV=off GOWORK=off GOFLAGS= \
-    "$go" test -c -tags e2e -o "$work/suite.test" ./e2e/suite) || return 1
+  e2e_build_binaries
 }
 
 build_image() {
@@ -155,23 +150,21 @@ wait_user_manager() {
 }
 
 run_suite() {
-  local sha status=0
-  sha="$(sha256sum "$work/devstack" 2>/dev/null)" || return 2
-  sha="${sha%% *}"
+  local status=0
+  e2e_binary_sha || return 2
   local env_args=(
     --env HOME=/home/devstack
     --env "XDG_RUNTIME_DIR=/run/user/$uid"
     --env "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus"
     --env "DEVSTACK_BINARY=$bin_path"
-    --env "DEVSTACK_SHA256=$sha"
+    --env "DEVSTACK_SHA256=$E2E_SHA"
     --env DEVSTACK_E2E_ENV=container
     --env "DEVSTACK_E2E_DISK_FULL=$disk_full"
   )
-  if podman exec -u devstack -w /home/devstack "${env_args[@]}" \
-    "$name" "$test_path" -test.v; then
+  podman exec -u devstack -w /home/devstack "${env_args[@]}" \
+    "$name" "$test_path" -test.v || status=$?
+  if [[ "$status" -eq 0 ]]; then
     return 0
-  else
-    status=$?
   fi
   if [[ "$status" -eq 1 ]]; then
     return 1
@@ -190,12 +183,7 @@ main() {
   prepare_user || die "o usuário de teste não ficou pronto"
   status=0
   run_suite || status=$?
-  case "$status" in
-    0) echo "e2e/linux: suíte passou" ;;
-    1) echo "e2e/linux: um caso falhou" >&2; exit 1 ;;
-    2) echo "e2e/linux: nada rodou" >&2; exit 2 ;;
-    *) echo "e2e/linux: erro inesperado da suíte (código $status)" >&2; exit 2 ;;
-  esac
+  e2e_report_status "$status"
 }
 
 main "$@"

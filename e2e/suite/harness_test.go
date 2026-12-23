@@ -6,6 +6,7 @@ package suite
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -14,6 +15,7 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
+	"time"
 )
 
 type suiteEnv struct {
@@ -61,7 +63,7 @@ func checkEnv() (suiteEnv, error) {
 	if !validEnv[env.environment] {
 		return suiteEnv{}, fmt.Errorf("DEVSTACK_E2E_ENV inválido: %q", env.environment)
 	}
-	if env.environment == "container" && env.diskFull == "" {
+	if env.diskFull == "" {
 		return suiteEnv{}, errors.New("variável obrigatória vazia: DEVSTACK_E2E_DISK_FULL")
 	}
 	got, err := fileSHA256(env.binary)
@@ -84,8 +86,12 @@ func fileSHA256(path string) (string, error) {
 }
 
 func casesFor(environment string) []e2eCase {
-	if environment == "container" {
-		return containerCases()
+	byEnv := map[string]func() []e2eCase{
+		"container": containerCases,
+		"wsl":       wslCases,
+	}
+	if cases, ok := byEnv[environment]; ok {
+		return cases()
 	}
 	return nil
 }
@@ -109,11 +115,25 @@ func TestSuite(t *testing.T) {
 
 func runCmd(t *testing.T, name string, args ...string) (int, string, string) {
 	t.Helper()
-	cmd := exec.Command(name, args...)
+	return runCmdTimeout(t, 0, name, args...)
+}
+
+func runCmdTimeout(t *testing.T, limit time.Duration, name string, args ...string) (int, string, string) {
+	t.Helper()
+	ctx := context.Background()
+	cancel := func() {}
+	if limit > 0 {
+		ctx, cancel = context.WithTimeout(ctx, limit)
+	}
+	defer cancel()
+	cmd := exec.CommandContext(ctx, name, args...)
 	var out, errb bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &errb
 	err := cmd.Run()
+	if ctx.Err() == context.DeadlineExceeded {
+		t.Fatalf("executar %s: prazo de %s esgotado", name, limit)
+	}
 	code := 0
 	if err != nil {
 		var exitErr *exec.ExitError

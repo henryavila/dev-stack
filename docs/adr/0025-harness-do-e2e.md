@@ -27,7 +27,7 @@ Duas restrições pesam no desenho:
    | `DEVSTACK_BINARY` | caminho absoluto do binário sob teste |
    | `DEVSTACK_SHA256` | SHA-256 esperado desse binário |
    | `DEVSTACK_E2E_ENV` | `container` ou `wsl` |
-   | `DEVSTACK_E2E_DISK_FULL` | caminho absoluto de um `tmpfs` de 64 KiB; obrigatória no `container`, onde o `e2e/linux/run.sh` o monta e passa |
+   | `DEVSTACK_E2E_DISK_FULL` | caminho absoluto de um `tmpfs` de 64 KiB; obrigatória no `container` e no `wsl`, onde o `run.sh` de cada ambiente o monta e passa |
 
    Faltou uma, ou o hash não bate: a suíte falha. Nenhum caso é pulado em silêncio. O caso que só existe num ambiente é escolhido pela lista de casos daquele ambiente, e a suíte imprime quantos casos rodou.
 4. **Códigos dos `run.sh`:** 0 passou, 1 um caso falhou, 2 o ambiente não subiu ou nada rodou.
@@ -36,7 +36,9 @@ Duas restrições pesam no desenho:
 7. **Dependências da suíte:** a biblioteca padrão, `internal/domain`, `internal/host`, `internal/host/real`, `internal/provider` e `internal/testkit`. A regra "`host/real` só por `cmd`" do [ADR 0002](0002-dependencias-nucleo-e-teto-por-pacote.md) ganha esta exceção no `depguard`, só para `e2e/suite`.
 8. **CI:** o workflow `e2e.yml` tem o job `e2e-linux`, que roda em todo PR e em push na `main`, sem segredo e com `contents: read`.
 
-**Implementado (M0-D07-LINUX):** os itens 1 a 4 e 8 no container Linux: o contrato de entrada e os casos do container estão em `e2e/suite/harness_test.go`, `e2e/suite/container_test.go` e `e2e/suite/bwrap_test.go` (tag `e2e`), criados e rodados por `e2e/linux/run.sh` com a imagem de `e2e/linux/Containerfile` (Podman sem root, `--cgroupns=private`) e pelo job `e2e-linux` em `.github/workflows/e2e.yml`; o caso de disco cheio usa `DEVSTACK_E2E_DISK_FULL`. O item 5 (trava da distro) e o `e2e/windows` ficam para o cartão do WSL; o item 6 e a exceção do `depguard` no item 7 estão no M0-D07-GATE.
+**Implementado (M0-D07-LINUX):** os itens 1 a 4 e 8 no container Linux: o contrato de entrada e os casos do container estão em `e2e/suite/harness_test.go`, `e2e/suite/container_test.go` e `e2e/suite/bwrap_test.go` (tag `e2e`), criados e rodados por `e2e/linux/run.sh` com a imagem de `e2e/linux/Containerfile` (Podman sem root, `--cgroupns=private`) e pelo job `e2e-linux` em `.github/workflows/e2e.yml`; o caso de disco cheio usa `DEVSTACK_E2E_DISK_FULL`. O item 6 e a exceção do `depguard` no item 7 estão no M0-D07-GATE.
+
+**Implementado (M0-D07-WSL):** o item 5 e o `e2e/windows`: `e2e/windows/run.sh` cria a distro `devstack-e2e-<8 hex>` com `wsl.exe --install Ubuntu-26.04 --name ... --no-launch`, prepara-a como root por `bash -s` (`e2e/windows/prepare.sh`: instala `libpam-systemd bubblewrap polkitd sudo`, cria `devstack` sem sudo, liga o linger, espera o systemd e o `user@<uid>`, monta o `tmpfs` de 64 KiB em `/mnt/e2e-disk-full` e cria as fixtures de polkit), passa os binários pela pasta compartilhada e roda a suíte como `devstack` com `DEVSTACK_E2E_ENV=wsl`; só destrói com o prefixo, a criação por esta execução e o marcador `/etc/devstack-e2e` com o mesmo nome. A suíte ganha `exe_bwrap` e `polkit_fixture` em `e2e/suite/wsl_test.go`; o código comum dos `run.sh` está em `e2e/lib.sh`; `DEVSTACK_E2E_DISK_FULL` é obrigatória também no `wsl`. A lógica do `run.sh` é provada com `wsl.exe` falso em `scripts/e2e-wsl_test.sh`.
 
 ## Como é verificado
 
@@ -49,7 +51,7 @@ Duas restrições pesam no desenho:
 
 - O mesmo caso vale nos dois ambientes sem cópia.
 - O e2e do WSL roda no computador de quem desenvolve, sem VM, enquanto o caso não mudar o Windows.
-- A preparação do ambiente fica em shell, com shellcheck, e não tem teste próprio além do e2e.
+- A preparação do ambiente fica em shell, com shellcheck; a lógica do `e2e/windows/run.sh` tem teste com `wsl.exe` falso em `scripts/e2e-wsl_test.sh`, além do e2e real.
 
 ## Alternativas descartadas
 
