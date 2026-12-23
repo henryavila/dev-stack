@@ -58,4 +58,8 @@ Duas restrições pesam no desenho:
 
 ## Em aberto
 
-1. **Onde rodam os casos que mudam o Windows** (CA, hosts, firewall, `wsl --shutdown`). O escopo pede uma VM própria. O D07 mede antes se o runner Windows do GitHub sobe uma distro WSL 2: ele é descartável por natureza e dispensaria a VM e o orquestrador do D11. Até a decisão, nenhum caso desses existe.
+1. **Onde rodam os casos que mudam o Windows** (CA, hosts, firewall, `wsl --shutdown`). O escopo pede uma VM própria, com um orquestrador (D11). Medido no D07: o runner `windows-2025` do GitHub sobe uma distro WSL 2, muda a CA, o hosts e o firewall e aguenta o `wsl --shutdown` ([relatório](../../.ai/research/2026-12-22-d07-wsl-no-runner/README.md)).
+   - (a) runner hospedado: máquina limpa a cada job, sem VM nem orquestrador a manter. Custo: a imagem é do GitHub e muda sem aviso; a estabilidade só tem um run medido.
+   - (b) VM própria: controle da imagem. Custo: máquina ligada, token de administração e o orquestrador do D11.
+
+   **Recomendação:** (a). Até a decisão, nenhum caso que mude o Windows existe.

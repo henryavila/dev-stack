@@ -1,0 +1,24 @@
+WSL version: 3.0.5.0
+Kernel version: 6.18.58.1-1
+Windows version: 10.0.26100.34034
+RESULTADO versao=0
+RESULTADO status=0
+RESULTADO lista=-1
+RESULTADO update=0
+WSL version: 3.0.5.0
+Kernel version: 6.18.58.1-1
+Windows version: 10.0.26100.34034
+RESULTADO install=0 segundos=33.2060098
+* devstack-e2e-medida    Stopped         2
+6.18.58.1-microsoft-standard-WSL2
+RESULTADO uname=0
+running
+RESULTADO systemd=0
+RESULTADO interop=0
+RESULTADO bwrap=0
+RESULTADO ca=True
+RESULTADO hosts=True
+RESULTADO firewall=True
+RESULTADO shutdown=0
+RESULTADO volta=0
+RESULTADO unregister=0

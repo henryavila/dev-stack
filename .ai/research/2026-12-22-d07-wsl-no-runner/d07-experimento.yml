@@ -1,0 +1,67 @@
+# Descartável, nunca integrado: mede se o runner Windows sobe uma distro WSL 2.
+name: d07-experimento
+on:
+  push:
+    branches: [exp/d07-wsl-hospedado]
+permissions:
+  contents: read
+jobs:
+  wsl:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    env:
+      WSL_UTF8: "1"
+      D: devstack-e2e-medida
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: versao
+        continue-on-error: true
+        timeout-minutes: 3
+        run: |
+          wsl --version; "RESULTADO versao=$LASTEXITCODE"
+          wsl --status; "RESULTADO status=$LASTEXITCODE"
+          wsl --list --verbose; "RESULTADO lista=$LASTEXITCODE"
+          (Get-CimInstance Win32_ComputerSystem).HypervisorPresent
+      - name: atualizar
+        continue-on-error: true
+        timeout-minutes: 6
+        run: |
+          wsl --update --web-download; "RESULTADO update=$LASTEXITCODE"
+          wsl --version
+      - name: instalar
+        continue-on-error: true
+        timeout-minutes: 8
+        run: |
+          $t = Get-Date
+          wsl --install Ubuntu-26.04 --name $env:D --no-launch; "RESULTADO install=$LASTEXITCODE segundos=$(((Get-Date)-$t).TotalSeconds)"
+          wsl --list --verbose
+      - name: rodar
+        continue-on-error: true
+        timeout-minutes: 5
+        run: |
+          wsl -d $env:D -u root -- uname -r; "RESULTADO uname=$LASTEXITCODE"
+          wsl -d $env:D -u root -- systemctl is-system-running --wait; "RESULTADO systemd=$LASTEXITCODE"
+          wsl -d $env:D -u root -- bash -c 'cat /proc/sys/dev/tty/legacy_tiocsti; ls -ld /mnt/wsl /mnt/c; cmd.exe /c ver'; "RESULTADO interop=$LASTEXITCODE"
+          wsl -d $env:D -u root -- bash -c 'apt-get update -qq && apt-get install -y -qq bubblewrap >/dev/null && bwrap --ro-bind / / --dev /dev --tmpfs /run --tmpfs /tmp --die-with-parent --unshare-pid true'; "RESULTADO bwrap=$LASTEXITCODE"
+      - name: mudar o Windows
+        continue-on-error: true
+        timeout-minutes: 3
+        run: |
+          $c = New-SelfSignedCertificate -Subject "CN=devstack-medida" -CertStoreLocation Cert:\LocalMachine\My
+          Export-Certificate -Cert $c -FilePath m.cer | Out-Null
+          Import-Certificate -FilePath m.cer -CertStoreLocation Cert:\LocalMachine\Root | Out-Null; "RESULTADO ca=$?"
+          Add-Content "$env:SystemRoot\System32\drivers\etc\hosts" "127.0.0.1 medida.test"; "RESULTADO hosts=$?"
+          New-NetFirewallRule -DisplayName devstack-medida -Direction Inbound -Action Block -Protocol TCP -LocalPort 9 | Out-Null; "RESULTADO firewall=$?"
+      - name: shutdown e volta
+        continue-on-error: true
+        timeout-minutes: 4
+        run: |
+          wsl --shutdown; "RESULTADO shutdown=$LASTEXITCODE"
+          wsl -d $env:D -u root -- true; "RESULTADO volta=$LASTEXITCODE"
+          wsl --unregister $env:D; "RESULTADO unregister=$LASTEXITCODE"
