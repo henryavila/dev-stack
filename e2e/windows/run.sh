@@ -17,6 +17,7 @@ disk_full=/mnt/e2e-disk-full
 bin_dir=""
 name=""
 created=0
+install_called=0
 wsl_exe=""
 work=""
 wsl_cwd=""
@@ -72,12 +73,8 @@ show_failure() {
   fi
 }
 
-distro_exists() {
-  local status=0 list line
-  wsl_call - --list --quiet || status=$?
-  if [[ "$status" -ne 0 ]]; then
-    e2e_die "wsl.exe --list falhou (código $status); nada foi feito"
-  fi
+is_listed() {
+  local list line
   list="$(tr -d '\000\r' < "$work/out")"
   while IFS= read -r line; do
     line="${line#"${line%%[![:space:]]*}"}"
@@ -90,8 +87,18 @@ distro_exists() {
   return 1
 }
 
+distro_exists() {
+  local status=0
+  wsl_call - --list --quiet || status=$?
+  if [[ "$status" -ne 0 ]]; then
+    e2e_die "wsl.exe --list falhou (código $status); nada foi feito"
+  fi
+  is_listed
+}
+
 install_distro() {
   local status=0
+  install_called=1
   wsl_call - --install Ubuntu-26.04 --name "$name" --no-launch || status=$?
   if [[ "$status" -ne 0 ]]; then
     show_failure
@@ -227,10 +234,23 @@ destroy_distro() {
 }
 
 cleanup() {
-  local status=$?
+  local status=$? list_status=0
   trap - EXIT INT TERM HUP
   trap '' INT TERM HUP
   set +e
+  if [[ "$install_called" -eq 1 ]]; then
+    wsl_call - --list --quiet
+    list_status=$?
+    if [[ "$list_status" -ne 0 ]]; then
+      echo "e2e/windows: wsl.exe --list falhou na limpeza (código $list_status); a distro $name pode ter sobrado" >&2
+      status=2
+      created=0
+    elif is_listed; then
+      created=1
+    else
+      created=0
+    fi
+  fi
   if [[ "$created" -eq 1 ]]; then
     if ! destroy_distro; then
       status=2
@@ -247,6 +267,7 @@ cleanup() {
 
 main() {
   local status=0
+  e2e_no_args "$@"
   find_wsl || e2e_die "wsl.exe ausente no PATH e em /mnt/c/Windows/System32/wsl.exe; nada foi executado"
   e2e_require_go
   trap cleanup EXIT

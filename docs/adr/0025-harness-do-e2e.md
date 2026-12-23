@@ -51,7 +51,7 @@ Duas restrições pesam no desenho:
 
 - O mesmo caso vale nos dois ambientes sem cópia.
 - O e2e do WSL roda no computador de quem desenvolve, sem VM, enquanto o caso não mudar o Windows.
-- A preparação do ambiente fica em shell, com shellcheck; a lógica dos `run.sh` tem teste com `wsl.exe` falso em `scripts/e2e-wsl_test.sh`, além do e2e real.
+- A preparação do ambiente fica em shell, com shellcheck; a lógica do `e2e/windows/run.sh` tem teste com `wsl.exe` falso em `scripts/e2e-wsl_test.sh`, além do e2e real.
 
 ## Alternativas descartadas
 

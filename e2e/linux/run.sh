@@ -36,10 +36,7 @@ die() {
   e2e_die "$1"
 }
 
-if [[ "$#" -ne 0 ]]; then
-  echo "uso: bash e2e/linux/run.sh" >&2
-  exit 2
-fi
+e2e_no_args "$@"
 if ! command -v podman > /dev/null 2>&1; then
   echo "e2e/linux: podman ausente no PATH; nada foi executado" >&2
   exit 2

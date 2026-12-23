@@ -64,9 +64,17 @@ func casePolkitFixture(t *testing.T, _ suiteEnv) {
 	if code != 0 || strings.TrimSpace(out) != "active" {
 		t.Fatalf("%s depois do start: código %d, estado %q, stderr %q", polkitAllowedUnit, code, strings.TrimSpace(out), errb)
 	}
-	code, out, _ = runCmdTimeout(t, polkitLimit, "systemctl", "--no-ask-password", "start", polkitDeniedUnit)
+	code, out, errb = runCmdTimeout(t, 5*time.Second, "systemctl", "show", "-p", "LoadState", "--value", polkitDeniedUnit)
+	if state := strings.TrimSpace(out); code != 0 || state != "loaded" {
+		t.Fatalf("%s antes do start: LoadState código %d, estado %q, stderr %q", polkitDeniedUnit, code, state, errb)
+	}
+	code, out, errb = runCmdTimeout(t, polkitLimit, "env", "LC_ALL=C",
+		"systemctl", "--no-ask-password", "start", polkitDeniedUnit)
 	if code == 0 {
-		t.Fatalf("%s foi permitida pelo polkit: stdout %q", polkitDeniedUnit, out)
+		t.Fatalf("%s foi permitida pelo polkit: código 0, stdout %q, stderr %q", polkitDeniedUnit, out, errb)
+	}
+	if !strings.Contains(errb, "Access denied") && !strings.Contains(errb, "Interactive authentication required") {
+		t.Fatalf("%s recusada sem mensagem de autorização: código %d, stdout %q, stderr %q", polkitDeniedUnit, code, out, errb)
 	}
 	code, out, errb = runCmdTimeout(t, 5*time.Second, "systemctl", "is-active", polkitDeniedUnit)
 	if state := strings.TrimSpace(out); state != "inactive" {

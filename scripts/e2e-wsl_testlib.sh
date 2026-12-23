@@ -45,7 +45,7 @@ EOF
   chmod +x "$REPO/.tools/bin/go"
 }
 
-make_fake_wsl() {
+make_fake_wsl_list() {
   cat > "$FAKEBIN/wsl.exe" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$FAKE_WSL_LOG"
@@ -57,14 +57,46 @@ for a in "$@"; do
 done
 case " $* " in
   *" --list --quiet "*)
-    if [ -n "${FAKE_WSL_LIST:-}" ]; then
-      printf '%s\n' "$FAKE_WSL_LIST" | sed 's/$/\r/' | iconv -f UTF-8 -t UTF-16LE
+    rc="${FAKE_LIST_RC:-0}"
+    if [ -f "$FAKE_WSL_STATE/install_called" ] &&
+      [ -n "${FAKE_LIST_FAIL_AFTER_INSTALL:-}" ]; then
+      rc="$FAKE_LIST_FAIL_AFTER_INSTALL"
     fi
-    exit "${FAKE_LIST_RC:-0}" ;;
+    if [ "$rc" -eq 0 ]; then
+      if [ -n "${FAKE_WSL_LIST:-}" ]; then
+        printf '%s\n' "$FAKE_WSL_LIST" | sed 's/$/\r/' | iconv -f UTF-8 -t UTF-16LE
+      fi
+      if [ -f "$FAKE_WSL_STATE/name" ]; then
+        name="$(cat "$FAKE_WSL_STATE/name")"
+        printf '%s\n' "$name" | sed 's/$/\r/' | iconv -f UTF-8 -t UTF-16LE
+      fi
+    fi
+    exit "$rc" ;;
+EOF
+}
+
+make_fake_wsl() {
+  make_fake_wsl_list
+  cat >> "$FAKEBIN/wsl.exe" <<'EOF'
   *" --install "*)
-    [ "${FAKE_INSTALL_RC:-0}" -eq 0 ] || exit "$FAKE_INSTALL_RC"
-    printf '%s' "$distro" > "$FAKE_WSL_STATE/name"
-    exit 0 ;;
+    rc="${FAKE_INSTALL_RC:-0}"
+    register="${FAKE_INSTALL_REGISTER:-}"
+    if [ -z "$register" ]; then
+      if [ "$rc" -eq 0 ]; then
+        register=1
+      else
+        register=0
+      fi
+    fi
+    if [ "$register" -eq 1 ]; then
+      printf '%s' "$distro" > "$FAKE_WSL_STATE/name"
+    fi
+    : > "$FAKE_WSL_STATE/install_called"
+    if [ -n "${FAKE_INSTALL_BLOCK:-}" ]; then
+      : > "$FAKE_INSTALL_BLOCK"
+      exec sleep 30
+    fi
+    exit "$rc" ;;
   *" --unregister "*)
     exit "${FAKE_UNREGISTER_RC:-0}" ;;
   *" -u root -- bash -s"*)
@@ -94,6 +126,18 @@ EOF
   chmod +x "$FAKEBIN/wsl.exe"
 }
 
+make_fake_mktemp() {
+  cat > "$FAKEBIN/mktemp" <<'EOF'
+#!/bin/sh
+out="$(/usr/bin/mktemp "$@")" || exit $?
+if [ -n "${FAKE_MKTEMP_LOG:-}" ]; then
+  printf '%s\n' "$out" >> "$FAKE_MKTEMP_LOG"
+fi
+printf '%s\n' "$out"
+EOF
+  chmod +x "$FAKEBIN/mktemp"
+}
+
 make_without_helper() {
   cat > "$WORK/no-mnt-c.sh" <<'EOF'
 #!/usr/bin/env bash
@@ -116,6 +160,7 @@ setup_e2e() {
   cp "$ROOT/e2e/windows/prepare.sh" "$REPO/e2e/windows/prepare.sh"
   make_fake_go
   make_fake_wsl
+  make_fake_mktemp
   make_without_helper
   cat > "$FAKEBIN/od" <<'EOF'
 #!/bin/sh
@@ -137,6 +182,14 @@ run_run() { # <atribuições de ambiente do env...>
   STATUS=0
   OUT="$(env PATH="$FAKEBIN:$SYS_PATH" FAKE_WSL_LOG="$LOG" FAKE_WSL_STATE="$STATE" "$@" \
     bash "$REPO/e2e/windows/run.sh" 2> "$err_file")" || STATUS=$?
+  ERR="$(<"$err_file")"
+}
+
+run_args() { # <argumentos do run.sh...>
+  local err_file="$WORK/$CASE.err"
+  STATUS=0
+  OUT="$(env PATH="$FAKEBIN:$SYS_PATH" FAKE_WSL_LOG="$LOG" FAKE_WSL_STATE="$STATE" \
+    bash "$REPO/e2e/windows/run.sh" "$@" 2> "$err_file")" || STATUS=$?
   ERR="$(<"$err_file")"
 }
 
