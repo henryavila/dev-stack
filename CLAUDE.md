@@ -6,7 +6,7 @@ CLI pública de plataforma de desenvolvimento. Cada repositório declara em `.de
 
 ## Estado
 
-M0 em andamento: o gate (`scripts/gate.sh`, verificadores `check-*`, hooks e CI), a assinatura de commit no WSL e a distro do agente estão na main; os ADRs transversais (`docs/adr/`, D05) estão propostos e esperam o aceite do operador; o esqueleto em Go do D06 (`domain`, `host`, `provider`, `app`, `ui/cli`, `testkit` e `cmd/devstack`, com `devstack version`) já existe, sem provider real. O plano vigente é `.ai/plans/2026-12-14-devstack-escopo.md`, fonte única de decisões, arquitetura, qualidade e marcos. Não começar um marco sem o sim do operador.
+M0 em andamento: o gate (`scripts/gate.sh`, verificadores `check-*`, hooks e CI), a assinatura de commit no WSL e a distro do agente estão na main; os ADRs transversais (`docs/adr/`, D05) estão propostos e esperam o aceite do operador; o esqueleto em Go do D06 (`domain`, `host`, `provider`, `app`, `ui/cli`, `testkit` e `cmd/devstack`, com `devstack version`) já existe, sem provider real. O plano vigente é `.ai/plans/2026-12-14-devstack-escopo.md`, fonte única de decisões, arquitetura, qualidade e marcos; a ordem de execução do que falta no M0 e no M1 está em `.ai/plans/2026-12-23-execucao-restante.md`. Não começar um marco sem o sim do operador.
 
 ## Onde fica cada coisa
 

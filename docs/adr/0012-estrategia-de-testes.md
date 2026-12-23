@@ -17,9 +17,9 @@ O devstack mexe no host: apt, systemd, polkit, CA, hosts e firewall do Windows. 
 | Camada | O que prova | Como e quando |
 |---|---|---|
 | Unidade pura | `config`, `resolve`, `plan`: união, conflito, efeitos, precedência de fontes e de perfis de projeto | Tabela + golden. Propriedades: a união é comutativa e um plano aplicado vira plano vazio. Cobertura ≥ 90% (ADR 0015). |
-| Contrato de provider | O fake se comporta como o real | A mesma suíte roda contra o fake (sempre) e contra o real: Linux no container, toda noite e em todo PR que mexe no provider; partes Windows do `wsl` (certutil, tarefa SYSTEM, Root store, hosts, firewall) na VM, toda noite e em todo PR que mexe nelas ou nos fakes delas. Fake que diverge quebra a CI. |
+| Contrato de provider | O fake se comporta como o real | A mesma suíte roda contra o fake (sempre) e contra o real: Linux no container, toda noite e em todo PR que mexe no provider; partes Windows do `wsl` (certutil, tarefa SYSTEM, Root store, hosts, firewall) no runner Windows, toda noite e em todo PR que mexe nelas ou nos fakes delas. Fake que diverge quebra a CI. |
 | E2E Linux | Critérios de aceite sem a parte Windows | `devstack` de verdade sobre projetos-fixture, no container, em todo PR. |
-| E2E WSL | Critérios com Windows: CA, hosts, firewall, `wsl --shutdown` | Na VM, com distro WSL descartável, em todo PR cujo conjunto afetado (pacotes mudados + quem os importa) toca o caminho WSL, e antes de cada release. O seletor tem teste próprio. |
+| E2E WSL | Critérios com Windows: CA, hosts, firewall, `wsl --shutdown` | No runner Windows, com distro WSL descartável, em todo PR cujo conjunto afetado (pacotes mudados + quem os importa) toca o caminho WSL, e antes de cada release. O seletor tem teste próprio. |
 | Lints | As classes de bug já conhecidas | Regras do mesh portadas (sem `eval`, sem `grep -q` em pipe, sem caminho de outro repositório), mais tamanho, `dupl`, dependências, plataforma, caminho absoluto, segredo, AP-2, AP-5, AP-14 e assert de texto. O gate que os roda é o do ADR 0014. |
 
 **Fakes.** Vivem só em `internal/testkit`, um por ferramenta, compartilhados. `testkit` é importado só por `_test.go`.
@@ -40,11 +40,11 @@ O devstack mexe no host: apt, systemd, polkit, CA, hosts e firewall do Windows. 
 
 **Container Linux.** Ubuntu 26.04 fixado por digest, sem `--privileged`, com namespace de cgroup próprio, cgroups v2 delegado em `/sys/fs/cgroup`, `tmpfs` em `/run` e `/tmp`, systemd como PID 1 e TTY.
 
-**VM Windows do e2e WSL.** A imagem nasce do script de `e2e/windows/`, que liga o WSL pelo `windows/install-wsl.ps1`; o host precisa de virtualização aninhada. Roda push e PR de branches do próprio repositório; PR de fork é recusado antes (decisão 26). No M0, só código do mantenedor, sem restauração a cada job. Do M1 em diante, o orquestrador do D11 restaura o checkpoint limpo e sobe um runner JIT efêmero por job, um job por vez.
+**Windows do e2e WSL.** Runner hospedado `windows-2025`, limpo a cada job, sem VM nem orquestrador próprios ([ADR 0025](0025-harness-do-e2e.md), item 9). Roda push e PR de branches do próprio repositório; PR de fork é recusado antes (decisão 26).
 
 **Elevação.**
 - No container, o usuário de teste não tem sudo irrestrito: só as regras de sudoers e polkit que o devstack instala. O gestor de usuário sobe por `loginctl enable-linger`.
-- Na VM, a conta é administradora, dedicada, sem credenciais do operador e com o UAC desligado, para o e2e não parar no prompt. O caminho real do UAC é provado na A7, assistida.
+- No runner Windows, a conta é administradora e sem UAC, sem credenciais do operador. O caminho real do UAC é provado na A7, assistida.
 
 **Prova automática e aceite assistido.** Prova automática roda na CI sem pessoa. Aceite assistido precisa do operador num ponto ✋ e registra a evidência no PR do marco.
 
@@ -55,9 +55,9 @@ O devstack mexe no host: apt, systemd, polkit, CA, hosts e firewall do Windows. 
 
 **Decisões de 2026-12-22**
 
-- **Container do e2e** (decidido pelo operador em 2026-12-22, D05-80), pelo [relatório do D04](../../.ai/research/2026-12-15-d04-container-bwrap/README.md): Podman sem root, `podman run --cgroupns=private`, sem `seccomp` nem `apparmor` `unconfined`. O modo systemd do Podman dá os `tmpfs` e o cgroup gravável. O Docker com root foi descartado: só sobe o systemd com `--privileged` ou com a árvore de cgroup do host. No host da CI, o `bwrap` direto só passa no Ubuntu 24.04 com o namespace de usuário liberado; no 26.04, que a CI fixa, passa sem ajuste. **Ainda não implementado (D07).**
+- **Container do e2e** (decidido pelo operador em 2026-12-22, D05-80), pelo [relatório do D04](../../.ai/research/2026-12-15-d04-container-bwrap/README.md): Podman sem root, `podman run --cgroupns=private`, sem `seccomp` nem `apparmor` `unconfined`. O modo systemd do Podman dá os `tmpfs` e o cgroup gravável. O Docker com root foi descartado: só sobe o systemd com `--privileged` ou com a árvore de cgroup do host. No host da CI, o `bwrap` direto só passa no Ubuntu 24.04 com o namespace de usuário liberado; no 26.04, que a CI fixa, passa sem ajuste. **Implementado no D07:** `e2e/linux/run.sh` e `e2e/linux/Containerfile`; o job `e2e-linux` da CI o roda no PR.
 - **Polkit fora do container** (decidido pelo operador em 2026-12-22, a partir do C6 do D04): o `polkitd` não sobe no container. As regras de polkit são testadas no e2e do WSL e num job direto no runner, com os dois lados: a unit permitida sobe e a negada é recusada. O lado negado ainda não foi medido. O container prova só o sudoers. **Ainda não implementado (primeiro cartão que instala regra de polkit).**
-- **Lugar do harness** (decidido pelo operador em 2026-12-22, D05-74): testes Go em `e2e/`, com build tag, e uma linha por pacote no `gate-packages.txt`, pelo [ADR 0025](0025-harness-do-e2e.md). **Ainda não implementado (D07).**
+- **Lugar do harness** (decidido pelo operador em 2026-12-22, D05-74): testes Go em `e2e/`, com build tag, e uma linha por pacote no `gate-packages.txt`, pelo [ADR 0025](0025-harness-do-e2e.md). **Implementado no D07:** `e2e/suite`, com a build tag `e2e`.
 - **Seletor do conjunto afetado do e2e WSL** (decidido pelo operador em 2026-12-22, D05-75): cartão D11.
 
 ## Como é verificado
@@ -65,7 +65,7 @@ O devstack mexe no host: apt, systemd, polkit, CA, hosts e firewall do Windows. 
 - **`testkit` só em testes:** o `depguard` (regra `testkit-importers` do `.golangci.yml`) já recusa.
 - **Cobertura:** o `scripts/check-coverage.sh` já mede `config`, `resolve` e `plan`.
 - **Harness de contrato:** existe desde o D06 (`internal/testkit`, meta-testes em `contract_test.go`); o hello do D07 o exercita no container.
-- **Container, VM e hello:** D07, com as opções do D04. O orquestrador da VM: D11.
+- **Container, distro WSL e hello:** D07 ([ADR 0025](0025-harness-do-e2e.md)).
 - **Lint de assert de texto:** L-TXT do `gatelint` (passos "gatelint" do gate) e L-TXT de shell do `scripts/check-shell-lints.sh`. Existe (cartão de lints do D06); os testes do `gatelint` e o `scripts/check-shell-lints_test.sh` têm fixture que viola, que cumpre e que quebra, e desligar a regra derruba o teste. O `adversarial-review` (ADR 0013, D08) acusa a impressão digital numa edição.
 - **`t.Skip` sem issue:** HARD GATE do `CLAUDE.md`; o `adversarial-review` o acusa.
 - **Fechamento pelo check run:** o orquestrador confere no fim de cada cartão do delegate.
@@ -73,8 +73,8 @@ O devstack mexe no host: apt, systemd, polkit, CA, hosts e firewall do Windows. 
 ## Consequências
 
 - Um verde significa o comportamento no real, não no fake.
-- A CI fica cara: container com systemd em todo PR, VM Windows serializada, suíte noturna.
-- O PR que toca o caminho WSL espera a VM; com a VM fora, ele não entra na `main`.
+- A CI fica cara: container com systemd em todo PR, runner Windows, suíte noturna.
+- O PR que toca o caminho WSL depende do runner do GitHub; sem ele, não entra na `main`.
 - Todo provider paga a suíte de contrato dupla e a remoção testada.
 
 ## Alternativas descartadas

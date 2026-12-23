@@ -1,0 +1,61 @@
+# 0030. Release, bootstrap, preflight, `devstack.lock` e trailer `Entrega`
+
+- **Status:** Proposto (2026-12-23)
+- **Substitui:** nenhum
+- **Origem:** escopo v2, D15, D16, "Fluxo" e A9; ADRs [0007](0007-toml-schema-precedencia-e-locks.md) e 0011. Decidido pelo orquestrador em 2026-12-23, por delegação do operador.
+
+## Decisão
+
+1. **Release** por tag `v<maior>.<menor>.<correção>`, criada só pelo operador. O `release.yml` (`contents: write`, só nesse job) roda o gate, compila `linux-amd64` e `linux-arm64` com `CGO_ENABLED=0 -trimpath` e publica `devstack-linux-amd64`, `devstack-linux-arm64`, `SHA256SUMS`, `bootstrap.sh`, `fetch.sh` e `install-wsl.ps1`. A versão vem do git: o Go grava a tag em `Main.Version`. O job confere que `version --json` do binário diz a tag, senão falha antes de publicar.
+2. **`bootstrap.sh`** (só bash, curl e apt; ≤ 150 linhas): instala `git` e `gh` se faltam, baixa o binário da arquitetura, confere o SHA-256 e o põe em `~/.local/bin/devstack` por renomeação atômica.
+   - No repositório, `version`, `sha256_amd64` e `sha256_arm64` ficam vazias, e sem elas o script sai 2. O job da release preenche as três linhas na cópia publicada.
+   - `DEVSTACK_BINARY=<arquivo>` com `DEVSTACK_SHA256=<hash>` usa o binário local; um sem o outro sai 2. É o que o e2e de PR usa.
+   - SHA diferente: sai 1, apaga o que baixou, não toca no binário instalado.
+   - Todo o corpo fica dentro de `main() { … }; main "$@"`: um download cortado de `curl | bash` não executa metade.
+   - URL fixa: `https://github.com/henryavila/dev-stack/releases/latest/download/bootstrap.sh`.
+3. **`.devstack/devstack.lock`** é TOML:
+
+   ```toml
+   schema = 1
+
+   [devstack]
+   version = "v0.1.0"
+
+   [devstack.sha256]
+   linux-amd64 = "<64 hex>"
+   linux-arm64 = "<64 hex>"
+   ```
+
+   A seção de runtimes entra com o `devstack update`, no M4, com o primeiro projeto. Até lá quem escreve o lock é a fixture.
+4. **`preflight/fetch.sh --project <pasta> [--base-url <url>]`:** lê versão e hash do lock, imprime no stdout só o caminho do binário e sai 0.
+   - Cache em `${XDG_CACHE_HOME:-$HOME/.cache}/devstack/<versão>/<plataforma>/devstack`. O hash é conferido **a cada uso**; cache adulterado é apagado e baixado de novo, e sem rede sai 1.
+   - Baixa para um temporário na mesma pasta, confere e só então renomeia.
+   - Lê o lock com `awk` que aceita só a forma acima; linha desconhecida nessas duas seções, versão ou hash fora do formato saem 2.
+   - `--base-url` aceita `https://` e `file://`; o padrão é a release do GitHub.
+5. **Depois de cada release**, o job `release-prova` roda o `bootstrap.sh` publicado num container limpo e confere a versão; depois repete com um hash trocado e exige código 1 e nenhum binário instalado.
+6. **`windows/install-wsl.ps1 [-Reboot]`:** exige administrador; liga o WSL (`wsl --install --no-distribution`), instala o Windows Terminal pelo `winget` se falta e o `Ubuntu-26.04`. Pode rodar de novo sem mudar nada. No runner, a prova é a segunda execução sair 0 sem mudança; a máquina zerada fica com a A7.
+7. **Trailer `Entrega: <id>`** (D16) em todo commit que não é merge: `D12`, `D13` … ou `avulso`. O hook `commit-msg` confere na hora, e o passo `trailer` do job `gate` confere `base..head` do PR. Vale para commits feitos depois da data gravada no script.
+8. **Sinais** (D16): `scripts/sinais.sh` calcula os da tabela do escopo com `git log` e `gh api`, e `sinais.yml` roda toda segunda, com `issues: write`. Cada sinal tem no máximo uma issue aberta, com a etiqueta `sinal`. O que não dá para calcular é escrito como "não medido", nunca como verde.
+
+## Como entra
+
+Primeiro commit da `m1/d15`, com a linha no índice, linhas nas regras `gate` e `config-state`, e a linha da raiz (`bootstrap.sh`, `preflight/`, `windows/`) na tabela "Onde fica cada coisa" do `CLAUDE.md`. Autoriza os `if:` dos workflows novos (R3).
+
+## Como é verificado
+
+`scripts/bootstrap_test.sh` e `scripts/preflight-fetch_test.sh`, com `file://` e `curl` real: hash certo, trocado, cache válido sem rede, adulterado, troca de versão, processo morto no meio do download (A9). O job `release-prova` na primeira release.
+
+## Consequências
+
+- O operador só cria a tag; o resto é do workflow.
+- Um release quebrado fica publicado até o operador o apagar: o `release-prova` avisa, não desfaz.
+
+## Alternativas descartadas
+
+- **Versão por `-ldflags -X`:** variável de pacote mutável (ADR 0011, D05-102).
+- **Só `SHA256SUMS`, sem hash fixado no script:** quem troca o binário troca o arquivo de hashes junto.
+- **Lock em JSON:** o arquivo é lido e revisado por pessoas no projeto.
+
+## Em aberto
+
+Nenhum item.

@@ -54,7 +54,7 @@ A primeira plataforma a provar é o WSL, mas o `wsl` não é um sistema à parte
 | Adaptador isolado de providers e de outros adaptadores | `depguard` (regra `adapters`) e `scripts/depguard_test.sh` | existe |
 | Nome de plataforma fora de `platform/` | L-PLAT do `gatelint`, nos passos "gatelint" do gate (um por GOOS); testes com fixture que viola (1), que cumpre (0) e que quebra (2), e desligar cada parte ou exceção derruba o teste | existe (cartão de lints do D06), sem o valor do vocabulário de plataforma, que nasce no D12 e no D14 |
 | Caminho absoluto fora de `platform/` | L-ABS do `gatelint`, nos passos "gatelint" do gate; testes como os do L-PLAT | existe (cartão de lints do D06) |
-| Adaptador igual ao real | contrato fake × real (ADR 0012): `linux` no container, partes Windows na VM do e2e WSL | nasce no D07, D11 e D14 |
+| Adaptador igual ao real | contrato fake × real (ADR 0012): `linux` no container, partes Windows no runner Windows | nasce no D07, D11 e D14 |
 | `macos` não suportado | teste de unidade do adaptador | não existe; nenhum cartão o nomeia (recomendação: D14, com os outros adaptadores) |
 | WSL detectado sem interop; partes Windows saem 2 sem interop (D05-65) | teste do adaptador `wsl` e da escolha no `cmd` | não existe; D14 |
 
@@ -62,7 +62,7 @@ A primeira plataforma a provar é o WSL, mas o `wsl` não é um sistema à parte
 
 - O adaptador do Mac é um pacote novo atrás da mesma porta, sem mudar providers nem `app`.
 - O preflight de prod reaproveita o `linux` sem código próprio, só com o executor de leitura.
-- Toda parte Windows tem fake no `testkit` e contrato contra o real na VM; isso custa a VM do e2e WSL (ADR 0012).
+- Toda parte Windows tem fake no `testkit` e contrato contra o real no runner Windows (ADRs 0012 e 0025).
 - Os lints de plataforma e de caminho absoluto pedem manter a lista de prefixos. O teste fica fora do lint, para não dar falso positivo; um caminho montado em tempo de execução escapa e fica com a revisão.
 - A distro dos agentes tem interop e automount do Windows desligados (decisão 25): lá, as partes Windows do `wsl` não alcançam o Windows e saem "não verificado" (D05-65).
 

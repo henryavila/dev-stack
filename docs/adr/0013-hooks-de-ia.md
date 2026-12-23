@@ -44,6 +44,33 @@ A regra por caminho destes hooks nasce com o código, no D08.
 
 Os quatro: **ainda não implementado (D08)**.
 
+**Decisões de 2026-12-23** (decididas pelo orquestrador, por delegação do operador para fechar os pontos difíceis do plano). Todas: **ainda não implementado (D08)**.
+
+- **Nomes e entrada.** `scripts/ai-context-lint.sh [--json] [arquivo...]` e `scripts/adversarial-review.sh [--json] [--base <commit>] [arquivo...]`. Com arquivos, só eles contam; o arquivo fora do repositório é ignorado.
+- **O `ai-context-lint` olha a árvore**, não o diff: um índice acima do limite é achado mesmo sem mudança. Com arquivos, ele só roda se algum for da camada de instruções.
+- **O `adversarial-review` olha só linha nova.** A base é o `--base` ou o `git merge-base HEAD refs/remotes/origin/main`; arquivo não rastreado e não ignorado conta inteiro. Sem base, sai 2. Num push da própria `main` o diff é vazio e ele sai 0: o PR já o rodou.
+- **Saída:** a pessoas, `caminho: [id] linha N: texto`; com `--json`, o schema 1 do ADR 0006, com um item `fail` por achado (`id` = `<regra>:<caminho>:<linha>`), um `ok` quando não há achado e um `unverified` quando não deu para verificar.
+- **O `ai-context-lint` recusa só os cinco casos da tabela acima.** Caso novo entra por ADR, como no outro.
+- **Lista de regras que carregam sempre:** a constante `ALWAYS_ON` do `ai-context-lint.sh`, hoje só com `keeping-rules-current.md`.
+- **As oito impressões digitais:**
+
+  | Id | Onde | Linha nova que é achado | Livra |
+  |---|---|---|---|
+  | AR-1 | shell e workflow, fora de comentário | `--no-verify` | nada |
+  | AR-2 | `.go` fora de `testdata/` | `//nolint` | ADR novo no diff |
+  | AR-3 | `.go` fora de `testdata/` | `.Skip(`, `.Skipf(`, `.SkipNow(` | `#<n>` ou URL de issue na linha |
+  | AR-4 | `ceilings.tsv`; `lines`, `statements` e `threshold` do `.golangci.yml`; `MAX_*` do `check-limits.sh`; `MIN_TENTHS` do `check-coverage.sh` | qualquer mudança do valor | ADR novo no diff |
+  | AR-5 | `.golangci.yml` e `.shellcheckrc` | exclusão nova, pelo `scripts/governance/golangci-exclusions.awk`, ou `disable=` | ADR novo no diff |
+  | AR-6 | shell, fora de comentário | `source` ou `.` de caminho com `catalog/`, `packs/`, `steps/` ou `hooks/` | nada |
+  | AR-7 | shell | o L-GREPQ do `check-shell-lints.sh`, só nos arquivos mudados | nada |
+  | AR-8 | `*_test.sh` e `*_test.go` | o L-TXT do `check-shell-lints.sh`; no Go, `ReadFile`, `Open` ou `OpenFile` com literal terminado em `.go"` ou `.sh"` | nada |
+
+  O AR-4 acusa qualquer mudança do valor, também o aperto: comparar números em quatro formatos custaria mais que o ADR. AR-7 e AR-8 chamam o verificador que existe em vez de repetir a regra (AP-4).
+- **Fora da varredura:** os arquivos do próprio verificador (`scripts/adversarial-review*` e `scripts/adversarial/`), que contêm os padrões. O `check-governance` continua a valer para eles.
+- **ADR novo no diff:** `docs/adr/NNNN-*.md` que não existe na base, rastreado ou não.
+- **Hook do Claude Code:** `.claude/settings.json` com `PostToolUse` para `Edit|Write|MultiEdit|NotebookEdit`, que chama `scripts/ai-hook.sh`. Ele lê o JSON do stdin com `jq`, tira `tool_input.file_path` e roda os dois verificadores. Achado vira código 2 com o texto no stderr, que é como o Claude Code devolve o texto ao agente; "não verificado" vira código 1, que só avisa a pessoa.
+- **CI:** o checkout do job `gate` passa a `fetch-depth: 0`, porque sem histórico não há base.
+
 ## Como é verificado
 
 - **Os dois verificadores ainda não existem.** O D08 os entrega, pelo delegate, com as fixtures negativas.

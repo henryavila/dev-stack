@@ -38,10 +38,10 @@ O núcleo em Go resolve isso dentro do núcleo. O risco que sobra é o catálogo
 
 **Decisões de 2026-12-22**
 
-- **Formato da entrada** (decidido pelo operador em 2026-12-22, D05-45), que fixa o item 3: JSON no stdin, com um envelope versionado; por env vai só o mínimo que o shell usa sem ler JSON (a pasta do projeto e o id do step). **Ainda não implementado (M1).**
+- **Formato da entrada** (decidido pelo operador em 2026-12-22, D05-45), que fixa o item 3: JSON no stdin, com um envelope versionado; por env vai só o mínimo que o shell usa sem ler JSON (a pasta do projeto e o id do step). **Ainda não implementado (M3, com o primeiro step).**
 - **Sem sudo** (decidido pelo operador em 2026-12-22, D05-46): nenhum hook chama sudo, nem no `run` e no `script`. O que precisa de privilégio vira driver em Go, pelas regras de sudoers e polkit que o devstack instala.
-- **Hook que quebra** (decidido pelo operador em 2026-12-22, D05-47): código fora de 0, 1 e 2, morte por sinal e fim do tempo saem 2, "não verificado". **Ainda não implementado (M1).**
-- **Saída inválida** (decidido pelo operador em 2026-12-22, D05-48): se a saída não é schema 1 válido, o item sai 2 e a mensagem cita o hook. A saída bruta não é repetida, porque pode conter segredo. **Ainda não implementado (M1).**
+- **Hook que quebra** (decidido pelo operador em 2026-12-22, D05-47): código fora de 0, 1 e 2, morte por sinal e fim do tempo saem 2, "não verificado". **Ainda não implementado (M3, com o primeiro step).**
+- **Saída inválida** (decidido pelo operador em 2026-12-22, D05-48): se a saída não é schema 1 válido, o item sai 2 e a mensagem cita o hook. A saída bruta não é repetida, porque pode conter segredo. **Ainda não implementado (M3, com o primeiro step).**
 - **PowerShell** (decidido pelo operador em 2026-12-22, D05-85): o catálogo não aceita hook em PowerShell até haver consumidor; a parte Windows fica no adaptador `wsl` ([ADR 0009](0009-contrato-de-plataforma.md)).
 
 ## Como é verificado

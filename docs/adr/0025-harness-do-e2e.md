@@ -35,6 +35,11 @@ Duas restrições pesam no desenho:
 6. **O gate enxerga a suíte.** Os passos estáticos (arquivos fora do build, `go vet`, `golangci-lint`, `gatelint` e pacotes permitidos) rodam com a tag `e2e`. O `go test` do gate roda sem ela: o gate não cria ambiente. O `e2e/suite` ganha uma linha no `scripts/gate-packages.txt`. **Implementado (M0-D07-GATE):** os passos estáticos usam `-tags=e2e` fixado pelo gate (o `GOFLAGS` do chamador continua ignorado) e o `go test` roda sem a tag; `e2e/suite` está em `scripts/gate-packages.txt`; `scripts/gate-go_test.sh` prova um erro de `go vet` com a tag derrubando o gate, o `t.Fatal` da suíte sem rodar e outra tag ainda fora de todo build, e `scripts/depguard_test.sh` prova os imports do `e2e/suite`.
 7. **Dependências da suíte:** a biblioteca padrão, `internal/domain`, `internal/host`, `internal/host/real`, `internal/provider` e `internal/testkit`. A regra "`host/real` só por `cmd`" do [ADR 0002](0002-dependencias-nucleo-e-teto-por-pacote.md) ganha esta exceção no `depguard`, só para `e2e/suite`.
 8. **CI:** o workflow `e2e.yml` tem o job `e2e-linux`, que roda em todo PR e em push na `main`, sem segredo e com `contents: read`.
+9. **Casos que mudam o Windows rodam no runner hospedado `windows-2025`** (decidido pelo orquestrador em 2026-12-23, por delegação do operador para fechar os pontos difíceis do plano). Vale para CA, hosts, firewall, tarefa agendada e `wsl --shutdown`.
+   - **Motivo:** o [relatório do D07](../../.ai/research/2026-12-22-d07-wsl-no-runner/README.md) mediu os quatro primeiros gestos e o `wsl --shutdown` nesse runner, e a máquina nasce limpa e morre com o job. A VM própria pediria virtualização aninhada, um token de administração e um orquestrador.
+   - **O caso só roda com `DEVSTACK_E2E_ENV=windows`**, que o `e2e/windows/run.sh` só aceita com `GITHUB_ACTIONS=true` e `RUNNER_ENVIRONMENT=github-hosted`. Fora disso ele sai 2 sem tocar no Windows. **Ainda não implementado (M1, cartão M1-34).**
+   - **Quando volta à mesa:** três falhas do runner em 30 dias sem causa no nosso código, ou a imagem perder o WSL 2. A saída é a VM própria, por ADR novo.
+   - O job do hello no WSL (`e2e-wsl`) roda no mesmo runner. **Ainda não implementado (M0-D07-CI).**
 
 **Implementado (M0-D07-LINUX):** os itens 1 a 4 e 8 no container Linux: o contrato de entrada e os casos do container estão em `e2e/suite/harness_test.go`, `e2e/suite/container_test.go` e `e2e/suite/bwrap_test.go` (tag `e2e`), criados e rodados por `e2e/linux/run.sh` com a imagem de `e2e/linux/Containerfile` (Podman sem root, `--cgroupns=private`) e pelo job `e2e-linux` em `.github/workflows/e2e.yml`; o caso de disco cheio usa `DEVSTACK_E2E_DISK_FULL`. O item 6 e a exceção do `depguard` no item 7 estão no M0-D07-GATE.
 
@@ -50,19 +55,17 @@ Duas restrições pesam no desenho:
 ## Consequências
 
 - O mesmo caso vale nos dois ambientes sem cópia.
-- O e2e do WSL roda no computador de quem desenvolve, sem VM, enquanto o caso não mudar o Windows.
+- O e2e do WSL roda no computador de quem desenvolve enquanto o caso não mudar o Windows; o que muda só roda no runner hospedado.
+- A imagem do runner é do GitHub e muda sem aviso. A estabilidade tem um run medido.
 - A preparação do ambiente fica em shell, com shellcheck; a lógica do `e2e/windows/run.sh` tem teste com `wsl.exe` falso em `scripts/e2e-wsl_test.sh`, além do e2e real.
 
 ## Alternativas descartadas
 
+- **VM Windows própria com orquestrador** (o desenho anterior do escopo): controla a imagem, mas pede máquina ligada, token de administração e um serviço a manter. Volta se o runner hospedado falhar (item 9).
 - **Teste Go que chama o Podman de fora:** pediria uma exceção ao sinal de container do ADR 0020 e uma segunda implementação para o WSL.
 - **Scripts em bash para tudo:** leriam o JSON da saída em bash.
 - **Sem build tag, pulando sem o ambiente:** um caso pulado parece verde.
 
 ## Em aberto
 
-1. **Onde rodam os casos que mudam o Windows** (CA, hosts, firewall, `wsl --shutdown`). O escopo pede uma VM própria, com um orquestrador (D11). Medido no D07: o runner `windows-2025` do GitHub sobe uma distro WSL 2, muda a CA, o hosts e o firewall e aguenta o `wsl --shutdown` ([relatório](../../.ai/research/2026-12-22-d07-wsl-no-runner/README.md)).
-   - (a) runner hospedado: máquina limpa a cada job, sem VM nem orquestrador a manter. Custo: a imagem é do GitHub e muda sem aviso; a estabilidade só tem um run medido.
-   - (b) VM própria: controle da imagem. Custo: máquina ligada, token de administração e o orquestrador do D11.
-
-   **Recomendação:** (a). Até a decisão, nenhum caso que mude o Windows existe.
+Nenhum item.

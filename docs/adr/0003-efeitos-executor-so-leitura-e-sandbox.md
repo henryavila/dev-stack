@@ -64,11 +64,11 @@ O devstack segue o ciclo desejado → observado → plano → aplicar. Duas cois
     --tmpfs /tmp --tmpfs <scratch> --die-with-parent --unshare-pid <comando>
   ```
 
-  `--die-with-parent` e `--unshare-pid` andam juntos: sem os dois, um processo em segundo plano sobrevive ao `check`; só com o segundo, quem lê a saída trava. Cada propriedade do item 8 tem um teste negativo no e2e. **Ainda não implementado (M1).**
+  `--die-with-parent` e `--unshare-pid` andam juntos: sem os dois, um processo em segundo plano sobrevive ao `check`; só com o segundo, quem lê a saída trava. Cada propriedade do item 8 tem um teste negativo no e2e. **Ainda não implementado (M3: é lá que chegam o `step.check` e o `doctor`, os primeiros que o usam).**
   - **Limite aceito:** a rede do host fica, então os sockets Unix abstratos do host continuam alcançáveis de dentro.
   - **Windows:** no WSL, o `.exe` não roda de dentro, porque o socket do interop fica no `/run`, que a sandbox esconde. O e2e no WSL confere.
   - **Terminal:** não se usa `--new-session`. O kernel dos três ambientes já nega o TIOCSTI (`dev.tty.legacy_tiocsti=0`).
-- **`bwrap` usável** (decidido pelo operador em 2026-12-22, D05-81): antes do código do projeto, o devstack roda `bwrap <as mesmas opções> true`. Se falhar, vale o item 10. Só achar o binário não basta: no D04 o `bwrap` instalado falhou com `setting up uid map: Permission denied`. O custo medido é de 3 a 10 ms por `check`. **Ainda não implementado (M1).**
+- **`bwrap` usável** (decidido pelo operador em 2026-12-22, D05-81): antes do código do projeto, o devstack roda `bwrap <as mesmas opções> true`. Se falhar, vale o item 10. Só achar o binário não basta: no D04 o `bwrap` instalado falhou com `setting up uid map: Permission denied`. O custo medido é de 3 a 10 ms por `check`. **Ainda não implementado (M3: é lá que chegam o `step.check` e o `doctor`, os primeiros que o usam).**
 - **Efeitos permitidos por comando** (decidido pelo operador em 2026-12-22, D05-44). **Ainda não implementado (D12):**
 
   | Comando | Efeitos permitidos | Observação |

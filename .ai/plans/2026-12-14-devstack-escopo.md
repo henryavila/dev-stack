@@ -49,7 +49,7 @@ Nativo no host, sem containers. A plataforma provada para desenvolvimento é o W
 15. **Sem rotação** de credenciais na migração git-crypt → age. A rotação da decisão 20 vale só para a saída de um membro.
 16. **Marcos verticais + regra do consumidor.** Uma funcionalidade só entra quando um consumidor precisa dela, e chega com o e2e que prova essa necessidade. A CI confere (Governo do escopo).
 17. **CLI primeiro.** A TUI só depois do M4.
-18. **E2E real desde o M0:** Linux em container Ubuntu 26.04 com systemd na CI; Windows/WSL numa VM Windows dedicada (seção Infraestrutura de e2e).
+18. **E2E real desde o M0:** Linux em container Ubuntu 26.04 com systemd na CI; Windows/WSL num Windows descartável (seção Infraestrutura de e2e). Em 2026-12-23 o orquestrador, por delegação do operador, trocou a VM dedicada pelo runner hospedado `windows-2025` (ADR 0025, item 9).
 19. **Limites duros na CI**, que bloqueiam o merge:
     - arquivo `.go`, `.sh` ou `.ps1` versionado ≤ 400 linhas, função ≤ 60 (código gerado fora);
     - núcleo ≤ 15k linhas de Go, contado em `internal/` sem `_test.go`, sem `testkit/` e sem código gerado; o ADR 2 distribui o teto por pacote;
@@ -115,7 +115,7 @@ devstack/                        (público, Go)
   packs/laravel/                 modelos de worker: horizon, reverb, schedule, pulse, vite
   preflight/fetch.sh             baixa o binário fixado com SHA-256 e cache verificado; o deploy.sh dos projetos o chama
   windows/install-wsl.ps1
-  e2e/windows/                   script que cria a imagem da VM do e2e WSL
+  e2e/windows/                   script que cria, testa e apaga a distro do e2e WSL
   bootstrap.sh                   só bash, curl e apt: instala git e gh, baixa o binário fixado e confere o SHA-256
   docs/                          leitura humana: SPEC.md, consumers.md, adr/, contratos, macos-notes.md
   .ai/                           trabalho de agente: plans/, research/, memory/
@@ -289,21 +289,17 @@ Ubuntu 26.04 fixado por digest, sem `--privileged`, com namespace de cgroup pró
 - O gestor de usuário sobe por `loginctl enable-linger`.
 - As opções de seccomp, AppArmor (o Ubuntu 26.04 traz o perfil `bwrap-userns-restrict`) e namespace de usuário, no container e no host da CI, saem do experimento do D04 e ficam no ADR 3 e no ADR 12.
 
-### VM Windows do e2e WSL
+### Windows do e2e WSL
 
-- **Imagem:** nasce do script de `e2e/windows/`, que liga o WSL pelo `windows/install-wsl.ps1`. Trocar de máquina é rodar o script de novo.
-- **Host:** precisa de virtualização aninhada, para o WSL2 rodar dentro da VM.
-- **Conta:** administradora, dedicada, sem credenciais do operador e com o UAC desligado, então o e2e não passa pelo prompt. O caminho real do UAC é provado na A7.
-- **Confiança:** roda push e PR de branches do próprio repositório. PR de fork é recusado antes (decisão 26).
-- **No M0:** só código do mantenedor, sem restauração a cada job.
-- **Do M1 em diante, o orquestrador (D11)** é um serviço no host:
-  - consulta a cada minuto os jobs na fila que pedem a VM. Cada execução de workflow tem **um único job** que usa a VM, com um rótulo único no `runs-on` (`wsl-e2e-<run_id>-<attempt>`). O verificador de governança recusa workflow com dois jobs nesse rótulo ou com matriz nele;
-  - roda uma VM e um job por vez, com uma trava no host. O próximo job espera a VM anterior desligar;
-  - para cada job, restaura o checkpoint limpo, pede uma configuração JIT de runner efêmero **para aquele rótulo** e sobe a VM. Como o runner só aceita aquele rótulo, ele não pega outro job;
-  - o token dele é de granularidade fina, só deste repositório, com a permissão de administração que o JIT exige. Fica no Windows do host, fora da VM, do repositório e do alcance da distro `devstack-agent` (decisão 25).
-- **Sessão assistida** (fatias M4 da A1 e da A17): pega a trava do orquestrador, deixa o runner desregistrado enquanto dura, recebe o login e a identidade do operador na hora, e termina com a restauração do checkpoint.
-- **Indisponível:** o PR que precisa do e2e WSL espera e não entra na `main` sem ele. Um job agendado repõe na fila os que esperam, porque o GitHub derruba um job parado há mais de 24 h. Esperar mais de 7 dias é sinal de alerta.
-- **Fallback:** o mesmo script sobe a VM e o orquestrador em outra máquina do operador, nunca na distro de trabalho nem no Windows de uso, que são compartilhados com o `machine/`. O job roda como sempre, pelo runner JIT, e o check vem do próprio Actions: não há atestado nem check publicado à mão.
+Revisto em 2026-12-23 (ADR 0025, item 9): o desenho anterior, uma VM própria com orquestrador, caiu depois que o D07 mediu o runner hospedado.
+
+- **Onde:** runner `windows-2025` do GitHub, que nasce limpo e é destruído no fim do job. Traz o WSL 2 instalado; o job instala o Ubuntu 26.04.
+- **Hello e casos sem mudança no Windows:** também rodam numa distro descartável na máquina de quem desenvolve (`e2e/windows/run.sh`).
+- **Casos que mudam o Windows** (CA, hosts, firewall, tarefa agendada, `wsl --shutdown`): só no runner hospedado. O script recusa rodá-los fora dele.
+- **Conta:** administradora e sem prompt de UAC. O caminho real do UAC é provado na A7.
+- **Confiança:** sem segredo, `contents: read`, PR de fork recusado (decisão 26).
+- **Provas assistidas com o cofre real** (fatias M4 da A1 e da A17): nunca no runner do GitHub, que não pode receber o cofre do time. A máquina é decidida com o operador na abertura do M4.
+- **Indisponível:** o PR que precisa do e2e WSL espera. Mais de 7 dias é sinal de alerta.
 
 ### Como um PR prova o e2e
 
@@ -318,9 +314,9 @@ Ubuntu 26.04 fixado por digest, sem `--privileged`, com namespace de cgroup pró
 | Camada | O que prova | Como |
 |---|---|---|
 | Unidade pura | config, resolve, plan: união, conflito, efeitos, precedência de fontes e de perfis de projeto | Tabela + golden. Propriedades: a união é comutativa e um plano aplicado vira plano vazio. Cobertura ≥ 90%. |
-| Contrato de provider | O fake se comporta como o real | A mesma suíte roda contra o fake (sempre) e contra o real: Linux no container, toda noite e em todo PR que mexe no provider; partes Windows do `wsl` (certutil, tarefa SYSTEM, Root store, hosts, firewall) na VM, toda noite e em todo PR que mexe nelas ou nos fakes delas. Fake que diverge quebra a CI. Fakes vivem só em `testkit/`. |
+| Contrato de provider | O fake se comporta como o real | A mesma suíte roda contra o fake (sempre) e contra o real: Linux no container, toda noite e em todo PR que mexe no provider; partes Windows do `wsl` (certutil, tarefa SYSTEM, Root store, hosts, firewall) no runner Windows, toda noite e em todo PR que mexe nelas ou nos fakes delas. Fake que diverge quebra a CI. Fakes vivem só em `testkit/`. |
 | E2E Linux | Critérios de aceite sem a parte Windows | `devstack` de verdade sobre projetos-fixture, no container, em todo PR. |
-| E2E WSL | Critérios com Windows: CA, hosts, firewall, `wsl --shutdown` | Na VM, com distro WSL descartável, em todo PR cujo conjunto afetado (pacotes mudados + quem os importa) toca o caminho WSL, e antes de cada release. O seletor tem teste próprio. |
+| E2E WSL | Critérios com Windows: CA, hosts, firewall, `wsl --shutdown` | No runner Windows, com distro WSL descartável, em todo PR cujo conjunto afetado (pacotes mudados + quem os importa) toca o caminho WSL, e antes de cada release. O seletor tem teste próprio. |
 | Lints | As classes de bug já conhecidas | Regras do mesh portadas (sem `eval`, sem `grep -q` em pipe, sem caminho de outro repo), mais tamanho, `dupl`, dependências, plataforma, caminho absoluto, segredo, AP-2, AP-5, AP-14 e assert de texto. |
 
 **Proibido:**
@@ -433,7 +429,7 @@ Interações humanas: administrador e reboot, usuário do Linux, login do GitHub
 
 Cada marco é vertical: termina com algo usável de ponta a ponta e com o e2e real verde. Cada prova cai no marco que entrega o que ela exige. Os itens de cada marco estão na ordem de execução. Cada tarefa de código passa pela skill `atomic-skills:delegate`, nas regras do Processo.
 
-Até o M4, o `machine/` do App-A continua servindo o App-A sem mudança, e o devstack usa nomes próprios no host e roda só em distro descartável ou na VM do e2e, nunca na distro de trabalho, que usa a mesma porta 443 e os mesmos `.test`.
+Até o M4, o `machine/` do App-A continua servindo o App-A sem mudança, e o devstack usa nomes próprios no host e roda só em distro descartável ou no runner do e2e, nunca na distro de trabalho, que usa a mesma porta 443 e os mesmos `.test`.
 
 ### M0. Fundação (nenhuma funcionalidade)
 
@@ -458,14 +454,14 @@ Até o M4, o `machine/` do App-A continua servindo o App-A sem mudança, e o dev
   9. contrato de plataforma, com caminhos e gestor de serviços;
   10. execução: trava global, journal, retomada e timeouts;
   11. CLI pública (`ensure`, `step run`, `check`, `doctor`) como API versionada;
-  12. estratégia de testes: camadas, contrato fake × real, container, VM do e2e WSL, elevação e fechamento pelo check run;
+  12. estratégia de testes: camadas, contrato fake × real, container, e2e WSL, elevação e fechamento pelo check run;
   13. hooks de IA (`ai-context-lint` e `adversarial-review`).
 - **D06. Esqueleto.** Pacotes com as interfaces (`domain`, portas de `host`, interface de provider, `state`, `Event`), `testkit` com o harness de contrato (que já recusa provider sem remoção testada nem declaração) e o `cmd` mínimo com `devstack version --json` em schema 1. Cartão estrutural, revisado pelo operador. Com o D05 aceito e o D06 revisado, o transversal está congelado.
 - **D07. Infraestrutura de e2e**, com as opções do D04:
   - o container da seção Infraestrutura de e2e;
-  - o `windows/install-wsl.ps1` portado (liga o WSL, instala o Windows Terminal e o Ubuntu 26.04), usado pela imagem da VM e pela A7;
-  - a VM Windows, só com código do mantenedor;
-  - o hello: no container, `devstack version --json` em schema 1, um provider de teste do `testkit` cria e remove um arquivo de fixture com o estado igual depois, uma regra de polkit de fixture deixa o usuário de teste subir uma unit do sistema sem sudo, ele sobe uma unit de usuário, e o `bwrap` funciona (sem ele o hello falha); na VM, o job cria a distro descartável, roda `devstack version --json` e destrói a distro.
+  - o `windows/install-wsl.ps1` portado (liga o WSL, instala o Windows Terminal e o Ubuntu 26.04), usado pela A7. Em 2026-12-23 passou para o D15, porque o runner do e2e já traz o WSL;
+  - o job do e2e WSL no runner `windows-2025`;
+  - o hello: no container, `devstack version --json` em schema 1, um provider de teste do `testkit` cria e remove um arquivo de fixture com o estado igual depois, uma regra de polkit de fixture deixa o usuário de teste subir uma unit do sistema sem sudo, ele sobe uma unit de usuário, e o `bwrap` funciona (sem ele o hello falha); no Windows, o job cria a distro descartável, roda `devstack version --json` e destrói a distro.
 - **D08. Camada de instruções para IA**, adaptada da app-a, depois do ADR 13.
   - **Já feito em 2026-12-14:** `AGENTS.md` (roteador), `CLAUDE.md` (entrada e HARD GATES), `.claude/rules/` com `keeping-rules-current` (sempre ativa) e `placement`, `.ai/memory/` com índice e o registro de antipadrões AP-1..AP-14, `autoMemoryDirectory` local.
   - **Falta (código, pelo delegate), com o contrato do ADR 13** (entrada: os arquivos alterados; saída schema 1; códigos 0/1/2; rodam no pre-commit, no hook do Claude e na CI):
@@ -481,13 +477,12 @@ Até o M4, o `machine/` do App-A continua servindo o App-A sem mudança, e o dev
 Um projeto-fixture com um site estático servido pelo nginx e um redis, do zero ao site com cadeado. As necessidades vêm de `docs/consumers.md`: site com HTTPS (app-a, app-b e app-c) e redis (app-a, para o Horizon). Na abertura do marco, o ADR de site (template, https, ACLs).
 
 - **D10. Linha de base do comportamento:** `machine/tests` na CI da app-a. Cartão da decisão 21, numa sessão na app-a. O resultado chega como relatório neutralizado em `.ai/research/`, com a lista dos comportamentos a portar. Aceite: o relatório existe, a CI da app-a roda os testes verde, e o D14 cita o relatório.
-- **D11. Verificador de consumidor e orquestrador da VM**, antes do primeiro cartão de funcionalidade e antes de qualquer teste que mexa no Windows. Aceite do orquestrador:
-  - um job planta CA e bloco de hosts no Windows, e o job seguinte os encontra limpos;
-  - dois jobs na fila rodam um de cada vez, cada um no seu rótulo.
+- **D11. Verificador de consumidor**, antes do primeiro cartão de funcionalidade. O orquestrador da VM saiu em 2026-12-23 (ADR 0025, item 9). Aceite: um job planta CA e bloco de hosts no Windows, e o job seguinte os encontra limpos.
 - **D12. Núcleo:** `config` + `devstack validate`, `registry` (`project add/list`), `state` com journal, origem e trava global, `resolve`, `plan`, executor com timeouts, CLI com `--json`.
 - **D13. Providers e ativação do mise:**
   - `package`, `tool` (mise, um runtime genérico), `service` (nginx e redis, com start `boot`), `ca`, `site` (template `static`), cada um com remoção testada ou "não remove";
   - a ativação do mise no shell, por um bloco gerenciado mínimo no rc. É o mesmo mecanismo que o `managed_block` do `file` generaliza no M5.
+- **Ordem de execução do D13 e do D14** (2026-12-23): o adaptador `linux` vem antes dos providers, que o usam; o `wsl` vem depois. Detalhe em `2026-12-23-execucao-restante.md`.
 - **D14. Adaptadores** `linux` (base Ubuntu: apt, systemd, caminhos) e `wsl` sobre ele, com o comportamento portado do `machine/platform/wsl` a partir do relatório do D10 e nomes próprios do devstack:
   - tarefa SYSTEM com SHA e heartbeat, com script e hash numa pasta que só o administrador escreve;
   - hosts limitado a `.test`;
@@ -564,8 +559,8 @@ Na abertura, o ADR de `files` (modos, templates, drift).
 - **D61.** Arquivar `henryavila/mesh-workstation` (público), com README apontando para a devstack. Antes: trocar o hook de pre-commit do repositório pessoal e limpar os restos.
 - **D62.** Limpar esta máquina: FlyEnv e os fragmentos do web stack; o `command=` do `[boot]`; `~/.config/mesh` e `~/.local/state/mesh` (depois da A5); `~/Sync/mesh-status` e `mesh-history`.
 - **D63.** Arquivar `<org>/wsl-legado`.
-- **D64.** Recriar a VM do e2e WSL e o orquestrador na máquina nova, pelo script de `e2e/windows/`. Aceite: a VM recriada recebe um job real e o check run fica verde no SHA.
-- **Provas:** A7, A15 e o aceite do D64.
+- **D64.** Saiu em 2026-12-23: sem VM própria, não há o que recriar (ADR 0025, item 9).
+- **Provas:** A7 e A15.
 
 ### Depois (cada item pela regra do consumidor)
 
@@ -583,10 +578,10 @@ Na abertura, o ADR de `files` (modos, templates, drift).
 
 | Fatia | Passos | Tipo | Marco |
 |---|---|---|---|
-| A1-M1 | 2, 5 e 6 com o projeto-fixture registrado, sem cofre | Auto na VM | M1 |
-| A1-M2 | mais o 4, com o cofre do fixture e a identidade importada | Auto na VM | M2 |
-| A1-M4 | 2, 4, 5 e 6 com os três projetos reais e o cofre real do time | Assistida na VM (sessão assistida) | M4 |
-| A1-M5 | 2 a 6, com o perfil pessoal de fixture | Auto na VM | M5 |
+| A1-M1 | 2, 5 e 6 com o projeto-fixture registrado, sem cofre | Auto no runner Windows | M1 |
+| A1-M2 | mais o 4, com o cofre do fixture e a identidade importada | Auto no runner Windows | M2 |
+| A1-M4 | 2, 4, 5 e 6 com os três projetos reais e o cofre real do time | Assistida (máquina decidida na abertura do M4) | M4 |
+| A1-M5 | 2 a 6, com o perfil pessoal de fixture | Auto no runner Windows | M5 |
 
 O passo 1 fica com a A7.
 
@@ -610,7 +605,7 @@ O passo 1 fica com a A7.
 | **A14** | Adoção genérica: numa distro com CA, serviço e o vhost de um site já iguais ao desejado, criados por um instalador-fixture, o `install` registra a origem "adotado" sem reinstalar; um `remove` seguinte não os retira; com a flag e a confirmação por item, retira. O script de migração da app-a tem o seu teste lá (decisão 21). | Auto | M4 |
 | **A15** | Esta máquina depois do D62: novo login e reinício sem erro, nada chama recursos do mesh, o Mac segue funcionando com o mesh, e os repositórios do D61 e do D63 aparecem arquivados no GitHub. | Assistida | M6 |
 | **A16** | Preflight saudável em Linux: num container Ubuntu sem WSL, sem registry e sem nada de desenvolvimento, só com o que o `profiles.prod` declara, `devstack check --project . --profile=prod` sai 0; tirando um pacote ou baixando o piso de uma extensão, sai 1 com a explicação. | Auto | M4 |
-| **A17** | Contrato nos dois sentidos: o código PHP chama `devstack ensure` e `devstack step run` pela CLI pública, e o devstack chama o `doctor` do projeto e valida o schema 1. A17-M3 com um projeto-fixture Laravel; A17-M4 com a app-a, antes do D44. | Auto no M3; assistida na VM no M4 | M3, M4 |
+| **A17** | Contrato nos dois sentidos: o código PHP chama `devstack ensure` e `devstack step run` pela CLI pública, e o devstack chama o `doctor` do projeto e valida o schema 1. A17-M3 com um projeto-fixture Laravel; A17-M4 com a app-a, antes do D44. | Auto no M3; assistida no M4 | M3, M4 |
 | **A18** | `install` interrompido (processo morto entre aplicar uma ação e gravar o estado): o `install` seguinte converge pelo observado, um `create` interrompido fica com a origem "criado" (não "adotado"), um `rewrite` interrompido sobre recurso adotado continua "adotado", e nada `destructive` roda sozinho. | Auto | M1 |
 | **A19** | Escrita dupla do cofre pessoal: o `secrets/` git-crypt e o cofre age têm o mesmo conteúdo, e restaurar da tag git-crypt devolve o estado anterior. | Auto | M5 |
 
@@ -619,8 +614,8 @@ O passo 1 fica com a A7.
 - **Reescrita do núcleo em Go.** Mitigação: o comportamento e os casos de borda do `machine/` como especificação (D10); o `machine/` segue servindo o App-A até o M4.
 - **Escopo voltando a crescer.** Mitigação: regra do consumidor com verificador, sinais de não-objetivo na CI, limites duros, sinais de alerta que bloqueiam a próxima leva.
 - **Fakes mentindo.** Mitigação: contrato de provider contra o real, inclusive o Windows, e cartão só fecha com o check verde no SHA.
-- **VM do e2e WSL indisponível.** Mitigação: o PR espera, a fila é reposta, sinal após 7 dias, a mesma VM e o mesmo orquestrador em outra máquina, imagem reproduzível.
-- **Código de PR na VM do e2e.** Mitigação: forks recusados, VM sem credenciais e, do M1 em diante, restaurada a cada job.
+- **Runner Windows do GitHub indisponível ou mudado.** Mitigação: o PR espera, sinal após 7 dias, e a VM própria volta por ADR se falhar três vezes em 30 dias.
+- **Código de PR no runner Windows.** Mitigação: forks recusados, sem segredo no job, máquina destruída no fim.
 - **Governança com um colaborador só.** Mitigação: checks obrigatórios no ruleset, agentes numa distro WSL sem interop e sem acesso aos tokens do operador, verificadores da `main` e aprovação assinada com chave de hardware.
 - **`bwrap` bloqueado no ambiente.** Mitigação: experimento do D04 antes do ADR 3, e código 2 tratado como falha.
 - **mise como dependência.** Mitigação: versão e SHA fixados, versões dos runtimes no lock. O PHP não depende do mise para funcionar.
