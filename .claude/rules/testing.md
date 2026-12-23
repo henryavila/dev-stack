@@ -25,6 +25,7 @@ Vale ao escrever teste, fake, harness de contrato ou e2e.
 | Check obrigatório condicional decide dentro do job; nunca por `paths:` | [0012](../../docs/adr/0012-estrategia-de-testes.md) |
 | Cartão fecha com o check da área `success` no SHA final; fake sozinho não fecha (AP-10) | [0012](../../docs/adr/0012-estrategia-de-testes.md) |
 | Sem `t.Skip` sem issue (HARD GATE) | [CLAUDE.md](../../CLAUDE.md) |
+| Provider novo entra em `providers()` do `cmd`, ganha exemplo em `samples()` e sai da `pending()` no mesmo commit | [0012](../../docs/adr/0012-estrategia-de-testes.md), [0023](../../docs/adr/0023-esqueleto-do-d06-assinaturas-go.md) |
 
 ## Antes de mudar
 

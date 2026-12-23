@@ -65,9 +65,9 @@ A diferença é intencional: o `install` para na primeira falha, porque a ação
 | Remoção por referência, apt e dados, idempotência | A8 | M4 |
 | Adotado não sai sem flag | A14 | M4 |
 | `file` editado à mão fica | A8b | M5 |
-| Provider sem remoção nem declaração | harness de contrato do `testkit` | D06 |
+| Provider sem remoção nem declaração | harness de contrato do `testkit` | existe desde o D06 (`testkit.Contract`, passo 2; `TestRemocao`) |
 
-Nenhum desses verificadores existe ainda; todos nascem com o código que provam.
+Só o último existe (D06); os outros nascem com o código que provam.
 
 ## Consequências
 
