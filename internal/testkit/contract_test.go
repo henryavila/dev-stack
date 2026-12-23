@@ -40,6 +40,7 @@ type fake struct {
 	readWrites               bool
 	createNoop               bool
 	removeNoop               bool
+	observeFails             bool
 	observeWritesAfterCreate bool
 	observeTriesWrite        bool
 	observeFailAfterRemoval  bool
@@ -70,6 +71,9 @@ func (f *fake) cs() Case {
 }
 
 func (f *fake) Observe(_ context.Context, r domain.Resource) (domain.State, error) {
+	if f.observeFails && !f.created {
+		return domain.State{}, errors.New("testkit: Observe falhou")
+	}
 	if f.observeFailAfterRemoval && f.removed {
 		return domain.State{}, errors.New("testkit: Observe falhou depois da remoção")
 	}
@@ -191,6 +195,15 @@ func TestEfeitos(t *testing.T) {
 				t.Errorf("falhas = %q, sem %q", rec.msgs, c.want)
 			}
 		})
+	}
+}
+
+func TestObserveFalhaAntesDoCreate(t *testing.T) {
+	f := &fake{removal: domain.RemovalTested, observeFails: true}
+	rec := &recTB{TB: t}
+	Contract(rec, []Case{f.cs()}, pendingExceptFile())
+	if !rec.failed("contrato: file: Observe falhou") {
+		t.Errorf("falhas = %q, sem %q", rec.msgs, "contrato: file: Observe falhou")
 	}
 }
 
