@@ -27,6 +27,7 @@ Duas restrições pesam no desenho:
    | `DEVSTACK_BINARY` | caminho absoluto do binário sob teste |
    | `DEVSTACK_SHA256` | SHA-256 esperado desse binário |
    | `DEVSTACK_E2E_ENV` | `container` ou `wsl` |
+   | `DEVSTACK_E2E_DISK_FULL` | caminho absoluto de um `tmpfs` de 64 KiB; obrigatória no `container`, onde o `e2e/linux/run.sh` o monta e passa |
 
    Faltou uma, ou o hash não bate: a suíte falha. Nenhum caso é pulado em silêncio. O caso que só existe num ambiente é escolhido pela lista de casos daquele ambiente, e a suíte imprime quantos casos rodou.
 4. **Códigos dos `run.sh`:** 0 passou, 1 um caso falhou, 2 o ambiente não subiu ou nada rodou.
@@ -35,7 +36,7 @@ Duas restrições pesam no desenho:
 7. **Dependências da suíte:** a biblioteca padrão, `internal/domain`, `internal/host`, `internal/host/real`, `internal/provider` e `internal/testkit`. A regra "`host/real` só por `cmd`" do [ADR 0002](0002-dependencias-nucleo-e-teto-por-pacote.md) ganha esta exceção no `depguard`, só para `e2e/suite`.
 8. **CI:** o workflow `e2e.yml` tem o job `e2e-linux`, que roda em todo PR e em push na `main`, sem segredo e com `contents: read`.
 
-**Ainda não implementado (D07):** o harness (itens 1 a 5 e 8); o item 6 e a exceção do `depguard` no item 7 estão no M0-D07-GATE.
+**Implementado (M0-D07-LINUX):** os itens 1 a 4 e 8 no container Linux: o contrato de entrada e os casos do container estão em `e2e/suite/harness_test.go`, `e2e/suite/container_test.go` e `e2e/suite/bwrap_test.go` (tag `e2e`), criados e rodados por `e2e/linux/run.sh` com a imagem de `e2e/linux/Containerfile` (Podman sem root, `--cgroupns=private`) e pelo job `e2e-linux` em `.github/workflows/e2e.yml`; o caso de disco cheio usa `DEVSTACK_E2E_DISK_FULL`. O item 5 (trava da distro) e o `e2e/windows` ficam para o cartão do WSL; o item 6 e a exceção do `depguard` no item 7 estão no M0-D07-GATE.
 
 ## Como é verificado
 
