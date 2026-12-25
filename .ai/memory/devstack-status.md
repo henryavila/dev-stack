@@ -5,7 +5,7 @@ metadata:
   node_type: memory
   type: project
   originSessionId: 04badf5a-c2c0-4d9e-b217-a07aec39bf85
-  modified: 2026-12-23
+  modified: 2026-12-25
 ---
 
 **Estado em 2026-12-23:** M0; D06 no PR nº 1 para a `main`; e2e do D07 integrado na `m0/decisoes`, à espera do segundo PR.
@@ -15,10 +15,10 @@ metadata:
 - **D04 fechado:** H1, H2 e H3 medidos; Podman sem root no container; polkit testado no WSL e no runner (o ADR 0033 troca o polkit por sudoers; o operador confirma ao abrir o M3).
 - **e2e (D07):** ADR 0025, suíte Go única que roda dentro do ambiente; o shell cria e destrói o container ou a distro descartável. Medido em 2026-12-23: container 7/7 (Podman sem root), distro WSL 9/9, com `e2e/linux/run.sh` e `e2e/windows/run.sh`. O job `e2e-linux` ainda não rodou na CI.
 - **D08 e M1 a M6:** desenhados e com cartões, sem código. Os ADRs 0026–0030 e 0031–0039 estão em `.ai/research/2026-12-23-m1-desenho/` e `…-m2-a-m6-desenho/` e só entram em `docs/adr/` com o código (regra R5). Os do M2 em diante supõem nomes que o M1 vai criar: o `conduzir.sh base` confere.
-- **Gate sem a lista real:** o `gate.sh` das levas usa um termo sentinela, e nem esta máquina nem a CI têm a lista. O 0 do `check-terms` não prova ausência de termo proibido.
+- **Termos proibidos:** a lista real existe nesta máquina desde 2026-12-25 (arquivo padrão, montada pelo orquestrador a pedido do operador); árvore, commits novos e PR 1 deram 0. Falta o segredo no GitHub. O gate das levas ainda usa um termo sentinela: quem confere a lista real é o pre-push.
 - **Limites de autorização:** distro WSL descartável pode ser criada nesta máquina; mudar o Windows (CA, hosts, firewall, `.wslconfig`) nela pede o OK do operador. cada marco pede o sim do operador.
-- **Pendente do operador:** `create.sh --refresh` e sonda do vsock; hash do `ssh-keygen.exe`; lista de termos (arquivo padrão e segredo `FORBIDDEN_TERMS`); política de Actions que libere o `pull_request_target` do `governance.yml` (ADR 0017); `allowed_signers` e ruleset (D05-01); aceite dos ADRs.
+- **Pendente do operador:** `create.sh --refresh` e sonda do vsock; hash do `ssh-keygen.exe`; segredo `FORBIDDEN_TERMS`; política de Actions que libere o `pull_request_target` do `governance.yml` (ADR 0017); `allowed_signers` e ruleset (D05-01); aceite dos ADRs.
 
-**Próximo:** lista de termos (operador), merge do PR 1, cartões do M0, fechar o M0, abrir o M1.
+**Próximo:** segredo no GitHub, merge do PR 1, cartões do M0, fechar o M0, abrir o M1.
 
 Este arquivo é reescrito a cada mudança de fase e tem no máximo 30 linhas ([[antipatterns]]).
