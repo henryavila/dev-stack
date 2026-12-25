@@ -27,6 +27,39 @@
 8. **CA, tarefa do Windows, sudoers, linger e `.wslconfig`** saem quando não sobra nenhum projeto nem perfil. A CA sai do Windows com um UAC. O `.wslconfig` só perde as duas chaves, e só se ainda têm o valor do devstack.
 9. **Efeito `destructive`** em toda ação. O `install` continua sem ele.
 
+## Nomes exportados
+
+```go
+package domain
+type Class string // ClassPlain = "plain", ClassPackage = "package", ClassData = "data"; com Valid()
+func Same(want Resource, got State) bool // tudo o que want traz está igual em got
+const CommandRemove = "remove"
+const CommandProjectRemove = "project remove"
+
+package provider
+// Descriptor ganha Class func(r domain.Resource) domain.Class: em "service",
+// mysql é pacote e mysql:app é dado, então a classe depende do recurso
+
+package state
+type Owned struct{ Resource domain.Resource; Origin domain.Origin; Known bool } // Known falso: veio do schema 1, sem Spec
+func (s *Store) Owned() ([]Owned, error)
+func (s *Session) RemoveProject(id, dir string) error
+func (s *Session) Forget(r domain.Ref) error // depois de remover
+
+package plan
+func Leftovers(owned []domain.Ref, want []domain.Resource) []domain.Ref // na ordem inversa
+
+package app
+type RemoveInput struct {
+	Project                    string // "" é o comando remove
+	Apply                      bool
+	Packages, Data, Adopted    bool
+}
+func Remove(ctx context.Context, d Deps, in RemoveInput, emit func(domain.Event))
+```
+
+`Observe` de um recurso a remover recebe o `Spec` do `origins.json`; `Apply` com `destructive` recebe o mesmo.
+
 ## Como é verificado
 
 `remove_so_o_exclusivo` (A8: dois projetos que dividem o redis), `remove_duas_vezes`, `remove_com_falha_no_meio`, `adotado_fica` (A14: CA, serviço e site iguais feitos por um instalador-fixture) e `adotado_sai_com_flag`, com terminal falso por `script`.

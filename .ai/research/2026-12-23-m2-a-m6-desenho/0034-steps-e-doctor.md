@@ -40,12 +40,53 @@
    - A saída inteira de uma falha vai para `Data/logs/<projeto>-<step>.log`, 0600, e o item diz o caminho. Ela pode ter segredo.
 4. **Ambiente:** pasta do projeto, por `mise exec --`, com `Data/bin` e a pasta do PHP do projeto na frente do PATH. Sem sudo: `sudo` dentro de um step falha, e a mensagem diz para virar driver.
 5. **Sandbox** para `check`, `script check` e o `doctor` do projeto, com as opções do ADR 0003 (D05-80). Antes, `bwrap <as mesmas opções> true`; falhou, o item é `unverified`. Scratch só dentro do projeto, sem `..` nem link. O socket de um banco só entra se o projeto declara o serviço. O `package/bubblewrap` entra no estado desejado de quem tem `steps` ou `doctor`.
+   - **Na hora de mostrar o plano, o `install` não observa `step`.** Numa máquina limpa ainda não há `bwrap`, PHP nem `.env`, e um `check` que sai 127 ou 2 seria erro de observação e impediria tudo. O item `plan` lista cada step como "conferido na sua vez". No passo 4 do laço ele é observado como os outros, depois de pacotes, runtimes, serviços e cofre; aí `unverified` para o laço.
    - `provider/step` monta o argv; o prefixo dele é a observação declarada, então o `ReadExec` aceita `bwrap` com essas opções e nenhum comando solto.
 6. **`[doctor]`:** `command`, `read_only`, `scratch` (lista). O `check` só o roda com `read_only = true`; os itens dele entram com o prefixo `doctor/`. Saída que não é schema 1 ou tem mais de 1 MiB é `unverified`, sem repetir o texto.
 7. **Comandos públicos:**
    - `devstack step run <id> [--project] [--json]`: trava, `check`, `run` e `check` de novo. Já feito: `ok`, sem rodar.
    - `devstack doctor [--project] [--fix] [--json]`: o `check` mais o `doctor` do projeto. `--fix` só aplica `start`, e o plano que pede outra coisa vira item `fail` com a dica `devstack install`.
 8. **Produção:** o perfil `prod` com `steps`, `doctor` ou `workers` é erro do `validate`. Além disso, o `check --profile prod` não monta o `provider/step`: são duas barreiras.
+
+## Nomes exportados
+
+```go
+package domain
+const CommandStepRun = "step run"
+const CommandDoctor = "doctor"
+
+package config
+type Step struct {
+	ID, Check, Run, Script string
+	Effects, After         []string
+	Timeout                time.Duration
+	Manual, Optional       bool // Optional é required = false
+}
+type Doctor struct{ Command string; ReadOnly bool; Scratch []string }
+// Project ganha Steps []Step (na ordem de after) e Doctor *Doctor
+
+package step // internal/provider/step
+func Describe() provider.Descriptor
+func NewObserver(ro host.ReadPorts) provider.Observer
+func NewApplier(rw host.Ports) provider.Applier
+func NewDoctor(ro host.ReadPorts) provider.Doctor
+
+package provider
+type Doctor interface {
+	Run(ctx context.Context, r domain.Resource) ([]domain.Item, error)
+}
+func WithLease(ctx context.Context, token string) context.Context
+func Lease(ctx context.Context) string // "" quando não há
+
+package app
+type StepInput struct{ Dir, Step, Lease string }
+func StepRun(ctx context.Context, d Deps, in StepInput, emit func(domain.Event))
+type DoctorInput struct{ Dir string; Fix bool }
+func DoctorRun(ctx context.Context, d Deps, in DoctorInput, emit func(domain.Event))
+```
+
+- **`Spec` do step:** `project`, `dir`, `check`, `run`, `script`, `effects` (separados por espaço), `timeout` (segundos), `order` (três dígitos; o `plan.Order` ordena os steps por ele antes do ID), `optional`, `scratch` e `sockets`. O `Observe` devolve esses mesmos valores quando o `check` sai 0, e `Exists = false` quando sai 1.
+- O ID é `<projeto>.<id>`; numa worktree, `<projeto>-<slug>.<id>`.
 
 ## Como é verificado
 

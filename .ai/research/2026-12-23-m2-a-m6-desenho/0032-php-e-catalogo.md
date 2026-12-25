@@ -39,10 +39,13 @@
    - `binary_env` é "ainda não suportado nesta versão" até o M4.
 6. **Recurso `php/<v>`,** com `extensions` (conjunto, ordenado, separado por espaço), `min_ext.<nome>` e `run`. O `resolve` ganha a regra: valores de `extensions` se unem; `min_ext.*` fica com o maior. Extensões exigidas por serviço (`pdo_mysql`, `mongodb`, `redis`) entram na versão do projeto que pede o serviço.
 7. **FPM:** um pool `devstack` por versão, em `/etc/php/<v>/fpm/pool.d/devstack.conf`: processo com o **usuário da máquina**, `listen = /run/php/devstack-<v>.sock`, dono do socket `www-data`, 0660, `pm = ondemand`, no máximo 10 filhos. Com o usuário da máquina não há ACL em `storage/`. O pool `www` da distro fica como está.
-8. **Linha de comando:** `Data/php/<v>/bin/{php,phpize,php-config,php-fpm}` são links para os binários da Sury, e `mise link php@<v>` aponta para a pasta. O devstack não mexe no `update-alternatives`.
-9. **Bloco no `mise.local.toml`** do projeto, com marcas `# devstack:begin` e `# devstack:end`, só quando a versão vem de fonte que o mise não lê. Conflito com `[tools] php` já escrito fora do bloco é erro. O arquivo tem de estar ignorado pelo git; senão, item `action`. Depois, `mise trust <arquivo>`.
+8. **Linha de comando:** `Data/php/<v>/bin/{php,phpize,php-config,php-fpm}` são atalhos para os binários da Sury (scripts de uma linha com `exec`: a porta `FS` não cria link), e `mise link php@<v>` aponta para a pasta. O devstack não mexe no `update-alternatives`.
+   - **Quem instala o mise:** no M1 ele entra junto com o `tool/node`, e um projeto só com PHP ficaria sem ele. Passa a existir o recurso `tool/mise` (binário e bloco do shell, `Spec` vazio), que o `config` pede sempre que há `runtimes`, `php`, `steps` ou `workers`. Na ordem por ID, `mise` vem antes de `node`, `python` e `uv`.
+9. **Bloco no `mise.local.toml`** do projeto, com marcas `# devstack:begin` e `# devstack:end`, só quando a versão vem de fonte que o mise não lê. `[tools]` com outro `php` fora do bloco é erro; `[tools]` sem `php` é item `action` com a linha a acrescentar, porque o TOML não aceita a tabela duas vezes. O arquivo tem de estar ignorado pelo git; senão, item `action`. Depois, `mise trust <arquivo>`.
 10. **Porta `Platform`,** métodos novos: `Repo(ctx, domain.Repo) (bool, error)`, `AddRepo(ctx, domain.Repo) error`, `PHP(ctx, version string) (PHPState, error)`, `ApplyPHP(ctx, PHPSpec) error`, `PHPBin(version string) string` e `PHPSocket(version string) string`. `PHPState{Installed, Active bool; Version string; Extensions map[string]string}`; `PHPSpec{Version string; Packages, Extensions []string; User string}`. `ApplyPHP` instala, grava o pool, roda `phpenmod` e `php-fpm<v> -t` antes de reiniciar; reprovado, repõe o pool.
 11. **Composer:** recurso `tool/composer`, versão 2.11.4, SHA-256 `564e8ef1c09f08d3e3244b652e61379ee5153a8ea014debce0490ac9f81ec8de`, em `Data/bin/composer`. Entra quando há `composer.json` e PHP. O driver "release com SHA" do provider `tool` nasce aqui, com a entrada em `catalog/tools/composer.toml`.
+    - **O SHA-256 do catálogo é o do arquivo baixado**, que pode ser um pacote. Para observar, o `Apply` grava `Data/tools/<id>.json` com a versão e o SHA-256 do binário instalado; o `Observe` compara a versão com a do catálogo e o binário com o registro.
+    - **`run = false`** no TOML dispensa o `--version`. O composer usa: `tool` vem antes de `php` na ordem, e um `.phar` não roda sem PHP.
 12. **`runtimes`** aceita também `python` e `uv`, pelo mise.
 13. **Tetos:** o cartão M3-01 mede cada pacote no fim do M2 e regrava `ceilings.tsv`: teto = linhas de hoje mais o orçamento abaixo, sem passar de 15.000 no total (decisão 19, que não muda).
 
@@ -52,6 +55,48 @@
    | `provider/*` 2.200, cada um ≤ 700 · `platform/*` 1.200 · `app` 900 · `ui` 100 · `gatelint` 60 | o resto |
 
    Se a soma passar de 15.000, o condutor para: cortar funcionalidade ou subir o limite é do operador.
+
+## Nomes exportados
+
+```go
+package catalog // e o mesmo em package packs
+func Files() fs.FS
+
+package domain
+type Repo struct{ ID, URI, Suite, Components, Fingerprint string; Key []byte }
+type ToolDef struct {
+	ID, Driver, Version       string // Driver: "release" aqui; "apt", "git" e "npm" no ADR 0039
+	URL, SHA256, Bin, Archive string // Archive: "", "tar.gz" ou "zip"; Bin: caminho dentro do pacote
+	Package, Link, Commit, Dir string // ADR 0039
+	Run                       bool   // falso dispensa o --version
+}
+
+package config
+type Catalog struct {
+	Repos []domain.Repo
+	Tools []domain.ToolDef
+	PHP   PHPCatalog
+}
+type PHPCatalog struct {
+	Versions []string
+	Packages map[string]string // extensão -> sufixo do pacote; "" é "já vem"
+}
+func LoadCatalog(files map[string][]byte) (Catalog, []Problem)
+
+package php // internal/provider/php
+func Describe(versions []string) provider.Descriptor // os programas php<v> dependem do catálogo
+func NewObserver(ro host.ReadPorts, c Config) provider.Observer
+func NewApplier(rw host.Ports, c Config) provider.Applier
+type Config struct{ Packages map[string]string; User string }
+
+package tool // muda o do M1
+func Describe(defs []domain.ToolDef) provider.Descriptor
+func NewObserver(ro host.ReadPorts, defs []domain.ToolDef) provider.Observer
+func NewApplier(rw host.Ports, defs []domain.ToolDef) provider.Applier
+```
+
+- `config` não importa `provider`: o `cmd` chama `LoadCatalog` e passa os pedaços por closure na `factory`.
+- `Observation.Program` não aceita barra. O que mora em `Data/bin` é chamado pelo nome, e o `cmd` põe `Data/bin` na frente do `PATH` base do `Exec`.
 
 ## Como é verificado
 

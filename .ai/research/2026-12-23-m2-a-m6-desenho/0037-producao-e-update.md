@@ -7,7 +7,8 @@
 ## Decisão
 
 1. **Seções do `prod`:** `apt`, `php` (`binary_env`, `version`, `min_ext`, `extensions`), `services` (só `min` e `max`) e `tools` (lista de comandos que têm de rodar). `sites`, `workers`, `packs`, `vault`, `steps`, `doctor` e `runtimes` são erro.
-2. **`php.binary_env`** é o nome de uma variável de ambiente, `^[A-Z][A-Z0-9_]*$`. O `cmd` a lê e passa o valor. Ausente, relativa ou não executável: `unverified`. O devstack roda `<bin> -n -r` só para a versão e `<bin> -r` com um texto fixo que imprime `phpversion("<ext>")` por extensão: nenhum arquivo do projeto é executado.
+2. **Programa fora do PATH:** `Observation.Program` não aceita barra, e o binário de `binary_env` é um caminho absoluto. O `cmd` monta para ele um `ReadExec` só dele: `PATH` igual à pasta do binário, `Program` igual ao nome, e os dois prefixos `-n -r` e `-r`. Pasta de trabalho `/`, para nenhum arquivo do projeto ser lido.
+   **`php.binary_env`** é o nome de uma variável de ambiente, `^[A-Z][A-Z0-9_]*$`. O `cmd` a lê e passa o valor. Ausente, relativa ou não executável: `unverified`. O devstack roda `<bin> -n -r` só para a versão e `<bin> -r` com um texto fixo que imprime `phpversion("<ext>")` por extensão: nenhum arquivo do projeto é executado.
 3. **`services` em produção** observa a versão pelo `dpkg-query` e, se não há pacote, sai `unverified`. Não confere se está de pé: o banco pode estar em outra máquina.
 4. **`tools`:** `<nome> --version` com limite de 10 s, só nome simples, pelo PATH. Código diferente de 0 é `fail`.
 5. **Sem registry e sem estado:** `check --project <pasta> --profile prod` não lê nem cria `~/.local/state/devstack` nem `Data`. O adaptador é sempre o `linux`, mesmo que o servidor tenha outra coisa.
@@ -17,6 +18,34 @@
    - seção `[runtimes]`: a maior versão de `mise ls-remote <runtime>` que cabe na faixa. Não use `mise latest`: medido em 2026-12-23, para uma versão que não existe (`node@99`) ele não imprime nada e sai 0. Lista vazia é erro. A partir daí o `install` usa a versão do lock, e fora da faixa é erro com a dica do `update`;
    - mostra a diferença e não aplica nada no host. Não faz commit.
 8. **Exemplo para os projetos:** `docs/examples/laravel.toml` e `docs/examples/wordpress.toml`, com nomes neutros, carregados por um teste do `config`.
+
+## Nomes exportados
+
+```go
+package app
+// CheckInput ganha:
+ProdPHP   func(envName string) (provider.Observer, error)
+ProdTools func(names []string) provider.Observer
+type UpdateInput struct{ Dir, Version, Base string } // Base: URL da release; "" é a do GitHub
+func Update(ctx context.Context, d Deps, in UpdateInput, emit func(domain.Event))
+
+package php
+func NewProdObserver(exec host.ReadExec, program string) provider.Observer
+func ProdObservations(program string) []domain.Observation
+
+package tool
+func NewProdObserver(exec host.ReadExec) provider.Observer
+func ProdObservations(names []string) []domain.Observation
+
+package config
+// Lock ganha:
+SHA256   map[string]string // plataforma -> hash
+Runtimes map[string]string
+func FormatLock(l Lock) ([]byte, error)
+
+package domain
+const CommandUpdate = "update"
+```
 
 ## Como é verificado
 

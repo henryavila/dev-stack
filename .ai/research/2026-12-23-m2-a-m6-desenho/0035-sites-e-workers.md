@@ -9,7 +9,7 @@
 1. **Templates de site** saem do Go e vão para `catalog/sites/<nome>.conf`: `static`, `laravel` e `wordpress`. O `validate` aceita os nomes que o catálogo tem; o Go não conhece nenhum. A substituição é de uma lista fechada: `{{server_names}}`, `{{root}}`, `{{cert}}`, `{{key}}`, `{{socket}}`. Marca desconhecida é erro num teste que carrega todos.
    - `laravel`: tudo pelo `index.php`; só ele executa; `/.` negado, menos `/.well-known`.
    - `wordpress`: `try_files … /index.php?$args`; PHP negado em `uploads/`; `xmlrpc.php` negado.
-   - Os dois modos de `https` do M1 valem para todos. O PHP recebe `HTTPS` certo em cada modo.
+   - Os modos de `https` do M1 (`redirect`, `both`, `off`) valem para todos, e entra o `proxy`: só a porta 80, sem certificado, para quando outro termina o TLS na frente. O PHP recebe `HTTPS` certo em cada modo.
    - O site ganha `php`, preenchido pela versão do projeto; site com template que usa `{{socket}}` sem seção `php` é erro.
 2. **`[workers.<id>]`:**
 
@@ -42,9 +42,50 @@
    - **Este item só entra se for preciso:** o M3-35 roda a A2 completa sem ele no runner. Se passar, o M3-36 é dispensado.
 6. **Porta `Platform`:** `UserUnit(ctx, name) (UnitState, error)`, `WriteUserUnit(ctx, name string, text []byte) error`, `RemoveUserUnit(ctx, name) error`, `EnableLinger(ctx) error`, `IdleShutdown(ctx) (IdleState, error)` e `DisableIdleShutdown(ctx) error`. No `linux`, os dois últimos respondem "não se aplica".
 
+## Nomes exportados
+
+```go
+package domain
+type SiteTemplate struct{ Name string; Text []byte }
+
+package config
+type Worker struct {
+	ID        string
+	Argv      []string
+	Needs     []string
+	Env       map[string]string
+	Port      *WorkerPort
+	Singleton bool
+}
+type WorkerPort struct{ Env, ClientEnv string; Default int }
+type Pack struct{ Name string; Workers []Worker; Isolate map[string]string }
+// Project ganha Workers []Worker e Isolate map[string]string; Catalog ganha Templates e Packs
+
+package state
+// Project ganha Slug string: "" é o checkout principal
+func (s *Session) Port(project, slug, worker string, from int, free func(int) bool) (int, error)
+func (s *Store) Ports() (map[string]int, error)
+
+package host
+type UnitState struct{ Exists, Enabled, Active, Failed bool; Text []byte }
+type IdleState struct{ Applies, Disabled bool }
+
+package worker // internal/provider/worker
+func Describe() provider.Descriptor
+func NewObserver(ro host.ReadPorts) provider.Observer
+func NewApplier(rw host.Ports) provider.Applier
+
+package resolve
+type Checkout struct{ Slug string; Ports map[string]int }
+func ForCheckout(reqs []domain.Requirement, c Checkout, isolate map[string]string) []domain.Requirement
+```
+
+- **`Spec` do worker:** `argv` (JSON de uma lista, para não dividir de novo por espaço), `dir`, `env.<NOME>`, `singleton`. Unit de usuário é comandada por `systemctl --user`, sem root.
+- `ForCheckout` tira da worktree o que é só do principal, troca `{slug}` e põe as portas. Com `Slug` vazio só põe a porta padrão.
+
 ## Como é verificado
 
-No container: `a3_sites` (os dois sites, 8.3 e 8.5, cada um na sua versão), `templates_php` (os dois templates nos três modos de `https`; `/.env` dá 403 ou 404), `workers_do_pack` (com uma aplicação Laravel mínima, instalada por step), `duas_worktrees` (prefixos diferentes no redis, `schedule` só uma vez, portas diferentes), `worker_cai`. No Windows: `a2_completa`, com 10 minutos sem terminal.
+No container: `a3_sites` (os dois sites, 8.3 e 8.5, cada um na sua versão), `templates_php` (os dois templates nos quatro modos de `https`; `/.env` dá 403 ou 404), `workers_do_pack` (com uma aplicação Laravel mínima, instalada por step), `duas_worktrees` (prefixos diferentes no redis, `schedule` só uma vez, portas diferentes), `worker_cai`. No Windows: `a2_completa`, com 10 minutos sem terminal.
 
 ## Consequências
 

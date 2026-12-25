@@ -14,7 +14,7 @@ O `apt` tem, em versão recente: `zsh` 5.9, `fzf` 0.67, `ripgrep` 15.1, `fd-find
 
    | Driver | Campos | Observa |
    |---|---|---|
-   | `apt` | `package`, `bin`, `link` | `<bin> --version` roda; `link` cria em `Data/bin` o nome usual (`batcat` → `bat`, `fdfind` → `fd`) |
+   | `apt` | `package`, `bin`, `link` | `<bin> --version` roda; `link` cria em `Data/bin` um atalho com o nome usual (`batcat` → `bat`, `fdfind` → `fd`) |
    | `release` | `url`, `sha256`, `bin`, `archive` | hash do binário e `--version` |
    | `git` | `url`, `commit`, `dir` | commit do clone |
    | `npm` | `package`, `version` | `mise exec node -- npm ls -g` |
@@ -29,6 +29,25 @@ O `apt` tem, em versão recente: `zsh` 5.9, `fzf` 0.67, `ripgrep` 15.1, `fd-find
 7. **Migração do cofre pessoal** é um script do repositório pessoal, não do devstack: lê os arquivos decifrados pelo git-crypt, monta o rascunho e chama `vault capture`. A A19 roda com um fixture de git-crypt no container.
    - **Escrita dupla:** enquanto o Mac usa o mesh, `secrets/` continua. Um step do perfil compara os dois e sai 1 se divergem. Ele compara impressões digitais e não imprime valor.
 8. **`devstack identity`** ganha a origem do perfil: `profile.toml` com `identity = "identity.age"` faz o `profile add` pedir a senha uma vez e importar.
+
+## Nomes exportados
+
+```go
+package host // na porta Platform
+Font(ctx context.Context, family string) (bool, error)
+InstallFont(ctx context.Context, files map[string][]byte) error
+TerminalFont(ctx context.Context) (FontState, error)
+SetTerminalFont(ctx context.Context, family string) error
+LoginShell(ctx context.Context, user string) (string, error)
+SetLoginShell(ctx context.Context, user, shell string) error
+ServiceMTU(ctx context.Context, unit string) (int, error)
+SetServiceMTU(ctx context.Context, unit string, mtu int) error
+type FontState struct{ Exists, Editable bool; Family string }
+```
+
+- `Font` e `InstallFont` recebem o conteúdo já conferido pelo SHA-256 do catálogo; no `linux` e no `macos`, os quatro de fonte devolvem `ErrUnsupportedPlatform`, e o item sai `skip`.
+- Os drivers novos usam os campos que `domain.ToolDef` já tem (ADR 0032). `config.Catalog` ganha `Logins []string`.
+- `env-token` e `login` são `vault-item/profile/<item>`; `shell` é `tool/shell`; a fonte é `tool/font`. Nenhum tipo de recurso novo.
 
 ## Como é verificado
 

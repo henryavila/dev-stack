@@ -79,7 +79,8 @@ O provider guarda o que aplicou em `Ports.Data/vault/applied.json` (0600, dono �
 | existe e nunca foi aplicado | decifra e compara: igual, atributos; diferente, atributos e `note` | nada |
 
 - **`domain.SpecNote = "note"`:** texto do provider. Chave que só o observado tem já é ignorada pelo `plan`; com ela, o `app` emite o item como `warn` em vez de `ok`. **Destino editado à mão nunca é sobrescrito pelo `install`**, e um `.env` editado não para a instalação dos outros recursos.
-- Sem identidade na máquina: destino já aplicado é observado sem ela; nos outros casos o item é `action`, com a dica `devstack identity import`. O laço do `install` para ali, porque é erro de `Apply`: `domain.ErrNeedsUser` é tratado como o `ErrNoRoot`.
+- **Sem identidade na máquina:** destino já aplicado é observado sem ela; destino ausente é `Exists = false`, também sem ela; destino que existe e nunca foi aplicado devolve os atributos e `note` = "não comparado: falta a identidade". Só o `Apply` precisa abrir o cofre: sem identidade ele devolve `domain.ErrNeedsUser`, o item sai `action` com a dica `devstack identity import`, e o laço para ali, como no `ErrNoRoot`. O `Observe` nunca devolve `ErrNeedsUser`: erro de observação na hora de mostrar o plano impede o `install` inteiro (ADR 0026).
+- **Quem atualiza o clone:** o `Observe` só lê e não pode. O `install` chama `Vault.Refresh` uma vez, depois de ler os projetos e antes de observar; falha de rede com clone existente vira um item `warn` `vault/<repo>`, e sem clone nenhum vira `fail` e nada é aplicado. O `check` não atualiza: sem clone, vale a `note` "cofre não clonado".
 
 ### 6. Gravar um destino
 
@@ -108,6 +109,7 @@ type Vault interface {
 	SetRecipients(ctx context.Context, repo string, want []Recipient, identity domain.Secret) ([]Pending, error)
 	Rotated(ctx context.Context, repo string, ids []string) error
 	Publish(ctx context.Context, repo, message string, push bool) error
+	Refresh(ctx context.Context, repo string) error // clona ou faz pull --ff-only
 }
 type Recipient struct{ Name, Key string; Recovery bool }
 type Draft interface{ Edit(ctx context.Context) error; Seal(ctx context.Context) error; Discard() error }
@@ -131,7 +133,59 @@ type Draft interface{ Edit(ctx context.Context) error; Seal(ctx context.Context)
 
 ### 8. Portas
 
-`host` ganha `Prompt interface{ Secret(ctx, label) (domain.Secret, error); Confirm(ctx, text) (bool, error); Interactive() bool }` e `Call.TTY bool` (o processo herda o terminal; só o editor usa, com limite de 4 h). `host/real` lê de `/dev/tty`. `Ports` ganha `Prompt`; `ReadPorts`, não. O editor é o `$EDITOR` lido pelo `cmd`, com `nano` como padrão.
+`host` ganha `Prompt interface{ Secret(ctx, label) (domain.Secret, error); Confirm(ctx, text) (bool, error); Interactive() bool }` e `Call.TTY bool` (o processo herda o terminal; só o editor usa, com limite de 4 h). `host/real` lê de `/dev/tty`. `Ports` ganha `Prompt`; `ReadPorts`, não. `ReadFS` ganha `Lstat(path string) (fs.FileInfo, error)`: sem ela não há como recusar link no caminho. O `FS.WriteFile` real já grava em temporário na mesma pasta e renomeia; não escreva outro. O editor é o `$EDITOR` lido pelo `cmd`, com `nano` como padrão.
+
+## Nomes exportados
+
+Além dos do item 7:
+
+```go
+package seal // só o provider/vault importa
+type File struct{ Path string; Mode fs.FileMode; Data domain.Secret }
+type Item struct{ ID, Kind string; Files []File }
+type Recipient struct{ Name, Key string; Recovery bool }
+type Pending struct{ ID, Member, Since, Rotated string }
+func ParseRecipients(b []byte) ([]Recipient, error)
+func FormatRecipients(r []Recipient) ([]byte, error)
+func ParseRotation(b []byte) ([]Pending, error)
+func FormatRotation(p []Pending) ([]byte, error)
+func Encrypt(items []Item, to []Recipient) ([]byte, error) // recusa zero ou duas recovery
+func Decrypt(age []byte, identity domain.Secret) ([]Item, error)
+func NewIdentity() (identity domain.Secret, public string, err error)
+func PublicKey(identity domain.Secret) (string, error)
+func LockIdentity(identity, pass domain.Secret) ([]byte, error)
+func UnlockIdentity(b []byte, pass domain.Secret) (domain.Secret, error)
+
+type Env struct{ /* não exportado: linhas com os bytes originais */ }
+func ParseEnv(b domain.Secret) (Env, error)
+func (e Env) Keys() []string
+func (e Env) Get(key string) (domain.Secret, bool)
+func (e Env) Set(key string, value domain.Secret) (Env, error) // devolve outro Env
+func (e Env) Bytes() domain.Secret
+func MergeEnv(dst, src Env, except []string) (Env, error)
+func SubtreeJSON(doc domain.Secret, key string) (domain.Secret, bool, error)
+func MergeJSON(doc domain.Secret, key string, value domain.Secret) (domain.Secret, error)
+func Fingerprint(key, data domain.Secret) string // HMAC-SHA-256 em hexadecimal
+func SameFingerprint(a, b string) bool           // hmac.Equal
+
+package provider
+type Identity interface {
+	New(ctx context.Context, out string, pass, again domain.Secret) (public string, err error)
+	Import(ctx context.Context, file string, pass domain.Secret) (public string, err error)
+	Show(ctx context.Context) (public string, err error)
+}
+
+package vault // internal/provider/vault
+func Describe() provider.Descriptor
+func NewObserver(ro host.ReadPorts) provider.Observer
+func NewApplier(rw host.Ports) provider.Applier
+func NewVault(rw host.Ports, editor []string) provider.Vault
+func NewIdentity(rw host.Ports) provider.Identity
+```
+
+- As duas senhas são comparadas em `provider/vault`: o `app` não pode chamar `Reveal()`.
+- `app.Deps` ganha `Vault provider.Vault`, `Identity provider.Identity` e `Prompt host.Prompt`. `testkit` ganha `NewPrompt`. `config.Project` ganha `Vault VaultConfig`, com `type VaultConfig struct{ Repo, Scope string }`.
+- `Command` ganha um valor por linha da tabela do item 7 e por verbo do item 4, com o texto que se digita (`"vault recipients add"`).
 
 ## Como entra
 

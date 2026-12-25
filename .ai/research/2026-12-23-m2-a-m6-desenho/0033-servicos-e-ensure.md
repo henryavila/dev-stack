@@ -38,10 +38,12 @@
    env = { DB_HOST = "127.0.0.1" }
    ```
 
+   - No `Spec`, `run` vale `started` (`boot`), `demand` ou `manual`. `started`: habilitado e ativo. `demand` e `manual`: instalado e **não** habilitado; estar de pé ou não é indiferente. `idle` leva os minutos.
    - União: `boot` > `demand` > `manual`; `idle_stop`, o maior. Pedido com `needed_when` falso não entra na união.
    - `create` só em `mysql` e `postgres`. O valor é sempre `env:CHAVE`: senha no TOML é erro.
 3. **Banco** é o recurso `service/<id>:<banco>`. O `Spec` traz o caminho do `.env` e os nomes das chaves, **nunca o valor**.
-   - Observa: serviço parado é `unverified`, com a dica do `ensure`; senão tenta entrar com o usuário e a senha do `.env`. Entrou: atributos do pedido. Senha recusada: `auth = "recusada"`, que leva a `rewrite`. Usuário ou banco ausentes: não existe.
+   - **Serviço parado ou ausente** não pode ser erro de observação: numa máquina limpa ele impediria o `install` inteiro (ADR 0026, laço, passo 3), e um serviço `demand` está quase sempre parado. O `Apply` só termina bem depois de ter entrado com o usuário e a senha, e grava em `Data/service/applied.json` (0600) o HMAC-SHA-256 de banco, usuário e senha, com chave aleatória própria em `Data/service/hmac.key`. Parado, o `Observe` compara com ele: igual, atributos do pedido e `note` = "serviço parado; conferido na última aplicação"; registro diferente, `auth = "desconhecida"`, que leva a `rewrite`; sem registro, não existe.
+   - De pé, tenta entrar com o usuário e a senha do `.env`. Entrou: atributos do pedido. Senha recusada: `auth = "recusada"`, que leva a `rewrite`. Usuário ou banco ausentes: não existe.
    - Aplica como administrador do banco, por root: `mysql` pelo socket e `runuser -u postgres -- psql`, com o SQL pelo stdin. Antes, sobe o serviço se está parado e o devolve ao estado em que estava.
    - Entra com arquivo de opções 0600 (`--defaults-extra-file`, `PGPASSFILE`), apagado sempre.
    - Nome de banco e de usuário casam `^[A-Za-z0-9_]{1,48}$`. Senha com NUL ou quebra de linha é recusada; `\` e `'` são escapados, com teste contra o banco real.
@@ -59,7 +61,43 @@
 8. **Trava com espera e posse:** `Lock` ganha `Acquire(ctx, holder)`, que tenta a cada 100 ms até o prazo do contexto (o `ensure` usa 60 s), e `Join(token string) (Lease, error)`. O `install`, o `step run` e o `doctor --fix` criam 32 bytes aleatórios, gravam o SHA-256 no arquivo da trava e passam o valor ao filho em `DEVSTACK_LEASE`. `Join` só vale com a trava ocupada e o hash igual; terminada a operação, o hash sai. Não é segredo no sentido do ADR 0004: só vale para quem já roda como o mesmo usuário.
 9. **Ociosidade:** o timer de usuário `devstack-idle.timer`, a cada 5 minutos, chama `devstack idle`, comando interno, fora da API pública. Para cada serviço `demand` com `idle_stop`, conta conexões estabelecidas na porta e no socket (`ss -Htn` e `ss -Hxn`, sem root). Alguma: grava a hora em `busy.json`. Nenhuma há mais de `idle_stop` minutos: para o serviço, com a trava. Trava ocupada: não faz nada. Erro ao contar é "ocupado": na dúvida, não para.
    - Na tabela de efeitos do ADR 0003, `idle` permite `read` e `rewrite`.
-10. **Porta `Platform`:** `StopService`, `Ready(ctx, id) (bool, error)`, `Connections(ctx, id) (int, error)`, `AdminSQL(ctx, id string, sql domain.Secret) error`, `GrantServices(ctx, user string, ids []string) error` e `EnsureUserTimer(ctx, name string, everyMinutes int, argv []string) error`. `internal/platform/linux` e `internal/provider/service` entram na lista do `Reveal()`.
+10. **Porta `Platform`:** `PrepareService(ctx, id) error` (põe o repositório apt do serviço, se há; sem ele a `Candidate` viria vazia e a faixa não poderia ser conferida antes de instalar), `WakeService(ctx, id) error` e `StopService(ctx, id) error` (o `start` e o `stop` **exatos** da regra de sudoers, com `Granted`; o `StartService` do M1 roda `enable --now`, que a regra não libera e que habilitaria um serviço `demand`), `Ready(ctx, id) (bool, error)`, `Connections(ctx, id) (int, error)`, `Grants(ctx) ([]byte, error)`, `AdminSQL(ctx, id string, sql domain.Secret) error`, `GrantServices(ctx, user string, ids []string) error` e `EnsureUserTimer(ctx, name string, everyMinutes int, argv []string) error`. `internal/platform/linux` e `internal/provider/service` entram na lista do `Reveal()`.
+
+## Nomes exportados
+
+Além dos da Decisão:
+
+```go
+package domain
+type ServiceDef struct { // na forma do item 1, mais:
+	Version, SHA256, URL string // só de Release; Candidate de um release é a Version
+}
+const SpecIdle = "idle"
+const CommandEnsure = "ensure"
+const CommandIdle = "idle" // fora da ajuda e de docs/cli.md
+
+package host
+Call.Granted bool
+Lock.Acquire(ctx context.Context, holder domain.Command) (Lease, error)
+Lock.Join(token string) (Lease, error)
+Lease.Token() (string, error) // cria o token na primeira chamada e grava o hash
+
+package state
+func (s *Store) Wait(ctx context.Context, holder domain.Command) (*Session, error) // Lock com espera
+func (s *Store) Join(ctx context.Context, token string) (*Session, error)
+func (s *Session) Token() (string, error)
+func (s *Session) PinService(id, version string) error
+func (s *Store) PinnedService(id string) (version string, ok bool, err error)
+func (s *Session) SetBusy(id string, at time.Time) error
+func (s *Store) Busy(id string) (at time.Time, ok bool, err error)
+
+package app
+type EnsureInput struct{ Dir, Service, Lease string }
+func Ensure(ctx context.Context, d Deps, in EnsureInput, emit func(domain.Event))
+func Idle(ctx context.Context, d Deps, emit func(domain.Event))
+```
+
+`ReadDeps` ganha `Platform host.ReadPlatform`; `Deps`, `Platform host.Platform` e `Clock host.Clock`. `config.Catalog` ganha `Services []domain.ServiceDef`. O argv do sudoers sai de uma função não exportada de `internal/platform/linux`.
 
 ## Como é verificado
 

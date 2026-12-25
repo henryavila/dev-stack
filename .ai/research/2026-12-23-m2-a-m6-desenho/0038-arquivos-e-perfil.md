@@ -32,6 +32,47 @@
 9. **Steps do perfil** rodam na pasta do repositório, com as regras do ADR 0034.
 10. **Arquivo que o cofre e o `files` querem** é conflito do `resolve`: a chave é o caminho final.
 
+## Nomes exportados
+
+```go
+package config
+type ProfileInput struct{ Dir, Machine string; Files map[string][]byte }
+func ProfileFiles() []string
+func LoadProfile(in ProfileInput) (Project, []Problem) // Project.ID é "profile"
+
+package state
+type Profile struct{ Repo, Dir, Machine string } // Repo "" é pasta local
+func (s *Store) Profile() (Profile, bool, error)
+func (s *Session) SetProfile(p Profile) error
+func (s *Session) ClearProfile() error
+
+package provider
+type Files interface {
+	List(ctx context.Context, want []domain.Resource) ([]domain.Item, error)
+	Capture(ctx context.Context, r domain.Resource) (diff string, err error)
+	Force(ctx context.Context, r domain.Resource) error
+}
+
+package file // internal/provider/file
+func Describe() provider.Descriptor
+func NewObserver(ro host.ReadPorts) provider.Observer
+func NewApplier(rw host.Ports) provider.Applier
+func NewFiles(rw host.Ports) provider.Files
+
+package app
+type ProfileInput struct{ Source, Machine string }
+func ProfileAdd(ctx context.Context, d Deps, in ProfileInput, emit func(domain.Event))
+func ProfileRemove(ctx context.Context, d Deps, emit func(domain.Event))
+func ProfileShow(ctx context.Context, d ReadDeps, emit func(domain.Event))
+type FilesInput struct{ ID string; Force bool }
+func FilesList(ctx context.Context, d ReadDeps, emit func(domain.Event))
+func FilesCapture(ctx context.Context, d Deps, in FilesInput, emit func(domain.Event))
+func FilesApply(ctx context.Context, d Deps, in FilesInput, emit func(domain.Event))
+```
+
+- **Recurso `file/<dst absoluto>`,** com `Spec`: `src` (absoluto), `mode`, `perms`, `block` (o id, só em `managed_block`), `comment`, `template`, `machine`, `name` (o id do TOML). Uma pasta vira um recurso por arquivo.
+- `ReadDeps` e `Deps` ganham `Files provider.Files`. `Command` ganha `profile add`, `profile remove`, `profile show`, `files list`, `files capture` e `files apply`.
+
 ## Como é verificado
 
 `perfil_numa_maquina_limpa`, `arquivo_editado_fica` (A8b), `captura`, `bloco_gerenciado` (texto do usuário em volta não muda, byte a byte), `perfil_e_projeto_juntos` (`remove` do projeto não tira o que o perfil pede).
