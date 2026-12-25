@@ -21,11 +21,11 @@ Se este plano contradiz um ADR, vale o ADR. Se dois ADRs se contradizem, o condu
 |---|---|
 | D01 a D03, D05 | na `main`; o aceite dos ADRs é do operador |
 | D04 (distro, sandbox) | medido; faltam o `create.sh --refresh` e a sonda do vsock, do operador |
-| D06 (esqueleto Go) | no PR 1 (`m0/d06`), com o check `gate` verde; espera o merge do operador |
+| D06 (esqueleto Go) | na `main` desde 2026-12-25, pelo PR 1 (`m0/d06`), com o check `gate` verde |
 | D07 (e2e do hello) | na `m0/decisoes`: container 7 de 7 e distro WSL 9 de 9, medidos nesta máquina. Na CI, o `e2e-linux` nunca rodou, e o `e2e-wsl` não existe |
 | D08 (hooks de IA) | desenhado, sem código |
 | M1 a M6 | desenhados, com cartões, sem código |
-| Lista real de termos proibidos | montada em 2026-12-25 pelo orquestrador, a pedido do operador, no arquivo padrão desta máquina. Com ela, a árvore, os commits novos e o PR 1 dão 0. Falta o segredo `FORBIDDEN_TERMS` no GitHub |
+| Lista real de termos proibidos | montada em 2026-12-25 pelo orquestrador, a pedido do operador, no arquivo padrão desta máquina. Com ela, a árvore, os commits novos e o PR 1 dão 0. O segredo `FORBIDDEN_TERMS` está no GitHub desde 2026-12-25 |
 
 ## 2. Ordem
 
@@ -33,7 +33,7 @@ Cada linha é uma branch e um PR. A seguinte só abre quando o operador integrou
 
 | # | Branch | Entrega | Cartões | ADR que entra | Precisa de |
 |---|---|---|---|---|---|
-| 1 | `m0/decisoes` | fim do D07, D08 | M0-D08-LINT, M0-D08-REVIEW, M0-D08-FIO, M0-SHEBANG, M0-D07-CI | 0025 (já nela) | PR 1 integrado; segredo `FORBIDDEN_TERMS` |
+| 1 | `m0/decisoes` | fim do D07, D08 | M0-D08-LINT, M0-D08-REVIEW, M0-D08-FIO, M0-SHEBANG, M0-D07-CI | 0025 (já nela) | PR 1 e segredo `FORBIDDEN_TERMS`: feitos em 2026-12-25 |
 | 2 | `m1/d12` | núcleo | M1-01 a M1-11 | 0026 | M0 fechado; sim para abrir o M1 |
 | 3 | `m1/d11` | verificador de consumidor | M1-14, M1-15 | 0027 | — |
 | 4 | `m1/d13` | adaptador `linux` e providers | M1-20 a M1-28 | 0028 | — |
