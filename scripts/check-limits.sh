@@ -10,7 +10,13 @@
 #   - hook bash (.sh ou shell sem .sh sob catalog/ ou packs/) com mais de
 #     150 linhas;
 #   - núcleo com mais de 15.000 linhas de Go: .go sob internal/, sem _test.go,
-#     sem internal/testkit/ e sem gerado.
+#     sem internal/testkit/ e sem gerado;
+#   - pacote Go acima do teto de scripts/limits/ceilings.tsv (ADR 0002,
+#     D05-30; gatelint pelo ADR 0024), contado como o núcleo, por pasta
+#     exata; a linha com /* soma os subpacotes diretos (sem testdata/ e sem
+#     pasta que começa por _ ou ., como o Go) e pode conferir cada um. O
+#     formato está no cabeçalho da tabela; ausente, ilegível ou fora dele,
+#     sai 2.
 #
 # Extensões: .go com caixa (o go só compila .go); .sh, .ps1, .psm1, .psd1 e
 # .awk em qualquer caixa. Como no shellcheck do gate.sh, todo arquivo sob
@@ -20,10 +26,13 @@
 # ser lido, ou cujo shebang não dá para classificar, sai 2.
 #
 # Gerado: .go cuja primeira linha que não é vazia nem //go:build casa com
-# ^// Code generated .* DO NOT EDIT\.$. Fica fora dos limites de linhas e do
-# núcleo. Nenhuma outra exclusão existe. Limite conhecido: um .go escrito à
-# mão com esse cabeçalho forjado foge dos limites (decisão pendente do ADR
-# do D05).
+# ^// Code generated .* DO NOT EDIT\.$. Fica fora dos limites de linhas, do
+# núcleo e do teto do pacote. Nenhuma outra exclusão existe. O cabeçalho num
+# comentário antes do package, fora dessa linha ou nela com recuo, é achado
+# "cabeçalho de gerado fora da primeira linha útil ou com recuo" (D05-32): o
+# Go o vê e o funlen pularia o arquivo. Limite aceito: um .go escrito à mão com o
+# cabeçalho forjado na primeira linha útil foge dos limites; a recusa é da
+# governança (D05-33, ADR 0017).
 #
 # Linhas: as do arquivo da árvore de trabalho; a última conta mesmo sem \n;
 # BOM UTF-8 e CR do fim da linha são tirados. CR sem LF (o arquivo viraria
@@ -40,34 +49,8 @@
 # parser. Um .sh que o shfmt não lê é achado "não analisável pelo shfmt" na
 # linha 1. Sem .tools/bin/shfmt, com algum .sh rastreado, a saída é 2.
 #
-# Função PowerShell (tokenização simples, sem parser):
-#   - strings '...' e "..." (com crase de escape), here-strings @'...'@ e
-#     @"..."@, comentários # e <# ... #> viram brancos antes de contar chaves;
-#   - definição: `function` ou `filter` (sem caixa) no começo da linha ou
-#     depois de ; { } | & (, seguido de nome, `(...)` opcional na mesma linha
-#     e `{`; a função vai até a `}` que fecha essa `{` (pares de chaves);
-#   - `function` ou `filter` sem nome válido, sem `{` na mesma linha ou com
-#     parâmetros em várias linhas: achado "forma não reconhecida";
-#   - o que a tokenização não sabe medir é achado, nunca passa: `}` sem par e
-#     `{` que sobra no fim ("chaves desbalanceadas"), `$(` em string de aspas
-#     duplas ou here-string @"..."@ ("subexpressão em string"), aspas
-#     tipográficas “ ” ‘ ’ „ ‚ ‛ fora de comentário ("aspas tipográficas");
-#   - `class`, `workflow` e `configuration` (sem caixa) no começo de instrução
-#     ou depois de atributo (`[DscResource()] class X {`) são achado "forma
-#     não reconhecida": os métodos de class e o corpo de workflow e
-#     configuration não são medidos (escolhida a opção mais simples; medir
-#     métodos pede parser);
-#   - `#` ou `<#` só abre comentário no começo da linha ou depois de branco,
-#     ; , = | & ( ) { }; colado no fim de outro token (`a#b` não é
-#     comentário, `$a#b` é) é achado "# colado em token": a tokenização não
-#     sabe qual dos dois e a chave seguinte poderia sumir da conta;
-#   - drive function: `$function:Nome = {` e `${function:Nome} = {` (a `{` na
-#     mesma linha) são função, medida como as outras; ler o drive
-#     (`$function:Nome`, `Test-Path function:Nome`) não define nada; escrever
-#     de outro jeito (atribuição sem `{`, `+=`, `Set-Item` ou `New-Item`, ou
-#     os apelidos si e ni, com `function:`) é "forma não reconhecida".
-#   Limite conhecido: `function:` dentro de string (`Set-Item "function:X"`)
-#   não é visto.
+# Função PowerShell (tokenização simples, sem parser): as regras estão no
+# cabeçalho de scripts/limits/measure.awk, que as aplica.
 #
 # Saída: `caminho:linha: mensagem` ou `caminho: mensagem` em stdout e, no fim,
 # `total: N achado(s)`. Código 0 sem achado, 1 com achado, 2 incompleto.
@@ -153,6 +136,10 @@ fail_closed() {
 MEASURE_AWK="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/limits/measure.awk"
 readonly MEASURE_AWK
 
+# Tabela de tetos por pacote, ao lado deste script (formato no cabeçalho dela).
+CEILINGS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/limits/ceilings.tsv"
+readonly CEILINGS
+
 # Reconhecimento do shell pelo shebang, o mesmo do shellcheck do gate.sh
 # (scripts/shell/shebang.sh, ADR 0021). Sem ele, nada é medido.
 SHEBANG_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/shell/shebang.sh"
@@ -177,6 +164,8 @@ count=0
 core=0
 paths=()
 kinds=()
+declare -A pkg_lines=() # linhas de Go por pasta, como no núcleo
+ceil_pat=() ceil_cap=() ceil_each=() ceil_adr=()
 
 finding() {
   printf '%s\n' "$1"
@@ -225,6 +214,7 @@ check_file() {
       R) finding "$label:$a: fim de linha CR sem LF" ;;
       C) finding "$label:$a: forma não reconhecida (class/workflow/configuration)" ;;
       N) finding "$label:$a: definição de função em forma não reconhecida" ;;
+      E) finding "$label:$a: cabeçalho de gerado fora da primeira linha útil ou com recuo (ADR 0015)" ;;
       X) fail_closed "saída inesperada do shfmt ao medir $label" ;;
       *) fail_closed "saída inesperada do awk ao medir $label" ;;
     esac
@@ -245,6 +235,76 @@ check_file() {
     *_test.go | internal/testkit/*) ;;
     internal/*.go) core=$((core + lines)) ;;
   esac
+  case "$kind:$path" in
+    go:*_test.go) ;;
+    go:*/*) pkg_lines[${path%/*}]=$((${pkg_lines[${path%/*}]:-0} + lines)) ;;
+  esac
+}
+
+# Lê a tabela de tetos em ceil_*; ausente, ilegível, vazia ou com linha fora
+# do formato (inclusive pacote repetido) sai 2.
+read_ceilings() {
+  local line n=0 seen=' ' re
+  re=$'^([A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)*)(/[*])?\t([1-9][0-9]{0,8})\t(-|[1-9][0-9]{0,8})\t([0-9]{4})$'
+  if [ ! -f "$CEILINGS" ] || [ ! -r "$CEILINGS" ]; then
+    fail_closed "tabela de tetos ausente ou ilegível: scripts/limits/ceilings.tsv"
+  fi
+  while IFS= read -r line || [ -n "$line" ]; do
+    n=$((n + 1))
+    case "$line" in '' | '#'*) continue ;; esac
+    if ! [[ "$line" =~ $re ]] || [[ "$seen" == *" ${line%%$'\t'*} "* ]] ||
+      { [ -z "${BASH_REMATCH[3]}" ] && [ "${BASH_REMATCH[5]}" != '-' ]; }; then
+      fail_closed "linha $n fora do formato em scripts/limits/ceilings.tsv"
+    fi
+    seen+="${line%%$'\t'*} "
+    ceil_pat+=("${BASH_REMATCH[1]}${BASH_REMATCH[3]}")
+    ceil_cap+=("${BASH_REMATCH[4]}")
+    ceil_each+=("${BASH_REMATCH[5]}")
+    ceil_adr+=("${BASH_REMATCH[6]}")
+  done < "$CEILINGS"
+  if [ "${#ceil_pat[@]}" -eq 0 ]; then
+    fail_closed "tabela de tetos sem linha: scripts/limits/ceilings.tsv"
+  fi
+}
+
+# Achado se $2 linhas passam do teto $3 do pacote $1 (ADR $4).
+over() {
+  if [ "$2" -gt "$3" ]; then
+    finding "${1//[[:cntrl:]]/?}: $2 linhas de Go (teto $3, ADR $4)"
+  fi
+}
+
+# Confere cada linha da tabela, na ordem dela; os subpacotes de uma linha
+# com /* saem em ordem de nome. Como no Go, testdata/ e pasta que começa por
+# _ ou . não são pacote: ficam fora de pkgs.
+check_ceilings() {
+  local i base sum v p
+  local -a pkgs=()
+  for p in "${!pkg_lines[@]}"; do
+    case "/$p/" in
+      */testdata/* | */_* | */.*) ;;
+      *) printf '%s\0' "$p" ;;
+    esac
+  done | sort -z > "$list_tmp"
+  mapfile -d '' -t pkgs < "$list_tmp"
+  for i in "${!ceil_pat[@]}"; do
+    base="${ceil_pat[$i]%/[*]}"
+    if [ "$base" = "${ceil_pat[$i]}" ]; then
+      over "$base" "${pkg_lines[$base]:-0}" "${ceil_cap[$i]}" "${ceil_adr[$i]}"
+      continue
+    fi
+    sum=0
+    for p in "${pkgs[@]}"; do
+      [ "${p%/*}" = "$base" ] || continue
+      v="${pkg_lines[$p]}"
+      sum=$((sum + v))
+    done
+    over "${ceil_pat[$i]}" "$sum" "${ceil_cap[$i]}" "${ceil_adr[$i]}"
+    [ "${ceil_each[$i]}" != '-' ] || continue
+    for p in "${pkgs[@]}"; do
+      [ "${p%/*}" != "$base" ] || over "$p" "${pkg_lines[$p]}" "${ceil_each[$i]}" "${ceil_adr[$i]}"
+    done
+  done
 }
 
 # Enche paths e kinds com os arquivos rastreados a medir.
@@ -312,6 +372,7 @@ main() {
   fi
   cd "$root" || fail_closed "não foi possível entrar na raiz do repositório"
 
+  read_ceilings
   list_files
   case " ${kinds[*]-} " in
     *' sh '*)
@@ -324,6 +385,7 @@ main() {
     check_file "${paths[$i]}" "${kinds[$i]}"
   done
 
+  check_ceilings
   if [ "$core" -gt "$MAX_CORE" ]; then
     finding "internal/: núcleo com $core linhas de Go (limite $MAX_CORE)"
   fi

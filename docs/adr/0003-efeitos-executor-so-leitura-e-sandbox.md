@@ -25,7 +25,7 @@ O devstack segue o ciclo desejado → observado → plano → aplicar. Duas cois
    | `rewrite` | muda um recurso que já existe | `ALTER USER` quando a senha do banco diverge |
    | `destructive` | remove recurso ou dado | remoção do que o devstack criou |
 
-   **Valor zero inválido** (decidido pelo operador em 2026-12-15, D05-38): o valor zero de `Effect` não é nenhum dos cinco, e o executor recusa a `Action` que o tem. Uma `Action` montada como literal sem `Effect` não passa. **Ainda não implementado (D06):** o tipo e o teste nascem no D06.
+   **Valor zero inválido** (decidido pelo operador em 2026-12-15, D05-38): o valor zero de `Effect` não é nenhum dos cinco, e o executor recusa a `Action` que o tem. Uma `Action` montada como literal sem `Effect` não passa. **Implementado no D06:** `domain.Effect` tem base `string` e os cinco valores; `Effect.Valid` é falso para `""`, e `Action.Validate` recusa a ação com o efeito zero com `ErrInvalidEffect` ([ADR 0023](0023-esqueleto-do-d06-assinaturas-go.md)). Quem chama `Validate` antes de todo `Apply` são o harness do `testkit` (D06-KIT) e o executor (D12).
 
 2. `Apply` só é chamado pelo executor. O executor recebe o conjunto de efeitos que o comando permite e recusa a ação com efeito fora dele. O escopo fixa o conjunto só para o `doctor --fix` (item 3) e para o `check` (itens 5 e 6); os outros comandos estão em "Em aberto" 3.
 3. `doctor --fix` só aplica `start`. Nunca aplica `create`, `rewrite` nem `destructive`. Ampliar esse conjunto exige ADR novo.
@@ -35,8 +35,8 @@ O devstack segue o ciclo desejado → observado → plano → aplicar. Duas cois
 
 5. `check` e o preflight de prod usam o `ReadOnlyExecutor`. Ele não aplica **por tipo**: não tem método que aplique, e o erro aparece na compilação, não em tempo de execução.
 6. No `check` e em prod, os providers recebem só portas de leitura: o FS sem método de escrita e um `Exec` restrito aos comandos de observação que cada provider declara.
-   - **Formato da declaração** (decidido pelo operador em 2026-12-15, D05-36): cada provider declara uma lista de programas e de prefixos de argumentos, entregue no construtor do `Exec` só leitura. É um formato só, para todos os providers (AP-4). **Ainda não implementado (D06).**
-   - **`Observe` só com portas de leitura em todos os comandos** (decidido pelo operador em 2026-12-15, D05-37): a interface de provider entrega ao `Observe` só portas de leitura também no `install`, no `ensure` e nos outros comandos que aplicam, não só no `check` e em prod. **Ainda não implementado (D06).**
+   - **Formato da declaração** (decidido pelo operador em 2026-12-15, D05-36): cada provider declara uma lista de programas e de prefixos de argumentos, entregue no construtor do `Exec` só leitura. É um formato só, para todos os providers (AP-4). **Implementado no D06:** `domain.Observation` e `domain.Match` (D06-DOM) e a porta `host.ReadExec`, que recusa o comando fora da declaração com `host.ErrUndeclared`; o comportamento é provado pelo fake do `testkit` (D06-KIT) e, no real, no D12.
+   - **`Observe` só com portas de leitura em todos os comandos** (decidido pelo operador em 2026-12-15, D05-37): a interface de provider entrega ao `Observe` só portas de leitura também no `install`, no `ensure` e nos outros comandos que aplicam, não só no `check` e em prod. **Implementado no D06:** `provider.Observer` só tem `Observe`, e o construtor `NewObserver(host.ReadPorts)` de cada provider não recebe porta de escrita (ADR 0023); conferido por `TestReadFSSemEscrita`, `TestReadExecSemRun` e `TestObserverSemApply`.
 
 **Código do projeto** (`step.check` e o `doctor` do projeto)
 
@@ -51,7 +51,7 @@ O devstack segue o ciclo desejado → observado → plano → aplicar. Duas cois
 9. O `doctor` do projeto só roda no `check` se o projeto declarar `doctor.read_only = true`.
 10. **Sem `bwrap` usável**, o código do projeto não roda e o item sai "não verificado", com o código 2 ([0006](0006-saida-schema-1-e-codigos-de-saida.md)). A CI trata o código 2 como falha.
 
-**Lint do vocabulário de `Effect`** (decidido pelo operador em 2026-12-15, D05-27): o lint de AP-5, que recusa literal solto no lugar do tipo, entra num cartão de gate próprio, com fixtures negativas, na mesma leva do D06, junto com os outros lints do D01 ([ADR 0014](0014-gate-unico-e-ferramentas-fixadas.md)). **Ainda não implementado:** até esse cartão, nenhum lint confere o vocabulário.
+**Lint do vocabulário de `Effect`** (decidido pelo operador em 2026-12-15, D05-27): o lint de AP-5, que recusa literal solto no lugar do tipo, entra num cartão de gate próprio, com fixtures negativas, na mesma leva do D06, junto com os outros lints do D01 ([ADR 0014](0014-gate-unico-e-ferramentas-fixadas.md)). **Implementado** no cartão de lints do D06: o L-AP5 do `gatelint` ([ADR 0024](0024-analisador-proprio-do-gate.md)) recusa, fora de `internal/domain` e dos testes dele, a expressão constante cujo tipo é de vocabulário e que não é a constante declarada em `domain`, como `domain.Effect("read")` ou o `"read"` passado onde se espera um `Effect`. **O que deixa passar:** o texto guardado numa `string` sem tipo (`if s == "read"`) e a conversão de uma variável `string` (`domain.Effect(s)`).
 
 **O que o devstack garante:** o `check` não muda arquivos, serviços nem pacotes do host. Os dados do banco ficam sob o contrato do projeto, que declara `doctor.read_only`.
 
@@ -59,10 +59,10 @@ O devstack segue o ciclo desejado → observado → plano → aplicar. Duas cois
 
 | O quê | Verificador | Situação |
 |---|---|---|
-| Toda ação `read` deixa o fake igual; toda ação que muda o fake declara outro efeito | teste de contrato no harness do `testkit` | não existe; o harness nasce no D06 e roda em cada provider do D13 em diante |
-| Vocabulário de `Effect` sem literal solto | lint de AP-5 | não existe; entra no cartão de lints com o D06 (D05-27) |
-| Valor zero de `Effect` recusado | teste de unidade | não existe; D06 (D05-38) |
-| `Observe` só com portas de leitura, em todo comando | o tipo da interface de provider | não existe; D06 (D05-37) |
+| Toda ação `read` deixa o fake igual; toda ação que muda o fake declara outro efeito | teste de contrato no harness do `testkit` | existe desde o D06 (`testkit.Contract`, passo 5); roda em cada provider do D13 em diante |
+| Vocabulário de `Effect` sem literal solto | L-AP5 do `gatelint`, nos passos "gatelint" do gate; testes com fixture que viola (1), que cumpre (0) e que quebra (2), e desligar a regra derruba o teste | existe (cartão de lints do D06) |
+| Valor zero de `Effect` recusado | testes de tabela de `domain` (`TestEffects` e `TestActionValidate`) | existe desde o D06 (D05-38) |
+| `Observe` só com portas de leitura, em todo comando | o tipo da interface de provider | existe desde o D06 (`internal/host/host_test.go`, `internal/provider/provider_test.go`) |
 | Estado do host igual antes e depois do `check` | A11: parte 1 (providers do M1), parte 2 (`step.check` e `doctor` no `bwrap`, sem `bwrap` sai 2) e parte 3 (`check --profile=prod` não roda código do projeto) | M1, M3 e M4 |
 | `destructive` não roda sozinho na retomada | A18 | M1 |
 | `bwrap` funciona no container do e2e | hello do D07 (sem `bwrap`, o hello falha) | D07 |
@@ -89,7 +89,7 @@ O devstack segue o ciclo desejado → observado → plano → aplicar. Duas cois
 
 ## Em aberto
 
-Os D05-36, 37 e 38 foram decididos pelo operador em 2026-12-15 e estão na Decisão, com "Ainda não implementado (D06)". Continuam em aberto:
+Os D05-36, 37 e 38 foram decididos pelo operador em 2026-12-15 e estão na Decisão, implementados no D06 na parte que cada um descreve. Continuam em aberto:
 
 1. **Opções do `bwrap` e do container (pendência do D04).** As flags exatas do `bwrap` e as opções do container e do host da CI (seccomp, AppArmor, com o perfil `bwrap-userns-restrict` do Ubuntu 26.04, e namespace de usuário) saem do experimento do D04, que ainda não rodou. Este ADR **só pode ser aceito com esse resultado**, escrito aqui. Recomendação: o D04 roda antes do aceite e entrega a linha de comando do `bwrap` que cumpre as propriedades da decisão 8, com um teste negativo de cada uma.
 2. **Como "`bwrap` usável" é decidido.** Opções: (a) rodar um comando trivial no `bwrap` com as mesmas opções antes do código do projeto; (b) só procurar o binário. Recomendação: (a). Custo: um processo a mais por `check`. Risco de (b): o binário existe e o AppArmor o bloqueia, e o erro vira falha do projeto em vez de 2.

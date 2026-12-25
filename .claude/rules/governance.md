@@ -21,6 +21,7 @@ Vale ao mexer nos workflows, no verificador de governança, no programa de assin
 | Não crie job com `id` ou `name:` `governance-verifier` ou `terms-verifier` fora do `governance.yml` | [0017](../../docs/adr/0017-governanca-protegida.md) |
 | Não use `gate` como `id` nem como palavra no `name:` de job, salvo no job `gate` do `ci.yml`; não calcule o `name:` de job com `${{ }}` | [0017](../../docs/adr/0017-governanca-protegida.md) |
 | Caminho de governança só entra com o head assinado por chave do `allowed_signers` da base | [0017](../../docs/adr/0017-governanca-protegida.md) |
+| `gatelint/` inteira é caminho de governança (`GOV_PATHS`): mudar um lint é mudar o gate | [0024](../../docs/adr/0024-analisador-proprio-do-gate.md) |
 | Não desligue controle (job, `if:`, `shell:`, `defaults:` ou `BASH_ENV` de workflow, `continue-on-error`, hook, passo do gate, `//nolint`, `shellcheck disable`, exclusão de lint) sem ADR novo | [0017](../../docs/adr/0017-governanca-protegida.md) |
 | `# shellcheck disable=` sem ADR só na forma `# shellcheck disable=<código> # <motivo>`, com um código da lista `scripts/governance/shellcheck-allowed.txt` (hoje só o `SC2329`) | [0017](../../docs/adr/0017-governanca-protegida.md) |
 | Mantenha o `gate.sh` na forma que o `gate-steps.awk` lê: passo é `run_step <nome>` no começo da linha; um nome que some é passo perdido; o resto do `gate.sh` fica com a revisão do operador | [0017](../../docs/adr/0017-governanca-protegida.md) |

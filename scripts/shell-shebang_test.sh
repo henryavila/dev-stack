@@ -99,6 +99,33 @@ expect_code 1 'echo oi\n' "sem shebang"
 expect_code 1 '' "arquivo vazio"
 expect_code 1 '\000\001ELF#!/bin/bash' "binário"
 
+# Com SIGPIPE ignorado, como na CI, o leitor do shebang não pode fechar o
+# pipe antes de o `tr` terminar. Arquivo com mais de 8.192 bytes e shebang,
+# repetido em paralelo para a corrida aparecer em até 5 segundos.
+case_sigpipe() {
+  local f out r i
+  f="$DIR/grande"
+  printf '#!/bin/bash\n%8192s\n' '' > "$f"
+  trap '' PIPE
+  out="$(
+    for ((r = 0; r < 20; r++)); do
+      for ((i = 0; i < 50; i++)); do
+        (shell_shebang "$f" || echo "falha inesperada (código $?)") &
+      done
+      wait
+    done 2>&1
+  )"
+  trap - PIPE
+  if [[ -z "$out" ]]; then
+    echo "ok shebang em arquivo grande não escreve no stderr com SIGPIPE ignorado"
+  else
+    echo "FAIL shebang em arquivo grande com SIGPIPE ignorado: $out"
+    FAILED=$((FAILED + 1))
+  fi
+}
+
+case_sigpipe
+
 # Symlink e arquivo que não existe não são medidos (1); arquivo que não pode
 # ser lido é 2 (F5).
 # Confere o código de shell_shebang num caminho já preparado.

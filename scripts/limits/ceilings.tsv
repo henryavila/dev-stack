@@ -1,0 +1,25 @@
+# Teto por pacote do scripts/check-limits.sh: a tabela do ADR 0002 (D05-30)
+# e a linha do gatelint, do ADR 0024 (item 5), fora do núcleo. Mudar um
+# número pede ADR (ADR 0015). Conta-se a linha dos .go do pacote, sem
+# _test.go e sem gerado, como no teto do núcleo.
+# Campos separados por um TAB: pacote, teto, teto de cada subpacote (ou -) e
+# o ADR do número (quatro dígitos). Pacote é a pasta exata, relativa à raiz
+# (árvore fechada, D05-28): o pai, o subpacote e testdata/ não somam. Com /*
+# no fim, a linha soma os subpacotes diretos (não a raiz, o neto, testdata/
+# nem pasta que começa por _ ou ., que o Go não trata como pacote), e o
+# terceiro campo, se não for -, confere cada um. Linha vazia e linha que
+# começa por # são ignoradas; qualquer outra fora do formato, pacote
+# repetido ou tabela sem linha fazem o check-limits sair 2.
+internal/domain	700	-	0002
+internal/config	1400	-	0002
+internal/resolve	900	-	0002
+internal/plan	700	-	0002
+internal/state	900	-	0002
+internal/host	250	-	0002
+internal/host/real	800	-	0002
+internal/provider	150	-	0002
+internal/provider/*	4500	700	0002
+internal/platform/*	2000	-	0002
+internal/app	1300	-	0002
+internal/ui/*	600	-	0002
+gatelint	1500	-	0024

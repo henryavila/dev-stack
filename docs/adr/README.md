@@ -7,7 +7,7 @@ Registro das decisões de arquitetura e de processo da devstack. Cada ADR vale s
 - **Status:** `Proposto` pode ser editado; `Aceito` é imutável. Uma decisão nova sobre o mesmo assunto ganha um ADR novo, que diz qual substitui (`.claude/rules/keeping-rules-current.md`).
 - **Aceite:** só o operador aceita, trocando o status na mesma mudança que resolve os itens "Em aberto" do ADR.
 - **Regra por caminho:** cada ADR tem pelo menos uma regra em `.claude/rules/` que aponta para ele e carrega quando o agente mexe no código afetado.
-- **Numeração:** os números 0001 a 0013 são os que o escopo cita ("ADR 3", "ADR 10"); 0014 a 0021 registram o gate e a governança que já existiam; 0022 é a tabela de decisões por padrão.
+- **Numeração:** os números 0001 a 0013 são os que o escopo cita ("ADR 3", "ADR 10"); 0014 a 0021 registram o gate e a governança que já existiam; 0022 é a tabela de decisões por padrão; 0023 e 0024 são do D06 (as assinaturas Go e o analisador próprio do gate).
 
 ## Índice
 
@@ -35,3 +35,5 @@ Registro das decisões de arquitetura e de processo da devstack. Cada ADR vale s
 | [0020](0020-nao-objetivos-e-sinais.md) | Não-objetivos e sinais | Proposto | `gate` |
 | [0021](0021-modos-de-script-e-auxiliares-do-gate.md) | Modos de script e auxiliares do gate | Proposto | `gate` |
 | [0022](0022-decisoes-por-padrao-do-produto.md) | Decisões por padrão do produto | Aceito (coluna Decisão) | — |
+| [0023](0023-esqueleto-do-d06-assinaturas-go.md) | Esqueleto do D06: assinaturas Go | Proposto | `architecture`, `providers`, `output` |
+| [0024](0024-analisador-proprio-do-gate.md) | Analisador próprio do gate | Proposto | `gate` |

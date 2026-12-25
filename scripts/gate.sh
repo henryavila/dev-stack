@@ -26,7 +26,7 @@ unset DEVSTACK_HOOK_INDEX
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 root="$(cd -- "$script_dir/.." && pwd -P)"
 tools="$root/.tools/bin"
-CHECKS=(check-terms.sh check-limits.sh check-coverage.sh check-nongoals.sh)
+CHECKS=(check-terms.sh check-limits.sh check-coverage.sh check-nongoals.sh check-shell-lints.sh)
 GOOSES=(linux darwin windows)
 PACKAGES="$script_dir/gate-packages.txt"
 
@@ -45,10 +45,11 @@ err() {
   printf 'gate: erro: %s\n' "$1" >&2
 }
 
-# O passo "pacotes permitidos" mora em scripts/gate/packages.sh, e o
+# O passo "pacotes permitidos" mora em scripts/gate/packages.sh, os passos
+# "módulos Go" e do gatelint em scripts/gate/gatelint.sh (ADR 0024), e o
 # reconhecimento do shell pelo shebang, comum com o check-limits.sh, em
 # scripts/shell/shebang.sh (ADR 0021). Sem eles, nada é verificado.
-for lib in gate/packages.sh shell/shebang.sh; do
+for lib in gate/packages.sh gate/gatelint.sh shell/shebang.sh; do
   if [[ ! -f "$script_dir/$lib" ]]; then
     err "auxiliar ausente: scripts/$lib; nada foi verificado"
     exit 2
@@ -322,14 +323,18 @@ main() {
   # go env, go.work ou GOOS do chamador mudariam o que é verificado.
   unset GOOS GOARCH
   export PATH="$tools:$PATH" GOTOOLCHAIN=local GOFLAGS='' GOENV=off GOWORK=off
+  trap gatelint_cleanup EXIT
 
+  prepare_go
+  # Antes dos verificadores: o check-nongoals roda o go list com GOPROXY=off
+  # e precisa dos módulos no cache (ADR 0024, item 7).
+  run_step "módulos Go" modules_step
   checks
   load_tracked
   load_links || tracked_status=2
   load_packages "$PACKAGES"
   run_step shellcheck shellcheck_step
   test_steps
-  prepare_go
   run_step "pacotes permitidos" packages_step "$root" "$tracked_status" "$go_status" \
     "${go_files[@]}"
   run_step "arquivos Go fora do build" orphans_step
@@ -340,6 +345,10 @@ main() {
   run_step "go test" go_step "" go test ./...
   for goos in "${GOOSES[@]}"; do
     run_step "golangci-lint ($goos)" lint_step "$goos"
+  done
+  run_step "gatelint (compilação)" gatelint_build_step
+  for goos in "${GOOSES[@]}"; do
+    run_step "gatelint ($goos)" gatelint_step "$goos"
   done
   summary || final=$?
   exit "$final"

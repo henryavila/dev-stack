@@ -11,7 +11,7 @@ A primeira plataforma a provar é o WSL, mas o `wsl` não é um sistema à parte
 ## Decisão
 
 **Porta.** `Platform` é uma porta de `internal/host` (só interface). Os adaptadores ficam em `internal/platform/{linux,wsl,macos}` e implementam essa porta. O `cmd/devstack` escolhe o adaptador e o injeta; providers e `app` falam só com a porta.
-- **Porta mínima no D06** (decidido pelo operador em 2026-12-15, D05-104, tamanho da porta `Platform`): a porta nasce no D06 só com o que o hello do D07 usa e cresce por ADR, quando um provider pede uma área nova. A lista abaixo é o que os adaptadores cobrem ao fim, não a assinatura do D06. **Ainda não implementado (D06).**
+- **Porta mínima, com o primeiro adaptador** (decidido pelo operador em 2026-12-15, D05-104, tamanho da porta `Platform`; o momento mudou no mesmo dia pela escolha 6 do [ADR 0023](0023-esqueleto-do-d06-assinaturas-go.md)): a porta e o vocabulário de plataforma nascem com o primeiro adaptador (D12 e D14), por ADR, só com o que ele usa, e crescem por ADR quando um provider pede uma área nova. O D06 não tem nenhum dos dois, porque o hello do D07 não os usa e uma porta sem consumidor é o AP-7. A lista abaixo é o que os adaptadores cobrem ao fim.
 
 **O que um adaptador cobre:**
 1. pacotes do sistema;
@@ -34,8 +34,12 @@ A primeira plataforma a provar é o WSL, mas o `wsl` não é um sistema à parte
 - Linux nativo como plataforma de desenvolvimento (CA nos navegadores, hosts e firewall locais) e o Mac completo ficam para depois. São não-objetivos até lá (`docs/SPEC.md`).
 - **Partes Windows do `wsl`** (entregues no D14, a partir do comportamento do `machine/`, com nomes próprios da devstack): tarefa SYSTEM com SHA e heartbeat, com script e hash numa pasta que só o administrador escreve; hosts limitado a `.test`; CA no Root do Windows; firewall e `.wslconfig`; binfmt do WSLInterop e caminho absoluto do `powershell.exe`.
 - **Isolamento:** nenhum código fora de `internal/platform/` testa o nome da plataforma nem escreve um caminho absoluto do sistema. Units do systemd, launchd e caminhos do sistema nunca aparecem no modelo de recursos (ADR 0001).
-- **Lints de plataforma e de caminho absoluto** (decidido pelo operador em 2026-12-15, D05-27): os dois ficam proibidos fora de `internal/platform/`. Fora dessa pasta, o lint recusa comparação com `runtime.GOOS` ou com o nome de uma plataforma, e string literal com caminho absoluto do sistema (`/etc`, `/usr`, `/var`, `/run`, `/lib`, `/opt`). Os lints entram num cartão de gate próprio, com fixtures negativas, na mesma leva do D06, junto com os outros lints do D01 ([ADR 0014](0014-gate-unico-e-ferramentas-fixadas.md)). **Ainda não implementado:** até esse cartão, o isolamento depende só de revisão.
-  - **Exceção do lint de plataforma** (decidido pelo operador em 2026-12-15, D05-99, exceções de AP-2 e de plataforma): build constraint (`//go:build linux`) e o sufixo `_linux.go` no nome do arquivo são aceitos fora de `internal/platform/` só em `internal/host/real`, que vai precisar deles para encerrar a árvore de processos (D05-69, ADR 0010). A exceção do AP-2 está no [ADR 0002](0002-dependencias-nucleo-e-teto-por-pacote.md).
+- **Lints de plataforma e de caminho absoluto** (decidido pelo operador em 2026-12-15, D05-27): os dois ficam proibidos fora de `internal/platform/`. Fora dessa pasta, o lint recusa comparação com `runtime.GOOS` ou com o nome de uma plataforma, e string literal com caminho absoluto do sistema (`/etc`, `/usr`, `/var`, `/run`, `/lib`, `/opt`). Os lints entram num cartão de gate próprio, com fixtures negativas, na mesma leva do D06, junto com os outros lints do D01 ([ADR 0014](0014-gate-unico-e-ferramentas-fixadas.md)). **Implementado** no cartão de lints do D06, no `gatelint` ([ADR 0024](0024-analisador-proprio-do-gate.md)), em `.go` de produção, e em teste onde o subitem diz:
+  - L-PLAT (a), também em teste: comparação ou `case` com `runtime.GOOS` ou com um literal de nome de plataforma (`linux`, `darwin`, `windows`, `wsl`, `macos`), fora de `internal/platform/` e do `gatelint`, que guarda os nomes. O valor do vocabulário de plataforma ainda não é visto: o vocabulário nasce com o primeiro adaptador (D12 e D14), e o lint ganha esse caso no mesmo cartão;
+  - L-PLAT (b), também em teste: build constraint com GOOS e sufixo de GOOS no nome do arquivo, fora de `internal/platform/` e de `internal/host/real` (a exceção abaixo);
+  - L-ABS: literal de texto que começa por `/etc`, `/usr`, `/var`, `/run`, `/lib` ou `/opt`, seguido de `/` ou do fim, fora de `internal/platform/` e do `gatelint`, que guarda os prefixos.
+  - **O que deixam passar:** o nome de plataforma montado em tempo de execução ou passado a uma função em vez de comparado (`strings.EqualFold(runtime.GOOS, "linux")`), e o caminho montado aos pedaços (`"/e" + "tc"`) ou num teste.
+  - **Exceção do lint de plataforma** (decidido pelo operador em 2026-12-15, D05-99, exceções de AP-2 e de plataforma): build constraint (`//go:build linux`) e o sufixo `_linux.go` no nome do arquivo são aceitos fora de `internal/platform/` só em `internal/host/real`, que vai precisar deles para encerrar a árvore de processos (D05-69, ADR 0010). A exceção do AP-2 está no [ADR 0002](0002-dependencias-nucleo-e-teto-por-pacote.md). **Implementado** no L-PLAT (b).
 - Um adaptador não importa outro adaptador nem um provider; um provider não importa um adaptador ([ADR 0002](0002-dependencias-nucleo-e-teto-por-pacote.md)).
 
 ## Como é verificado
@@ -43,8 +47,8 @@ A primeira plataforma a provar é o WSL, mas o `wsl` não é um sistema à parte
 | O quê | Verificador | Situação |
 |---|---|---|
 | Adaptador isolado de providers e de outros adaptadores | `depguard` (regra `adapters`) e `scripts/depguard_test.sh` | existe |
-| Nome de plataforma fora de `platform/` | lint de plataforma | não existe; entra no cartão de lints com o D06 (D05-27) |
-| Caminho absoluto fora de `platform/` | lint de caminho absoluto | não existe; entra no cartão de lints com o D06 (D05-27) |
+| Nome de plataforma fora de `platform/` | L-PLAT do `gatelint`, nos passos "gatelint" do gate (um por GOOS); testes com fixture que viola (1), que cumpre (0) e que quebra (2), e desligar cada parte ou exceção derruba o teste | existe (cartão de lints do D06), sem o valor do vocabulário de plataforma, que nasce no D12 e no D14 |
+| Caminho absoluto fora de `platform/` | L-ABS do `gatelint`, nos passos "gatelint" do gate; testes como os do L-PLAT | existe (cartão de lints do D06) |
 | Adaptador igual ao real | contrato fake × real (ADR 0012): `linux` no container, partes Windows na VM do e2e WSL | nasce no D07, D11 e D14 |
 | `macos` não suportado | teste de unidade do adaptador | não existe; nenhum cartão o nomeia (recomendação: D14, com os outros adaptadores) |
 | WSL detectado sem interop; partes Windows saem 2 sem interop (D05-65) | teste do adaptador `wsl` e da escolha no `cmd` | não existe; D14 |

@@ -18,7 +18,8 @@ Este ADR registra, depois do fato, o gate que já está na `main`.
 
 | Passo | O que faz |
 |---|---|
-| `check-terms`, `check-limits`, `check-coverage`, `check-nongoals` | os verificadores de `scripts/` (ADRs 0016, 0015 e 0020) |
+| módulos Go | o `go.mod` e o `go.sum` estão completos e sem sobra: baixa os módulos do `go.mod` e os dos testes das dependências numa cópia do `go.mod` em `mktemp -d` (`go mod download -modfile ... all`) e roda `go mod tidy -diff` com `GOPROXY=off`; diferença é achado (1), falha de rede, de proxy ou do banco de somas é 2. Vem antes dos verificadores, porque o `check-nongoals` roda o `go list` com `GOPROXY=off` ([ADR 0024](0024-analisador-proprio-do-gate.md), item 7). O código mora em `scripts/gate/gatelint.sh`, biblioteca que o `gate.sh` carrega por `source`; sem ela, o gate sai 2 sem verificar nada (ADR 0021) |
+| `check-terms`, `check-limits`, `check-coverage`, `check-nongoals`, `check-shell-lints` | os verificadores de `scripts/` (ADRs 0016, 0015, 0020 e 0024; o `check-shell-lints` traz os lints de shell do D01, abaixo) |
 | `shellcheck` | com `--norc`, sobre todo `.sh` rastreado, todo `scripts/hooks/*` e todo arquivo que o `shell_shebang` de `scripts/shell/shebang.sh` reconhece como shell (a lista fechada do ADR 0015; o `check-limits` usa a mesma função). `.ps1`, `.psm1` e `.psd1` são PowerShell pela extensão e não vão ao shellcheck, qualquer que seja o shebang. Arquivo rastreado que não pode ser lido, ou cujo `env` tem opção desconhecida, deixa o passo em 2. Sem a biblioteca, o gate sai 2 sem verificar nada (ADR 0021) |
 | testes fora da raiz de `scripts/` | todo `*_test.sh` rastreado numa subpasta de `scripts/`, que nunca rodaria, é achado, com a mensagem de que o teste mora na raiz (ADR 0021, D05-24) |
 | testes de scripts | cada `scripts/*_test.sh` da raiz de `scripts/` |
@@ -27,6 +28,8 @@ Este ADR registra, depois do fato, o gate que já está na `main`.
 | `go vet` | para GOOS `linux`, `darwin` e `windows` |
 | `go test ./...` | só no sistema nativo |
 | `golangci-lint run` | com `.golangci.yml`, para GOOS `linux`, `darwin` e `windows` |
+| `gatelint` (compilação) | `go build` do `gatelint` com o GOOS nativo numa pasta de `mktemp -d`, apagada no fim; falha é 2 ([ADR 0024](0024-analisador-proprio-do-gate.md), item 8) |
+| `gatelint` | o analisador próprio do gate sobre `./...`, para GOOS `linux`, `darwin` e `windows`; 0 e 1 passam, o resto vira 2 (ADR 0024, itens 9 a 11) |
 
 **Códigos de saída.** Cada passo sai 0 (passou), 1 (achou violação) ou outro código (incompleto). O gate sai 2 se algum passo saiu com código fora de 0 e 1, ou se faltou verificador, ferramenta, `go.mod` ou `.golangci.yml`; senão 1 se algum achou violação; senão 0. Fora da raiz de um repositório git, sai 2 sem verificar nada. O gate não escreve no repositório.
 
@@ -54,7 +57,7 @@ O `scripts/tools.sh` baixa para `.tools/` (fora do git) e confere o SHA-256 de c
 - Todos entram num cartão de gate próprio, com fixtures negativas, na mesma leva do D06.
 - Plataforma e caminho absoluto ficam proibidos fora de `internal/platform/` ([ADR 0009](0009-contrato-de-plataforma.md)).
 - O segredo é vigiado por um analisador próprio, não pelo `forbidigo` ([ADR 0004](0004-tipo-secret.md)).
-- **Ainda não implementado:** nenhum deles está hoje no `.golangci.yml` nem em `scripts/`.
+- **Implementado** no cartão de lints do D06 ([ADR 0024](0024-analisador-proprio-do-gate.md)): os de Go são os lints do `gatelint` (L-AP2a, L-AP2b, L-PORT, L-CGO, L-AP5, L-SEC, L-PLAT, L-ABS, L-AP14, L-AP13 e L-TXT), nos passos "gatelint"; a pureza (D05-29) é regra do `depguard`; os de shell (L-EVAL, L-GREPQ, L-TXT e L-AP13 de shell) são do `scripts/check-shell-lints.sh`. O caminho de outro repositório fica de fora até ter definição ([ADR 0012](0012-estrategia-de-testes.md), D05-101). O `gatelint` sai 2 quando falta o tipo `Secret` com o método `Reveal` em `internal/domain` (falha fechada, ADR 0024, item 11).
 
 **O que a CI pede do runner** (decidido pelo operador em 2026-12-15, D05-82, no [ADR 0019](0019-distro-dos-agentes.md)). Os testes de `scripts/` incluem a suíte do ambiente da distro dos agentes, que precisa de user namespace sem privilégio e de `binfmt_misc` por namespace. A imagem do runner traz `kernel.apparmor_restrict_unprivileged_userns=1`, que barra os dois, e o gate da CI dava 1 em quatro casos dessa suíte. Antes do gate, o passo `bash scripts/ci-userns.sh`:
 - grava `kernel.apparmor_restrict_unprivileged_userns=0` com `sudo -n sysctl -w`, se a chave existe e não está em 0, e relê o valor; `sysctl` ausente, chave ausente, gravação recusada ou sem efeito só avisam;
@@ -73,7 +76,8 @@ O passo não recebe segredo e não muda o `runs-on` nem o `permissions: contents
 - `scripts/gate-packages_test.sh` e `scripts/gate-packages-grafo_test.sh`: pacotes permitidos (pacote exato, symlink, formato da lista e auxiliar ausente; grafo do `go list`; ADR 0002).
 - `scripts/gate-go_test.sh`: `funlen`, `nolintlint`, `dupl`, `depguard`, gerado, `GOFLAGS`, `GOENV` e `go.work` do chamador ignorados, os três GOOS, `.go` fora do build, `go.mod` e `.golangci.yml` ausentes, `go list` que falha, sem teto de achados.
 - `scripts/tools_test.sh` (hash errado, cache adulterado, plataforma, link quebrado), `scripts/tools-declaracao_test.sh` (declaração incompleta ou inválida, sem nenhum efeito; os dois carregam `scripts/tools_testlib.sh`) e `scripts/hooks_test.sh` (os hooks chamam o gate sem argumento e sem `GIT_DIR` nem `GIT_INDEX_FILE`).
-- Os lints do D01 que faltam ainda não têm verificador; cada um chega com fixture negativa no cartão de lints com o D06 (D05-27).
+- Os lints do D01 (D05-27): os testes do `gatelint` (fixtures em `t.TempDir()`, cada lint com o caso que viola, 1, o que cumpre, 0, e o que quebra, 2, e o `main` com os três códigos, o pacote `.test` fora, a deduplicação e a falha fechada sem `Secret`), o `scripts/check-shell-lints_test.sh` e o `scripts/depguard_test.sh`; desligar cada regra derruba o teste dela.
+- `scripts/gate-gatelint_test.sh`: os passos "módulos Go" e "gatelint", sem rede (proxy de arquivo em `scripts/gate/testdata/modproxy`, `GOSUMDB=off` e `GOMODCACHE` próprio): `go.mod` e `go.sum` completos dão 0, `go.sum` sem a linha `h1` ou ausente e `require` sobrando dão 1, cache e proxy vazios dão 2, e em todos a árvore e o `TMPDIR` ficam como estavam; o `gatelint` recebe o GOOS de cada passo, 0 e 1 passam, outro código vira 2, e o que não compila dá 2 na compilação e nos três passos.
 - `scripts/ci-userns_test.sh`: o `ci-userns.sh` com `sudo`, `sysctl` e `unshare` falsos no `PATH` (chave em 1, em 0 e ausente; `sysctl` ausente; gravação recusada ou sem efeito na releitura; cada sonda que falha; argumento) e com o `unshare` real.
 - `scripts/ci-userns-step_test.sh`: lê o `ci.yml` como texto, sem parser YAML. Job é chave de dois espaços sob `jobs:`; passo é item `- ` sob o `steps:` do job. A coluna das chaves é a do primeiro caractere depois do `- ` (em `-   run: x`, a do `r`): contam a chave da linha do item e as das linhas seguintes nessa coluna, e linha mais funda (sob `with:`, por exemplo) não é do passo. Chave é texto que casa com `^[A-Za-z0-9_-]+:`; linha do passo que não casa (`"if"` entre aspas, a merge key `<<: *x`, linha entre o `- ` e a coluna das chaves) conta como chave desconhecida. O comando é um `run:` de uma linha. Confere que o passo do `ci-userns.sh` está no job `gate`, antes do `gate.sh --ci`, só com as chaves `run` e `name`, e recusa as mutações: passo removido, depois do gate, em outro job antes do `gate`; com `if:`, `continue-on-error:` ou `working-directory:`, também entre aspas; com `<<:`; `-   run:` com `if:` na coluna das chaves; e `run:` sob o `with:` de outra action. Passo em fluxo ou `run: |` não é lido, e o caso falha fechado.
 - Que o `sysctl` grava de verdade no runner e que as sondas passam lá, só a CI prova.
@@ -88,6 +92,7 @@ O passo não recebe segredo e não muda o `runs-on` nem o `permissions: contents
 - O gate roda todos os passos sempre: fica lento à medida que os testes de scripts crescem.
 - A CI depende de `sudo` sem senha no runner, que os runners hospedados do GitHub dão. Num runner sem ele, ou com outra restrição de user namespace, o passo do `ci-userns.sh` falha antes do gate e diz o motivo.
 - O cartão de lints é um cartão a mais no M0, mas o código Go do D06 nasce já sob os lints.
+- O gate passa a depender de um módulo de fora (`golang.org/x/tools`): a primeira execução numa máquina precisa de rede para baixá-lo, e sem rede o passo "módulos Go" sai 2 ([ADR 0024](0024-analisador-proprio-do-gate.md)).
 - Com a imagem fixada (D05-19), a CI só muda de resultado por commit; em troca, a imagem envelhece até alguém trocá-la num PR.
 
 ## Alternativas descartadas

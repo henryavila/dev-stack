@@ -24,8 +24,8 @@ Os dois lados precisam de um contrato que não dependa de onde os arquivos estã
 - O projeto chama o binário `devstack` pelo PATH, nunca um caminho do repositório da devstack nem do estado do host.
 - O preflight de prod é `devstack check --project . --profile=prod` (decisão 8). Só leitura; nunca roda código do projeto.
 - A saída `--json` é o schema 1 e os códigos de saída são 0, 1 e 2 (2 = incompleto, "não verificado"), ambos do ADR 0006. Schema 1 é API versionada.
-- **`devstack version --json` também é API estável** (decidido pelo operador em 2026-12-15, D05-43), com o schema 1. O hello do D07 o usa. **Ainda não implementado (D06):** nasce no `cmd` mínimo.
-- **De onde vem a versão** (decidido pelo operador em 2026-12-15, D05-102): de `runtime/debug.ReadBuildInfo`, com a versão do módulo principal e o `vcs.revision`, que são o que o item do `version` traz. Não há variável injetada por `-ldflags -X`, que seria variável de pacote mutável (AP-2, [ADR 0002](0002-dependencias-nucleo-e-teto-por-pacote.md)). **Ainda não implementado (D06).**
+- **`devstack version --json` também é API estável** (decidido pelo operador em 2026-12-15, D05-43), com o schema 1. O hello do D07 o usa. **Implementado no D06:** `devstack version --json` em `cmd/devstack`, com o item de `app.Version`; conferido por `TestBinarioReal` e `TestRunJSON`.
+- **De onde vem a versão** (decidido pelo operador em 2026-12-15, D05-102): de `runtime/debug.ReadBuildInfo`, com a versão do módulo principal e o `vcs.revision`, que são o que o item do `version` traz. Não há variável injetada por `-ldflags -X`, que seria variável de pacote mutável (AP-2, [ADR 0002](0002-dependencias-nucleo-e-teto-por-pacote.md)). **Implementado no D06:** `buildInfo()` em `cmd/devstack` lê `debug.ReadBuildInfo`; sem informação de build, o item sai `unverified` e o comando sai 2 (`TestVersion`).
 
 **Chamada de volta.** O devstack roda o comando da seção `[doctor]` do projeto, que emite schema 1, e valida a saída. No `check` de desenvolvimento, o `doctor` do projeto só roda com `doctor.read_only = true` e dentro do `bwrap` (ADR 0003). Em prod, nunca roda.
 
@@ -48,7 +48,7 @@ Os dois lados precisam de um contrato que não dependa de onde os arquivos estã
 - **`ensure` concorrente:** a prova A13, item 3 (M3).
 - **Help gerado:** o passo da CI que compara o help ainda não existe; nasce no D12, com a CLI.
 - **Saída `--json`:** testes golden contra o schema 1, no D12 e no D33.
-- **`version --json`** (D05-43, D05-102): teste do `cmd` mínimo no D06 e o hello do D07.
+- **`version --json`** (D05-43, D05-102): teste do binário real do `cmd` (`TestBinarioReal`), desde o D06, e o hello do D07.
 
 ## Consequências
 

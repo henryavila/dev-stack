@@ -21,7 +21,7 @@ A devstack precisa de um modelo único, em que todo recurso do host passa pelo m
 
 **Tipos de domínio.** `internal/domain` define, puros e sem IO: `Requirement`, `Resource`, `State`, `Action` (com `Effect`), `Plan`, `Secret` (ADR 0004) e `Event`.
 
-**Pureza de `plan`, `resolve` e `domain`** (decidido pelo operador em 2026-12-15, D05-29): uma regra do `depguard` nega a esses três pacotes a biblioteca padrão com IO (`os`, `os/exec`, `os/signal`, `net`, `net/http`, `syscall`, `io/ioutil`), com fixture no `scripts/depguard_test.sh`. A lista é de pacotes negados: um pacote de IO esquecido nela passa. **Ainda não implementado (D06):** entra no cartão de lints do D06 (D05-27); até lá, `os/exec` em `plan` dá 0 achados.
+**Pureza de `plan`, `resolve` e `domain`** (decidido pelo operador em 2026-12-15, D05-29): uma regra do `depguard` nega a esses três pacotes a biblioteca padrão com IO (`os`, `os/exec`, `os/signal`, `net`, `net/http`, `syscall`, `io/ioutil`, mais as entradas que a regra 4 do [ADR 0023](0023-esqueleto-do-d06-assinaturas-go.md) acrescenta, decididas pelo operador em 2026-12-15), com fixture no `scripts/depguard_test.sh`. A lista é de pacotes negados: um pacote de IO esquecido nela passa. **Implementado** no cartão de lints do D06 (D05-27): a regra `purity` do `.golangci.yml` vale para os arquivos que não são teste desses três pacotes, e a regra `ports`, com a mesma lista, para `internal/provider/**` e `internal/platform/**`, inclusive teste (regra 6 do ADR 0023). Cada entrada casa o caminho exato (`os$`), e só as árvores de IO vêm com barra (`net/http/`). **O que deixa passar** ([ADR 0024](0024-analisador-proprio-do-gate.md)): a lista não tem `fmt`, `log` nem `log/slog`, e `fmt.Println`, `log.Printf` e `slog.Info` nesses pacotes ficam com a revisão (fechar isso é um lint novo, por ADR); um pacote de IO fora da lista passa, e com ele `unsafe` e `reflect`.
 
 **Pacotes.** A árvore de partida de `internal/` está abaixo. As regras de importação estão no [ADR 0002](0002-dependencias-nucleo-e-teto-por-pacote.md).
 - Pacote de topo novo pede ADR.
@@ -37,7 +37,7 @@ A devstack precisa de um modelo único, em que todo recurso do host passa pelo m
 | `internal/plan` | desejado × observado → ações com efeito (puro) |
 | `internal/state` | dono único do estado do host, do registry e do journal (ADR 0008) |
 | `internal/provider` | interfaces na raiz; um subpacote por tipo de recurso |
-| `internal/host` | portas, só interfaces: `Exec` (com timeout), `FS`, `Clock`, `Lock`, `Platform` |
+| `internal/host` | portas: interfaces e os tipos de valor das assinaturas delas, sem implementação nem IO ([ADR 0023](0023-esqueleto-do-d06-assinaturas-go.md), escolha 4): `Exec` (com timeout), `FS`, `Clock`, `Lock`, `Platform` |
 | `internal/host/real` | implementação real das portas |
 | `internal/platform/{linux,wsl,macos}` | adaptadores de plataforma ([ADR 0009](0009-contrato-de-plataforma.md)) |
 | `internal/app` | casos de uso: `validate`, `install`, `check`, `remove`, `doctor`, `ensure`, `step`, `vault`, `identity`, `project`, `profile`, `files`, `version` |
@@ -65,15 +65,15 @@ A devstack precisa de um modelo único, em que todo recurso do host passa pelo m
 - Units do systemd, launchd e caminhos do sistema são detalhe do adaptador de plataforma, nunca do modelo.
 - **Catálogo declarativo, com drivers em Go:** pacote apt; release do GitHub com SHA; ferramenta do mise; serviço do sistema e de usuário; arquivo. Hook bash só onde não há driver (ADR 0005).
 - Remoção por provider: [ADR 0010](0010-execucao-install-remove-ensure.md).
-- **Tipo ↔ provider conferido** (decidido pelo operador em 2026-12-15, D05-35): o harness de contrato do `testkit`, que já lista os providers registrados para a regra de remoção, compara essa lista com a enumeração de tipos de `domain` e falha na diferença, tipo sem provider ou provider sem tipo. A lista chega ao `testkit` pelo pacote que compõe o registro ([ADR 0012](0012-estrategia-de-testes.md), D05-106). **Ainda não implementado (D06):** nasce com o harness.
+- **Tipo ↔ provider conferido** (decidido pelo operador em 2026-12-15, D05-35): o harness de contrato do `testkit`, que já lista os providers registrados para a regra de remoção, compara essa lista com a enumeração de tipos de `domain` e falha na diferença, tipo sem provider ou provider sem tipo, salvo os tipos da lista `pending` do teste de contrato, que só encolhe: tipo pendente que ganha provider falha até sair dela ([ADR 0023](0023-esqueleto-do-d06-assinaturas-go.md), escolha 3, decidida pelo operador em 2026-12-15). A lista chega ao `testkit` pelo pacote que compõe o registro ([ADR 0012](0012-estrategia-de-testes.md), D05-106). **Implementado no D06:** o passo 1 do `testkit.Contract`, com a `pending()` de `cmd/devstack/contract_test.go`, que lista os dez tipos no D06; conferido por `TestTipos`.
 
 ## Como é verificado
 
 - **Pacotes:** o passo "pacotes permitidos" do `scripts/gate.sh` recusa pacote que não é exatamente uma linha de `scripts/gate-packages.txt`, de topo ou subpacote: um `internal/provider/phpfpm`, um `internal/provider/tool/sub` ou qualquer pacote com pasta no repositório que o grafo do `go list` alcança (inclusive um módulo aninhado em `testdata/` ligado por `replace`) é achado (código 1), e também todo symlink rastreado sob `internal/` ou `cmd/`. Existe. Os casos estão em `scripts/gate-packages_test.sh` e `scripts/gate-packages-grafo_test.sh`; o detalhe fica no ADR 0002.
 - **Importações:** `depguard`, pelo [ADR 0002](0002-dependencias-nucleo-e-teto-por-pacote.md). Existe.
-- **Plano puro:** não há verificador hoje. O `depguard` limita `plan` e `resolve` a importar `domain` dentro do módulo, mas a biblioteca padrão com IO passa (`os/exec` em `plan` dá 0 achados). A regra que a nega entra no cartão de lints do D06 (D05-29). A cobertura ≥ 90% de `plan`, `resolve` e `config` (`scripts/check-coverage.sh`) mede teste, não pureza.
-- **Tipo ↔ provider um para um:** não há verificador hoje; nasce com o harness de contrato do D06 (D05-35).
-- **Efeito declarado:** teste de contrato do ADR 0003, no harness do `testkit` (D06).
+- **Plano puro:** regras `purity` e `ports` do `depguard` (D05-29). Existe. O `scripts/depguard_test.sh` prova que `os`, `os/user`, `os/exec`, `net/http/httptest` e `net/rpc/jsonrpc` em `domain`, `plan` e `resolve` são achado, que `os`, `os/exec` e `syscall` num provider e num adaptador de `platform`, inclusive em teste, também são, e que `net/url` e `os` num teste de `plan` passam (casamento exato). A cobertura ≥ 90% de `plan`, `resolve` e `config` (`scripts/check-coverage.sh`) mede teste, não pureza.
+- **Tipo ↔ provider um para um:** passo 1 do harness do `testkit` (`TestTipos`), desde o D06 (D05-35).
+- **Efeito declarado:** passo 5 do harness do `testkit` (`TestEfeitos`), desde o D06.
 
 ## Consequências
 
@@ -94,4 +94,4 @@ A devstack precisa de um modelo único, em que todo recurso do host passa pelo m
 
 ## Em aberto
 
-Nenhum item. Os dois que havia (D05-29, pureza de `plan`, `resolve` e `domain`, e D05-35, tipo ↔ provider) foram decididos pelo operador em 2026-12-15 e estão na Decisão, com "Ainda não implementado (D06)". O aceite deste ADR é do operador.
+Nenhum item. Os dois que havia (D05-29, pureza de `plan`, `resolve` e `domain`, e D05-35, tipo ↔ provider) foram decididos pelo operador em 2026-12-15 e estão na Decisão, implementados no D06. O aceite deste ADR é do operador.

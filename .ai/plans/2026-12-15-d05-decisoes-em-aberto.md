@@ -71,7 +71,7 @@ Em todos, o operador escolheu a recomendação. Cada decisão está registrada n
 | D05-42 | [0006](../../docs/adr/0006-saida-schema-1-e-codigos-de-saida.md) | JSON Schema da saída gerado das structs de `ui/cli`, publicado em `docs/` e conferido na CI. | D06, cartão da saída (ADR 0006) |
 | D05-43 | [0011](../../docs/adr/0011-cli-publica-como-api.md) | `devstack version --json` entra na API estável, com o schema 1. | D06, cartão do `cmd` (ADR 0011) |
 | D05-49 | [0006](../../docs/adr/0006-saida-schema-1-e-codigos-de-saida.md) | `unverified` é o `state` do "não verificado", junto de `ok`, `fail`, `warn`, `skip` e `action`. | D06, cartões de `domain` e da saída (ADR 0006) |
-| D05-50 | [0006](../../docs/adr/0006-saida-schema-1-e-codigos-de-saida.md) | `exit` é 2 se algum item é `unverified`; senão 1 se algum é `fail`; senão 0. | D06, cartão de `domain` (ADR 0006; lugar e lista vazia no D05-105) |
+| D05-50 | [0006](../../docs/adr/0006-saida-schema-1-e-codigos-de-saida.md) | `exit` é 2 se algum item é `unverified`; senão 1 se algum é `fail` ou `action`; senão 0. | D06, cartão de `domain` (ADR 0006; lugar e lista vazia no D05-105) |
 | D05-51 | [0006](../../docs/adr/0006-saida-schema-1-e-codigos-de-saida.md) | Erro de uso e falha inesperada saem 2. | D06, cartão do `cmd` (ADR 0006) |
 | D05-61 | [0008](../../docs/adr/0008-estado-do-host.md) | O `cmd` lê `XDG_STATE_HOME` e passa a raiz ao `state` pelo construtor (AP-2). | D12, com o `state` (ADR 0008) |
 | D05-65 | [0009](../../docs/adr/0009-contrato-de-plataforma.md) | O `cmd` detecta o WSL pelo kernel; sem interop, as partes Windows saem 2 no `check` e o `install` para antes delas. | D14, com o adaptador `wsl` (ADR 0009) |
@@ -94,7 +94,7 @@ Em todos, o operador escolheu a recomendação. Cada decisão está registrada n
 | D05-101 | [0012](../../docs/adr/0012-estrategia-de-testes.md) | Alcance do "sem `eval`" (N8): todo `eval` em shell é proibido; o lint de caminho de outro repositório fica de fora até ter definição. | D06, cartão de lints (ADR 0012) |
 | D05-102 | [0011](../../docs/adr/0011-cli-publica-como-api.md) | De onde vem a versão (N10): `runtime/debug.ReadBuildInfo`, com a versão do módulo e o `vcs.revision`. | D06, cartão do `cmd` (ADR 0011) |
 | D05-103 | [0008](../../docs/adr/0008-estado-do-host.md) | `state` no D06 (N11): só a interface, no ADR 0023; nenhuma implementação até o D12; o cartão condicional do `state` sai. | só texto (ADR 0008); a interface vai no ADR 0023 |
-| D05-104 | [0009](../../docs/adr/0009-contrato-de-plataforma.md) | Tamanho da porta `Platform` (N12): mínima, com o que o hello do D07 usa, e cresce por ADR. | D06, cartão das portas (ADR 0009) |
+| D05-104 | [0009](../../docs/adr/0009-contrato-de-plataforma.md) | Tamanho da porta `Platform` (N12): mínima e cresce por ADR. O momento mudou no mesmo dia pela escolha 6 do ADR 0023: a porta e o vocabulário nascem com o primeiro adaptador (D12 e D14), não no D06. | primeiro adaptador (ADR 0009; ADR 0023, escolha 6) |
 | D05-105 | [0006](../../docs/adr/0006-saida-schema-1-e-codigos-de-saida.md) | Regra do código de saída (N13): mora em `domain`, como função pura; lista de itens vazia sai 2. | D06, cartão de `domain` (ADR 0006) |
 | D05-106 | [0012](../../docs/adr/0012-estrategia-de-testes.md) | Lista do harness (N14): o pacote que compõe o registro (`app` ou `cmd`) passa a lista de providers ao `testkit` no teste de contrato. | D06, cartão do `testkit` (ADR 0012) |
 

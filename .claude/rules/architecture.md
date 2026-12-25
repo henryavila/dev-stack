@@ -20,6 +20,8 @@ Vale ao criar ou mudar qualquer código Go de `internal/` ou `cmd/`.
 | Defina vocabulários como tipos em `domain`; não compare literal (AP-5) | [0002](../../docs/adr/0002-dependencias-nucleo-e-teto-por-pacote.md) |
 | Gere schema, help e tabelas do código; nunca edite à mão | [0002](../../docs/adr/0002-dependencias-nucleo-e-teto-por-pacote.md) |
 | Ponha regra em `app`, não na UI; nunca rode o motor atrás de `tee` | [0002](../../docs/adr/0002-dependencias-nucleo-e-teto-por-pacote.md) |
+| Use só os nomes exportados que o ADR 0023 lista em `domain`, `host`, `provider`, `ui/cli`, `app`, `testkit` e `cmd`; nome exportado novo nesses pacotes pede ADR | [0023](../../docs/adr/0023-esqueleto-do-d06-assinaturas-go.md) |
+| Não use cgo: nada de `import "C"`, arquivo de fonte que não é Go nem `//go:linkname` em `internal/` e `cmd/` (L-CGO) | [0023](../../docs/adr/0023-esqueleto-do-d06-assinaturas-go.md) |
 | Não importe adaptador; use a porta `Platform` | [0009](../../docs/adr/0009-contrato-de-plataforma.md) |
 | Não teste o nome da plataforma nem escreva caminho absoluto do sistema fora de `platform/` | [0009](../../docs/adr/0009-contrato-de-plataforma.md) |
 | Serialize toda operação que muda o host pela trava global; `check` não trava | [0010](../../docs/adr/0010-execucao-install-remove-ensure.md) |
