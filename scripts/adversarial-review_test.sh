@@ -153,6 +153,27 @@ case_json() {
   expect 1 'a"b.sh: [AR-1] linha 2' "b.go: [AR-2] linha 1"
 }
 
+# --json só vale como opção: não depois de --, como valor de --base nem dentro
+# de um nome. O erro de uso antes de lê-lo sai em texto; depois, em JSON.
+case_json_opcao() {
+  local args
+  new_repo
+  put a.sh <<< "$BAD"
+  run_check -- a.sh --json
+  expect 1 "a.sh: [AR-1] linha 1" || { echo "  depois de --"; return 1; }
+  put "b --json c.sh" <<< "$BAD"
+  run_check "b --json c.sh"
+  expect 1 "b --json c.sh: [AR-1] linha 1" || { echo "  no nome"; return 1; }
+  for args in "--base --json" "--outra --json"; do
+      read -ra args <<< "$args"
+    run_raw "${args[@]}"
+    [[ "$STATUS" -eq 2 && -z "$OUT" && -n "$ERR" ]] || { echo "  texto: ${args[*]}: $STATUS $OUT"; return 1; }
+  done
+  run_raw --json --outra
+  { [[ "$STATUS" -eq 2 ]] && jq -e '.items[0].state == "unverified"' <<< "$OUT" > /dev/null; } ||
+    { echo "  json depois de lido: $STATUS $OUT"; return 1; }
+}
+
 case_ilegivel() {
   new_repo
   put a.sh <<< "x"
@@ -268,6 +289,7 @@ case_nao_rastreado; report "não rastreado é visto, ignorado e link não" $?
 case_proprio; report "os arquivos do verificador ficam de fora" $?
 case_argumentos; report "argumentos: arquivo, pasta, link e fora do repositório" $?
 case_json; report "--json em schema 1" $?
+case_json_opcao; report "--json só vale como opção" $?
 case_ilegivel; report "arquivo ou pasta ilegível sai 2" $?
 case_ferramenta; report "falha de git, awk, lint ou shebang sai 2" $?
 case_fora_de_git; report "fora de git sai 2" $?
