@@ -11,7 +11,8 @@
 # testes que o rodam falhariam por rodarem juntos.
 #
 # Falha fechada: sem pasta, sem código gravado ou com código que não é número
-# de 0 a 255, o resultado é 2.
+# de 0 a 255, o resultado é 2. O que o teste deixa no TMPDIR dele é achado: o
+# teste que saiu 0 passa a dar 1 (2 se o TMPDIR não dá para ver).
 
 TESTS_MAX=6
 # Décimos de segundo entre o TERM e o KILL dos testes que ainda rodam.
@@ -99,10 +100,31 @@ tests_wait() { # <índice>
   done
 }
 
+# Confere o que o teste deixou no TMPDIR dele: diz o nome do teste e até 5
+# nomes, sem o conteúdo. 0 sem sobra, 1 com sobra e 2 se não deu para ver.
+tests_leftovers() { # <índice>
+  local d="$tests_dir/$1/tmp" list more=""
+  local -a names=()
+  [[ -e "$d" || -L "$d" ]] || return 0
+  if [[ ! -r "$d" || ! -x "$d" ]]; then
+    err "${tests_files[$1]} deixou o TMPDIR dele ilegível"
+    return 2
+  fi
+  list="$(
+    shopt -s nullglob dotglob
+    for p in "$d"/*; do printf '%q\n' "${p##*/}"; done
+  )"
+  [[ -n "$list" ]] || return 0
+  mapfile -t names <<< "$list"
+  [[ ${#names[@]} -le 5 ]] || more=" (e mais $((${#names[@]} - 5)))"
+  err "${tests_files[$1]} deixou no TMPDIR: ${names[*]:0:5}$more"
+  return 1
+}
+
 # Espera o teste, repete o stdout e o stderr dele e devolve o código dele.
 # shellcheck disable=SC2329 # chamada por run_step, pelo nome
 tests_result() { # <índice>
-  local d="$tests_dir/$1" code=""
+  local d="$tests_dir/$1" code="" left=0
   [[ -n "$tests_dir" ]] || return 2
   tests_wait "$1"
   if ! cat -- "$d/out" || ! cat -- "$d/err" >&2; then
@@ -116,6 +138,8 @@ tests_result() { # <índice>
     err "${tests_files[$1]} acabou sem gravar o código; nada garante que verificou"
     return 2
   fi
+  tests_leftovers "$1" || left=$?
+  [[ "$code" -ne 0 ]] || code=$left
   return "$code"
 }
 

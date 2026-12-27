@@ -163,6 +163,41 @@ EOF
     [[ "$ERR" == *"scripts/b_test.sh acabou sem gravar o código"* ]] || show
 }
 
+# O que sobra no TMPDIR do teste é achado, com até 5 nomes e sem o conteúdo;
+# código diferente de 0 não muda, e TMPDIR que não dá para ver é 2.
+case_sobra() {
+  new_repo
+  fake_test a <<'EOF'
+echo conteudo-sentinela > "$TMPDIR/.oculto"
+EOF
+  fake_test b <<'EOF'
+for i in 1 2 3 4 5 6 7; do : > "$TMPDIR/f$i"; done; exit 2
+EOF
+  fake_test c <<'EOF'
+mkdir "$TMPDIR/d"; exit 3
+EOF
+  fake_test d <<'EOF'
+f="$(mktemp)"; rm "$f"
+EOF
+  run_gate
+  [[ "$STATUS" -eq 2 ]] && step_is "teste scripts/a_test.sh" 1 && step_is "teste scripts/b_test.sh" 2 &&
+    step_is "teste scripts/c_test.sh" 3 && step_is "teste scripts/d_test.sh" 0 &&
+    [[ "$ERR" == *"scripts/a_test.sh deixou no TMPDIR: .oculto"* && "$OUT$ERR" != *conteudo-sentinela* ]] &&
+    [[ "$ERR" == *"scripts/b_test.sh deixou no TMPDIR: f1 f2 f3 f4 f5 (e mais 2)"$'\n'* ]] &&
+    [[ "$ERR" != *"d_test.sh deixou"* ]] || show
+}
+
+case_sobra_ilegivel() {
+  new_repo
+  fake_test a <<'EOF'
+chmod 000 "$TMPDIR"
+EOF
+  # Para root o modo não vale.
+  [[ "$(id -u)" -ne 0 ]] || return 0
+  run_gate
+  { [[ "$STATUS" -eq 2 ]] && step_is "teste scripts/a_test.sh" 2; } || show
+}
+
 # mktemp -d que falha só na hora dos testes (o último verificador o arma).
 case_mktemp_falha() {
   new_repo
@@ -311,6 +346,8 @@ case_teto; report "nunca mais que o menor entre 6 e o nproc, sem as OMP_*" $?
 case_nproc_falha; report "nproc que falha ou não devolve número roda um por vez" $?
 case_ordem_e_saida; report "vaga aberta sobe o próximo; saída e resumo na ordem dos nomes, sem misturar" $?
 case_codigos; report "códigos 1, 2 e 3 ficam em cada passo e no final" $?
+case_sobra; report "sobra no TMPDIR dá 1 ao teste que saiu 0 e diz o nome" $?
+case_sobra_ilegivel; report "TMPDIR que não dá para ver dá 2" $?
 case_sem_codigo; report "teste morto por sinal ou sem código não vira 0" $?
 case_mktemp_falha; report "mktemp que falha dá 2 sem rodar teste" $?
 case_stdin; report "o stdin do gate não chega aos testes" $?
