@@ -92,10 +92,14 @@ case_ctx1() {
   new_repo
   put .ai/memory/orfa.md <<< "o nome orfa.md solto não é ponteiro"
   put .ai/memory/sub/funda.md <<< "x"
+  put ".ai/memory/com espaco.md" <<< "x"
   put .ai/memory/MEMORY.md <<'EOF'
 - [Status](./devstack-status.md#agora)
+- [Espaço](com%20espaco.md)
 orfa.md e `[x](orfa.md)`
 EOF
+  # O achado vale para o arquivo já no índice, não só para o não rastreado.
+  git -C "$REPO" add -A
   run_check
   expect 1 ".ai/memory/orfa.md: [CTX-1] linha 1" ".ai/memory/sub/funda.md: [CTX-1] linha 1"
 }
@@ -180,6 +184,8 @@ texto
 - item
 
     [continuação do item](morto4.md)
+
+colchete escapado [x\](nao-e-link.md)
 EOF
   run_check
   expect 1 "CLAUDE.md: [CTX-5] linha 21" "CLAUDE.md: [CTX-5] linha 22" \
@@ -188,7 +194,11 @@ EOF
 
 # O link é relativo à pasta do arquivo, em toda a camada.
 case_ctx5_camada() {
+  local fora
   new_repo
+  # Existe na máquina, mas fora da raiz: o link é achado.
+  fora="$(mktemp "$REPO.fora.XXXXXX")"
+  TMPDIRS+=("$fora")
   put .claude/rules/go.md <<'EOF'
 ---
 paths:
@@ -196,11 +206,11 @@ paths:
 ---
 [certo](../../CLAUDE.md) [errado](CLAUDE.md)
 EOF
-  put AGENTS.md <<< "[x](nao.md)"
+  printf '[x](nao.md)\n[f](../%s)\n' "${fora##*/}" | put AGENTS.md
   put .ai/memory/devstack-status.md <<< "[x](../nao.md)"
   run_check
   expect 1 ".ai/memory/devstack-status.md: [CTX-5] linha 1" ".claude/rules/go.md: [CTX-5] linha 5" \
-    "AGENTS.md: [CTX-5] linha 1"
+    "AGENTS.md: [CTX-5] linha 1" "AGENTS.md: [CTX-5] linha 2"
 }
 
 # Com arquivos, só roda se algum for da camada, e aí confere a camada toda.
@@ -221,10 +231,29 @@ case_argumentos() {
   [[ "$STATUS" -eq 2 && "$ERR" == *uso* ]] || { echo "  opção desconhecida: $STATUS $ERR"; return 1; }
 }
 
+# O repositório alcançado por link, com o argumento numa pasta apagada ou
+# ilegível: continua sendo da camada.
+case_por_link() {
+  local atalho
+  new_repo
+  atalho="$REPO.atalho"
+  ln -s "$REPO" "$atalho"
+  TMPDIRS+=("$atalho")
+  put AGENTS.md <<< "[x](nao.md)"
+  run_check "$atalho/.claude/rules/sumiu/fundo/a.md"
+  expect 1 "AGENTS.md: [CTX-5] linha 1" || return 1
+  chmod 000 "$REPO/.claude/rules"
+  # Para root o modo não vale.
+  [[ ! -r "$REPO/.claude/rules" ]] || return 0
+  run_check "$atalho/.claude/rules/go.md"
+  [[ "$STATUS" -eq 2 && "$ERR" == *ilegível* ]] || { echo "  ilegível por link: $STATUS $OUT $ERR"; return 1; }
+}
+
 case_json() {
   new_repo
   run_check --json
-  { [[ "$STATUS" -eq 0 ]] && jq -e '.schema == 1 and .exit == 0 and (.items | length) == 1 and .items[0].state == "ok"' \
+  { [[ "$STATUS" -eq 0 ]] && jq -e '.schema == 1 and .exit == 0 and (.items | length) == 1 and .items[0].state == "ok" and
+      .items[0].id == "ai-context-lint"' \
     <<< "$OUT" > /dev/null; } || { echo "  json limpo: $STATUS $OUT"; return 1; }
   put AGENTS.md <<< '[x](a"b.md)'
   put .ai/memory/orfa.md <<< "x"
@@ -241,7 +270,7 @@ expect_unverified() {
   [[ "$STATUS" -eq 2 && -z "$OUT" && -n "$ERR" ]] || { echo "  texto: $STATUS $OUT $ERR"; return 1; }
   run_check --json
   { [[ "$STATUS" -eq 2 ]] && jq -e '.schema == 1 and .exit == 2 and (.items | length) == 1 and
-      .items[0].state == "unverified"' <<< "$OUT" > /dev/null; } || { echo "  json: $STATUS $OUT"; return 1; }
+      .items[0].state == "unverified" and .items[0].id == "ai-context-lint"' <<< "$OUT" > /dev/null; } || { echo "  json: $STATUS $OUT"; return 1; }
 }
 
 case_ilegivel() {
@@ -316,6 +345,7 @@ case_ctx4; report "CTX-4 regra sem paths fora de ALWAYS_ON" $?
 case_ctx5; report "CTX-5 link morto, âncora, URL e código" $?
 case_ctx5_camada; report "CTX-5 em toda a camada, relativo ao arquivo" $?
 case_argumentos; report "arquivo fora da camada sai 0 sem saída" $?
+case_por_link; report "repositório por link: pasta apagada ou ilegível" $?
 case_json; report "--json em schema 1" $?
 case_ilegivel; report "arquivo ilegível sai 2" $?
 case_fora_de_git; report "fora de git sai 2" $?

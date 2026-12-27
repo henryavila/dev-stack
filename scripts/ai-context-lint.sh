@@ -186,12 +186,18 @@ normalize() { # <caminho>
 # O argumento é um arquivo da camada deste repositório? Vale o arquivo
 # apagado, e a pasta do repositório alcançada por link.
 in_layer() { # <argumento>
-  local path=$1 dir real
+  local path=$1 head tail="" real
   [[ "$path" == /* ]] || path="$PWD/$path"
-  dir="${path%/*}"
-  if real="$(cd -P -- "${dir:-/}" 2> /dev/null && pwd -P)"; then
-    path="$real/${path##*/}"
-  fi
+  # Resolve pelo ancestral mais próximo que existe e dá para entrar.
+  head=$path
+  while [[ "$head" == */* ]]; do
+    tail="${head##*/}${tail:+/$tail}"
+    head="${head%/*}"
+    if real="$(cd -P -- "${head:-/}" 2> /dev/null && pwd -P)"; then
+      path="$real/$tail"
+      break
+    fi
+  done
   path="/$(normalize "$path")"
   [[ "$path" == "$root"/* ]] || return 1
   case "${path#"$root"/}" in
@@ -285,9 +291,9 @@ ctx4() {
 }
 
 # Só o link relativo: URL (com esquema ou //), âncora e caminho absoluto
-# ficam de fora.
+# ficam de fora. O que sai da raiz é achado, exista ou não na máquina.
 ctx5() {
-  local f found line target path
+  local f found line target path inside
   for f in "${layer[@]}"; do
     [[ "$f" == *.md ]] || continue
     found="$(links "$f")" || return 2
@@ -297,7 +303,9 @@ ctx5() {
       [[ -n "$path" && "$path" != /* && ! "$path" =~ ^[A-Za-z][A-Za-z0-9+.-]*: ]] || continue
       path="${path//%20/ }"
       [[ "$f" != */* ]] || path="${f%/*}/$path"
-      [[ -e "$root/$path" ]] || finding "$f" CTX-5 "$line" "link morto: $target"
+      inside="$(normalize "$path")"
+      [[ "$inside" != .. && "$inside" != ../* && -e "$root/$path" ]] ||
+        finding "$f" CTX-5 "$line" "link morto: $target"
     done <<< "$found"
   done
 }
