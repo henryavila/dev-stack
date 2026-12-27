@@ -102,6 +102,7 @@ tests_wait() { # <índice>
 
 # Confere o que o teste deixou no TMPDIR dele: diz o nome do teste e até 5
 # nomes, sem o conteúdo. 0 sem sobra, 1 com sobra e 2 se não deu para ver.
+# escolha do executor: TMPDIR que o teste deixou ilegível é 2, não 1.
 tests_leftovers() { # <índice>
   local d="$tests_dir/$1/tmp" list more=""
   local -a names=()

@@ -255,6 +255,7 @@ function find_source(tx, vw, off, nested,   i, c, w, e, cmd, tick, np, saved, at
 
 # Onde está a atribuição que começa em p: "((" dentro de ((...)), "let" em
 # argumento de let e "" fora de expressão aritmética.
+# escolha do executor: o $[...], forma antiga, fica de fora.
 function context(p,   i, c, d, arithmetic) {
   for (i = 1; i < p; i++) {
     c = substr(V, i, 1)
