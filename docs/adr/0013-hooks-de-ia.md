@@ -42,9 +42,9 @@ A regra por caminho destes hooks nasce com o código, no D08.
 - **Hook do Claude Code** (decidido pelo operador em 2026-12-22, D05-78): hook pós-edição que chama o mesmo script com o arquivo editado.
 - **Saída para pessoas** (decidido pelo operador em 2026-12-22, D05-79): sem opção, `caminho: mensagem`; com `--json`, o schema 1.
 
-Os quatro: **ainda não implementado (D08)**.
+Os quatro: **ainda não implementado (D08)**, salvo o que o `scripts/ai-context-lint.sh` já faz (bash em `scripts/` e a saída para pessoas e `--json`, conferida pelo caso "--json em schema 1" de `scripts/ai-context-lint_test.sh`). A chamada pelo `gate.sh` e o hook do Claude Code não existem.
 
-**Decisões de 2026-12-23** (decididas pelo orquestrador, por delegação do operador para fechar os pontos difíceis do plano). Todas: **ainda não implementado (D08)**.
+**Decisões de 2026-12-23** (decididas pelo orquestrador, por delegação do operador para fechar os pontos difíceis do plano). Todas: **ainda não implementado (D08)**, salvo o `ai-context-lint`: os cinco achados, os argumentos, a saída e a constante `ALWAYS_ON` estão em `scripts/ai-context-lint.sh`, provados por `scripts/ai-context-lint_test.sh`. Ele ainda não é chamado por gate, hook nem CI.
 
 - **Nomes e entrada.** `scripts/ai-context-lint.sh [--json] [arquivo...]` e `scripts/adversarial-review.sh [--json] [--base <commit>] [arquivo...]`. Com arquivos, só eles contam; o arquivo fora do repositório é ignorado.
 - **O `ai-context-lint` olha a árvore**, não o diff: um índice acima do limite é achado mesmo sem mudança. Com arquivos, ele só roda se algum for da camada de instruções.
@@ -73,7 +73,7 @@ Os quatro: **ainda não implementado (D08)**.
 
 ## Como é verificado
 
-- **Os dois verificadores ainda não existem.** O D08 os entrega, pelo delegate, com as fixtures negativas.
+- **O `ai-context-lint` existe**, com uma fixture negativa por achado em `scripts/ai-context-lint_test.sh`; o gate roda esse teste, que também exige que o próprio repositório saia 0. **O `adversarial-review` ainda não existe.** O D08 o entrega, pelo delegate, com as fixtures negativas.
 - **Hoje:** o limite do status e do índice é cumprido à mão (`placement.md`); o `check-governance` já recusa desligar controle sem ADR; o `golangci-lint` com `nolintlint` exige linter e motivo em todo `//nolint`.
 - **Depois do D08:** o gate (ADR 0014) roda os dois em todo commit, push e PR; as fixtures negativas provam que cada regra dispara.
 
