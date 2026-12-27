@@ -39,7 +39,7 @@ Duas restrições pesam no desenho:
    - **Motivo:** o [relatório do D07](../../.ai/research/2026-12-22-d07-wsl-no-runner/README.md) mediu os quatro primeiros gestos e o `wsl --shutdown` nesse runner, e a máquina nasce limpa e morre com o job. A VM própria pediria virtualização aninhada, um token de administração e um orquestrador.
    - **O caso só roda com `DEVSTACK_E2E_ENV=windows`**, que o `e2e/windows/run.sh` só aceita com `GITHUB_ACTIONS=true` e `RUNNER_ENVIRONMENT=github-hosted`. Fora disso ele sai 2 sem tocar no Windows. **Ainda não implementado (M1, cartão M1-34).**
    - **Quando volta à mesa:** três falhas do runner em 30 dias sem causa no nosso código, ou a imagem perder o WSL 2. A saída é a VM própria, por ADR novo.
-   - O job do hello no WSL (`e2e-wsl`) roda no mesmo runner. **Ainda não implementado (M0-D07-CI).**
+   - O job do hello no WSL (`e2e-wsl`) roda no mesmo runner: uma distro construtora (`devstack-builder`) recebe o checkout, instala as ferramentas e chama o `e2e/windows/run.sh`, cujo código é o do job. **Implementado (M0-D07-CI); a prova é o job no PR.**
 
 **Implementado (M0-D07-LINUX):** os itens 1 a 4 e 8 no container Linux: o contrato de entrada e os casos do container estão em `e2e/suite/harness_test.go`, `e2e/suite/container_test.go` e `e2e/suite/bwrap_test.go` (tag `e2e`), criados e rodados por `e2e/linux/run.sh` com a imagem de `e2e/linux/Containerfile` (Podman sem root, `--cgroupns=private`) e pelo job `e2e-linux` em `.github/workflows/e2e.yml`; o caso de disco cheio usa `DEVSTACK_E2E_DISK_FULL`. O item 6 e a exceção do `depguard` no item 7 estão no M0-D07-GATE.
 

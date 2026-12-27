@@ -1,7 +1,8 @@
-# E2E do hello Linux no container (ADR 0025). Roda em todo PR e em push na
-# main; sem segredo, com token só de leitura. O Podman sem root já vem na
-# imagem do runner ubuntu-26.04; o bwrap dentro dele não depende do
-# ci-userns (ADR 0012, D05-80).
+# E2E do hello (ADR 0025), em todo PR e em push na main; sem segredo, com
+# token só de leitura. O e2e-linux roda no container: o Podman sem root já vem
+# na imagem do runner ubuntu-26.04, e o bwrap dentro dele não depende do
+# ci-userns (ADR 0012, D05-80). O e2e-wsl roda numa distro WSL descartável, no
+# runner windows-2025 (ADR 0025, item 9).
 name: e2e
 
 on:
@@ -27,3 +28,45 @@ jobs:
           key: tools-${{ runner.os }}-${{ hashFiles('scripts/tools.versions') }}
       - run: bash scripts/tools.sh
       - run: bash e2e/linux/run.sh
+
+  # Os passos usam o pwsh, o shell padrão do runner Windows. O wsl.exe entrega
+  # o comando ao shell da distro antes do "bash -c": o corpo entre aspas
+  # simples não leva cifrão, crase nem aspas. Cada wsl.exe tem o código
+  # conferido, e o do run.sh (0, 1 ou 2) é o do job.
+  e2e-wsl:
+    name: e2e-wsl
+    runs-on: windows-2025
+    timeout-minutes: 45
+    env:
+      WSL_UTF8: "1"
+    steps:
+      # Antes do checkout: CRLF num .sh o quebra dentro da distro.
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Distro construtora: tem o Go e chama o wsl.exe que cria a do teste.
+      # Morre com a máquina do job. A espera do systemd vem antes do apt.
+      - name: instalar a distro construtora
+        run: |
+          wsl --install Ubuntu-26.04 --name devstack-builder --no-launch
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          wsl -d devstack-builder -u root -- systemctl is-system-running --wait
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          wsl -d devstack-builder -u root -- bash -c 'apt-get update -qq && apt-get install -y -qq git curl ca-certificates xz-utils jq'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      # O wsl.exe abre a distro na pasta atual do Windows, que é a do checkout,
+      # em qualquer drive. O pwd e o ls param aqui se não for ela. O cp sem -a
+      # deixa a cópia com root de dono.
+      - name: copiar o checkout para o ext4
+        run: |
+          wsl -d devstack-builder -u root -- bash -c 'pwd && ls -l e2e/windows/run.sh && mkdir /root/repo && cp -r . /root/repo && git config --global --add safe.directory /root/repo'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: instalar as ferramentas
+        run: |
+          wsl -d devstack-builder -u root -- bash -c 'cd /root/repo && bash scripts/tools.sh'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: rodar o e2e
+        run: |
+          wsl -d devstack-builder -u root -- bash -c 'cd /root/repo && bash e2e/windows/run.sh'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
