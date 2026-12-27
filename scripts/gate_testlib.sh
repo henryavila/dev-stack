@@ -7,7 +7,7 @@
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 ROOT="$(cd -- "$SCRIPT_DIR/.." && pwd -P)"
 TOOLS="$(readlink -f -- "$ROOT/.tools" || true)"
-CHECKS=(check-terms.sh check-limits.sh check-coverage.sh check-nongoals.sh check-shell-lints.sh)
+CHECKS=(check-terms.sh check-limits.sh check-coverage.sh check-nongoals.sh check-shell-lints.sh ai-context-lint.sh adversarial-review.sh)
 GIT=(git -c user.name=gate-test -c user.email=gate-test@example.invalid
   -c commit.gpgsign=false)
 MODULE=github.com/henryavila/dev-stack
