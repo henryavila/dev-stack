@@ -25,7 +25,7 @@ Registro das decisões de arquitetura e de processo da devstack. Cada ADR vale s
 | [0010](0010-execucao-install-remove-ensure.md) | Execução de `install`, `remove` e `ensure` | Proposto | `architecture` |
 | [0011](0011-cli-publica-como-api.md) | CLI pública como API versionada | Proposto | `cli-api` |
 | [0012](0012-estrategia-de-testes.md) | Estratégia de testes | Proposto | `testing` |
-| [0013](0013-hooks-de-ia.md) | Hooks de IA | Proposto | nasce no D08 |
+| [0013](0013-hooks-de-ia.md) | Hooks de IA | Proposto | `ai-hooks` |
 | [0014](0014-gate-unico-e-ferramentas-fixadas.md) | Gate único e ferramentas fixadas | Proposto | `gate` |
 | [0015](0015-limites-e-cobertura.md) | Limites e cobertura | Proposto | `gate` |
 | [0016](0016-termos-proibidos.md) | Termos proibidos | Proposto | `gate` |

@@ -22,35 +22,35 @@ Se este plano contradiz um ADR, vale o ADR. Se dois ADRs se contradizem, o condu
 | D01 a D03, D05 | na `main`; o aceite dos ADRs é do operador |
 | D04 (distro, sandbox) | medido; faltam o `create.sh --refresh` e a sonda do vsock, do operador |
 | D06 (esqueleto Go) | na `main` desde 2026-12-25, pelo PR 1 (`m0/d06`), com o check `gate` verde |
-| D07 (e2e do hello) | na `m0/decisoes`: container 7 de 7 e distro WSL 9 de 9, medidos nesta máquina. Na CI, o `e2e-linux` nunca rodou, e o `e2e-wsl` não existe |
-| D08 (hooks de IA) | desenhado, sem código |
+| D07 (e2e do hello) | na `m0/decisoes`: container 7 de 7 e distro WSL 9 de 9, medidos nesta máquina. Os jobs `e2e-linux` e `e2e-wsl` existem e nunca rodaram na CI |
+| D08 (hooks de IA) | na `m0/decisoes`, ligado no gate, na CI e no Claude Code (2026-12-27) |
 | M1 a M6 | desenhados, com cartões, sem código |
 | Lista real de termos proibidos | montada em 2026-12-25 pelo orquestrador, a pedido do operador, no arquivo padrão desta máquina. Com ela, a árvore, os commits novos e o PR 1 dão 0. O segredo `FORBIDDEN_TERMS` está no GitHub desde 2026-12-25 |
 
 ## 2. Ordem
 
-Cada linha é uma branch e um PR. A seguinte só abre quando o operador integrou a anterior na `main`.
+**Desde 2026-12-27, por ordem do operador:** só teste local a cada etapa, e a CI uma vez, no fim do plano. As branches se empilham: cada uma sai da anterior, local, sem push nem PR. No fim, um PR único leva a última à `main`. Os marcos M1 a M6 abrem em sequência, sem novo sim. Onde este plano pede PR, merge ou CI verde entre branches, vale esta ordem.
 
 | # | Branch | Entrega | Cartões | ADR que entra | Precisa de |
 |---|---|---|---|---|---|
-| 1 | `m0/decisoes` | fim do D07, D08 | M0-D08-LINT, M0-D08-REVIEW, M0-D08-FIO, M0-SHEBANG, M0-D07-CI | 0025 (já nela) | PR 1 e segredo `FORBIDDEN_TERMS`: feitos em 2026-12-25 |
-| 2 | `m1/d12` | núcleo | M1-01 a M1-11 | 0026 | M0 fechado; sim para abrir o M1 |
+| 1 | `m0/decisoes` | fim do D07, D08 | M0-D08-LINT, M0-D08-REVIEW, M0-D08-FIO, M0-SHEBANG, M0-D07-CI, M0-GATE-PAR, M0-LIMPEZA | 0025 (já nela) | PR 1 e segredo `FORBIDDEN_TERMS`: feitos em 2026-12-25 |
+| 2 | `m1/d12` | núcleo | M1-01 a M1-11 | 0026 | M0 fechado |
 | 3 | `m1/d11` | verificador de consumidor | M1-14, M1-15 | 0027 | — |
 | 4 | `m1/d13` | adaptador `linux` e providers | M1-20 a M1-28 | 0028 | — |
-| 5 | `m1/d14` | adaptador `wsl` | M1-31 a M1-34 | 0029 | relatório do D10 |
+| 5 | `m1/d14` | adaptador `wsl` | M1-31 a M1-34 | 0029 | [relatório do D10](../research/2026-12-27-d10-wsl-do-motor-antigo/README.md), feito; o desenho do 0029 é revisto por ele antes de abrir |
 | 6 | `m1/d15` | release, bootstrap, preflight, trailer, sinais (D15 e D16) | M1-40 a M1-47 | 0030 | — |
 
 **Por que nesta ordem:** o D11 vem antes do primeiro cartão de funcionalidade, mas precisa do comando que o D12 entrega para ter o que provar. O `linux` vem antes dos providers, que o usam. O A1-M1 completo, do bootstrap ao cadeado, só fecha no fim, no M1-47.
 
 **Por que o ADR entra com o código:** a regra R5 do verificador de governança exige ADR **novo no mesmo PR** que muda `internal/domain`, a raiz de `internal/host` ou o `go.mod`. ADR integrado antes faria o PR do código ser recusado. O `conduzir.sh base` copia o ADR certo no primeiro commit.
 
-**Um cartão por vez.** Vários mudam as mesmas tabelas de docs e o mesmo `cmd/devstack`; em paralelo, cada integração teria conflito.
+**Até três cartões ao mesmo tempo** (operador, 2026-12-27), da mesma branch e sem arquivo em comum; o `conduzir.sh preparar` recusa o resto. A integração é uma por vez, com o gate inteiro.
 
 ## 3. Fechar o M0
 
 O M0 fecha quando tudo isto é verdade:
 
-1. Os cinco cartões da linha 1 estão integrados, e `gate`, `e2e-linux` e `e2e-wsl` estão verdes no SHA final do PR.
+1. Os sete cartões da linha 1 estão integrados (feito em 2026-12-27), e `gate`, `e2e-linux` e `e2e-wsl` estão verdes no SHA final do PR.
 2. O operador fez os itens 1 a 7 da lista dele (`OPERADOR.md`).
 3. O workflow `governance` roda e passa no PR.
 4. `.ai/memory/devstack-status.md` e a seção "Estado" do `CLAUDE.md` dizem isso.
@@ -76,7 +76,7 @@ O M0 fecha quando tudo isto é verdade:
 
 ## 5. Do M2 ao M6
 
-Desenhados e com cartões desde 2026-12-23. Os ADRs estão em `.ai/research/2026-12-23-m2-a-m6-desenho/`. **Cada marco pede o sim do operador para abrir.**
+Desenhados e com cartões desde 2026-12-23. Os ADRs estão em `.ai/research/2026-12-23-m2-a-m6-desenho/`. Os marcos abrem em sequência (operador, 2026-12-27).
 
 | # | Branch | Entrega | Cartões | ADR | Provas |
 |---|---|---|---|---|---|

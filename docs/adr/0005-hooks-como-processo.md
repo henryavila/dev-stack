@@ -50,7 +50,7 @@ O núcleo em Go resolve isso dentro do núcleo. O risco que sobra é o catálogo
 |---|---|---|
 | Hook bash com mais de 150 linhas | `scripts/check-limits.sh`, para todo `.sh` rastreado sob `catalog/` ou `packs/` e todo arquivo sem `.sh` com shebang de shell nessas pastas (critério do ADR 0015) | existe na `main` |
 | shellcheck | passo `shellcheck` do `scripts/gate.sh`, sobre todo `.sh` rastreado e todo arquivo com shebang de shell (o mesmo critério do `check-limits`, ADR 0015) | existe na `main` |
-| `source` de hook, `\| grep -q` | `adversarial-review` (impressões digitais de AP-1 e AP-12) | D08 |
+| `source` de hook, `\| grep -q` | `adversarial-review` (AR-6 e AR-7, ADR 0013), no gate e no hook do Claude Code | existe desde o D08 |
 | Hook como processo, entrada, saída, timeout | teste de contrato do provider `step` contra o real | D33 |
 | `step.check` sem sudo e sem mudar o host | A11 parte 2 | M3 |
 | Contrato nos dois sentidos com o `doctor` do projeto | A17 | M3 e M4 |

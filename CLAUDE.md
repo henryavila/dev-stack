@@ -6,7 +6,7 @@ CLI pública de plataforma de desenvolvimento. Cada repositório declara em `.de
 
 ## Estado
 
-M0 em andamento: o gate (`scripts/gate.sh`, verificadores `check-*`, hooks e CI), a assinatura de commit no WSL e a distro do agente estão na main; os ADRs transversais (`docs/adr/`, D05) estão propostos e esperam o aceite do operador; o esqueleto em Go do D06 (`domain`, `host`, `provider`, `app`, `ui/cli`, `testkit` e `cmd/devstack`, com `devstack version`) já existe, sem provider real. O plano vigente é `.ai/plans/2026-12-14-devstack-escopo.md`, fonte única de decisões, arquitetura, qualidade e marcos; a ordem de execução do que falta, do M0 ao M6, está em `.ai/plans/2026-12-23-execucao-restante.md`. Não começar um marco sem o sim do operador.
+M0 fechado na parte local em 2026-12-27, na branch `m0/decisoes`: o gate (`scripts/gate.sh`, verificadores `check-*`, `ai-context-lint` e `adversarial-review`, hooks e CI), o hook do Claude Code, a assinatura de commit no WSL, a distro do agente, o esqueleto em Go do D06 e o e2e do hello no container e no WSL. Faltam a CI, que por ordem do operador só roda no fim do plano, e os itens dele no GitHub; os ADRs (`docs/adr/`) seguem propostos até o aceite dele. O M1 está em curso. O plano vigente é `.ai/plans/2026-12-14-devstack-escopo.md`, fonte única de decisões, arquitetura, qualidade e marcos; a ordem de execução do que falta, do M0 ao M6, está em `.ai/plans/2026-12-23-execucao-restante.md`. O operador autorizou em 2026-12-27 abrir os marcos M1 a M6 em sequência.
 
 ## Onde fica cada coisa
 

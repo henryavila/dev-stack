@@ -5,8 +5,10 @@ metadata:
   node_type: memory
   type: feedback
   originSessionId: 3dfa8126-0362-498e-b1b3-a36bcf2638d8
-  modified: 2026-12-15T16:46:06.292Z
+  modified: 2026-12-27
 ---
+
+**Suspenso até o fim do plano do M0 ao M6** (operador, 2026-12-27): "Não rode CI a cada etapa. Rode só o teste local. CI vai só no final de todo o plano". **Why:** reduzir tempo e custo de computador. Até lá, nada de push nem PR por leva; guardar o rastro de cada entrega para tratar o que a CI apontar no fim. Depois, volta a regra abaixo.
 
 Ao terminar uma leva (cartões juntados na `main` e gates verdes no resultado), fazer push da `main` para a `origin` sem pedir confirmação.
 

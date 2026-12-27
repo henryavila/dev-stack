@@ -79,7 +79,7 @@ Falta um código para "não deu para verificar". Sem ele, um `check` que não ro
 | `check --profile=prod` sai 0 no saudável e 1 com a explicação | A16 | M4 |
 | `doctor` do projeto validado em schema 1 | A17 | M3 e M4 |
 | Nenhum valor de segredo no JSON | A4 | M2 |
-| Hooks de IA em schema 1 com 0, 1 e 2 | ADR 0013 | D08 |
+| Hooks de IA em schema 1 com 0, 1 e 2 | `scripts/ai-context-lint_test.sh` e `scripts/adversarial-review_test.sh` (ADR 0013) | existe desde o D08 |
 | CI falha com código 2 | qualquer código diferente de 0 derruba o job; o `scripts/gate.sh` já sai 2 | existe na `main` |
 
 ## Consequências
