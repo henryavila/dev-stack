@@ -65,6 +65,8 @@ O que já existe: os dois verificadores em bash em `scripts/`, com a saída para
   | AR-7 | shell | o L-GREPQ do `check-shell-lints.sh`, só nos arquivos mudados | nada |
   | AR-8 | `*_test.sh` e `*_test.go` | o L-TXT do `check-shell-lints.sh`; no Go, `ReadFile`, `Open` ou `OpenFile` com literal terminado em `.go"` ou `.sh"` | nada |
 
+  Em shell, `$"..."` é lido como `"..."` (AR-1, AR-6 e AR-4). No AR-6, a redireção antes do `source`, com ou sem espaço, não tira o comando do lugar. No AR-4, dentro de `((...))` e em argumento de `let`, o valor vai até o fim da expressão, e o `((...))` quebrado em linhas é um comando só. Casos em `scripts/adversarial-review_shell_test.sh`.
+
   O AR-4 acusa qualquer mudança do valor, também o aperto: comparar números em quatro formatos custaria mais que o ADR. AR-7 e AR-8 chamam o verificador que existe em vez de repetir a regra (AP-4).
 - **Fora da varredura:** os arquivos do próprio verificador (`scripts/adversarial-review*` e `scripts/adversarial/`), que contêm os padrões. O `check-governance` continua a valer para eles.
 - **ADR novo no diff:** `docs/adr/NNNN-*.md` que não existe na base, rastreado ou não.
@@ -73,7 +75,7 @@ O que já existe: os dois verificadores em bash em `scripts/`, com a saída para
 
 ## Como é verificado
 
-- **O `ai-context-lint` existe**, com uma fixture negativa por achado em `scripts/ai-context-lint_test.sh`; o gate roda esse teste, que também exige que o próprio repositório saia 0. **O `adversarial-review` existe** em `scripts/adversarial-review.sh`, com os leitores em `scripts/adversarial/`; `scripts/adversarial-review_rules_test.sh` prova, para cada AR, que a linha nova é achado e que a mesma linha já na base não é.
+- **O `ai-context-lint` existe**, com uma fixture negativa por achado em `scripts/ai-context-lint_test.sh`; o gate roda esse teste, que também exige que o próprio repositório saia 0. **O `adversarial-review` existe** em `scripts/adversarial-review.sh`, com os leitores em `scripts/adversarial/`; `scripts/adversarial-review_rules_test.sh` prova, para cada AR, que a linha nova é achado e que a mesma linha já na base não é; `scripts/adversarial-review_shell_test.sh` cobre a redireção antes do `source`, o `$"..."` e o valor aritmético.
 - **Hoje:** o limite do status e do índice é cumprido à mão (`placement.md`); o `check-governance` já recusa desligar controle sem ADR; o `golangci-lint` com `nolintlint` exige linter e motivo em todo `//nolint`.
 - **No gate (ADR 0014):** os dois rodam em todo commit, push e PR; as fixtures negativas provam que cada regra dispara, e `scripts/gate_test.sh`, que o código de cada um chega ao gate.
 - **No Claude Code:** `scripts/ai-hook_test.sh` passa o JSON pelo stdin e confere o código e o stderr: achado, limpo, caminho com espaço, JSON inválido, arquivo de fora, `jq` ausente e verificador que não verifica. Que o Claude Code chama o hook numa edição real, nenhum teste prova.
