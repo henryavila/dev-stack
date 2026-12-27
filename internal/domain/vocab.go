@@ -117,11 +117,23 @@ const (
 // Command é o comando da CLI que produziu a saída (campo command do schema 1).
 type Command string
 
-const CommandVersion Command = "version"
+const (
+	CommandVersion     Command = "version"
+	CommandValidate    Command = "validate"
+	CommandProjectAdd  Command = "project add"
+	CommandProjectList Command = "project list"
+	CommandCheck       Command = "check"
+	CommandInstall     Command = "install"
+)
 
 // Valid é verdadeiro só para os comandos declarados.
 func (c Command) Valid() bool {
-	return c == CommandVersion
+	switch c {
+	case CommandVersion, CommandValidate, CommandProjectAdd,
+		CommandProjectList, CommandCheck, CommandInstall:
+		return true
+	}
+	return false
 }
 
 // EventKind é o tipo de um Event.
