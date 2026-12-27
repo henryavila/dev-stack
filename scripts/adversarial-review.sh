@@ -16,7 +16,8 @@
 # Uso: adversarial-review.sh [--json] [--base <commit>] [arquivo...]. Sem
 # --base, a base é o merge-base com origin/main. Com arquivos (ou pastas), só
 # eles contam; o ADR novo vale onde estiver no diff. Saída: `caminho: [id]
-# linha N: texto`, ou o schema 1 (ADR 0006) com --json. Código 0 limpo, 1 com
+# linha N: texto`, ou o schema 1 (ADR 0006) com --json, que só vale como
+# opção. Código 0 limpo, 1 com
 # achado e 2 quando não deu para verificar. O que cada leitor não vê está no
 # cabeçalho dele, em scripts/adversarial/.
 set -euo pipefail
@@ -348,10 +349,9 @@ main() {
   local wanted="" f scoped=0 usage="uso: adversarial-review.sh [--json] [--base <commit>] [arquivo...]"
   local -a args=()
   exec 3>&1 || exit 2
-  [[ " $* " != *" --json "* ]] || json=1
   while [[ $# -gt 0 ]]; do
     case "$1" in
-      --json) ;;
+      --json) json=1 ;;
       --base)
         [[ -n "${2:-}" ]] || unverified "$usage"
         wanted=$2

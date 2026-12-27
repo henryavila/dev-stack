@@ -5,9 +5,12 @@
 # `primeira<TAB>última<TAB>regra<TAB>texto`:
 #   AR-1  --no-verify, também partido por aspas, `\` ou quebra de linha;
 #   AR-6  source ou . em posição de comando, com catalog/, packs/, steps/ ou
-#         hooks/ no caminho (só em shell, também dentro de "bash -c '...'").
+#         hooks/ no caminho (só em shell, também dentro de "bash -c '...'"); a
+#         redireção antes dele, com ou sem espaço, não o tira da posição.
+# $"..." é lido como "...".
 # Com -v names=<regex>, escreve só `linha<TAB>nome<TAB>valor` das atribuições
-# às variáveis cujo nome casa (AR-4).
+# às variáveis cujo nome casa (AR-4). Em ((...)) e em argumento de let, o
+# valor vai até o fim da expressão, e o ((...)) quebrado em linhas é um só.
 #
 # O workflow e o corpo de heredoc são lidos linha a linha (só o `\` no fim
 # junta), porque lá um apóstrofo solto é texto. O shell com aspa que não fecha
@@ -15,7 +18,7 @@
 # Fica de fora o que só existe em execução: caminho ou opção em variável,
 # escape como \x2d, e o cd para a pasta antes do source.
 BEGIN {
-  gap = "([\"\047\\\\]|\\\\\n)*"
+  gap = "([\"\047\\\\]|\\\\\n|[$]\")*"
   flag = "--no-verify"
   for (i = 1; i <= length(flag); i++) no_verify = no_verify (i > 1 ? gap : "") substr(flag, i, 1)
   no_verify = no_verify "([^A-Za-z0-9_-]|$)"
@@ -46,6 +49,7 @@ function strict(   d, text) {
     scan(lines[n])
     if (joined) join_line()
     else if (stack[depth] ~ /[SADB]/) { put("\n", 1); join_line() }
+    else if (names != "" && stack[depth] == "P" && arith[depth]) { put("\n", 0); join_line() }
     else {
       finish()
       if (ndoc) body = 1
@@ -125,6 +129,7 @@ function scan(line,   i, len, c, nx, k) {
     if (c == "$" && nx == "(") { put(c, 0); put(nx, 0); i++; push("P", substr(line, i + 1, 1) == "("); continue }
     if (c == "$" && nx == "{") { put(c, 1); put(nx, 1); i++; push("B", k == "D"); continue }
     if (k == "D") { if (c == "\"") depth--; else put(c, 1); continue }
+    if (c == "$" && nx == "\"") continue
     if (c == "\"") { push("D", 0); continue }
     if (k == "B") {
       if (c == "\047" && !arith[depth]) { push("S", 0); continue }
@@ -150,6 +155,7 @@ function scan(line,   i, len, c, nx, k) {
 function heredoc(rest,   strip, q, d) {
   strip = sub(/^-/, "", rest)
   sub(/^[ \t]*/, "", rest)
+  sub(/^[$]"/, "\"", rest)
   q = substr(rest, 1, 1)
   if (q == "\"" || q == "\047") {
     rest = substr(rest, 2)
@@ -211,12 +217,13 @@ function hook_path(tx, vw, i,   e, a) {
 
 # Anda pelas palavras; cmd diz se a próxima está em posição de comando. O
 # texto entre aspas com branco é lido de novo, como comando próprio (nested).
-function find_source(tx, vw, off, nested,   i, c, w, e, cmd, tick, np, saved, at) {
+function find_source(tx, vw, off, nested,   i, c, w, e, cmd, tick, np, saved, at, redir) {
   cmd = 1
   for (i = 1; i <= length(vw); ) {
     c = substr(vw, i, 1)
     if (c ~ /[ \t]/) { i++; continue }
     if (c ~ /[\n;|&()`]/) {
+      redir = 0
       if (c == "(") {
         saved[++np] = substr(vw, i - 1, 1) ~ /[$<>=]/ && i > 1 ? cmd : 1
         cmd = !(i > 1 && substr(vw, i - 1, 1) == "=")
@@ -231,7 +238,12 @@ function find_source(tx, vw, off, nested,   i, c, w, e, cmd, tick, np, saved, at
     c = substr(vw, i, RLENGTH)
     if (!nested && c ~ /\001/) find_source(w, w, off + i - 1, 1)
     e = i + length(w)
-    if (cmd && (w == "source" || w == ".")) {
+    # O alvo de redireção separado por espaço não muda a posição de comando.
+    if (redir) redir = 0
+    else if (w ~ /^[0-9]*[<>]+-?$/) {
+      if (substr(vw, e, 1) ~ /[&|]/) { e++; redir = 1 }
+      else redir = substr(vw, e, 1) ~ /[ \t]/
+    } else if (cmd && (w == "source" || w == ".")) {
       c = hook_path(tx, vw, e)
       if (c) hit(off + i, off + c, "AR-6", "source de hook: rode como processo separado (AP-1)")
       cmd = 0
@@ -241,17 +253,51 @@ function find_source(tx, vw, off, nested,   i, c, w, e, cmd, tick, np, saved, at
   }
 }
 
-function values(   s, off, w, val) {
+# Onde está a atribuição que começa em p: "((" dentro de ((...)), "let" em
+# argumento de let e "" fora de expressão aritmética.
+# escolha do executor: o $[...], forma antiga, fica de fora.
+function context(p,   i, c, d, arithmetic) {
+  for (i = 1; i < p; i++) {
+    c = substr(V, i, 1)
+    if (c == "(") { d++; arithmetic[d] = arithmetic[d - 1] || substr(V, i + 1, 1) == "(" }
+    else if (c == ")" && d > 0) d--
+  }
+  if (d > 0 && arithmetic[d]) return "(("
+  return substr(V, 1, p) ~ /(^|[ \t\n;&|({])let[ \t]+[^;&|\n]*$/ ? "let" : ""
+}
+
+# O valor em T a partir de i: a expressão inteira. Os separadores vêm de V,
+# então os que estão entre aspas (o argumento do let) são parte dela.
+function expression(i, kind,   from, c, d, val) {
+  for (from = i; i <= length(V); i++) {
+    c = substr(V, i, 1)
+    if (kind == "let") { if (c ~ /[ \t\n;&|)]/) break }
+    else if (c == "(") d++
+    else if (c == ")") { if (d-- <= 0) break }
+    else if (c == ";" || (c == "," && !d)) break
+  }
+  val = substr(T, from, i - from)
+  gsub(/[ \t\n]+/, " ", val)
+  sub(/^ /, "", val)
+  sub(/ $/, "", val)
+  return val
+}
+
+function values(   s, off, w, val, kind) {
   s = T
   while (match(s, "(^|[^A-Za-z0-9_$])(" names ")(\\[[^]]*\\])?[ \t]*[-+*/%:]?=")) {
     w = substr(s, RSTART, RLENGTH)
+    kind = context(off + RSTART)
     off += RSTART + RLENGTH - 1
     s = substr(s, RSTART + RLENGTH)
     if (substr(s, 1, 1) == "=") { sub(/^=+/, "", s); off = length(T) - length(s); continue }
     sub(/^[^A-Za-z0-9_]/, "", w)
     val = s
-    if (w ~ /[ \t]/) sub(/^[ \t]+/, "", val)
-    sub(/[ \t\n;)}].*/, "", val)
+    if (kind != "") val = expression(off + 1, kind)
+    else {
+      if (w ~ /[ \t]/) sub(/^[ \t]+/, "", val)
+      sub(/[ \t\n;)}].*/, "", val)
+    }
     c = w
     sub(/[^A-Za-z0-9_].*/, "", c)
     sub(/^[A-Za-z0-9_]+[ \t]*/, "", w)

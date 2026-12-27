@@ -46,7 +46,7 @@ O que já existe: os dois verificadores em bash em `scripts/`, com a saída para
 
 **Decisões de 2026-12-23** (decididas pelo orquestrador, por delegação do operador para fechar os pontos difíceis do plano). O que já existe: o `ai-context-lint` (os cinco achados, os argumentos, a saída e a constante `ALWAYS_ON`), provado por `scripts/ai-context-lint_test.sh`; e o `adversarial-review` (a base, os argumentos, a saída, as oito impressões digitais e o que fica fora da varredura), provado por `scripts/adversarial-review_test.sh` e `scripts/adversarial-review_rules_test.sh`. Também existem a chamada pelo `gate.sh`, o `scripts/ai-hook.sh` com o `.claude/settings.json` versionado, que só tem `hooks` (os dois provados por `scripts/ai-hook_test.sh`, que roda o comando do próprio `settings.json`), e o `fetch-depth: 0` do job `gate`, que só a CI prova: sem ele o `adversarial-review` sai 2 e o gate falha.
 
-- **Nomes e entrada.** `scripts/ai-context-lint.sh [--json] [arquivo...]` e `scripts/adversarial-review.sh [--json] [--base <commit>] [arquivo...]`. Com arquivos, só eles contam; o arquivo fora do repositório é ignorado.
+- **Nomes e entrada.** `scripts/ai-context-lint.sh [--json] [arquivo...]` e `scripts/adversarial-review.sh [--json] [--base <commit>] [arquivo...]`. Com arquivos, só eles contam; o arquivo fora do repositório é ignorado. No `adversarial-review`, `--json` só vale como opção: depois de `--`, como valor de `--base` ou dentro de um nome, não liga o JSON; o erro de uso antes de lê-lo sai em texto e depois dele, em JSON (caso "--json só vale como opção" de `scripts/adversarial-review_test.sh`).
 - **O `ai-context-lint` olha a árvore**, não o diff: um índice acima do limite é achado mesmo sem mudança. Com arquivos, ele só roda se algum for da camada de instruções.
 - **O `adversarial-review` olha só linha nova.** A base é o `--base` ou o `git merge-base HEAD refs/remotes/origin/main`; arquivo não rastreado e não ignorado conta inteiro. Sem base, sai 2. Num push da própria `main` o diff é vazio e ele sai 0: o PR já o rodou.
 - **Saída:** a pessoas, `caminho: [id] linha N: texto`; com `--json`, o schema 1 do ADR 0006, com um item `fail` por achado (`id` = `<regra>:<caminho>:<linha>`), um `ok` quando não há achado e um `unverified` quando não deu para verificar.
@@ -65,6 +65,8 @@ O que já existe: os dois verificadores em bash em `scripts/`, com a saída para
   | AR-7 | shell | o L-GREPQ do `check-shell-lints.sh`, só nos arquivos mudados | nada |
   | AR-8 | `*_test.sh` e `*_test.go` | o L-TXT do `check-shell-lints.sh`; no Go, `ReadFile`, `Open` ou `OpenFile` com literal terminado em `.go"` ou `.sh"` | nada |
 
+  Em shell, `$"..."` é lido como `"..."` (AR-1, AR-6 e AR-4). No AR-6, a redireção antes do `source`, com ou sem espaço, não tira o comando do lugar. No AR-4, dentro de `((...))` e em argumento de `let`, o valor vai até o fim da expressão, e o `((...))` quebrado em linhas é um comando só. Casos em `scripts/adversarial-review_shell_test.sh`.
+
   O AR-4 acusa qualquer mudança do valor, também o aperto: comparar números em quatro formatos custaria mais que o ADR. AR-7 e AR-8 chamam o verificador que existe em vez de repetir a regra (AP-4).
 - **Fora da varredura:** os arquivos do próprio verificador (`scripts/adversarial-review*` e `scripts/adversarial/`), que contêm os padrões. O `check-governance` continua a valer para eles.
 - **ADR novo no diff:** `docs/adr/NNNN-*.md` que não existe na base, rastreado ou não.
@@ -73,7 +75,7 @@ O que já existe: os dois verificadores em bash em `scripts/`, com a saída para
 
 ## Como é verificado
 
-- **O `ai-context-lint` existe**, com uma fixture negativa por achado em `scripts/ai-context-lint_test.sh`; o gate roda esse teste, que também exige que o próprio repositório saia 0. **O `adversarial-review` existe** em `scripts/adversarial-review.sh`, com os leitores em `scripts/adversarial/`; `scripts/adversarial-review_rules_test.sh` prova, para cada AR, que a linha nova é achado e que a mesma linha já na base não é.
+- **O `ai-context-lint` existe**, com uma fixture negativa por achado em `scripts/ai-context-lint_test.sh`; o gate roda esse teste, que também exige que o próprio repositório saia 0. **O `adversarial-review` existe** em `scripts/adversarial-review.sh`, com os leitores em `scripts/adversarial/`; `scripts/adversarial-review_rules_test.sh` prova, para cada AR, que a linha nova é achado e que a mesma linha já na base não é; `scripts/adversarial-review_shell_test.sh` cobre a redireção antes do `source`, o `$"..."` e o valor aritmético.
 - **Hoje:** o limite do status e do índice é cumprido à mão (`placement.md`); o `check-governance` já recusa desligar controle sem ADR; o `golangci-lint` com `nolintlint` exige linter e motivo em todo `//nolint`.
 - **No gate (ADR 0014):** os dois rodam em todo commit, push e PR; as fixtures negativas provam que cada regra dispara, e `scripts/gate_test.sh`, que o código de cada um chega ao gate.
 - **No Claude Code:** `scripts/ai-hook_test.sh` passa o JSON pelo stdin e confere o código e o stderr: achado, limpo, caminho com espaço, JSON inválido, arquivo de fora, `jq` ausente e verificador que não verifica. Que o Claude Code chama o hook numa edição real, nenhum teste prova.

@@ -163,6 +163,41 @@ EOF
     [[ "$ERR" == *"scripts/b_test.sh acabou sem gravar o código"* ]] || show
 }
 
+# O que sobra no TMPDIR do teste é achado, com até 5 nomes e sem o conteúdo;
+# código diferente de 0 não muda, e TMPDIR que não dá para ver é 2.
+case_sobra() {
+  new_repo
+  fake_test a <<'EOF'
+echo conteudo-sentinela > "$TMPDIR/.oculto"
+EOF
+  fake_test b <<'EOF'
+for i in 1 2 3 4 5 6 7; do : > "$TMPDIR/f$i"; done; exit 2
+EOF
+  fake_test c <<'EOF'
+mkdir "$TMPDIR/d"; exit 3
+EOF
+  fake_test d <<'EOF'
+f="$(mktemp)"; rm "$f"
+EOF
+  run_gate
+  [[ "$STATUS" -eq 2 ]] && step_is "teste scripts/a_test.sh" 1 && step_is "teste scripts/b_test.sh" 2 &&
+    step_is "teste scripts/c_test.sh" 3 && step_is "teste scripts/d_test.sh" 0 &&
+    [[ "$ERR" == *"scripts/a_test.sh deixou no TMPDIR: .oculto"* && "$OUT$ERR" != *conteudo-sentinela* ]] &&
+    [[ "$ERR" == *"scripts/b_test.sh deixou no TMPDIR: f1 f2 f3 f4 f5 (e mais 2)"$'\n'* ]] &&
+    [[ "$ERR" != *"d_test.sh deixou"* ]] || show
+}
+
+case_sobra_ilegivel() {
+  new_repo
+  fake_test a <<'EOF'
+chmod 000 "$TMPDIR"
+EOF
+  # Para root o modo não vale.
+  [[ "$(id -u)" -ne 0 ]] || return 0
+  run_gate
+  { [[ "$STATUS" -eq 2 ]] && step_is "teste scripts/a_test.sh" 2; } || show
+}
+
 # mktemp -d que falha só na hora dos testes (o último verificador o arma).
 case_mktemp_falha() {
   new_repo
@@ -210,6 +245,14 @@ start_gate() { # <saída>
   GATE_PID=$!
 }
 
+# 0 se o processo está encerrado e ainda não foi recolhido pelo pai (estado Z
+# no /proc). O que não dá para ler não é zumbi.
+zombie() { # <pid>
+  local stat=""
+  { read -r stat < "/proc/$1/stat"; } 2> /dev/null
+  [[ "${stat##*) }" == Z* ]]
+}
+
 # O gate acaba em até 15 s com o <código> e não deixa pasta nem processo dos
 # testes falsos; o que sobrar é encerrado aqui, e o caso falha.
 ends_clean() { # <rótulo> <código>
@@ -228,6 +271,7 @@ ends_clean() { # <rótulo> <código>
   [[ "$STATUS" -eq "$2" ]] || bad+=" código $STATUS;"
   [[ -z "$(ls -A -- "$SCRATCH")" ]] || bad+=" sobrou pasta;"
   while read -r pid; do
+    ! zombie "$pid" || continue
     kill -KILL "$pid" 2> /dev/null || continue
     bad+=" sobrou o processo $pid;"
   done < <(cat "$MARKS"/pids-*)
@@ -306,11 +350,43 @@ case_sem_teste() {
   [[ "$STATUS" -eq 0 && "$OUT" != *"== teste scripts/"* ]] || show
 }
 
+# Processo encerrado que o pai ainda não recolheu (estado Z) não sobrou; um
+# processo vivo sobrou. O pai do zumbi é um sleep, que nunca o recolhe.
+case_zumbi() {
+  local i parent live dead="" failed=""
+  new_repo
+  new_dir SCRATCH
+  bash -c 'sleep 0.3 & echo $! > "$1"; exec sleep 30' _ "$MARKS/pids-z" &
+  parent=$!
+  sleep 30 &
+  live=$!
+  disown "$live"
+  for ((i = 0; i < 100; i++)); do
+    [[ ! -s "$MARKS/pids-z" ]] || dead="$(< "$MARKS/pids-z")"
+    [[ -z "$dead" ]] || ! zombie "$dead" || break
+    sleep 0.05
+  done
+  zombie "$dead" || failed+=" não há zumbi;"
+  true &
+  GATE_PID=$!
+  ends_clean zumbi 0 > "$MARKS/saida" || failed+=" zumbi contou: $(< "$MARKS/saida")"
+  echo "$live" > "$MARKS/pids-l"
+  true &
+  GATE_PID=$!
+  ! ends_clean vivo 0 > "$MARKS/saida" || failed+=" vivo não contou;"
+  [[ "$(< "$MARKS/saida")" == "  vivo: sobrou o processo $live;" ]] || failed+=" saída: $(< "$MARKS/saida")"
+  kill "$parent" "$live" 2> /dev/null
+  wait "$parent" 2> /dev/null
+  [[ -z "$failed" ]] || { echo " $failed"; return 1; }
+}
+
 case_juntos; report "dois testes rodam ao mesmo tempo, cada um com o seu TMPDIR" $?
 case_teto; report "nunca mais que o menor entre 6 e o nproc, sem as OMP_*" $?
 case_nproc_falha; report "nproc que falha ou não devolve número roda um por vez" $?
 case_ordem_e_saida; report "vaga aberta sobe o próximo; saída e resumo na ordem dos nomes, sem misturar" $?
 case_codigos; report "códigos 1, 2 e 3 ficam em cada passo e no final" $?
+case_sobra; report "sobra no TMPDIR dá 1 ao teste que saiu 0 e diz o nome" $?
+case_sobra_ilegivel; report "TMPDIR que não dá para ver dá 2" $?
 case_sem_codigo; report "teste morto por sinal ou sem código não vira 0" $?
 case_mktemp_falha; report "mktemp que falha dá 2 sem rodar teste" $?
 case_stdin; report "o stdin do gate não chega aos testes" $?
@@ -319,4 +395,5 @@ case_ignora_term; report "teste que ignora o TERM é encerrado" $?
 case_erro_no_meio; report "gate que sai por erro no meio encerra os testes e apaga a pasta" $?
 case_sem_biblioteca; report "sem scripts/gate/tests.sh dá 2" $?
 case_sem_teste; report "nenhum teste rastreado dá 0" $?
+case_zumbi; report "zumbi não é processo que sobrou; processo vivo é" $?
 finish
