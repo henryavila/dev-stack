@@ -15,6 +15,15 @@ trap 'rm -rf -- "$DIR"' EXIT
 FAILED=0
 N=0
 
+check_code() { # <esperado> <obtido> <descrição>
+  if [[ "$2" == "$1" ]]; then
+    echo "ok $3"
+  else
+    echo "FAIL $3 (obtido '$2', esperado '$1')"
+    FAILED=$((FAILED + 1))
+  fi
+}
+
 # Grava <conteúdo> (escapes de printf %b) e confere o código <esperado>.
 expect_code() { # <esperado> <conteúdo> <descrição>
   local f got=0
@@ -22,12 +31,7 @@ expect_code() { # <esperado> <conteúdo> <descrição>
   f="$DIR/f$N"
   printf '%b' "$2" > "$f"
   shell_shebang "$f" || got=$?
-  if [[ "$got" -eq "$1" ]]; then
-    echo "ok $3"
-  else
-    echo "FAIL $3 (código $got, esperado $1)"
-    FAILED=$((FAILED + 1))
-  fi
+  check_code "$1" "$got" "$3"
 }
 
 LONGO="/opt/ferramentas/versao-com-nome-bem-comprido/e-mais-uma-pasta/de-novo/bin"
@@ -132,20 +136,56 @@ case_sigpipe
 expect_path() { # <esperado> <caminho> <descrição>
   local got=0
   shell_shebang "$2" || got=$?
-  if [[ "$got" -eq "$1" ]]; then
-    echo "ok $3"
-  else
-    echo "FAIL $3 (código $got, esperado $1)"
-    FAILED=$((FAILED + 1))
-  fi
+  check_code "$1" "$got" "$3"
 }
 
 printf '#!/bin/bash\n' > "$DIR/alvo"
 ln -s "$DIR/alvo" "$DIR/link"
 expect_path 1 "$DIR/link" "symlink"
 expect_path 1 "$DIR/nao-existe" "não existe"
-printf '#!/bin/bash\n' > "$DIR/ilegivel"
-chmod 000 "$DIR/ilegivel"
-expect_path 2 "$DIR/ilegivel" "ilegível sai 2"
+# Root lê qualquer arquivo: o caso do ilegível não vale para ele.
+if [[ "$EUID" -eq 0 ]]; then
+  echo "pulado ilegível sai 2: rodando como root"
+else
+  printf '#!/bin/bash\n' > "$DIR/ilegivel"
+  chmod 000 "$DIR/ilegivel"
+  expect_path 2 "$DIR/ilegivel" "ilegível sai 2"
+fi
+
+# A primeira linha é lida até 8.192 bytes (ADR 0015).
+# Grava <prefixo>, "a" repetido e <sufixo>, que termina no byte <fim>.
+long_line() { # <arquivo> <prefixo> <sufixo> <fim>
+  {
+    printf '%s' "$2"
+    head -c "$(($4 - ${#2} - ${#3}))" /dev/zero | tr '\0' a
+    printf '%s\n' "$3"
+  } > "$1"
+}
+
+long_line "$DIR/no-limite" '#!/usr/bin/env V=' ' bash' 8192
+expect_path 0 "$DIR/no-limite" "nome do shell termina no byte 8.192"
+long_line "$DIR/alem" '#!/usr/bin/env V=' ' bash' 8193
+expect_path 1 "$DIR/alem" "nome do shell passa do byte 8.192"
+long_line "$DIR/argumentos" '#!/bin/bash -e ' ' -u' 8192
+expect_path 0 "$DIR/argumentos" "bash com argumentos até 8.192 bytes"
+
+# 10 MB sem quebra de linha, com o nome do shell no fim. Roda à parte, com
+# prazo: sem o limite, a função levaria minutos.
+{
+  printf '#!/usr/bin/env V='
+  head -c 10485760 /dev/zero | tr '\0' a
+  printf ' bash'
+} > "$DIR/enorme"
+got=0
+timeout 5 bash -c 'source "$1"; shell_shebang "$2"' _ \
+  "$SCRIPT_DIR/shell/shebang.sh" "$DIR/enorme" || got=$?
+check_code 1 "$got" "10 MB sem quebra de linha em menos de 5 s (124 é prazo estourado)"
+
+# O byte nulo sai antes da captura: o nome se junta e o bash não avisa nada.
+printf '#!/bin/ba\000sh\n' > "$DIR/nulo"
+got=0
+err="$( { shell_shebang "$DIR/nulo"; } 2>&1 )" || got=$?
+check_code 0 "$got" "byte nulo no meio do nome"
+check_code "" "$err" "byte nulo não escreve no stderr"
 
 [[ "$FAILED" -eq 0 ]]
