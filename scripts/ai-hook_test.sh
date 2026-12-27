@@ -136,6 +136,48 @@ case_nao_verificado() {
   blocked "p/a.go: [AR-2] linha 3: " && [[ "$ERR" == *"não verificado: ai-context-lint.sh"* ]]
 }
 
+# Um link do repositório que aponta para fora é do repositório: é conferido
+# (sem base, o verificador avisa).
+case_link_para_fora() {
+  local other
+  hook_repo
+  git -C "$REPO" update-ref -d refs/remotes/origin/main
+  other="$(mktemp -d)"
+  TMPDIRS+=("$other")
+  printf '%s' "$BAD_GO" > "$other/a.go"
+  mkdir "$REPO/p"
+  ln -s "$other/a.go" "$REPO/p/link.go"
+  run_hook "$REPO/p/link.go"
+  warned "adversarial-review.sh"
+}
+
+# O nome que começa por - é arquivo, não opção do verificador.
+case_nome_com_traco() {
+  hook_repo
+  put ./-a.go <<< "$BAD_GO"
+  cd -- "$REPO" || return 1
+  run_hook -a.go
+  cd -- "$SCRIPT_DIR" || return 1
+  blocked "-a.go: [AR-2] linha 3: "
+}
+
+# Sem realpath, ou com um que falha, não dá para saber de onde é o arquivo.
+case_realpath() {
+  local bin tool
+  hook_repo
+  put p/a.go <<< "$BAD_GO"
+  bin="$(mktemp -d)"
+  TMPDIRS+=("$bin")
+  for tool in bash dirname jq; do ln -s "$(command -v "$tool")" "$bin/$tool"; done
+  feed "$(payload "$REPO/p/a.go")" env PATH="$bin" bash "$REPO/scripts/ai-hook.sh"
+  [[ "$STATUS" -eq 1 && -z "$OUT" && "$ERR" == *"ai-hook: não verificado: caminho ilegível: $REPO/p/a.go" ]] ||
+    { echo "  ausente: $STATUS $OUT $ERR"; return 1; }
+  printf '#!/bin/sh\nexit 1\n' > "$bin/realpath"
+  chmod +x "$bin/realpath"
+  feed "$(payload "$REPO/p/a.go")" env PATH="$bin" bash "$REPO/scripts/ai-hook.sh"
+  warned "caminho ilegível"
+}
+
 # O comando do settings.json, como o Claude Code o roda: pelo shell, com o
 # CLAUDE_PROJECT_DIR no ambiente, aqui com espaço no caminho.
 case_settings() {
@@ -163,6 +205,9 @@ case_json_invalido; report "JSON inválido ou sem caminho sai 1" $?
 case_fora; report "arquivo de fora do repositório sai 0" $?
 case_nao_verificado; report "jq ausente ou verificador que não verifica sai 1" $?
 case_settings; report "o comando do settings.json chama o hook" $?
+case_link_para_fora; report "link do repositório que aponta para fora é conferido" $?
+case_nome_com_traco; report "nome que começa por - não vira opção" $?
+case_realpath; report "realpath ausente ou que falha sai 1" $?
 
 [[ "$FAILED" -eq 0 ]] || exit 1
 exit 0
