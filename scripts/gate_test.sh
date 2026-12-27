@@ -41,6 +41,19 @@ case_um_ausente() {
   [[ "$STATUS" -eq 2 ]] && step_is check-nongoals.sh 2
 }
 
+# Os dois verificadores da camada de IA (ADR 0013) contam como os outros.
+case_verificadores_de_ia() {
+  local c code
+  for c in ai-context-lint.sh adversarial-review.sh; do
+    for code in 1 2; do
+      new_repo
+      fake_check "$c" "$code"
+      run_gate
+      { [[ "$STATUS" -eq "$code" ]] && step_is "$c" "$code"; } || { echo "  $c com $code: $STATUS"; return 1; }
+    done
+  done
+}
+
 # Um que falha não impede os outros; 2 vence 1 no código final.
 case_falha_nao_para() {
   local c
@@ -326,6 +339,7 @@ case_todos_zero; report "verificadores 0 dão 0" $?
 case_um_achado; report "um verificador 1 dá 1" $?
 case_um_incompleto; report "um verificador 2 dá 2" $?
 case_um_ausente; report "verificador ausente dá 2" $?
+case_verificadores_de_ia; report "ai-context-lint e adversarial-review: 1 dá 1 e 2 dá 2" $?
 case_falha_nao_para; report "falha não impede os outros passos" $?
 case_sem_pacote_go; report "módulo sem pacote Go passa" $?
 case_ferramenta_ausente; report "ferramenta ausente dá 2" $?

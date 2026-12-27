@@ -26,7 +26,7 @@ unset DEVSTACK_HOOK_INDEX
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 root="$(cd -- "$script_dir/.." && pwd -P)"
 tools="$root/.tools/bin"
-CHECKS=(check-terms.sh check-limits.sh check-coverage.sh check-nongoals.sh check-shell-lints.sh)
+CHECKS=(check-terms.sh check-limits.sh check-coverage.sh check-nongoals.sh check-shell-lints.sh ai-context-lint.sh adversarial-review.sh)
 GOOSES=(linux darwin windows)
 PACKAGES="$script_dir/gate-packages.txt"
 # ADR 0025, item 6: os passos estáticos enxergam //go:build e2e; o go test
