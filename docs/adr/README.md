@@ -38,3 +38,4 @@ Registro das decisões de arquitetura e de processo da devstack. Cada ADR vale s
 | [0023](0023-esqueleto-do-d06-assinaturas-go.md) | Esqueleto do D06: assinaturas Go | Proposto | `architecture`, `providers`, `output` |
 | [0024](0024-analisador-proprio-do-gate.md) | Analisador próprio do gate | Proposto | `gate` |
 | [0025](0025-harness-do-e2e.md) | Harness do e2e | Proposto | `testing` |
+| [0026](0026-nucleo-do-m1.md) | Núcleo do M1 | Proposto | `architecture`, `config-state`, `testing` |
