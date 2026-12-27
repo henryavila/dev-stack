@@ -49,10 +49,11 @@ err() {
 }
 
 # O passo "pacotes permitidos" mora em scripts/gate/packages.sh, os passos
-# "módulos Go" e do gatelint em scripts/gate/gatelint.sh (ADR 0024), e o
-# reconhecimento do shell pelo shebang, comum com o check-limits.sh, em
-# scripts/shell/shebang.sh (ADR 0021). Sem eles, nada é verificado.
-for lib in gate/packages.sh gate/gatelint.sh shell/shebang.sh; do
+# "módulos Go" e do gatelint em scripts/gate/gatelint.sh (ADR 0024), os testes
+# de scripts/ ao mesmo tempo em scripts/gate/tests.sh, e o reconhecimento do
+# shell pelo shebang, comum com o check-limits.sh, em scripts/shell/shebang.sh
+# (ADR 0021). Sem eles, nada é verificado.
+for lib in gate/packages.sh gate/gatelint.sh gate/tests.sh shell/shebang.sh; do
   if [[ ! -f "$script_dir/$lib" ]]; then
     err "auxiliar ausente: scripts/$lib; nada foi verificado"
     exit 2
@@ -174,16 +175,26 @@ misplaced_tests_step() {
   [[ ${#misplaced_tests[@]} -eq 0 ]]
 }
 
+# Os testes rodam ao mesmo tempo, com teto; os passos saem na ordem dos nomes.
 test_steps() {
-  local f
+  local f i=0
   if [[ "$tracked_status" -ne 0 ]]; then
     run_step "testes de scripts" failed "$tracked_status"
     return 0
   fi
   run_step "testes fora da raiz de scripts/" misplaced_tests_step
+  tests_start "${test_files[@]}"
   for f in "${test_files[@]}"; do
-    run_step "teste $f" bash "$f"
+    run_step "teste $f" tests_result "$i"
+    i=$((i + 1))
   done
+  tests_cleanup
+}
+
+# shellcheck disable=SC2329 # chamada pelo trap do main
+cleanup() {
+  tests_cleanup || true
+  gatelint_cleanup
 }
 
 # Confere uma vez o ambiente Go; os passos Go usam o resultado.
@@ -327,7 +338,7 @@ main() {
   # go env, go.work ou GOOS do chamador mudariam o que é verificado.
   unset GOOS GOARCH
   export PATH="$tools:$PATH" GOTOOLCHAIN=local GOFLAGS='' GOENV=off GOWORK=off
-  trap gatelint_cleanup EXIT
+  trap cleanup EXIT
 
   prepare_go
   # Antes dos verificadores: o check-nongoals roda o go list com GOPROXY=off
