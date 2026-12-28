@@ -10,12 +10,18 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"flag"
 	"fmt"
 	"os"
 	"os/exec"
 	"strings"
 	"testing"
 	"time"
+)
+
+const (
+	suiteLimit = 40 * time.Minute
+	caseLimit  = 10 * time.Minute
 )
 
 type suiteEnv struct {
@@ -33,6 +39,13 @@ func TestMain(m *testing.M) {
 	}
 	if len(casesFor(env.environment)) == 0 {
 		fmt.Fprintf(os.Stderr, "e2e/suite: ambiente %q sem casos; nada rodou\n", env.environment)
+		os.Exit(2)
+	}
+	// O padrão do go test são 10 min para a suíte inteira, e a dona baixa pacotes
+	// em vários casos. O prazo de cada caso é o do caseRunner.
+	flag.Parse()
+	if err := flag.Set("test.timeout", suiteLimit.String()); err != nil {
+		fmt.Fprintf(os.Stderr, "e2e/suite: %v\n", err)
 		os.Exit(2)
 	}
 	os.Exit(m.Run())

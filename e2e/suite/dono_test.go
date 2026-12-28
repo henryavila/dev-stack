@@ -14,7 +14,10 @@ import (
 // containerDonoCases são os casos do usuário com sudo sem senha (ADR 0028,
 // item 4).
 func containerDonoCases() []e2eCase {
-	return []e2eCase{{name: "fixture_validate", run: caseFixtureValidate}}
+	return []e2eCase{
+		{name: "fixture_validate", run: caseFixtureValidate},
+		{name: "site_com_cadeado", run: caseSiteLock, consumers: []string{"app-a-site"}},
+	}
 }
 
 // caseFixtureValidate confere o que os casos de instalação vão precisar: o

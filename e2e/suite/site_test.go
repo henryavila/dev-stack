@@ -1,0 +1,114 @@
+//go:build e2e
+
+package suite
+
+import (
+	"os"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/henryavila/dev-stack/internal/domain"
+)
+
+// caseSiteLock parte da máquina nova: sem lista do apt, sem nada do devstack, e
+// com a pasta pessoal fechada para os outros. Deixa a fixture instalada e
+// registrada, que é o que os casos seguintes esperam.
+func caseSiteLock(t *testing.T, env suiteEnv) {
+	t.Helper()
+	mustBeNew(t)
+	hosts := readText(t, "/etc/hosts")
+
+	r := devstack(t, env, "project", "add", fixtureDir())
+	if r.code != int(domain.ExitOK) {
+		t.Fatalf("project add: código %d\n%s", r.code, r.raw)
+	}
+	mustInstall(t, env, "máquina nova")
+
+	checkSiteUp(t)
+	checkRedirect(t)
+	checkListen(t)
+	checkHostsOutside(t, hosts)
+	mustSettled(t, env)
+}
+
+// mustBeNew confere a partida: sem ela, o caso não provaria a pasta pessoal
+// fechada nem as listas vazias.
+func mustBeNew(t *testing.T) {
+	t.Helper()
+	st, err := os.Stat(home())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Mode().Perm() != 0o750 {
+		t.Fatalf("a pasta pessoal nasceu %o, quer 750", st.Mode().Perm())
+	}
+	if code, _, _ := runCmd(t, "sudo", "-n", "-u", "www-data", "ls", fixtureDir()); code == 0 {
+		t.Fatal("o www-data já entra na fixture antes do install")
+	}
+	if _, out, _ := runCmd(t, "apt-cache", "policy", "redis-server"); strings.Contains(out, "Candidate: ") {
+		t.Fatalf("as listas do apt não estão vazias:\n%s", out)
+	}
+}
+
+func readText(t *testing.T, name string) string {
+	t.Helper()
+	data, err := os.ReadFile(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+// curl devolve o corpo e, na última linha, o que format pedir. Nunca leva
+// --cacert nem -k: quem confia na CA é o sistema.
+func curl(t *testing.T, format, url string) string {
+	t.Helper()
+	code, out, errb := runCmd(t, "curl", "-sS", "--max-time", "20", "-w", "\n"+format, url)
+	if code != 0 {
+		t.Fatalf("curl %s: código %d, stderr %q", url, code, errb)
+	}
+	return out
+}
+
+func checkSiteUp(t *testing.T) {
+	t.Helper()
+	out := curl(t, "%{http_code} %{http_version} %{ssl_verify_result}", "https://"+siteName)
+	if !strings.Contains(out, siteText) || !strings.HasSuffix(out, "\n200 2 0") {
+		t.Fatalf("https://%s respondeu:\n%s\nquer o index.html, com 200, HTTP/2 e certificado aceito", siteName, out)
+	}
+}
+
+func checkRedirect(t *testing.T) {
+	t.Helper()
+	out := curl(t, "%{http_code} %{redirect_url}", "http://"+siteName+"/a?b=c")
+	if !strings.HasSuffix(out, "\n301 https://"+siteName+"/a?b=c") {
+		t.Fatalf("http://%s respondeu:\n%s\nquer 301 para o https", siteName, out)
+	}
+}
+
+// checkListen confere que a 443 é só desta máquina. A 80 é do site padrão do
+// Ubuntu, que escuta em todos os endereços: o nginx não abre outra ao lado.
+func checkListen(t *testing.T) {
+	t.Helper()
+	out := must(t, "ss", "-Hltn", "sport", "=", ":443", "or", "sport", "=", ":80")
+	t.Logf("escutas da 80 e da 443:\n%s", out)
+	var tls []string
+	for line := range strings.Lines(out) {
+		if f := strings.Fields(line); len(f) > 3 && strings.HasSuffix(f[3], ":443") {
+			tls = append(tls, f[3])
+		}
+	}
+	if !slices.Equal(tls, []string{"127.0.0.1:443"}) {
+		t.Errorf("a 443 escuta em %q, quer só 127.0.0.1:443", tls)
+	}
+}
+
+// checkHostsOutside confere que só o bloco do devstack entrou no /etc/hosts.
+func checkHostsOutside(t *testing.T, before string) {
+	t.Helper()
+	block := "# devstack:begin\n127.0.0.1 " + siteName + "\n# devstack:end\n"
+	if got := readText(t, "/etc/hosts"); got != before+block {
+		t.Errorf("/etc/hosts = %q, quer o de antes (%q) e o bloco no fim", got, before)
+	}
+}
