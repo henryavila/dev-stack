@@ -167,7 +167,7 @@ func TestRemocao(t *testing.T) {
 		{"zero", &fake{}, "remoção inválida"},
 		{"never", &fake{removal: domain.RemovalNever, removeNoop: true}, ""},
 		{"tested_sem_voltar", &fake{removal: domain.RemovalTested, removeNoop: true}, "remoção não voltou o fake"},
-		{"destructive_ainda_existe", &fake{removal: domain.RemovalTested, alwaysExists: true}, "ainda diz Exists"},
+		{"destructive_ainda_existe", &fake{removal: domain.RemovalTested, alwaysExists: true}, "Observe antes do create já diz Exists"},
 		{"observe_falha_depois_remocao", &fake{removal: domain.RemovalTested, observeFailAfterRemoval: true}, "Observe depois da remoção falhou"},
 	}
 	for _, c := range cases {
@@ -218,28 +218,21 @@ func TestObserveFalhaAntesDoCreate(t *testing.T) {
 }
 
 func TestObserveAntesDoCreateMudaFake(t *testing.T) {
-	f := NewFS()
-	sample := FixtureCase().Sample
-	start := f.snapshot()
-	ro := host.ReadPorts{FS: f.ReadOnly(), Exec: NewExec(nil).Read(nil)}
-	c := Case{
-		Describe: FixtureCase().Describe,
-		NewObserver: func(host.ReadPorts) provider.Observer {
-			return writingObserver{f: f}
-		},
-		NewApplier: FixtureCase().NewApplier,
-		Sample:     sample,
+	var files host.FS
+	c := FixtureCase()
+	c.Prepare = func(_ context.Context, rw host.Ports) error {
+		files = rw.FS
+		return nil
 	}
+	c.NewObserver = func(host.ReadPorts) provider.Observer { return writingObserver{f: files} }
 	rec := &recTB{TB: t}
-	if checkObserve(rec, c, ro, f, start) {
-		t.Error("checkObserve aceitou Observe que mudou o fake")
-	}
-	if !rec.failed("Observe mudou o fake") {
+	Contract(rec, []Case{c}, pendingExceptFile())
+	if !rec.failed("file: Observe mudou o fake") {
 		t.Errorf("falhas = %q, sem %q", rec.msgs, "Observe mudou o fake")
 	}
 }
 
-type writingObserver struct{ f *FS }
+type writingObserver struct{ f host.FS }
 
 func (o writingObserver) Observe(_ context.Context, r domain.Resource) (domain.State, error) {
 	if err := putFile(o.f, r.Spec["path"], []byte("x")); err != nil {
@@ -299,13 +292,9 @@ func TestEffectZero(t *testing.T) {
 	f := &fake{removal: domain.RemovalTested}
 	rw := host.Ports{FS: NewFS(), Exec: NewExec(nil)}
 	ap := f.cs().NewApplier(rw)
-	rec := &recTB{TB: t}
-	sample := FixtureCase().Sample
-	if applyChecked(rec, ap, domain.Action{Resource: sample}, sample.Kind) {
-		t.Error("applyChecked aceitou ação com efeito zero")
-	}
-	if !rec.failed("ação inválida") {
-		t.Errorf("falhas = %q, sem ação inválida", rec.msgs)
+	err := applyValid(context.Background(), ap, domain.Action{Resource: FixtureCase().Sample})
+	if !errors.Is(err, domain.ErrInvalidEffect) {
+		t.Errorf("erro = %v, quer ErrInvalidEffect", err)
 	}
 	if f.applyCalls != 0 {
 		t.Errorf("Apply chamado %d vezes, quer 0", f.applyCalls)

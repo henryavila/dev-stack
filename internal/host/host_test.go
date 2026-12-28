@@ -76,14 +76,22 @@ func TestReadExecSemRun(t *testing.T) {
 // portas de escrita (ADR 0003, item 6; D05-37).
 func TestPortasPorFase(t *testing.T) {
 	if got, want := fields(reflect.TypeFor[host.ReadPorts]()), map[string]reflect.Type{
-		"FS":   reflect.TypeFor[host.ReadFS](),
-		"Exec": reflect.TypeFor[host.ReadExec](),
+		"FS":       reflect.TypeFor[host.ReadFS](),
+		"Exec":     reflect.TypeFor[host.ReadExec](),
+		"Platform": reflect.TypeFor[host.ReadPlatform](),
+		"Clock":    reflect.TypeFor[host.Clock](),
+		"Data":     reflect.TypeFor[string](),
+		"Home":     reflect.TypeFor[string](),
 	}; !reflect.DeepEqual(got, want) {
 		t.Errorf("ReadPorts = %v, quer %v", got, want)
 	}
 	if got, want := fields(reflect.TypeFor[host.Ports]()), map[string]reflect.Type{
-		"FS":   reflect.TypeFor[host.FS](),
-		"Exec": reflect.TypeFor[host.Exec](),
+		"FS":       reflect.TypeFor[host.FS](),
+		"Exec":     reflect.TypeFor[host.Exec](),
+		"Platform": reflect.TypeFor[host.Platform](),
+		"Clock":    reflect.TypeFor[host.Clock](),
+		"Data":     reflect.TypeFor[string](),
+		"Home":     reflect.TypeFor[string](),
 	}; !reflect.DeepEqual(got, want) {
 		t.Errorf("Ports = %v, quer %v", got, want)
 	}

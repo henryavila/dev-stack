@@ -21,8 +21,9 @@ type Step struct {
 // Exec é o fake de host.Exec: um roteiro, em ordem. É seguro para uso
 // concorrente.
 type Exec struct {
-	mu    sync.Mutex
-	steps []Step
+	mu      sync.Mutex
+	steps   []Step
+	refused []string // argv de toda chamada recusada, para o harness
 }
 
 var _ host.Exec = (*Exec)(nil)
@@ -34,21 +35,11 @@ func NewExec(steps []Step) *Exec {
 // Run responde com o próximo passo do roteiro. A chamada fora dele é erro e
 // não consome o passo.
 func (e *Exec) Run(ctx context.Context, c host.Call) (host.Result, error) {
-	if c.Limit <= 0 {
-		return host.Result{}, host.ErrNoLimit
-	}
-	if err := ctx.Err(); err != nil {
-		return host.Result{}, err
-	}
-	// O nome que o real recusa antes de procurar o programa (ADR 0026, item 3).
-	if len(c.Argv) > 0 && (strings.HasPrefix(c.Argv[0], "-") || c.Root && strings.Contains(c.Argv[0], "=")) {
-		return host.Result{}, fmt.Errorf("testkit: programa %q: o nome seria lido como opção ou variável", c.Argv[0])
-	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if len(e.steps) == 0 || !sameCall(e.steps[0].Call, c) {
-		return host.Result{}, fmt.Errorf("testkit: chamada fora do roteiro: %q (dir %q, root %v)",
-			strings.Join(c.Argv, " "), c.Dir, c.Root)
+	if err := e.refusal(ctx, c); err != nil {
+		e.refused = append(e.refused, strings.Join(c.Argv, " "))
+		return host.Result{}, err
 	}
 	step := e.steps[0]
 	e.steps = e.steps[1:]
@@ -57,6 +48,25 @@ func (e *Exec) Run(ctx context.Context, c host.Call) (host.Result, error) {
 		return step.Result, fmt.Errorf("testkit: o comando de root não rodou: código %d", code)
 	}
 	return step.Result, step.Err
+}
+
+// refusal diz por que a chamada não roda; nil é que ela é o próximo passo.
+func (e *Exec) refusal(ctx context.Context, c host.Call) error {
+	if c.Limit <= 0 {
+		return host.ErrNoLimit
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	// O nome que o real recusa antes de procurar o programa (ADR 0026, item 3).
+	if len(c.Argv) > 0 && (strings.HasPrefix(c.Argv[0], "-") || c.Root && strings.Contains(c.Argv[0], "=")) {
+		return fmt.Errorf("testkit: programa %q: o nome seria lido como opção ou variável", c.Argv[0])
+	}
+	if len(e.steps) == 0 || !sameCall(e.steps[0].Call, c) {
+		return fmt.Errorf("testkit: chamada fora do roteiro: %q (dir %q, root %v)",
+			strings.Join(c.Argv, " "), c.Dir, c.Root)
+	}
+	return nil
 }
 
 func sameCall(want, got host.Call) bool {
@@ -80,25 +90,35 @@ type readExec struct {
 	decl []domain.Observation
 }
 
-// Observe recusa antes de olhar o roteiro, na ordem: sem limite, root, não
+func (r readExec) Observe(ctx context.Context, c host.Call) (host.Result, error) {
+	if err := r.check(c); err != nil {
+		r.exec.mu.Lock()
+		defer r.exec.mu.Unlock()
+		r.exec.refused = append(r.exec.refused, strings.Join(c.Argv, " "))
+		return host.Result{}, err
+	}
+	return r.exec.Run(ctx, c)
+}
+
+// check recusa antes de olhar o roteiro, na ordem: sem limite, root, não
 // declarado e acima do declarado.
 // escolha do executor: os ADRs não dizem a ordem entre as recusas.
-func (r readExec) Observe(ctx context.Context, c host.Call) (host.Result, error) {
+func (r readExec) check(c host.Call) error {
 	if c.Limit <= 0 {
-		return host.Result{}, host.ErrNoLimit
+		return host.ErrNoLimit
 	}
 	if c.Root {
-		return host.Result{}, host.ErrRootDenied
+		return host.ErrRootDenied
 	}
 	limit, ok := domain.Match(r.decl, c.Argv)
 	if !ok {
-		return host.Result{}, host.ErrUndeclared
+		return host.ErrUndeclared
 	}
 	if c.Limit > limit {
-		return host.Result{}, host.ErrOverLimit
+		return host.ErrOverLimit
 	}
 	if slices.ContainsFunc(c.Env, func(kv string) bool { return strings.HasPrefix(kv, "PATH=") }) {
-		return host.Result{}, fmt.Errorf("%w: Env troca o PATH", host.ErrUndeclared)
+		return fmt.Errorf("%w: Env troca o PATH", host.ErrUndeclared)
 	}
-	return r.exec.Run(ctx, c)
+	return nil
 }
