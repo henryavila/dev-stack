@@ -107,11 +107,15 @@ type swapHost struct {
 	clock *testkit.Clock
 	fate  string   // o que acontece com o pedido de administrador
 	asked []string // os modos pedidos
+
+	pending      host.Call // o pedido que passou do prazo
+	linuxChanged []string  // o que mudou no Linux
 }
 
 const (
 	swapData  = "/casa/devstack"
 	refuses   = "recusa"
+	tooSlow   = "passa do prazo"
 	diesMid   = "morre entre pôr a nova e tirar a velha"
 	stranger  = "ESTRANHA"
 	swapCert  = swapData + "/ca/ca.crt"
@@ -158,6 +162,9 @@ func (h *swapHost) Run(ctx context.Context, c host.Call) (host.Result, error) {
 		switch h.fate {
 		case refuses:
 			return host.Result{Code: 3}, nil
+		case tooSlow:
+			h.pending = c
+			return host.Result{Code: 4}, nil
 		case diesMid:
 			der := []byte(in["ca"])
 			h.ok(h.fs.WriteFile(windowsCA+"/"+fmt.Sprintf("%X", sha256.Sum256(der))+"-"+sha1Of(der), nil, 0o600))
@@ -168,7 +175,7 @@ func (h *swapHost) Run(ctx context.Context, c host.Call) (host.Result, error) {
 }
 
 func (h *swapHost) apply(e domain.Effect) error {
-	rw := host.Ports{FS: h.fs, Clock: h.clock, Data: swapData, Platform: wsl.New(h.linux, host.Ports{FS: h.fs, Exec: h})}
+	rw := host.Ports{FS: h.fs, Clock: h.clock, Data: swapData, Platform: wsl.New(linuxSpy{h.linux, &h.linuxChanged}, host.Ports{FS: h.fs, Exec: h})}
 	return ca.NewApplier(rw).Apply(context.Background(), domain.Action{Effect: e, Resource: domain.Resource{Kind: domain.KindCA, ID: "local"}})
 }
 
@@ -245,7 +252,6 @@ func TestTrocaDaCAInterrompidaNoWindows(t *testing.T) {
 		{"sem a chave", refuses, func(h *swapHost) { h.ok(h.fs.Remove(swapKey)) }, ""},
 		{"morta no meio", diesMid, func(h *swapHost) { h.clock.Advance(3650 * 24 * time.Hour) }, ""},
 		{"sem o certificado", refuses, func(h *swapHost) { h.ok(h.fs.Remove(swapCert)) }, "rode devstack install"},
-		{"sem os dois", diesMid, func(h *swapHost) { h.ok(errors.Join(h.fs.Remove(swapCert), h.fs.Remove(swapKey))) }, "rode devstack install"},
 	} {
 		stopped := func(t *testing.T) *swapHost {
 			h := newSwapHost(t)

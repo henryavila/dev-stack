@@ -18,8 +18,9 @@ const pastFile = dir + "/ca.previous"
 // meio, a remoção espera pelo create, e nenhuma das duas fica.
 func TestCATrocaSemCertificado(t *testing.T) {
 	for name, lose := range map[string]func(b box) error{
-		"certificado": func(b box) error { return b.fs.Remove(certFile) },
-		"os dois":     func(b box) error { return errors.Join(b.fs.Remove(certFile), b.fs.Remove(keyFile)) },
+		"sumiu":    func(b box) error { return b.fs.Remove(certFile) },
+		"não lê":   func(b box) error { return b.fs.WriteFile(certFile, []byte("x"), 0o644) },
+		"só ficou": func(b box) error { return errors.Join(b.fs.WriteFile(certFile, nil, 0o644), b.fs.Remove(keyFile)) },
 	} {
 		for _, late := range []bool{false, true} {
 			for at, done := 1, false; !done; at++ {
@@ -30,24 +31,76 @@ func TestCATrocaSemCertificado(t *testing.T) {
 				rw, m := b.dying(at, late)
 				_ = apply(rw, domain.EffectCreate, local())
 				done = m.n < at
-				// Morto antes do primeiro arquivo, não há rastro de CA para a remoção olhar.
-				left, err := b.fs.ReadDir(dir)
-				b.ok(err)
-				left = slices.DeleteFunc(left, func(e fs.DirEntry) bool { return strings.HasPrefix(e.Name(), ".devstack-") })
-				err = apply(b.ports(), domain.EffectDestructive, local())
-				if b.trusts(old) && err == nil && len(left) != 0 {
-					t.Errorf("sem %s, morte em %d: a remoção disse que terminou, e a CA velha ficou", name, at)
+				err := apply(b.ports(), domain.EffectDestructive, local())
+				if b.trusts(old) && err == nil {
+					t.Errorf("%s, morte em %d: a remoção disse que terminou, e a CA velha ficou", name, at)
 				}
 				if err != nil && !strings.Contains(err.Error(), "devstack install") {
-					t.Errorf("sem %s, morte em %d: %v", name, at, err)
+					t.Errorf("%s, morte em %d: %v", name, at, err)
 				}
 				b.create()
 				b.ok(apply(b.ports(), domain.EffectDestructive, local()))
 				if b.trusts(old) {
-					t.Errorf("sem %s, morte em %d: sobrou a CA velha", name, at)
+					t.Errorf("%s, morte em %d: sobrou a CA velha", name, at)
 				}
 			}
 		}
+	}
+}
+
+// Sem arquivo nenhum, com a pasta ou sem ela, a criação é a primeira: não há
+// ca.previous, nem morta no meio, e a remoção não espera por nada. O limite do
+// ADR 0028: a CA que os arquivos perdidos descreviam só sai quando o TrustCA roda.
+func TestCAPrimeiraCriacao(t *testing.T) {
+	for _, folder := range []bool{false, true} {
+		for at, done := 1, false; !done; at++ {
+			b := newBox(t)
+			b.create()
+			old := b.read(certFile)
+			b.ok(errors.Join(b.fs.Remove(certFile), b.fs.Remove(keyFile)))
+			if !folder {
+				b.ok(b.fs.Remove(dir))
+			}
+			rw, m := b.dying(at, true)
+			err := apply(rw, domain.EffectCreate, local())
+			done = m.n < at
+			if _, stat := b.fs.Stat(pastFile); !errors.Is(stat, fs.ErrNotExist) {
+				t.Errorf("morte em %d: há ca.previous (%v)", at, stat)
+			}
+			if done && (err != nil || b.trusts(old)) {
+				t.Errorf("create = %v, confia na perdida: %v", err, b.trusts(old))
+			}
+			// Só a chave, sem o certificado, ainda pede o create.
+			if err := apply(b.ports(), domain.EffectDestructive, local()); err != nil && at != 2 {
+				t.Errorf("morte em %d: remoção = %v", at, err)
+			}
+		}
+	}
+}
+
+// A dúvida de uma troca parada passa para a seguinte, ainda que o certificado do
+// meio se leia.
+func TestCADesconhecidaPassaAdiante(t *testing.T) {
+	b := newBox(t)
+	b.create()
+	old := b.read(certFile)
+	b.ok(b.fs.Remove(certFile))
+	for range 2 {
+		rw, _ := b.dying(4, true) // até o certificado: o host ainda confia na velha
+		if err := apply(rw, domain.EffectCreate, local()); !errors.Is(err, errDead) {
+			t.Fatalf("create = %v", err)
+		}
+		b.ok(b.fs.Remove(keyFile))
+	}
+	err := apply(b.ports(), domain.EffectDestructive, local())
+	if err == nil || !strings.Contains(err.Error(), "parou no meio") || !b.trusts(old) {
+		t.Errorf("remoção = %v, confia na velha: %v", err, b.trusts(old))
+	}
+	b.create()
+	b.exists("depois", true)
+	b.ok(apply(b.ports(), domain.EffectDestructive, local()))
+	if b.trusts(old) {
+		t.Error("sobrou a CA velha")
 	}
 }
 

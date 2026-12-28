@@ -88,13 +88,7 @@ func (a applier) Apply(ctx context.Context, act domain.Action) error {
 }
 
 // create só gera outra CA quando a do disco não serve: a que só perdeu a
-// confiança, ou está com o modo errado, fica com a mesma chave. O TrustCA tira a
-// anterior do devstack no mesmo pedido de administrador; até ele acabar, o
-// ca.previous guarda qual era.
-//
-// A troca que parou no meio recomeça sem a CA nova em lugar nenhum: a elevação do
-// Windows pode ter morrido entre pôr a nova e tirar a velha, e ali o TrustCA
-// acharia a nova e não faria nada. O UntrustCA de lá tira todas as do devstack.
+// confiança, ou está com o modo errado, fica com a mesma chave.
 func (a applier) create(ctx context.Context) error {
 	s, err := load(a.rw.FS, a.rw.Data)
 	if err != nil {
@@ -114,7 +108,8 @@ func (a applier) create(ctx context.Context) error {
 			return fmt.Errorf("gerar a CA local: %w", err)
 		}
 		s = store{pair: fresh, past: s.outgoing()}
-	} else if s.past != nil {
+	} else if s.past != nil && s.past.unknown {
+		// A anterior não tem nome: só com a nova fora o TrustCA a procura.
 		if err := a.rw.Platform.UntrustCA(ctx, encode(pemCert, s.cert.Raw)); err != nil {
 			return err
 		}
@@ -127,7 +122,39 @@ func (a applier) create(ctx context.Context) error {
 			return err
 		}
 	}
-	if err := a.rw.Platform.TrustCA(ctx, encode(pemCert, s.cert.Raw)); err != nil {
+	return a.trust(ctx, s)
+}
+
+// trust põe a CA nova e, numa troca, tira as anteriores antes de esquecê-las. O
+// primeiro TrustCA já costuma tirá-las, no mesmo pedido de administrador, e o
+// resto só olha.
+//
+// O Windows pode ter a nova e a velha juntas: a elevação morreu no meio, ou a
+// pessoa importou a nova. Ali o TrustCA não tiraria nada, e gastaria com a tarefa
+// velha o único pedido do comando; por isso ele só vem antes quando falta a nova.
+// O UntrustCA pode levar a nova junto, e o TrustCA do fim a repõe.
+func (a applier) trust(ctx context.Context, s store) error {
+	fresh := encode(pemCert, s.cert.Raw)
+	if s.past == nil {
+		return a.rw.Platform.TrustCA(ctx, fresh)
+	}
+	there, err := a.rw.Platform.CATrusted(ctx, fresh)
+	if err == nil && !there {
+		err = a.rw.Platform.TrustCA(ctx, fresh)
+	}
+	if err != nil {
+		return err
+	}
+	for _, old := range s.past.certs {
+		// O relógio que voltou faz a CA que ia sair servir de novo.
+		if old.Equal(s.cert) {
+			continue
+		}
+		if err := a.rw.Platform.UntrustCA(ctx, encode(pemCert, old.Raw)); err != nil {
+			return err
+		}
+	}
+	if err := a.rw.Platform.TrustCA(ctx, fresh); err != nil {
 		return err
 	}
 	return removeMaybe(a.rw.FS, pastPath(a.rw.Data))

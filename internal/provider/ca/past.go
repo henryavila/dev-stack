@@ -12,15 +12,17 @@ import (
 // WSL, o Linux e o Windows podem estar cada um com a sua.
 type past struct {
 	certs []*x509.Certificate
-	// unknown é a troca que não achou o certificado de antes: só o TrustCA, que
-	// troca o que houver, tira a CA que estava lá.
-	// escolha do executor: vale também na primeira criação, que não distingue o
-	// host novo do que perdeu a pasta da CA.
+	// unknown é a troca que achou sinal de uma CA e não o certificado dela: só o
+	// TrustCA, que troca o que houver, tira a que estava lá.
 	unknown bool
 }
 
-// outgoing são as que podem ficar para trás se a CA do disco for trocada.
+// outgoing são as que podem ficar para trás se a CA do disco for trocada. Sem
+// arquivo nenhum, a criação é a primeira, e não há troca (ADR 0028).
 func (s store) outgoing() *past {
+	if s.past == nil && !s.hasCert && !s.hasKey {
+		return nil
+	}
 	p := &past{}
 	if s.past != nil {
 		p.certs, p.unknown = slices.Clone(s.past.certs), s.past.unknown
