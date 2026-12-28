@@ -1,0 +1,227 @@
+//go:build e2e
+
+package suite
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/henryavila/dev-stack/internal/domain"
+)
+
+// caseKeyHidden olha a chave do site sem root, em laço, enquanto o install a
+// grava. A máquina fica com a fixture instalada.
+func caseKeyHidden(t *testing.T, env suiteEnv) {
+	t.Helper()
+	ready(t, env)
+	const writes = 5
+	stop, seen := make(chan struct{}), make(chan string, 1)
+	looks := 0
+	go func() {
+		defer close(seen)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			looks++
+			if name := readableKey(); name != "" {
+				seen <- name
+				return
+			}
+		}
+	}()
+	for range writes {
+		appendRoot(t, siteConf, "# mudado à mão")
+		if got := mustInstall(t, env, "site mudado").item(siteRef).Data["changed"]; got != "true" {
+			t.Errorf("o site mudado à mão não foi gravado de novo: changed=%q", got)
+		}
+	}
+	close(stop)
+	if name, ok := <-seen; ok {
+		t.Errorf("sem root, deu para ler %s durante a gravação", name)
+	}
+	t.Logf("%d gravações, %d olhadas", writes, looks)
+	if got := strings.TrimSpace(sudo(t, "stat", "-c", "%a:%U:%G", siteKey)); got != "600:root:root" {
+		t.Errorf("a chave do site ficou %s, quer 600:root:root", got)
+	}
+}
+
+// readableKey tenta abrir a chave no lugar final e o que estiver na pasta em que
+// a cópia de root espera.
+func readableKey() string {
+	names := []string{siteKey}
+	const staged = "/etc/devstack/.novo"
+	if entries, err := os.ReadDir(staged); err == nil {
+		for _, e := range entries {
+			names = append(names, filepath.Join(staged, e.Name()))
+		}
+	}
+	for _, name := range names {
+		if f, err := os.Open(name); err == nil {
+			_ = f.Close()
+			return name
+		}
+	}
+	return ""
+}
+
+// caseNginxRefuses quebra o nginx por fora do devstack e o conserta no fim: a
+// máquina fica com a fixture instalada.
+func caseNginxRefuses(t *testing.T, env suiteEnv) {
+	t.Helper()
+	ready(t, env)
+	const broken = "/etc/nginx/conf.d/e2e-quebrado.conf"
+	sudoLater(t, "rm", "-f", broken)
+	appendRoot(t, siteConf, "# mudado à mão")
+	appendRoot(t, broken, "diretiva_que_nao_existe;")
+	mine, cert := readText(t, siteConf), readText(t, siteCert)
+
+	detail := devstack(t, env, "install").mustFail(t, "install com o nginx reprovando", siteRef)
+	if !strings.Contains(detail, "diretiva_que_nao_existe") {
+		t.Errorf("a falha não traz o que o nginx disse: %s", detail)
+	}
+	if readText(t, siteConf) != mine || readText(t, siteCert) != cert {
+		t.Error("o .conf ou o certificado de antes não voltou")
+	}
+	checkSiteUp(t)
+
+	sudo(t, "rm", "-f", broken)
+	mustInstall(t, env, "nginx consertado")
+	checkSiteUp(t)
+	mustSettled(t, env)
+}
+
+// caseHomeShut fecha a pasta pessoal como a pessoa faria. O chmod corta a
+// máscara da ACL: a entrada do servidor web continua escrita e deixa de valer. O
+// install a reabre, e a máquina fica com a fixture instalada.
+func caseHomeShut(t *testing.T, env suiteEnv) {
+	t.Helper()
+	ready(t, env)
+	must(t, "chmod", "700", home())
+	acl := must(t, "getfacl", "-cp", home())
+	if !strings.Contains(acl, "user:www-data:--x\t") || !strings.Contains(acl, "#effective:---") {
+		t.Fatalf("o chmod não cortou a entrada do www-data pela máscara:\n%s", acl)
+	}
+	devstack(t, env, "check", "--project", fixtureDir()).mustFail(t, "check com a pasta fechada", siteRef)
+	mustInstall(t, env, "pasta fechada")
+	checkSiteUp(t)
+	mustSettled(t, env)
+	if code, _, _ := runCmd(t, "sudo", "-n", "-u", "www-data", "ls", home()); code == 0 {
+		t.Error("o www-data lista a pasta pessoal: a travessia deu mais do que o x")
+	}
+}
+
+// caseNewCA perde a chave da CA. O install faz outra, tira a confiança da
+// anterior e troca o certificado do site: a máquina fica com a fixture
+// instalada, com outra CA.
+func caseNewCA(t *testing.T, env suiteEnv) {
+	t.Helper()
+	ready(t, env)
+	crt, key := filepath.Join(dataDir(), "ca", "ca.crt"), filepath.Join(dataDir(), "ca", "ca.key")
+	checkCALimits(t, crt, key)
+	old := strings.TrimSpace(readText(t, crt))
+	if !strings.Contains(readText(t, caBundle), old) {
+		t.Fatal("a CA não está entre as do sistema antes da troca")
+	}
+	if err := os.Remove(key); err != nil {
+		t.Fatal(err)
+	}
+	mustInstall(t, env, "CA sem chave")
+	bundle := readText(t, caBundle)
+	if strings.Contains(bundle, old) {
+		t.Error("o sistema ainda confia na CA anterior")
+	}
+	if !strings.Contains(bundle, strings.TrimSpace(readText(t, crt))) {
+		t.Error("o sistema não confia na CA nova")
+	}
+	checkSiteUp(t)
+	mustSettled(t, env)
+}
+
+// checkCALimits assina com a chave da CA, como quem a roubou, e confere com o
+// openssl que ela só vale para .test.
+func checkCALimits(t *testing.T, crt, key string) {
+	t.Helper()
+	for san, good := range map[string]bool{"DNS:a.test": true, "DNS:exemplo.com": false, "IP:127.0.0.1": false} {
+		leaf := filepath.Join(t.TempDir(), "leaf.crt")
+		must(t, "openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes",
+			"-keyout", leaf+".key", "-out", leaf, "-days", "1", "-subj", "/O=e2e", "-CA", crt, "-CAkey", key,
+			"-addext", "subjectAltName="+san, "-addext", "basicConstraints=critical,CA:FALSE")
+		code, out, errb := runCmd(t, "openssl", "verify", "-CAfile", crt, leaf)
+		if (code == 0) != good {
+			t.Errorf("openssl verify de %s: código %d, quer aceito=%v\n%s%s", san, code, good, out, errb)
+		}
+		if !good && !strings.Contains(out+errb, "subtree violation") {
+			t.Errorf("openssl verify de %s recusou por outro motivo:\n%s%s", san, out, errb)
+		}
+	}
+}
+
+// caseUmask instala o redis, a CA e o site do zero com a umask 077, e com as
+// listas do apt vazias. A máquina fica com a fixture instalada.
+func caseUmask(t *testing.T, env suiteEnv) {
+	t.Helper()
+	ready(t, env)
+	sudo(t, "env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "purge", "-y", "redis-server")
+	sudo(t, "sh", "-c", `rm -rf /var/lib/apt/lists/* "$@"`, "sh", "/etc/devstack", siteConf)
+	code, out, errb := runCmdTimeout(t, installWait, "sh", "-c", `umask 077 && exec "$0" install --json`, env.binary)
+	if r := readReport(t, "install com umask 077", code, out, errb); r.code != int(domain.ExitOK) {
+		t.Fatalf("install com umask 077: código %d\n%s", r.code, r.raw)
+	}
+	for name, want := range map[string]string{
+		"/etc/devstack": "755", "/etc/devstack/.novo": "700", "/etc/devstack/sites": "755", caBundle: "644",
+	} {
+		if got := strings.TrimSpace(sudo(t, "stat", "-c", "%a:%U", name)); got != want+":root" {
+			t.Errorf("%s nasceu %s, quer %s:root", name, got, want)
+		}
+	}
+	mustPing(t)
+	checkSiteUp(t)
+	mustSettled(t, env)
+}
+
+// casePortTaken tira o nginx, sem purgar, com a configuração dele editada, e põe
+// outro programa na 443. No fim o nginx volta: a máquina fica com a fixture
+// instalada.
+func casePortTaken(t *testing.T, env suiteEnv) {
+	t.Helper()
+	ready(t, env)
+	const unit, main = "e2e-porta-443", "/etc/nginx/nginx.conf"
+	appendRoot(t, main, "# da pessoa")
+	edited := readText(t, main)
+	sudo(t, "env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "remove", "-y", "nginx", "nginx-common")
+	sudo(t, "systemd-run", "--collect", "--unit", unit, "openssl", "s_server", "-nocert", "-accept", "443")
+	t.Cleanup(func() { _, _, _ = runCmd(t, "sudo", "-n", "systemctl", "stop", unit) })
+	waitPort(t)
+
+	detail := devstack(t, env, "install").mustFail(t, "install com a 443 ocupada", "service/nginx")
+	if !strings.Contains(detail, `"openssl"`) || !strings.Contains(detail, "443") {
+		t.Errorf("a falha não cita a porta e o programa: %s", detail)
+	}
+	if _, out, _ := runCmd(t, "dpkg-query", "-W", "-f=${db:Status-Status}", "nginx"); out == "installed" {
+		t.Error("o nginx foi instalado com a porta ocupada")
+	}
+
+	sudo(t, "systemctl", "stop", unit)
+	mustInstall(t, env, "porta livre")
+	if readText(t, main) != edited {
+		t.Error("a configuração do nginx que a pessoa editou mudou na reinstalação")
+	}
+	checkSiteUp(t)
+}
+
+func waitPort(t *testing.T) {
+	t.Helper()
+	for range 50 {
+		if sudo(t, "ss", "-Hltnp", "sport", "=", ":443") != "" {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Fatal("o programa da 443 não subiu")
+}

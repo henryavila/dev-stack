@@ -17,6 +17,18 @@ func containerDonoCases() []e2eCase {
 	return []e2eCase{
 		{name: "fixture_validate", run: caseFixtureValidate},
 		{name: "site_com_cadeado", run: caseSiteLock, consumers: []string{"app-a-site"}},
+		{name: "redis_responde", run: caseRedis, consumers: []string{"app-a-redis"}},
+		{name: "mise_num_shell_novo", run: caseNodeNewShell, consumers: []string{"app-a-node"}},
+		{name: "check_nao_muda_o_host", run: caseCheckReadOnly, consumers: []string{"app-a-check"}},
+		{name: "install_interrompido", run: caseInterrupted, consumers: []string{"app-a-redis", "app-a-site"}},
+		{name: "chave_nunca_exposta", run: caseKeyHidden, consumers: []string{"app-a-site"}},
+		{name: "nginx_reprova_o_site", run: caseNginxRefuses, consumers: []string{"app-a-site"}},
+		{name: "pasta_pessoal_fechada_de_novo", run: caseHomeShut, consumers: []string{"app-a-site"}},
+		{name: "ca_trocada", run: caseNewCA, consumers: []string{"app-a-site"}},
+		{name: "umask_fechada", run: caseUmask, consumers: []string{"app-a-site", "app-a-redis"}},
+		{name: "root_cancelado", run: caseRootCancel},
+		// Por último: tira o nginx da máquina.
+		{name: "porta_443_ocupada", run: casePortTaken, consumers: []string{"app-a-site"}},
 	}
 }
 

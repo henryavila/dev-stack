@@ -7,8 +7,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/henryavila/dev-stack/internal/domain"
 )
 
 // caseSiteLock parte da máquina nova: sem lista do apt, sem nada do devstack, e
@@ -19,10 +17,7 @@ func caseSiteLock(t *testing.T, env suiteEnv) {
 	mustBeNew(t)
 	hosts := readText(t, "/etc/hosts")
 
-	r := devstack(t, env, "project", "add", fixtureDir())
-	if r.code != int(domain.ExitOK) {
-		t.Fatalf("project add: código %d\n%s", r.code, r.raw)
-	}
+	register(t, env)
 	mustInstall(t, env, "máquina nova")
 
 	checkSiteUp(t)
@@ -49,15 +44,6 @@ func mustBeNew(t *testing.T) {
 	if _, out, _ := runCmd(t, "apt-cache", "policy", "redis-server"); strings.Contains(out, "Candidate: ") {
 		t.Fatalf("as listas do apt não estão vazias:\n%s", out)
 	}
-}
-
-func readText(t *testing.T, name string) string {
-	t.Helper()
-	data, err := os.ReadFile(name)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(data)
 }
 
 // curl devolve o corpo e, na última linha, o que format pedir. Nunca leva
