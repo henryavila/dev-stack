@@ -118,7 +118,7 @@ func TestElevateConfereAntesDeRodar(t *testing.T) {
 	}
 	inOrder(t, elevateScript,
 		"$env:PSModulePath = ", `-cnotmatch '\AS-1-[0-9-]+\z') { throw`, "::Users.OpenSubKey(", ".GetValue('setup')",
-		"-isnot [byte[]]", "$b.Length -gt 65536) { throw", ".ComputeHash($b)", "-ne $h) { throw",
+		"if ($b -isnot [byte[]] -or $b.Length -gt 65536) { throw", ".ComputeHash($b)", "-ne $h) { throw",
 		"::Create([Text.Encoding]::ASCII.GetString($b))", "exit 1 }; & $s $u $m $i $y $c }")
 	if strings.Count(elevateScript, "GetValue") != 1 || strings.Contains(elevateScript, "[IO.") {
 		t.Error("o elevate.ps1 lê o registro uma vez só e nenhum arquivo")
@@ -139,7 +139,7 @@ func TestTextoExigido(t *testing.T) {
 		{"continua na bateria", setupScript, `-DontStopIfGoingOnBatteries`},
 		{"inicio perdido", setupScript, `-StartWhenAvailable`},
 		{"sem limite de tempo", setupScript, `-ExecutionTimeLimit ([TimeSpan]::Zero)`},
-		{"reinicio", setupScript, `-RestartCount 999 -RestartInterval ([TimeSpan]::FromMinutes(1))`},
+		{"reinicio", setupScript, `-RestartCount 255 -RestartInterval ([TimeSpan]::FromMinutes(1))`},
 		{"uma por vez", setupScript, `-MultipleInstances IgnoreNew`},
 		{"conta SYSTEM", setupScript, `-UserId 'S-1-5-18'`},
 		{"SID da tarefa", setupScript, "sync.ps1`\" -Sid $Sid\""},
@@ -155,11 +155,21 @@ func TestTextoExigido(t *testing.T) {
 // Cada recusa de segurança é um passo: sem ela, ou depois do uso, isto cai.
 func TestRecusas(t *testing.T) {
 	const sid = `if ($Sid -cnotmatch '\AS-1-[0-9-]+\z') { `
+	const admin = "IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)"
 	cases := []struct {
 		name, text string
 		steps      []string
 	}{
 		{"SID no elevado", setupScript, []string{"$key = $null\n", sid + "throw", "$key = Open-Key", "Initialize-Folder\n", "switch"}},
+		{"administrador e id no elevado", setupScript, []string{
+			"[Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())\n",
+			"if (-not $me." + admin + ") { throw", `if ($Id -cnotmatch '\A[a-z0-9-]{1,64}\z') { throw`, "$key = Open-Key"}},
+		{"conta e pasta da tarefa", syncScript, []string{
+			"$dir = [Environment]::GetFolderPath('ProgramFiles') + '\\devstack'\n", "::GetCurrent()\n", "::new($me)." + admin + "\n",
+			"if ($me.User.Value -cne 'S-1-5-18' -and -not ($Clean -and $admin)) { exit 2 }\n",
+			"if (-not [string]::Equals($PSScriptRoot, $dir, [StringComparison]::OrdinalIgnoreCase)) { exit 2 }\n", "if ($Clean) {"}},
+		{"hosts com byte zero", function(t, syncScript, "Get-HostsText"), []string{
+			"if ($Text.IndexOf([char]0) -ge 0) { throw", "[regex]::Matches($Text, "}},
 		{"SID na tarefa", syncScript, []string{sid + "exit 2 }", "while ($true)"}},
 		{"valor aprovado", function(t, setupScript, "Read-Approved"), []string{
 			`-cnotmatch '\A[0-9a-f]{64}\z') { throw`, "$from.GetValue($Name)", "-isnot [byte[]] -or $bytes.Length -gt 65536) { throw",
@@ -168,6 +178,7 @@ func TestRecusas(t *testing.T) {
 			"Read-Approved 'sync' $SyncHash", "Read-Approved 'ca' $CaHash", "Write-New", "Set-Ca $cert", "Install-Task"}},
 		{"dono e permissao", function(t, setupScript, "Assert-Owned"), []string{
 			"$ours = 'S-1-5-18', 'S-1-5-32-544'\n", "$bad = $ours -cnotcontains $Acl.GetOwner($type).Value", "$Acl.GetAccessRules($true, $true, $type)",
+			"if ($rule.AccessControlType -ne 'Allow' -or $ours -ccontains $rule.IdentityReference.Value) { continue }\n",
 			"-band (-bnot $Mask)) -ne 0) { $bad = $true }", "if ($bad) { throw"}},
 		{"link", function(t, setupScript, "Assert-NoLink"), []string{"-band 0x400) -ne 0) { throw"}},
 		{"pasta", function(t, setupScript, "Initialize-Folder"), []string{

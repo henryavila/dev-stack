@@ -1,6 +1,7 @@
 # Tarefa devstack-sync (ADR 0029, itens 3 e 5): roda como SYSTEM, le o pedido
 # da pessoa no registro a cada 5 s e reescreve so o bloco do devstack no hosts.
-# O pedido e hostil ate prova em contrario: nenhum texto dele vai para erro.
+# O pedido e hostil ate prova em contrario: do texto dele, so o id, ja
+# conferido, sai daqui.
 # Texto so em ASCII (item 6).
 #   -Sid    conta da pessoa: HKEY_USERS\<SID>\Software\devstack
 #   -Clean  tira o bloco e sai; e o "desfazer" do setup.ps1

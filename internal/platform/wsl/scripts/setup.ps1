@@ -143,7 +143,7 @@ function Install-Task {
     $action = New-ScheduledTaskAction -Execute $shell -Argument $line -WorkingDirectory $system @stop
     $trigger = New-ScheduledTaskTrigger -AtStartup @stop
     $user = New-ScheduledTaskPrincipal -UserId 'S-1-5-18' -LogonType ServiceAccount -RunLevel Highest @stop
-    $set = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 -RestartInterval ([TimeSpan]::FromMinutes(1)) -MultipleInstances IgnoreNew @stop
+    $set = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 255 -RestartInterval ([TimeSpan]::FromMinutes(1)) -MultipleInstances IgnoreNew @stop
     Remove-Task
     [void](Register-ScheduledTask @task -Action $action -Trigger $trigger -Principal $user -Settings $set)
     Start-ScheduledTask @task

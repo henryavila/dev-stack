@@ -6,7 +6,8 @@ package wsl
 const syncScript = "" +
 	"# Tarefa devstack-sync (ADR 0029, itens 3 e 5): roda como SYSTEM, le o pedido\n" +
 	"# da pessoa no registro a cada 5 s e reescreve so o bloco do devstack no hosts.\n" +
-	"# O pedido e hostil ate prova em contrario: nenhum texto dele vai para erro.\n" +
+	"# O pedido e hostil ate prova em contrario: do texto dele, so o id, ja\n" +
+	"# conferido, sai daqui.\n" +
 	"# Texto so em ASCII (item 6).\n" +
 	"#   -Sid    conta da pessoa: HKEY_USERS\\<SID>\\Software\\devstack\n" +
 	"#   -Clean  tira o bloco e sai; e o \"desfazer\" do setup.ps1\n" +
@@ -432,7 +433,7 @@ const setupScript = "" +
 	"    $action = New-ScheduledTaskAction -Execute $shell -Argument $line -WorkingDirectory $system @stop\n" +
 	"    $trigger = New-ScheduledTaskTrigger -AtStartup @stop\n" +
 	"    $user = New-ScheduledTaskPrincipal -UserId 'S-1-5-18' -LogonType ServiceAccount -RunLevel Highest @stop\n" +
-	"    $set = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 -RestartInterval ([TimeSpan]::FromMinutes(1)) -MultipleInstances IgnoreNew @stop\n" +
+	"    $set = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 255 -RestartInterval ([TimeSpan]::FromMinutes(1)) -MultipleInstances IgnoreNew @stop\n" +
 	"    Remove-Task\n" +
 	"    [void](Register-ScheduledTask @task -Action $action -Trigger $trigger -Principal $user -Settings $set)\n" +
 	"    Start-ScheduledTask @task\n" +
