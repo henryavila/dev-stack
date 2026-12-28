@@ -50,6 +50,7 @@ $doc = [ordered]@{
     sync = Get-Part { Get-Text 'sync' }
     status = Get-Part { Get-Text 'status' }
     setup = Get-Part { Get-Text 'setup' }
+    ca = Get-Part { Get-Text 'ca' }
     roots = Get-Part { Get-Roots }
     hosts = Get-Part { Get-Block }
 }

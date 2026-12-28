@@ -68,7 +68,7 @@ func (b *windowsBox) write(name, text string) {
 func (b *windowsBox) answer(change map[string]any) {
 	b.t.Helper()
 	doc := map[string]any{"now": "2026-12-28T12:00:00Z", "sid": "S-1-5-21-1-2-3-1001", "sync": "", "status": "",
-		"setup": "", "roots": "", "hosts": ""}
+		"setup": "", "ca": "", "roots": "", "hosts": ""}
 	for k, v := range change {
 		doc[k] = v
 	}

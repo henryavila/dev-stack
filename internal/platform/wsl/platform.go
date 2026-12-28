@@ -2,7 +2,6 @@ package wsl
 
 import (
 	"context"
-	"encoding/pem"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -75,15 +74,15 @@ func (r *reader) CATrusted(ctx context.Context, certPEM []byte) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	cert, _ := pem.Decode(certPEM)
-	if cert == nil {
-		return false, errors.New("a CA não é um certificado PEM")
+	der, err := certificate(certPEM)
+	if err != nil {
+		return false, err
 	}
 	win, err := r.look(ctx)
 	if err != nil {
 		return false, err
 	}
-	trusted, err := win.trusts(cert.Bytes)
+	trusted, err := win.trusts(der)
 	return linux && trusted, err
 }
 
@@ -138,6 +137,7 @@ func (r *reader) localNames(ctx context.Context) ([]string, error) {
 type platform struct {
 	host.Platform // o linux
 	read          *reader
+	asked         bool // já pediu administrador: um comando pede uma vez, no máximo
 }
 
 var _ host.Platform = (*platform)(nil)
@@ -153,14 +153,3 @@ func (p *platform) CATrusted(ctx context.Context, certPEM []byte) (bool, error) 
 }
 
 func (p *platform) Hosts(ctx context.Context) ([]string, error) { return p.read.Hosts(ctx) }
-
-// errNotYet só fala do Windows: o provider pode já ter mudado o Linux.
-func errNotYet() error {
-	return errors.New("o Windows ainda não é mudado por esta versão (M1-33)")
-}
-
-func (p *platform) TrustCA(context.Context, []byte) error { return errNotYet() }
-
-func (p *platform) UntrustCA(context.Context, []byte) error { return errNotYet() }
-
-func (p *platform) EditHosts(context.Context, []string, []string) error { return errNotYet() }
