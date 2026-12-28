@@ -190,7 +190,7 @@ func TestSchemaAndLoadAccept(t *testing.T) {
 		"perfil que herda":   aSite + "[profiles.dev.sites.app]\nhttps = \"off\"\n[profiles.dev.services]\n",
 		"prod completo":      minimal + "[profiles.prod]\ninherit = false\n[profiles.prod.sites.app]\n" + siteKeys,
 		"perfil desliga":     aSite + "[profiles.dev]\ndisable = [\"sites\", \"workers\"]\n",
-		"root com pontos":    siteWith("root", `"..x/.y/..."`),
+		"root com pontos":    siteWith("root", `"./x./y..z"`),
 		"root que volta":     siteWith("root", `"x/../public/"`),
 		"root com espaço":    siteWith("root", `"a b/ç"`),
 		"tabelas inline":     "services = {redis = {min = \"7\"}}\n" + minimal,
