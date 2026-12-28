@@ -1,0 +1,132 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+
+	"github.com/henryavila/dev-stack/internal/ui/cli"
+)
+
+// built é o binário real, compilado uma vez.
+type built struct{ dir, bin string }
+
+func TestMain(m *testing.M) {
+	os.Exit(runTests(m))
+}
+
+func runTests(m *testing.M) int {
+	dir, err := os.MkdirTemp("", "devstack-bin-*")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	b := built{dir: dir, bin: filepath.Join(dir, "devstack")}
+	if out, err := exec.Command("go", "build", "-o", b.bin, ".").CombinedOutput(); err != nil {
+		fmt.Fprintf(os.Stderr, "go build: %v\n%s", err, out)
+		return 1
+	}
+	binary(&b)
+	return m.Run()
+}
+
+// binary guarda e devolve o binário do TestMain sem variável de pacote.
+var binary = func() func(*built) built {
+	var kept built
+	return func(set *built) built {
+		if set != nil {
+			kept = *set
+		}
+		return kept
+	}
+}()
+
+// sandbox é um HOME de mentira: o binário não vê nada do host além do PATH.
+type sandbox struct {
+	root, home, state string
+	env               []string
+}
+
+func newSandbox(t *testing.T) sandbox {
+	t.Helper()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := sandbox{root: root, home: filepath.Join(root, "home"), state: filepath.Join(root, "state")}
+	if err := os.Mkdir(s.home, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s.env = []string{
+		"PATH=" + os.Getenv("PATH"), "HOME=" + s.home, "XDG_STATE_HOME=" + s.state,
+		"XDG_DATA_HOME=" + filepath.Join(root, "data"), "XDG_CACHE_HOME=" + filepath.Join(root, "cache"),
+	}
+	return s
+}
+
+// run roda o binário na pasta dir ("" é a raiz do sandbox).
+func (s sandbox) run(t *testing.T, dir string, args ...string) (int, string, string) {
+	t.Helper()
+	var out, errb bytes.Buffer
+	cmd := exec.Command(binary(nil).bin, args...)
+	cmd.Env, cmd.Dir = s.env, dir
+	if dir == "" {
+		cmd.Dir = s.root
+	}
+	cmd.Stdout, cmd.Stderr = &out, &errb
+	err := cmd.Run()
+	var exitErr *exec.ExitError
+	if err != nil && !errors.As(err, &exitErr) {
+		t.Fatalf("processo falhou: %v\nstderr: %s", err, errb.String())
+	}
+	return cmd.ProcessState.ExitCode(), out.String(), errb.String()
+}
+
+// project cria uma pasta de projeto com o devstack.toml dado.
+func (s sandbox) project(t *testing.T, name, toml string) string {
+	t.Helper()
+	dir := filepath.Join(s.root, name)
+	if err := os.MkdirAll(filepath.Join(dir, ".devstack"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".devstack", "devstack.toml"), []byte(toml), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func (s sandbox) git(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	cmd := exec.Command("git", append([]string{
+		"-c", "user.name=teste", "-c", "user.email=teste@example.com", "-c", "commit.gpgsign=false",
+		"-c", "init.defaultBranch=main",
+	}, args...)...)
+	cmd.Dir = dir
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + s.home}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+}
+
+func envelope(t *testing.T, out string) cli.Envelope {
+	t.Helper()
+	var env cli.Envelope
+	if err := json.Unmarshal([]byte(out), &env); err != nil {
+		t.Fatalf("stdout não é JSON válido: %v\n%q", err, out)
+	}
+	return env
+}
+
+// testEnv é o ambiente do run chamado no processo do teste.
+func testEnv(t *testing.T) func(string) string {
+	t.Helper()
+	root := t.TempDir()
+	env := map[string]string{"HOME": root, "XDG_STATE_HOME": filepath.Join(root, "state")}
+	return func(name string) string { return env[name] }
+}
