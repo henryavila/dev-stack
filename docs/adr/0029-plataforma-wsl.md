@@ -30,6 +30,11 @@ O cadeado no Chrome e no Edge depende do Windows: a CA no repositório de raíze
    - O resultado vem do `setup.log`, cuja última linha é `EXIT=<código> <id do pedido>`, nunca do código de saída do `Start-Process`. Log de outro pedido não conta.
    - **Sem terminal, nunca eleva.** O item sai `action`, com o comando a rodar. Com terminal, a espera pela pessoa é de até 5 min; estourou ou recusou, `action`.
    - CA renovada: o script tira a anterior pela impressão guardada em `ca.txt`, e só ela. Tirar só a CA e desfazer tudo são modos do mesmo comando elevado.
+   - **Implementado (M1-32), sem prova no Windows até o M1-34:** `scripts/setup.ps1`. O comando é `& { <texto> } -Mode 'install|untrust|undo' -Id '<id>' -Folder64 '<pasta em base64 de UTF-16LE>' -SyncHash '<sha256>' -CaHash '<sha256>'`. Os arquivos entregues na pasta de pedidos são `sync.ps1` e `ca.pem`; `-CaHash` vazio não mexe na CA. O texto entra no binário sem comentário, linha vazia e recuo, para caber no teto (`TestComandoElevadoCabe`).
+   - O `ca.txt` é ASCII, uma impressão SHA-1 em maiúsculas por linha. Durante a troca ele lista a nova e a anterior, gravadas antes de mexer no repositório: queda no meio não deixa CA sem registro.
+   - A pasta nasce com permissão própria, sem herança: SYSTEM e Administradores gravam, Usuários leem. O que já está nela passa pela mesma conferência. Se a pasta é recusada, não há `setup.log` (gravar nela seria seguir o que se recusou): o motivo aparece na janela elevada por 20 s.
+   - A tarefa anterior é apagada antes do registro, que não usa `-Force`: ele poderia manter a permissão de uma tarefa de mesmo nome criada por um usuário comum.
+   - Desfazer tudo deixa a pasta com o `setup.log`, que traz o resultado, e o `hosts.anterior`, se houver.
 5. **O pedido não é confiável.** Fica em `%LOCALAPPDATA%\devstack\hosts.txt`, que o usuário comum grava. A primeira linha é `devstack-1 <id do pedido>`, com o id novo a cada gravação (`[a-z0-9-]{1,64}`); as outras são nomes. A tarefa roda como SYSTEM e por isso:
    - aceita só linhas que casam `\A[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*\.test\z`, com `-cmatch`, no máximo 200 nomes e 64 KiB; qualquer outra linha recusa o pedido inteiro. Sem nome nenhum, o bloco sai;
    - o endereço é sempre `127.0.0.1`, escrito pelo script; o pedido não traz endereço;
@@ -37,6 +42,10 @@ O cadeado no Chrome e no Edge depende do Windows: a CA no repositório de raíze
    - **não instala CA.** O pedido não tem campo para isso. Se tivesse, um programa do usuário instalaria uma raiz confiável na máquina;
    - no arquivo hosts, os marcadores são pareados com rigor: dois blocos, começo sem fim ou fim sem começo recusam, sem escrever. O que está fora do bloco fica byte a byte, na mesma codificação. Mudou: `ipconfig /flushdns`.
    - O `status.json` sai em UTF-8 sem BOM, por temporário e troca, com `heartbeat`, `id`, `code` e `error`. O mesmo conteúdo com id novo é aplicado de novo. O `sync.log` gira em 1 MiB.
+   - **Implementado (M1-32), sem prova no Windows até o M1-34:** `scripts/sync.ps1`. Todo o pedido é ASCII com `\n`, também na última linha; `\r`, linha vazia e nome com mais de 253 caracteres recusam (sem esse limite, uma linha de 64 KiB prenderia a expressão por minutos). A expressão do nome é provada por `TestNomeDoPedido`.
+   - `code`: 0, aplicado, ou nenhum pedido ainda (`id` vazio); 1, pedido recusado, e não é tentado de novo; 2, o Windows não deixou aplicar, e cada volta tenta de novo. O `id` sai vazio quando o erro veio antes de ele ser lido. `heartbeat` é UTC, `AAAA-MM-DDTHH:MM:SSZ`.
+   - Arquivo do usuário abre por `NtCreateFile` com `OBJ_DONT_REPARSE` (o Windows recusa link em qualquer parte do caminho) e `FILE_COMPLETE_IF_OPLOCKED` (quem segura o arquivo não prende o laço). Pasta, arquivo da nuvem e hard link são recusados no arquivo aberto. A chamada é montada em memória: `Add-Type` compilaria em `%TEMP%`.
+   - O hosts é lido e gravado no mesmo lugar, com um só arquivo aberto, que não deixa outro gravar no meio. Cada byte vira um caractere, então ANSI e UTF-8, com ou sem BOM, voltam idênticos; com byte zero (UTF-16, que o Windows não lê ali) é recusado. O atributo "só leitura" sai e volta. A cópia `hosts.bak`, na pasta aprovada, existe só durante a gravação; se ela sobra, a volta seguinte devolve o texto antigo quando o arquivo está cortado, ou a guarda como `hosts.anterior` se alguém o editou depois.
 6. **Interop:** `powershell.exe` por caminho absoluto, `/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe`, com `-NoProfile -NonInteractive -EncodedCommand`. O disco do Windows vem da montagem `drvfs` em `/proc/mounts`; se não é `C:` em `/mnt/c`, usa a que houver. No WSL 2 a montagem é do tipo `9p` com `aname=drvfs` nas opções; no WSL 1, do tipo `drvfs`: as duas valem.
    - A pasta atual de toda chamada é o disco do Windows, e nenhum arquivo é entregue por `\\wsl.localhost`: o PowerShell trava lendo de lá. A saída é forçada para UTF-8, com o progresso calado, e a resposta vem depois de um marcador próprio.
    - Texto de `.ps1` é só ASCII: o PowerShell 5.1 lê arquivo sem BOM como ANSI.
@@ -48,7 +57,7 @@ O cadeado no Chrome e no Edge depende do Windows: a CA no repositório de raíze
 9. **CA no Windows é observada pela impressão digital** em `Cert:\LocalMachine\Root`. Nunca por `certutil -store`, que sai 0 sem o certificado.
 10. **`macos`:** `macos.New() host.Platform`, em que todo método devolve `domain.ErrUnsupportedPlatform`.
 
-O PowerShell mora em `internal/platform/wsl/scripts/*.ps1` e entra no binário como constante gerada (`scripts_gen.go`, por um teste com `-update`): `//go:embed` pede variável de pacote, que o L-AP2a recusa.
+O PowerShell mora em `internal/platform/wsl/scripts/*.ps1` e entra no binário como constante gerada (`scripts_gen.go`, por `TestScriptsGerados`: com `-update` ele escreve o arquivo na saída, porque teste de adaptador não grava no disco, e sem a opção compara os dois; o comando está no `doc.go`): `//go:embed` pede variável de pacote, que o L-AP2a recusa.
 
 ## Como entra
 
