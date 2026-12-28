@@ -74,6 +74,7 @@ template = "static"
 	}{
 		{"sem perfil nada muda", merged, "", base},
 		{"perfil vazio herda tudo", layered + "[profiles.dev]\n", "dev", base},
+		{"inherit true escrito", layered + "[profiles.dev]\ninherit = true\n", "dev", base},
 		{"herda e funde", merged, "dev", []string{
 			"apt package/acl", "profiles.dev.apt package/git", "apt package/zip",
 			"profiles.dev.runtimes.node tool/node min=22 below=23",
@@ -158,6 +159,80 @@ func TestLoadProfileProblems(t *testing.T) {
 				if g.Line != w.line || g.Key != w.key || !strings.Contains(g.Message, w.text) {
 					t.Errorf("problema = %s, quero %+v", fmt.Sprintf("%+v", g), w)
 				}
+			}
+		})
+	}
+}
+
+// merged é um campo que se funde: a tabela dele, as outras chaves que a base
+// precisa, dois valores e o que sai de cada um.
+type merged struct {
+	table, rest, key, spec string
+	a, b, wantA, wantB     string
+}
+
+// TestLoadProfileFields: cada campo vale só na base, só no perfil e, nos dois,
+// o do perfil.
+func TestLoadProfileFields(t *testing.T) {
+	const redis, site = "services.redis", "sites.app"
+	domainRest, rootRest := "domain = 'a.test'\n", "root = 'x'\ntemplate = 'static'\n"
+	cases := []merged{
+		{"runtimes", "", "node", domain.SpecMin, "'20'", "'22'", "20", "22"},
+		{redis, "", "min", domain.SpecMin, "'6'", "'7'", "6", "7"},
+		{redis, "min = '6'\n", "max", domain.SpecBelow, "'7'", "'8'", "8", "9"},
+		{redis, "min = '6'\n", "start", domain.SpecRun, "'boot'", "'demand'", "started", "erro"},
+		{site, rootRest, "domain", "domain", "'a.test'", "'b.test'", "a.test", "b.test"},
+		{site, domainRest + "template = 'static'\n", "root", "root", "'x'", "'y'", "/srv/a/x", "/srv/a/y"},
+		{site, domainRest + "root = 'x'\n", "template", "template", "'static'", "'php'", "static", "erro"},
+		{site, domainRest + rootRest, "https", "https", "'off'", "'both'", "off", "both"},
+	}
+	for _, c := range cases {
+		line := func(v string) string {
+			if v == "" {
+				return ""
+			}
+			return c.key + " = " + v + "\n"
+		}
+		for _, side := range []struct{ name, base, over, want string }{
+			{"só na base", c.a, "", c.wantA},
+			{"só na base, o outro", c.b, "", c.wantB},
+			{"só no perfil", "", c.a, c.wantA},
+			{"só no perfil, o outro", "", c.b, c.wantB},
+			{"nos dois", c.a, c.b, c.wantB},
+			{"nos dois, trocados", c.b, c.a, c.wantA},
+		} {
+			t.Run(c.table+"."+c.key+" "+side.name, func(t *testing.T) {
+				toml := minimal + "[" + c.table + "]\n" + c.rest + line(side.base) +
+					"[profiles.dev." + c.table + "]\n" + line(side.over)
+				p, problems := loadFiles(toml, "dev", nil)
+				got := "erro"
+				for _, r := range p.Requirements {
+					if v, ok := r.Resource.Spec[c.spec]; ok {
+						got = v
+					}
+				}
+				if got != side.want {
+					t.Errorf("%s = %q, quero %q; problemas = %+v", c.spec, got, side.want, problems)
+				}
+			})
+		}
+	}
+}
+
+// TestLoadProfileLists: a lista vale só na base, só no perfil e, nos dois, a
+// união.
+func TestLoadProfileLists(t *testing.T) {
+	site := "domain = 'a.test'\nroot = '.'\ntemplate = 'static'\n"
+	for _, c := range []struct{ name, base, over, want string }{
+		{"só na base", "aliases = ['c.test']\n", "", "c.test"},
+		{"só no perfil", "", "aliases = ['d.test']\n", "d.test"},
+		{"nos dois", "aliases = ['d.test']\n", "aliases = ['c.test']\n", "c.test d.test"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			toml := minimal + "[sites.app]\n" + site + c.base + "[profiles.dev.sites.app]\n" + c.over
+			p, problems := loadFiles(toml, "dev", nil)
+			if len(problems) != 0 || p.Requirements[2].Resource.Spec["aliases"] != c.want {
+				t.Errorf("pedidos = %+v, problemas = %+v; quero %q", p.Requirements, problems, c.want)
 			}
 		})
 	}

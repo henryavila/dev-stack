@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/pelletier/go-toml/v2"
@@ -108,8 +109,18 @@ func lines(data []byte) []string {
 	return out
 }
 
-func severalVersions() error {
-	return errors.New("mais de uma versão de node; fixe a versão no TOML")
+// shown escreve um valor do arquivo, de outra pessoa, para a mensagem: cortado
+// e sem caractere de controle cru.
+func shown(v any) string {
+	s := fmt.Sprint(v)
+	if len(s) > maxValue {
+		s = s[:maxValue] + "..."
+	}
+	return strconv.Quote(s)
+}
+
+func severalVersions(found any) error {
+	return fmt.Errorf("mais de uma versão de node, %s; fixe a versão no TOML", shown(found))
 }
 
 func readNvmrc(data []byte) (string, bool, error) {
@@ -119,7 +130,7 @@ func readNvmrc(data []byte) (string, bool, error) {
 	case 1:
 		return l[0], true, nil
 	default:
-		return "", true, severalVersions()
+		return "", true, severalVersions(strings.Join(l, " "))
 	}
 }
 
@@ -137,7 +148,7 @@ func readToolVersions(data []byte) (string, bool, error) {
 	// escolha do executor: várias versões são uma lista de reserva, e não há
 	// como traduzi-la numa faixa.
 	if found > 1 || len(versions) > 1 {
-		return "", true, severalVersions()
+		return "", true, severalVersions(strings.Join(versions, " "))
 	}
 	return strings.Join(versions, ""), found == 1, nil
 }
@@ -147,7 +158,7 @@ func readMise(data []byte) (string, bool, error) {
 		Tools map[string]any `toml:"tools"`
 	}
 	if err := toml.Unmarshal(data, &doc); err != nil {
-		return "", false, fmt.Errorf("TOML inválido: %w", err)
+		return "", false, fmt.Errorf("TOML inválido: %s", shown(err))
 	}
 	var found []any
 	for _, name := range []string{"node", "nodejs"} {
@@ -162,15 +173,18 @@ func readMise(data []byte) (string, bool, error) {
 		text, err := miseVersion(found[0])
 		return text, true, err
 	default:
-		return "", true, severalVersions()
+		return "", true, severalVersions(found)
 	}
 }
 
 // miseVersion aceita "22", {version = "22"} e a lista de um.
 func miseVersion(v any) (string, error) {
 	if list, ok := v.([]any); ok {
-		if len(list) != 1 {
-			return "", severalVersions()
+		if len(list) == 0 {
+			return "", errors.New("a lista de node está vazia, []; fixe a versão no TOML")
+		}
+		if len(list) > 1 {
+			return "", severalVersions(list)
 		}
 		v = list[0]
 	}
@@ -179,7 +193,7 @@ func miseVersion(v any) (string, error) {
 	}
 	text, ok := v.(string)
 	if !ok {
-		return "", errors.New("a versão de node tem de ser um texto")
+		return "", fmt.Errorf("a versão de node tem de ser um texto, não %s", shown(v))
 	}
 	return text, nil
 }
@@ -192,7 +206,7 @@ func readPackage(data []byte) (string, bool, error) {
 	var engines map[string]json.RawMessage
 	if raw, ok := doc["engines"]; ok {
 		if err := json.Unmarshal(raw, &engines); err != nil {
-			return "", true, errors.New("engines tem de ser um objeto")
+			return "", true, fmt.Errorf("engines tem de ser um objeto, não %s", shown(string(raw)))
 		}
 	}
 	raw, ok := engines["node"]
@@ -201,7 +215,7 @@ func readPackage(data []byte) (string, bool, error) {
 	}
 	var text *string
 	if err := json.Unmarshal(raw, &text); err != nil || text == nil {
-		return "", true, errors.New("engines.node tem de ser um texto")
+		return "", true, fmt.Errorf("engines.node tem de ser um texto, não %s", shown(string(raw)))
 	}
 	return *text, true, nil
 }

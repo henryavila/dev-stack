@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode"
 
 	"github.com/henryavila/dev-stack/internal/config"
 	"github.com/henryavila/dev-stack/internal/domain"
@@ -235,6 +236,7 @@ func TestLoadSourceShapes(t *testing.T) {
 		{"mise.toml tabela", "mise.toml", "[tools]\nnode = {version = \"22\"}\n", "22", ""},
 		{"mise.toml lista de um", "mise.toml", "[tools]\nnode = [\"22\"]\n", "22", ""},
 		{"mise.toml lista de dois", "mise.toml", "[tools]\nnode = [\"22\", \"20\"]\n", "", "mais de uma"},
+		{"mise.toml lista vazia", "mise.toml", "[tools]\nnode = []\n", "", "lista de node está vazia"},
 		{"mise.toml os dois nomes", "mise.toml", "[tools]\nnode = \"22\"\nnodejs = \"20\"\n", "", "mais de uma"},
 		{"mise.toml número", "mise.toml", "[tools]\nnode = 22\n", "", "texto"},
 		{"mise.toml tools texto", "mise.toml", "tools = 1\n", "", "TOML"},
@@ -291,6 +293,55 @@ func TestLoadSourceOrder(t *testing.T) {
 		names = append(names, g.File)
 	}
 	if strings.Join(names, " ") != file+" .nvmrc package.json" {
+		t.Fatalf("problemas = %+v", got)
+	}
+}
+
+// TestLoadSourceCites: a mensagem traz o valor achado, cortado e sem caractere
+// de controle cru, que iria para o terminal.
+func TestLoadSourceCites(t *testing.T) {
+	cases := []struct{ name, file, data, want string }{
+		{".tool-versions duas versões", ".tool-versions", "node 22 20\n", `"22 20"`},
+		{".tool-versions duas linhas", ".tool-versions", "node 22\nnodejs 20\n", `"22 20"`},
+		{".nvmrc duas linhas", ".nvmrc", "22\n20\n", `"22 20"`},
+		{".nvmrc com escape", ".nvmrc", "22\n\x1b[2J\n", `\x1b[2J`},
+		{"mise.toml lista", "mise.toml", "[tools]\nnode = ['22', '20']\n", `"[22 20]"`},
+		{"mise.toml dois nomes", "mise.toml", "[tools]\nnode = '22'\nnodejs = '20'\n", `"[22 20]"`},
+		{"mise.toml número", "mise.toml", "[tools]\nnode = 22.5\n", `"22.5"`},
+		{"mise.toml valor enorme", "mise.toml", "[tools]\nnode = ['" + strings.Repeat("9", 5000) + "', '1']\n", `999..."`},
+		{"mise.toml chave com escape", "mise.toml", "\"a\\u001b\" = 1\n\"a\\u001b\" = 2\n", `a\x1b`},
+		{"engines lista", "package.json", `{"engines":["n4"]}`, `[\"n4\"]`},
+		{"engines.node número", "package.json", `{"engines":{"node":22.5}}`, `"22.5"`},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			_, got := loadFiles(minimal, "", map[string][]byte{c.file: []byte(c.data)})
+			if len(got) != 1 || len(got[0].Message) > 400 || strings.ContainsFunc(got[0].Message, unicode.IsControl) {
+				t.Fatalf("problemas = %+v", got)
+			}
+			cites(t, got[0], c.file, false, c.want)
+		})
+	}
+}
+
+// TestLoadSourceFarPair: o par que não se cruza pode não ser de vizinhas.
+func TestLoadSourceFarPair(t *testing.T) {
+	_, got := loadFiles(minimal, "", map[string][]byte{
+		"mise.toml": sourced("mise.toml", "22"), ".nvmrc": sourced(".nvmrc", ">=18"),
+		"package.json": sourced("package.json", "20"),
+	})
+	if len(got) != 1 {
+		t.Fatalf("problemas = %+v", got)
+	}
+	cites(t, got[0], "mise.toml", false, "mise.toml", "package.json", `"22"`, `"20"`)
+}
+
+// TestLoadSourceBadTOML: com runtimes.node inválido, só o erro dele sai; não há
+// com o que comparar as fontes.
+func TestLoadSourceBadTOML(t *testing.T) {
+	_, got := loadFiles(minimal+"[runtimes]\nnode = \"20 || 22\"\n", "",
+		map[string][]byte{".nvmrc": sourced(".nvmrc", "22")})
+	if len(got) != 1 || got[0].Key != "runtimes.node" {
 		t.Fatalf("problemas = %+v", got)
 	}
 }

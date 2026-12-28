@@ -268,7 +268,9 @@ func TestLoadManyUnknown(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			start := time.Now()
 			_, got := load("schema = 1\nproject.id = \"A\"\n" + c.text)
-			if d := time.Since(start); d > 2*time.Second {
+			// 10 s, e não 2: com -race e a máquina carregada o caso certo
+			// passou de 2 s.
+			if d := time.Since(start); d > 10*time.Second {
 				t.Errorf("levou %v", d)
 			}
 			if len(got) != c.problems+1 || got[0].Key != "project.id" || got[1].Line != 3 {
