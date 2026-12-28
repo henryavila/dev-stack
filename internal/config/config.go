@@ -1,6 +1,6 @@
-// Package config lê o devstack.toml, confere tudo de uma vez e traduz cada
-// seção em pedidos (ADRs 0007 e 0026, item 4). Não lê arquivo: recebe os bytes
-// do app.
+// Package config lê o devstack.toml e o devstack.lock, confere tudo de uma vez
+// e traduz cada seção em pedidos (ADRs 0007 e 0026, item 4). Não lê arquivo:
+// recebe os bytes do app.
 package config
 
 import (
@@ -29,6 +29,7 @@ type Project struct {
 	ID           string
 	Dir          string
 	Devstack     domain.Range
+	Lock         Lock
 	Requirements []domain.Requirement
 }
 
@@ -39,14 +40,14 @@ type Problem struct {
 	Warn               bool // aviso não reprova
 }
 
-// Files devolve os caminhos que o app tenta ler, em ordem: o do projeto e as
-// fontes de versão, da maior precedência para a menor.
+// Files devolve os caminhos que o app tenta ler, em ordem: o do projeto, as
+// fontes de versão, da maior precedência para a menor, e o lock.
 func Files() []string {
 	out := []string{mainFile}
 	for _, r := range readers() {
 		out = append(out, r.file)
 	}
-	return out
+	return append(out, lockFile)
 }
 
 // Load lê o projeto. Com algum problema que não é aviso, o Project vem zerado.
@@ -65,6 +66,7 @@ func Load(in Input) (Project, []Problem) {
 		return Project{}, c.problems
 	}
 	p := c.project(doc, in)
+	p.Lock = c.lock(in.Files)
 	order := Files()
 	slices.SortStableFunc(c.problems, func(a, b Problem) int {
 		return cmp.Or(

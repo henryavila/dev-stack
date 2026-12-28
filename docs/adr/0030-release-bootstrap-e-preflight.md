@@ -42,6 +42,11 @@
    ```
 
    A seção de runtimes entra com o `devstack update`, no M4, com o primeiro projeto. Até lá quem escreve o lock é a fixture.
+   - **Implementado (M1-42).** O `config` lê o lock (entra em `config.Files()`) e ganha os dois únicos nomes novos: `type Lock struct{ Version string }` e o campo `Project.Lock`, zerado sem lock. Os hashes são conferidos na forma e não são guardados.
+     - O `config` aceita e recusa o mesmo que o `fetch.sh` do item 4: as duas seções na forma acima, sem comentário, CR, BOM, espaço a mais ou chave repetida; outra seção é ignorada, para um binário velho diante de um lock novo dizer que a versão é outra, e não reclamar do formato. Prova: `TestLockDoisLeitores`, a mesma tabela pelos dois.
+     - **Uma diferença:** acima de 64 KiB o `config` recusa, como no `devstack.toml` (ADR 0007), e o `fetch.sh` não tem teto. Lock que não é arquivo comum é item `unverified`; link é seguido, nos dois.
+     - Lock fora da forma é `fail` em **qualquer** perfil, e também no `validate` e no `install`. A mensagem diz a linha e o que se esperava, sem citar o conteúdo. Prova: `TestLoadLockProblems` e `TestCheckLock`.
+     - `check --profile prod` emite `devstack/version` antes dos recursos: `ok` se `Main.Version` é igual, caractere a caractere, à versão do lock; `fail` se é outra (pseudo-versão e `+dirty` são outra) ou se não há lock; `unverified` se o binário não traz versão (vazia ou `(devel)`). Com o binário fora de `project.devstack`, o item sai junto do da faixa. Nos outros perfis o lock não é exigido. Prova: `TestCheckLock` e `TestCheckLockComFaixa`.
 4. **`preflight/fetch.sh --project <pasta> [--base-url <url>]`:** lê versão e hash do lock, imprime no stdout só o caminho do binário e sai 0.
    - Cache em `${XDG_CACHE_HOME:-$HOME/.cache}/devstack/<versão>/<plataforma>/devstack`. O hash é conferido **a cada uso**; cache adulterado é apagado e baixado de novo, e sem rede sai 1.
    - Baixa para um temporário na mesma pasta, confere e só então renomeia.

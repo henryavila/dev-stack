@@ -96,6 +96,8 @@ Desta lista, **implementado** no cartão M1-05 (`internal/config`): schema ou ch
 - **Espaço depois de `>=`, `>`, `<=`, `<`, `^` e `~`** é tirado nas fontes, e só nelas. Prova: `TestLoadSourceSpaces`.
 - **Tamanho:** 64 KiB por fonte; 1 MiB no `package.json` (escolha do executor). Prova: `TestLoadSourceSize`.
 
+**`devstack.lock` no `config`** (**implementado**, cartão M1-42; [ADR 0030](0030-release-bootstrap-e-preflight.md), item 3): o `config` lê a versão do lock, e o `check --profile prod` a exige (D05-54). A seção de runtimes e a escrita pelo `devstack update` seguem **ainda não implementadas**.
+
 ## Como é verificado
 
 - **Pureza do `config`:** o `depguard` do `.golangci.yml` (regra `pure`) já recusa import de `config` fora de `domain`.
