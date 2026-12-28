@@ -4,9 +4,11 @@
 #
 # Leitura textual, sem parser YAML (o gate não tem um), que falha fechado: no
 # job só vale o que está aqui, e linha que o leitor não entende o recusa.
+#   - chaves do workflow, na coluna 0: name, on, permissions e jobs;
 #   - chaves do job: name, runs-on, timeout-minutes, env (só WSL_UTF8) e
-#     steps; "if", "continue-on-error" e "defaults" (também o do workflow) não;
-#   - chaves do passo: name, uses, with e run;
+#     steps; "if", "continue-on-error" e "defaults" não;
+#   - chaves do passo: name, uses, with e run; o with é um bloco que só tem
+#     persist-credentials: false (um ref: faria o checkout de outro commit);
 #   - "run:" de uma linha só o do core.autocrlf false; nenhuma outra linha do
 #     job fala em autocrlf;
 #   - "run: |" só tem pares: um comando wsl, sem separador fora de aspas
@@ -58,7 +60,7 @@ read -r -d '' READER << 'AWK'
       e2e = "wsl -d devstack-builder -u root -- bash -c " q "cd /root/repo && bash e2e/windows/run.sh" q
     }
     /^[ \t]*(#.*)?$/ { next }
-    /^defaults:/ { refuse("defaults no workflow") }
+    /^[^ ]/ && !/^(name: .+|on:|permissions:|jobs:)$/ { refuse("chave do workflow") }
     /^  e2e-wsl:[ \t]*$/ { if (++jobs > 1) refuse("job repetido"); injob = 1; next }
     injob && !/^    / { end_block(); injob = 0 }
     !injob { next }
@@ -80,9 +82,13 @@ read -r -d '' READER << 'AWK'
       }
       if (part != "steps:") refuse("linha fora do lugar")
       if (indent == 6 && line ~ /^- /) { line = substr(line, 3); key = "" }
-      else if (indent == 10 && key == "with" && line ~ /^[A-Za-z0-9_-]+: /) next
+      else if (indent == 10 && key == "with") {
+        if (line != "persist-credentials: false") refuse("with do passo")
+        next
+      }
       else if (indent != 8) refuse("linha fora do lugar")
       if (line !~ /^(name|uses|with|run):( |$)/) refuse("chave do passo")
+      if (line ~ /^with:/ && line != "with:") refuse("with do passo")
       key = line
       sub(/:.*/, "", key)
       if (key != "run") next
@@ -138,7 +144,17 @@ case_autocrlf() {
 case_job_desligado() {
   refused "chave do job" 's/^  e2e-wsl:$/&\n    if: false/' &&
     refused "chave do job" 's/^  e2e-wsl:$/&\n    continue-on-error: true/' &&
-    refused "defaults" 's/^permissions:$/defaults:\n  run:\n    shell: bash\n&/'
+    refused "chave do workflow" 's/^permissions:$/defaults:\n  run:\n    shell: bash\n&/'
+}
+
+# O defaults escondido por aspas ou espaço, e o checkout que roda outra ref.
+case_disfarce() {
+  refused "chave do workflow" 's/^permissions:$/"defaults":\n  run:\n    shell: bash\n&/' &&
+    refused "chave do workflow" 's/^permissions:$/defaults :\n  run:\n    shell: bash\n&/' &&
+    refused "chave do job" 's/^  e2e-wsl:$/&\n    "defaults":\n      run:\n        shell: bash/' &&
+    refused "chave do job" 's/^  e2e-wsl:$/&\n    defaults :\n      run:\n        shell: bash/' &&
+    refused "with do passo" '/^  e2e-wsl:$/,/^~/s/^          persist-credentials: false$/&\n          ref: main/' &&
+    refused "with do passo" '/^  e2e-wsl:$/,/^~/s/^        with:$/        with: {ref: main}/'
 }
 
 case_passo_desligado() {
@@ -153,6 +169,7 @@ case_sem_e2e; report "mutação: sem o passo do e2e ou sem o job é recusado" $?
 case_autocrlf; report "mutação: autocrlf true é recusado" $?
 case_job_desligado; report "mutação: job com if:, continue-on-error: ou defaults é recusado" $?
 case_passo_desligado; report "mutação: passo com if: ou continue-on-error: é recusado" $?
+case_disfarce; report "mutação: defaults disfarçado e ref: no checkout são recusados" $?
 
 [[ "$FAILED" -eq 0 ]] || exit 1
 exit 0
