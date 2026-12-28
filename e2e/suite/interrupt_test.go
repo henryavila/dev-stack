@@ -194,6 +194,8 @@ func caseCutApt(t *testing.T, env suiteEnv) {
 		})
 	}
 	t.Run("unpacking", func(t *testing.T) {
+		// Se o install não consertar, a falha fica neste caso, e não nos seguintes.
+		sudoLater(t, "env", "DEBIAN_FRONTEND=noninteractive", "dpkg", "--configure", "-a")
 		sudo(t, "rm", "-f", slow)
 		ready(t, env)
 		purgeRedis(t)
