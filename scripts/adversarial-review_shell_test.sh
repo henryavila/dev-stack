@@ -201,6 +201,133 @@ FIXTURE
   expect_pair a.sh AR-6 2 <<< $'v=`echo\n` cat < `. hooks/a.sh`'
 }
 
+# AR-6: um operador colado no fim da palavra (o alvo de outra redireção)
+# também leva o & ou | dele, antes do source e entre ele e o caminho.
+case_coladas() {
+  expect_pair a.sh AR-6 "1 2 3 4 5 6 7 8 9" << 'FIXTURE' || return 1
+{fd}>&1>&2 . hooks/a.sh
+2>&1>&2 . hooks/a.sh
+>&1>|f source hooks/a.sh
+> f>&2 . hooks/a.sh
+>f>&2 source hooks/a.sh
+x=1>&2 . hooks/a.sh
+. 2>&1>&2 hooks/a.sh
+source {fd}>&1>&2 hooks/a.sh
+. >f>&2 hooks/a.sh
+FIXTURE
+  expect_clean a.sh << 'FIXTURE'
+echo>&2 . hooks/a.sh
+echo {fd}>&1>&2 source hooks/a.sh
+echo x>&1> f . hooks/a.sh
+. 2>&1>&2 lib/a.sh
+FIXTURE
+}
+
+# AR-4: a mudança por ++, -- e atribuição composta, também a segunda de um let.
+case_passos() {
+  local change
+  for change in 'MAX_FILE++' 'MAX_FILE--' '++MAX_FILE' '--MAX_FILE' 'MAX_FILE <<= 1' \
+    'MAX_FILE >>= 1' 'MAX_FILE &= 1' 'MAX_FILE ^= 1' 'MAX_FILE |= 1'; do
+    limit_change 'let "MAX_FILE = 400, x = 1"' "let \"MAX_FILE = 400, $change\"" 1 || return 1
+  done
+  limit_change 'let MAX_FILE=400' 'let MAX_FILE=400,MAX_FILE++' 1 || return 1
+  limit_change '((MAX_FILE = 400, x++))' '((MAX_FILE = 400, MAX_FILE++))' 1 || return 1
+  limit_change 'let "MAX_FILE <<= 1"' 'let "MAX_FILE <<= 2"' 1 || return 1
+  # Mesmo passo, outro nome e fora de expressão aritmética.
+  limit_change 'let MAX_FILE++ x=1' 'let MAX_FILE++ x=2' 0 || return 1
+  limit_change '((MAX_FILE = 400, x++))' '((MAX_FILE = 400, x--))' 0 || return 1
+  limit_change 'MAX_FILE=400; echo' 'MAX_FILE=400; echo MAX_FILE++ --MAX_FILE' 0 || return 1
+  limit_change '((MAX_FILE = 400 <= x))' '((MAX_FILE = 400 <= x))  ' 0
+}
+
+# AR-4: o valor entre aspas ou crase é lido inteiro, também na linha seguinte.
+case_valor_quebrado() {
+  limit_change $'MAX_FILE="400 +\n  500"' $'MAX_FILE="400 +\n  600"' 1 || return 1
+  limit_change $'MAX_FILE=\'400\n500\'' $'MAX_FILE=\'400\n600\'' 1 || return 1
+  limit_change 'MAX_FILE="400 500"' 'MAX_FILE="400 600"' 1 || return 1
+  limit_change $'MAX_FILE=`echo\n  400`' $'MAX_FILE=`echo\n  900`' 1 || return 1
+  limit_change $'MAX_FILE=`echo 400`' $'MAX_FILE=`echo 900`' 1 || return 1
+  limit_change $'MAX_FILE="$(echo\n  400)"' $'MAX_FILE="$(echo\n  900)"' 1 || return 1
+  limit_change $'MAX_FILE="`echo\n  400`"' $'MAX_FILE="`echo\n  900`"' 1 || return 1
+  # O que vem depois das aspas, da crase ou do $(...) não é o valor.
+  limit_change $'MAX_FILE="400\n500" x=1' $'MAX_FILE="400\n500" x=2' 0 || return 1
+  limit_change $'MAX_FILE=`echo\n  400` x=1' $'MAX_FILE=`echo\n  400` x=2' 0 || return 1
+  limit_change $'MAX_FILE="$(echo 400)" x=1' $'MAX_FILE="$(echo 400)" x=2' 0 || return 1
+  limit_change $'v=`MAX_FILE=400` x=1' $'v=`MAX_FILE=400` x=2' 0 || return 1
+  # Atribuição inteira dentro de aspas continua a parar no branco.
+  limit_change 'echo "MAX_FILE=400 passou"' 'echo "MAX_FILE=400 estourou"' 0
+}
+
+# O leitor termina em qualquer texto cortado no meio de aspa, escape, heredoc,
+# $( ou ${: uma forma de cada e todos os cortes de um script real.
+reader_ends() { # <arquivo>
+  local shell status=0
+  timeout 10 awk -f "$SCRIPT_DIR/adversarial/shell.awk" < "$1" > /dev/null &
+  shell=$!
+  timeout 10 awk -v names='MAX_[A-Za-z0-9_]*' -f "$SCRIPT_DIR/adversarial/shell.awk" \
+    < "$1" > /dev/null || status=1
+  wait "$shell" || status=1
+  return "$status"
+}
+
+case_cortes() {
+  local dir src n form
+  dir="$(mktemp -d)"
+  TMPDIRS+=("$dir")
+  while IFS= read -r form; do
+    printf '%s\n' "$form" > "$dir/a.sh"
+    reader_ends "$dir/a.sh" || { echo "  não termina: $form"; return 1; }
+  done << 'FORMS'
+$'\
+x=$'a\
+let MAX_X="\
+echo $"\
+echo $(
+echo $((
+echo ${
+cat <<
+cat <<'E
+echo `
+{fd}>&
+source <arquivo>
+. >;
+. {fd}>
+source >)
+echo "a; source <arquivo>"
+FORMS
+  # Cortes só depois do que abre, fecha ou separa alguma coisa.
+  src="$(cat << 'SCRIPT'
+source 2>&1 "${d}/a.sh"; . {fd}>f>&2 ./b.sh
+( . < x > y ) && let "n += 1" m++
+x=$'a\'b\
+' y="$(cat <<EOF
+uso: source <arquivo>
+EOF
+)" z=`echo \`id\``
+. >| f $((1 << 2)); source <arquivo>
+SCRIPT
+)"
+  for ((n = 1; n <= ${#src}; n++)); do
+    [[ "${src:n-1:1}" == [\'\"\$\\\<\>\(\{\;\)\`] ]] || continue
+    printf '%s\n' "${src:0:n}" > "$dir/a.sh"
+    reader_ends "$dir/a.sh" || { echo "  não termina: corte em $n"; return 1; }
+  done
+}
+
+# AR-4: o valor com heredoc não é lido; a mudança do arquivo é acusada.
+case_heredoc_no_valor() {
+  limit_change $'MAX_FILE="$(cat <<EOF\n400\nEOF\n)"' $'MAX_FILE="$(cat <<EOF\n900\nEOF\n)"' 1 || return 1
+  limit_change $'MAX_FILE=$(cat <<-\'EOF\'\n\t400\n\tEOF\n)' $'MAX_FILE=$(cat <<-\'EOF\'\n\t900\n\tEOF\n)' 1 || return 1
+  limit_change $'MAX_FILE=`cat <<EOF\n400\nEOF\n`' $'MAX_FILE=`cat <<EOF\n900\nEOF\n`' 1 || return 1
+  limit_change $'(( MAX_FILE = $(cat <<EOF\n400\nEOF\n) ))' $'(( MAX_FILE = $(cat <<EOF\n900\nEOF\n) ))' 1 || return 1
+  # Na leitura linha a linha, de quem tem aspa que não fecha, também.
+  limit_change $'MAX_FILE="$(cat <<EOF\n400\nEOF\n)"\necho "' $'MAX_FILE="$(cat <<EOF\n900\nEOF\n)"\necho "' 1 || return 1
+  # Heredoc fora do valor, deslocamento e here-string não são ilegíveis.
+  limit_change $'MAX_FILE=400\ncat <<EOF\nx\nEOF' $'MAX_FILE=400\ncat <<EOF\ny\nEOF' 0 || return 1
+  limit_change $'MAX_FILE=$((1 << 2))\nx=1' $'MAX_FILE=$((1 << 2))\nx=2' 0 || return 1
+  limit_change $'MAX_FILE=$(cat <<< 400)\nx=1' $'MAX_FILE=$(cat <<< 400)\nx=2' 0
+}
+
 case_redirecao; report "AR-6 source depois de redireção com espaço" $?
 case_cifrao_aspas; report "AR-1 e AR-6 \$\"...\" vale como \"...\"" $?
 case_aritmetica; report "AR-4 o valor aritmético vai até o fim da expressão" $?
@@ -212,6 +339,11 @@ case_fim_do_valor; report "AR-4 aspas e crase não mudam o fim do valor" $?
 case_crase; report "AR-6 crase e redireção não escondem o source" $?
 case_tortas; report "AR-6 forma torta continua acusada" $?
 case_heredoc_recuado; report "heredoc <<- fecha no delimitador recuado" $?
+case_coladas; report "AR-6 operadores colados" $?
+case_passos; report "AR-4 ++, -- e atribuição composta" $?
+case_valor_quebrado; report "AR-4 valor entre aspas ou crase, inteiro" $?
+case_heredoc_no_valor; report "AR-4 heredoc no valor falha fechado" $?
+case_cortes; report "o leitor termina em todo texto cortado" $?
 
 [[ "$FAILED" -eq 0 ]] || exit 1
 exit 0

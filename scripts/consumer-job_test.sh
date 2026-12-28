@@ -151,6 +151,7 @@ case_e2e_sem_sucesso() {
 
 case_sem_artefato() {
   local kind
+  new_pr README.md && rm -r "$ART" && expect_job 2 'falta a saída do e2e-linux' || return 1
   for kind in linux wsl; do
     new_pr README.md
     rm -r "$ART/casos-$kind-$RUN"
