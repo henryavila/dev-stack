@@ -110,3 +110,26 @@ func checkHostsOutside(t *testing.T, before string) {
 		t.Errorf("/etc/hosts = %q, quer o de antes (%q) e o bloco no fim", got, before)
 	}
 }
+
+// caseOtherSites confere que os sites que não são do devstack continuam
+// respondendo pelo nome deles: um da pessoa, que escuta na 80 de todos os
+// endereços, como os exemplos do nginx, e o padrão do Ubuntu. O da pessoa sai no
+// fim: a máquina fica com a fixture instalada.
+func caseOtherSites(t *testing.T, env suiteEnv) {
+	t.Helper()
+	ready(t, env)
+	const personal = "/etc/nginx/conf.d/e2e-pessoal.conf"
+	sudoLater(t, "sh", "-c", "rm -f "+personal+" && systemctl restart nginx")
+	appendRoot(t, personal, `server { listen 80; server_name pessoal.localhost; return 200 "da pessoa"; }`)
+	sudo(t, "nginx", "-t")
+	sudo(t, "systemctl", "restart", "nginx") // não o reload: aqui não interessa a troca
+
+	if out := curl(t, "%{http_code}", "http://pessoal.localhost/"); out != "da pessoa\n200" {
+		t.Errorf("o site da pessoa respondeu:\n%s\nquer o texto dele", out)
+	}
+	if out := curl(t, "%{http_code}", "http://localhost/"); !strings.HasSuffix(out, "\n200") {
+		t.Errorf("o site padrão do nginx respondeu:\n%s\nquer a página dele", out)
+	}
+	checkRedirect(t)
+	checkSiteUp(t)
+}

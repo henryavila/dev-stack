@@ -89,9 +89,6 @@ func caseNginxRefuses(t *testing.T, env suiteEnv) {
 		t.Error("o .conf ou o certificado de antes não voltou")
 	}
 	checkSiteUp(t)
-	if out := curl(t, "%{http_code}", "http://127.0.0.1/"); !strings.HasSuffix(out, "\n200") {
-		t.Errorf("o outro site do nginx saiu do ar:\n%s", out)
-	}
 
 	sudo(t, "rm", "-f", broken)
 	mustInstall(t, env, "nginx consertado")

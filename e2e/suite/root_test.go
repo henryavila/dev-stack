@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -51,6 +52,11 @@ func checkSudoRelays(t *testing.T) {
 	waitSleep(t, marker, true)
 	_, version, _ := runCmd(t, "sudo", "--version")
 	t.Logf("%s", version)
+	for line := range strings.Lines(readText(t, filepath.Join("/proc", strconv.Itoa(cmd.Process.Pid), "status"))) {
+		if strings.HasPrefix(line, "Uid:") {
+			t.Logf("sudo em execução, uid real, efetivo, salvo e de arquivo: %s", line)
+		}
+	}
 	t.Logf("o usuário comum manda sinal ao sudo: erro = %v", cmd.Process.Signal(syscall.Signal(0)))
 	sudo(t, "kill", "-TERM", strconv.Itoa(cmd.Process.Pid))
 	select {

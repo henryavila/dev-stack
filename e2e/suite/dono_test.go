@@ -23,6 +23,7 @@ func containerDonoCases() []e2eCase {
 		{name: "install_interrompido", run: caseInterrupted, consumers: []string{"app-a-redis", "app-a-site"}},
 		{name: "install_cortado_no_apt", run: caseCutApt, consumers: []string{"app-a-redis"}},
 		{name: "chave_nunca_exposta", run: caseKeyHidden, consumers: []string{"app-a-site"}},
+		{name: "outros_sites_do_nginx", run: caseOtherSites, consumers: []string{"app-a-site"}},
 		{name: "nginx_reprova_o_site", run: caseNginxRefuses, consumers: []string{"app-a-site"}},
 		{name: "pasta_pessoal_fechada_de_novo", run: caseHomeShut, consumers: []string{"app-a-site"}},
 		{name: "ca_trocada", run: caseNewCA, consumers: []string{"app-a-site"}},
