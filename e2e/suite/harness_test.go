@@ -54,7 +54,7 @@ func checkEnv() (suiteEnv, error) {
 	if env.environment == "" {
 		return suiteEnv{}, errors.New("variável obrigatória vazia: DEVSTACK_E2E_ENV")
 	}
-	validEnv := map[string]bool{"container": true, "wsl": true}
+	validEnv := map[string]bool{"container": true, "container-dono": true, "wsl": true}
 	if !validEnv[env.environment] {
 		return suiteEnv{}, fmt.Errorf("DEVSTACK_E2E_ENV inválido: %q", env.environment)
 	}
@@ -82,8 +82,9 @@ func fileSHA256(path string) (string, error) {
 
 func casesFor(environment string) []e2eCase {
 	byEnv := map[string]func() []e2eCase{
-		"container": containerCases,
-		"wsl":       wslCases,
+		"container":      containerCases,
+		"container-dono": containerDonoCases,
+		"wsl":            wslCases,
 	}
 	if cases, ok := byEnv[environment]; ok {
 		return cases()

@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# Cria o container Linux do e2e, copia o binário e o teste compilado, roda a
-# suíte do hello como usuário comum e destrói o container (ADR 0025).
-# Código: 0 passou; 1 um caso falhou; 2 o ambiente não subiu ou nada rodou.
+# Cria o container Linux do e2e, copia o binário, o teste compilado e a
+# fixture, roda a suíte como devstack (sem sudo) e depois como dono (com sudo),
+# e destrói o container (ADR 0025; ADR 0028, item 4).
+# Código, o pior das duas rodadas: 0 passou; 1 um caso falhou; 2 o ambiente não
+# subiu ou nada rodou.
 set -euo pipefail
 unset CDPATH
 
@@ -14,6 +16,9 @@ go="$E2E_GO"
 disk_full=/mnt/e2e-disk-full
 bin_path=/opt/e2e/devstack
 test_path=/opt/e2e/suite.test
+fixture_dir="$script_dir/../suite/testdata/fixture"
+# Na pasta do dono, onde a suíte a procura: o projeto de uma pessoa mora no HOME.
+fixture_path=/home/dono/fixture
 name=""
 image=""
 work=""
@@ -91,6 +96,14 @@ diagnose() { # <unit opcional>
   return 0
 }
 
+# A fixture fica do dono e legível por todos, qualquer que seja o umask de quem
+# fez o checkout: é o que o nginx vai servir.
+copy_fixture() {
+  podman cp "$fixture_dir" "$name:$fixture_path" > /dev/null || return 1
+  podman exec "$name" chown -R dono:dono "$fixture_path" > /dev/null || return 1
+  podman exec "$name" chmod -R u+rwX,go+rX "$fixture_path" > /dev/null || return 1
+}
+
 wait_systemd() {
   local i out
   for ((i = 0; i < 45; i++)); do
@@ -111,20 +124,20 @@ wait_systemd() {
   return 1
 }
 
-prepare_user() {
-  uid="$(podman exec "$name" id -u devstack 2>/dev/null || true)"
+prepare_user() { # <usuário>; deixa o uid dele em "uid"
+  uid="$(podman exec "$name" id -u "$1" 2>/dev/null || true)"
   if [[ ! "$uid" =~ ^[0-9]+$ ]]; then
-    echo "e2e/linux: usuário devstack ausente no container" >&2
+    echo "e2e/linux: usuário $1 ausente no container" >&2
     return 1
   fi
-  if ! podman exec "$name" loginctl enable-linger devstack > /dev/null 2>&1; then
-    echo "e2e/linux: loginctl enable-linger falhou" >&2
+  if ! podman exec "$name" loginctl enable-linger "$1" > /dev/null 2>&1; then
+    echo "e2e/linux: loginctl enable-linger $1 falhou" >&2
     return 1
   fi
-  wait_user_manager
+  wait_user_manager "$1"
 }
 
-wait_user_manager() {
+wait_user_manager() { # <usuário>
   local i out
   local env_args=(--env "XDG_RUNTIME_DIR=/run/user/$uid"
     --env "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus")
@@ -136,7 +149,7 @@ wait_user_manager() {
       return 1
     fi
     if [[ "$out" == active ]]; then
-      out="$(podman exec -u devstack "${env_args[@]}" "$name" \
+      out="$(podman exec -u "$1" "${env_args[@]}" "$name" \
         systemctl --user is-system-running 2>/dev/null || true)"
       case "$out" in
         running | degraded) return 0 ;;
@@ -149,19 +162,19 @@ wait_user_manager() {
   return 1
 }
 
-run_suite() {
+run_suite() { # <usuário> <ambiente>
   local status=0
   e2e_binary_sha || return 2
   local env_args=(
-    --env HOME=/home/devstack
+    --env "HOME=/home/$1"
     --env "XDG_RUNTIME_DIR=/run/user/$uid"
     --env "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus"
     --env "DEVSTACK_BINARY=$bin_path"
     --env "DEVSTACK_SHA256=$E2E_SHA"
-    --env DEVSTACK_E2E_ENV=container
+    --env "DEVSTACK_E2E_ENV=$2"
     --env "DEVSTACK_E2E_DISK_FULL=$disk_full"
   )
-  podman exec -u devstack -w /home/devstack "${env_args[@]}" \
+  podman exec -u "$1" -w "/home/$1" "${env_args[@]}" \
     "$name" "$test_path" -test.v || status=$?
   if [[ "$status" -eq 0 ]]; then
     return 0
@@ -172,17 +185,28 @@ run_suite() {
   return 2
 }
 
+run_round() { # <usuário> <ambiente>
+  prepare_user "$1" || return 2
+  run_suite "$1" "$2"
+}
+
 main() {
-  local status
+  local status second
   new_name || die "não gerou nome aleatório"
   build_binaries || die "não construiu os binários"
   build_image || die "a imagem não construiu"
   start_container || die "o container não subiu"
   wait_systemd || die "o systemd não subiu"
   podman exec "$name" chmod 0755 "$bin_path" "$test_path" > /dev/null || die "não ajustou os binários"
-  prepare_user || die "o usuário de teste não ficou pronto"
+  copy_fixture || die "não copiou a fixture"
   status=0
-  run_suite || status=$?
+  run_round devstack container || status=$?
+  # A segunda roda mesmo se a primeira falhou.
+  second=0
+  run_round dono container-dono || second=$?
+  if ((second > status)); then
+    status=$second
+  fi
   e2e_report_status "$status"
 }
 
