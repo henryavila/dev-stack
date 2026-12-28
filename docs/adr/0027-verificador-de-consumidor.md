@@ -19,7 +19,7 @@ Uma funcionalidade só entra quando um consumidor real precisa dela, e chega com
    - Fora de `pull_request`, o job sai 0.
    - Editar só o corpo não dispara o workflow (`edited` não está nos eventos). Quem corrige o corpo roda o job de novo pela interface; o `GITHUB_EVENT_PATH` de um rerun é o antigo, então o job relê o corpo por `gh api` com o token só de leitura e `pull-requests: read`.
 6. **Códigos:** 0 passou ou não se aplica; 1 id ou caso ausente, ou o caso não cita o id; 2 não deu para ler o corpo, a tabela ou os casos.
-7. **Leitura:** as duas linhas do par são seguidas e começam na primeira coluna; linha `Consumidor:` ou `Prova:` sem a outra é achado, e todo par tem de passar. O CR do fim da linha e os brancos do fim do par são tirados; byte nulo não é descartado. A tabela é uma só, com o cabeçalho começado por `id`; linha de tabela fora do formato ou tabela vazia saem 2. Mais de uma merge-base entre a base e o `HEAD` sai 2. PR que não é de funcionalidade sai 0 sem ler os arquivos.
+7. **Leitura:** as duas linhas do par são seguidas e começam na primeira coluna; linha `Consumidor:` ou `Prova:` sem a outra é achado, e todo par tem de passar. O CR do fim da linha, os brancos do fim do par e os brancos a mais depois de `Consumidor:` são tirados; byte nulo não é descartado. A tabela é uma só, com o cabeçalho começado por `id`; linha de tabela fora do formato ou tabela vazia saem 2. Mais de uma merge-base entre a base e o `HEAD` sai 2. PR que não é de funcionalidade sai 0 sem ler os arquivos.
 
 O verificador não prova que o teste exercita a necessidade. Isso é pergunta obrigatória da revisão.
 

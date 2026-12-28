@@ -96,14 +96,14 @@ case_caso_nao_rodou() {
   new_feature
   pair app-a-redis container/outro
   run_check
-  expect 1 'não rodou' 'container/outro'
+  expect 1 'caso não rodou ou não passou: container/outro'
 }
 
 case_ambiente_errado() {
   new_feature
   pair app-a-redis wsl/redis_responde
   run_check
-  expect 1 'não rodou'
+  expect 1 'não rodou ou não passou'
 }
 
 case_caso_cita_outro() {
@@ -127,7 +127,7 @@ case_todos_os_erros() {
   pair app-a-site container/nada
   body_extra 'Prova: container/redis_responde' 'Consumidor: app-a-redis'
   run_check
-  expect 1 'não está em docs/consumers.md: app-a-x' 'não rodou: container/nada' \
+  expect 1 'não está em docs/consumers.md: app-a-x' 'não passou: container/nada' \
     'Prova sem Consumidor' 'Consumidor sem Prova'
 }
 
@@ -294,12 +294,79 @@ case_tabela_do_repositorio() {
   expect 0 '4 par'
 }
 
+case_varias_merge_bases() {
+  local x1 m1
+  new_repo
+  "${GIT[@]}" -C "$REPO" checkout -q -b pr
+  change internal/provider/redis/redis.go
+  x1="$("${GIT[@]}" -C "$REPO" rev-parse HEAD)"
+  "${GIT[@]}" -C "$REPO" checkout -q main
+  change README.md
+  m1="$("${GIT[@]}" -C "$REPO" rev-parse HEAD)"
+  "${GIT[@]}" -C "$REPO" merge -q --no-ff -m m2 "$x1"
+  BASE="$("${GIT[@]}" -C "$REPO" rev-parse HEAD)"
+  "${GIT[@]}" -C "$REPO" checkout -q pr
+  "${GIT[@]}" -C "$REPO" merge -q --no-ff -m x2 "$m1"
+  run_check
+  expect 2 'mais de uma merge-base'
+}
+
+case_brancos_no_par() {
+  new_feature
+  body $'Consumidor:   \tapp-a-redis \t ' $'Prova: container/redis_responde\t  '
+  run_check
+  expect 0 '1 par'
+}
+
+# Só a linha exata do caso vale: nada antes nem depois.
+case_linha_do_caso_exata() {
+  local line
+  new_feature
+  pair app-a-redis container/redis_responde
+  for line in 'caso x caso container/redis_responde consumidores=app-a-redis' \
+    'caso container/redis_responde consumidores=app-a-redis FAIL'; do
+    printf '%s\n' "$line" > "$CASES"
+    run_check
+    expect 1 'não rodou ou não passou' || return 1
+  done
+}
+
+case_id_inteiro() {
+  new_feature
+  printf 'caso container/redis_responde consumidores=app-a-site-novo\n' > "$CASES"
+  pair app-a-site container/redis_responde
+  run_check
+  expect 1 'não cita o consumidor app-a-site'
+}
+
+# Acento, aspas e quebra de linha no nome não escondem o arquivo; o README
+# vem antes na lista do diff.
+case_caminho_estranho() {
+  new_repo
+  change README.md $'internal/provider/redis/a\xc3\xa7"o\n\'.go'
+  run_check
+  expect 1 'nenhum par' '(1 arquivo(s))'
+}
+
+case_dica_de_formato() {
+  new_feature
+  body '- **Consumidor:** app-a-redis' '- **Prova:** container/redis_responde'
+  run_check
+  expect 1 'nenhum par' 'primeira coluna' 'sem lista nem negrito' \
+    "'Consumidor: <id>'" "'Prova: <ambiente>/<caso>'" \
+    'Consumidor: app-a-redis' 'Prova: container/redis_responde' || return 1
+  body 'Consumidor: app-a-redis'
+  run_check
+  expect 1 'Consumidor sem Prova' 'primeira coluna'
+}
+
 for c in sem_funcionalidade so_teste caminhos_que_pedem arquivo_apagado renomeado \
   base_andou completo varios_consumidores_no_caso sem_as_linhas id_inexistente \
   caso_nao_rodou ambiente_errado caso_cita_outro segundo_par_ruim todos_os_erros \
   prova_sem_consumidor par_separado formato_ruim crlf sem_quebra_final byte_nulo \
   linha_enorme texto_hostil corpo_ilegivel casos_ilegiveis tabela_ruim base_invalida \
-  sem_ancestral uso saida_cheia tabela_do_repositorio; do
+  sem_ancestral uso saida_cheia tabela_do_repositorio varias_merge_bases brancos_no_par \
+  linha_do_caso_exata id_inteiro caminho_estranho dica_de_formato; do
   "case_$c"
   report "$c" $?
 done

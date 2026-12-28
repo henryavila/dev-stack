@@ -27,6 +27,9 @@ PROOF_RE='^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'
 CASE_RE='^caso ([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+) consumidores=([a-z0-9,-]+)$'
 # Maior linha de par ou de caso: acima disso não é id nem nome de caso.
 MAX_LINE=300 MAX_CASE=4096
+NO_PAIR="nenhum par no corpo do PR; escreva duas linhas seguidas, começando na primeira \
+coluna, sem lista nem negrito: 'Consumidor: <id>' e 'Prova: <ambiente>/<caso>'. Exemplo: \
+'Consumidor: app-a-redis' e, na linha de baixo, 'Prova: container/redis_responde'"
 
 work="" body="" cases="" base="" pairs=0 pending="" has_pending=0 row_state=0
 findings=() broken=() feature=() ids=() case_names=() case_ids=()
@@ -170,7 +173,7 @@ check_pair() { # <id> <ambiente/caso>
     [[ "${case_ids[i]}" != *",$id,"* ]] || cited=1
   done
   if [[ "$ran" -eq 0 ]]; then
-    findings+=("caso não rodou: $(show "$proof")")
+    findings+=("caso não rodou ou não passou: $(show "$proof")")
   elif [[ "$cited" -eq 0 ]]; then
     findings+=("o caso $(show "$proof") não cita o consumidor $(show "$id")")
   fi
@@ -194,6 +197,9 @@ pair_line() { # <linha>
   done
   [[ "$line" == "$key: "* ]] && value=${line#"$key: "} || value=""
   if [[ "$key" == Consumidor ]]; then
+    while [[ "${value:0:1}" == [[:blank:]] ]]; do
+      value=${value:1}
+    done
     orphan_consumer
     [[ -n "$value" ]] || findings+=("formato de Consumidor: use 'Consumidor: <id>'")
     [[ -z "$value" || "$value" =~ $ID_RE ]] || findings+=("id inválido: $(show "$value")")
@@ -247,8 +253,7 @@ main() {
     done
     incomplete "entrada ilegível"
   fi
-  [[ "$pairs" -gt 0 || ${#findings[@]} -gt 0 ]] ||
-    findings+=("nenhum par 'Consumidor:' e 'Prova:' no corpo do PR")
+  [[ "$pairs" -gt 0 ]] || findings+=("$NO_PAIR")
   if [[ ${#findings[@]} -eq 0 ]]; then
     emit "ok: $pairs par(es) conferido(s)"
     exit 0
