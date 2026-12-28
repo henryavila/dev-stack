@@ -86,16 +86,10 @@ func hasSecret(c config, t types.Type, seen map[types.Type]bool) bool {
 		return true
 	}
 	switch u := t.Underlying().(type) {
-	case *types.Pointer:
-		return hasSecret(c, u.Elem(), seen)
-	case *types.Slice:
-		return hasSecret(c, u.Elem(), seen)
-	case *types.Array:
-		return hasSecret(c, u.Elem(), seen)
-	case *types.Chan:
-		return hasSecret(c, u.Elem(), seen)
 	case *types.Map:
 		return hasSecret(c, u.Key(), seen) || hasSecret(c, u.Elem(), seen)
+	case interface{ Elem() types.Type }: // ponteiro, slice, array e canal
+		return hasSecret(c, u.Elem(), seen)
 	case *types.Struct:
 		for i := range u.NumFields() {
 			if hasSecret(c, u.Field(i).Type(), seen) {

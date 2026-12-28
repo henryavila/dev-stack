@@ -34,8 +34,9 @@ func platformUp(t *testing.T) *Platform {
 func TestPlatformID(t *testing.T) {
 	for _, id := range []domain.PlatformID{domain.PlatformLinux, domain.PlatformWSL, domain.PlatformMacOS} {
 		p := NewPlatform(id)
-		if p.ID() != id || p.ReadOnly().ID() != id {
-			t.Errorf("ID = %q e %q, quer %q", p.ID(), p.ReadOnly().ID(), id)
+		got := []domain.PlatformID{p.ID(), p.ReadOnly().ID()}
+		if !slices.Equal(got, []domain.PlatformID{id, id}) {
+			t.Errorf("ID = %q, quer %q nas duas portas", got, id)
 		}
 	}
 	var zero domain.PlatformID
