@@ -418,6 +418,8 @@ linters:
               desc: IO do host fora da porta (ADR 0023, regra 4)
             - pkg: golang.org/x/sys/unix$
               desc: IO do host fora da porta (ADR 0023, regra 4)
+            - pkg: golang.org/x/term$
+              desc: IO do host fora da porta (ADR 0001, D05-29)
             - pkg: golang.org/x/sys/windows$
               desc: IO do host fora da porta (ADR 0023, regra 4)
             - pkg: golang.org/x/sys/windows/

@@ -24,8 +24,7 @@ type file struct {
 	link string
 }
 
-// maxLinks é quantos links um caminho atravessa antes de ser um laço.
-const maxLinks = 40
+const maxLinks = 40 // quantos links um caminho atravessa antes de ser um laço
 
 // FS é o fake de host.FS, em memória. Só a raiz "/" e a pasta atual "."
 // existem no começo. Os erros são os do real; permissão não é conferida, e a
@@ -256,6 +255,10 @@ func (f *FS) WriteFile(name string, data []byte, perm fs.FileMode) error {
 func (f *FS) Remove(name string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	// Com barra no fim, o kernel não remove um link, qualquer que seja o alvo.
+	if _, last, _ := f.entry("remove", strings.TrimRight(name, "/")); strings.HasSuffix(name, "/") && last.link != "" {
+		return pathError("remove", name, syscall.ENOTDIR)
+	}
 	key, n, err := f.entry("remove", name)
 	if err != nil {
 		return err

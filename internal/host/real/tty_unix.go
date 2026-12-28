@@ -6,9 +6,26 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 
 	"golang.org/x/sys/unix"
 )
+
+func nonblock(fd int) error { return unix.SetNonblock(fd, true) }
+
+// readByte lê um byte sem esperar; falso é que não havia o que ler.
+func readByte(fd int, b []byte) (bool, error) {
+	n, err := unix.Read(fd, b)
+	switch {
+	case errors.Is(err, unix.EAGAIN), errors.Is(err, unix.EINTR):
+		return false, nil
+	case err != nil:
+		return false, err
+	case n == 0:
+		return false, io.EOF
+	}
+	return true, nil
+}
 
 // waitInput espera o que ler em fd. É select porque o poll do macOS não serve a /dev/tty.
 func waitInput(ctx context.Context, fd int) error {

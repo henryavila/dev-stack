@@ -17,8 +17,9 @@ import (
 )
 
 // Exec é a implementação real de host.Exec (ADR 0026, item 3). Cada processo
-// roda em grupo próprio. Sem root, o limite ou o cancelamento encerra o grupo
-// inteiro; com root, quem encerra é o timeout, e um neto que ignora o SIGTERM
+// roda em grupo próprio, menos o da chamada com TTY, que fica no do terminal e
+// é encerrado sozinho (ADR 0010). Nos outros, sem root, o limite ou o
+// cancelamento encerra o grupo inteiro; com root, quem encerra é o timeout, e um neto que ignora o SIGTERM
 // pode sobreviver (ADR 0010).
 type Exec struct {
 	env []string

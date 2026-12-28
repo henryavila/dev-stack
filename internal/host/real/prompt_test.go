@@ -86,6 +86,24 @@ func (p *pty) typing(t *testing.T, text string) {
 	}
 }
 
+func onPTY(path string) *prompt { return &prompt{path: path, write: io.WriteString} }
+
+// next é o que o próximo leitor do terminal recebe.
+func (p *pty) next(t *testing.T) string {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := waitInput(ctx, int(p.slave.Fd())); err != nil {
+		t.Fatalf("a linha sumiu: %v", err)
+	}
+	buf := make([]byte, 8192)
+	n, err := p.slave.Read(buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(buf[:n])
+}
+
 // reply é o desfecho de uma pergunta.
 type reply struct {
 	line string
@@ -145,7 +163,7 @@ func wait(t *testing.T, c <-chan reply) reply {
 // Na confirmação o que se digita aparece, e apagar não come a pergunta.
 func TestPromptEcoApaga(t *testing.T) {
 	tty := newPTY(t)
-	out := asking(t, context.Background(), confirm(&prompt{path: tty.slave.Name()}))
+	out := asking(t, context.Background(), confirm(onPTY(tty.slave.Name())))
 	tty.until(t, "segue? [s/N] ")
 	tty.typing(t, "n\x7f\x7fs\r")
 	if got := wait(t, out); got != (reply{yes: true}) {
@@ -168,6 +186,7 @@ func TestPromptContrato(t *testing.T) {
 		want    reply
 	}{
 		{"segredo", false, "girafa azul\r", "girafa azul", reply{line: "girafa azul"}},
+		{"ctrl_u", false, "errado\x15certo\r", "certo", reply{line: "certo"}},
 		{"segredo_vazio", false, "\r", "", reply{}},
 		{"segredo_com_nova_linha", false, "abc\n", "abc", reply{line: "abc"}},
 		{"apaga", false, "abç\x7fd\be\r", "abe", reply{line: "abe"}},
@@ -193,7 +212,7 @@ func TestPromptContrato(t *testing.T) {
 		t.Run("real/"+c.name, func(t *testing.T) {
 			tty := newPTY(t)
 			before := tty.state(t)
-			p := &prompt{path: tty.slave.Name()}
+			p := onPTY(tty.slave.Name())
 			label, question := "senha: ", line(p)
 			if c.confirm {
 				label, question = "segue? [s/N] ", confirm(p)
@@ -229,7 +248,8 @@ func TestPromptSemResposta(t *testing.T) {
 	}{
 		{"ctrl_c", "girafa\x03", "pergunta interrompida: context canceled"},
 		{"ctrl_d", "\x04", "pergunta interrompida: context canceled"},
-		{"linha_longa", strings.Repeat("z", maxLine), "longa demais"},
+		{"linha_longa", "girafa" + strings.Repeat("z", maxLine) + "\r", "longa demais"},
+		{"longa_e_ctrl_c", strings.Repeat("z", maxLine+1) + "\x03", "context canceled"},
 		{"cancelado", "girafa", "context canceled"},
 	}
 	for _, c := range cases {
@@ -238,7 +258,7 @@ func TestPromptSemResposta(t *testing.T) {
 			before := tty.state(t)
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			out := asking(t, ctx, secret(&prompt{path: tty.slave.Name()}))
+			out := asking(t, ctx, secret(onPTY(tty.slave.Name())))
 			tty.until(t, "senha: ")
 			if reflect.DeepEqual(tty.state(t), before) {
 				t.Error("o terminal continua com eco durante a leitura")
@@ -263,29 +283,22 @@ func TestPromptSemResposta(t *testing.T) {
 func TestPromptCanceladoNaoComeOSeguinte(t *testing.T) {
 	tty := newPTY(t)
 	ctx, cancel := context.WithCancel(context.Background())
-	out := asking(t, ctx, secret(&prompt{path: tty.slave.Name()}))
+	out := asking(t, ctx, secret(onPTY(tty.slave.Name())))
 	tty.until(t, "senha: ")
 	cancel()
 	if got := wait(t, out); !errors.Is(got.err, context.Canceled) {
 		t.Fatalf("erro = %v", got.err)
 	}
 	tty.typing(t, "depois\r")
-	ctx, stop := context.WithTimeout(context.Background(), 2*time.Second)
-	defer stop()
-	if err := waitInput(ctx, int(tty.slave.Fd())); err != nil {
-		t.Fatalf("a linha sumiu: %v", err)
-	}
-	buf := make([]byte, 64)
-	n, err := tty.slave.Read(buf)
-	if err != nil || string(buf[:n]) != "depois\n" {
-		t.Errorf("li %q, %v", buf[:n], err)
+	if got := tty.next(t); got != "depois\n" {
+		t.Errorf("li %q", got)
 	}
 }
 
 // Falha de leitura: o outro lado fecha no meio da pergunta.
 func TestPromptErroDeLeitura(t *testing.T) {
 	tty := newPTY(t)
-	out := asking(t, context.Background(), secret(&prompt{path: tty.slave.Name()}))
+	out := asking(t, context.Background(), secret(onPTY(tty.slave.Name())))
 	tty.until(t, "senha: ")
 	_ = tty.master.Close()
 	// O restaurar também falha num terminal fechado: o erro tem de ser o da leitura.
@@ -299,7 +312,7 @@ func TestPromptJaCancelado(t *testing.T) {
 	tty := newPTY(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	p := &prompt{path: tty.slave.Name()}
+	p := onPTY(tty.slave.Name())
 	if _, err := p.Secret(ctx, "senha"); !errors.Is(err, context.Canceled) {
 		t.Errorf("Secret = %v", err)
 	}
@@ -321,7 +334,7 @@ func TestPromptSemTerminal(t *testing.T) {
 	ctx := context.Background()
 	impls := map[string]host.Prompt{
 		"fake": testkit.NewPrompt(),
-		"real": &prompt{path: filepath.Join(t.TempDir(), "nao-existe")},
+		"real": onPTY(filepath.Join(t.TempDir(), "nao-existe")),
 	}
 	for name, p := range impls {
 		t.Run(name, func(t *testing.T) {
@@ -336,7 +349,7 @@ func TestPromptSemTerminal(t *testing.T) {
 			}
 		})
 	}
-	if !(&prompt{path: newPTY(t).slave.Name()}).Interactive() {
+	if !onPTY(newPTY(t).slave.Name()).Interactive() {
 		t.Error("com terminal, Interactive = false")
 	}
 }

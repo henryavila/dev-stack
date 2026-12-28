@@ -115,6 +115,31 @@ func TestFSLinkLeitura(t *testing.T) {
 	}
 }
 
+// Com barra no fim, remover um link é erro, e o alvo fica; a pasta vazia sai.
+func TestFSLinkRemoveComBarra(t *testing.T) {
+	for impl, l := range links(t) {
+		t.Run(impl, func(t *testing.T) {
+			if err := errors.Join(l.fs.MkdirAll(l.at("vazia"), 0o755), l.fs.MkdirAll(l.at("outra"), 0o755)); err != nil {
+				t.Fatal(err)
+			}
+			l.link("vazia", l.at("para_vazia"))
+			for _, name := range []string{"para_vazia/", "atalho/", "absoluto/", "solto/", "laco/", "dir/arq/"} {
+				if err := l.fs.Remove(l.at(name)); !errors.Is(err, syscall.ENOTDIR) {
+					t.Errorf("Remove(%q) = %v", name, err)
+				}
+			}
+			for _, name := range []string{"vazia", "para_vazia", "solto"} {
+				if _, err := l.fs.Lstat(l.at(name)); err != nil {
+					t.Errorf("%s sumiu: %v", name, err)
+				}
+			}
+			if err := l.fs.Remove(l.at("outra//")); err != nil {
+				t.Errorf("pasta com barra: %v", err)
+			}
+		})
+	}
+}
+
 // Ler a pasta segue o link; a entrada dela que é link aparece como link;
 // escrever e remover mexem no link, não no alvo.
 func TestFSLinkEscrita(t *testing.T) {

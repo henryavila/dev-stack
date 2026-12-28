@@ -201,6 +201,7 @@ std_file internal/platform/wsl url_test.go net/url net/netip
 std_file internal/domain url.go net/url
 std_file internal/plan os_test.go os
 std_file gatelint main.go golang.org/x/tools/go/analysis
+std_file internal/host/real term.go golang.org/x/term golang.org/x/sys/unix
 lint
 [[ "$STATUS" -eq 0 ]]
 report "net/url em provider, platform e domain, os em teste de plan e x/tools no gatelint passam" $?
@@ -228,6 +229,9 @@ internal/resolve v.go net/http/httptest purity
 internal/resolve v.go net/rpc/jsonrpc purity
 internal/seal v.go os purity
 internal/seal v.go net/http purity
+internal/domain v.go golang.org/x/term purity
+internal/provider/tool v.go golang.org/x/term ports
+internal/platform/wsl v_test.go golang.org/x/term ports
 internal/provider v.go os ports
 internal/provider/tool v.go os ports
 internal/provider/tool v.go os/exec ports
