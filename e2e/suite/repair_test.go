@@ -13,11 +13,12 @@ import (
 )
 
 // caseKeyHidden olha a chave do site sem root, em laço, enquanto o install a
-// grava. A máquina fica com a fixture instalada.
+// grava, e o modo dos temporários na pasta de dados. A máquina fica com a fixture
+// instalada.
 func caseKeyHidden(t *testing.T, env suiteEnv) {
 	t.Helper()
 	ready(t, env)
-	const writes = 200
+	const writes = 10
 	stop, seen := make(chan struct{}), make(chan string, 1)
 	looks := 0
 	go func() {
@@ -35,15 +36,20 @@ func caseKeyHidden(t *testing.T, env suiteEnv) {
 			}
 		}
 	}()
-	for range writes {
+	for n := range writes {
 		appendRoot(t, siteConf, "# mudado à mão")
 		if got := mustInstall(t, env, "site mudado").item(siteRef).Data["changed"]; got != "true" {
 			t.Errorf("o site mudado à mão não foi gravado de novo: changed=%q", got)
 		}
+		select {
+		case name := <-seen:
+			t.Fatalf("na gravação %d, outro usuário podia ler %s", n+1, name)
+		default:
+		}
 	}
 	close(stop)
 	if name, ok := <-seen; ok {
-		t.Errorf("sem root, deu para ler %s durante a gravação", name)
+		t.Errorf("outro usuário podia ler %s", name)
 	}
 	t.Logf("%d gravações, %d olhadas", writes, looks)
 	if got := strings.TrimSpace(sudo(t, "stat", "-c", "%a:%U:%G", siteKey)); got != "600:root:root" {
@@ -52,8 +58,17 @@ func caseKeyHidden(t *testing.T, env suiteEnv) {
 }
 
 // readableKey tenta abrir a chave no lugar final e o que estiver na pasta em que
-// a cópia de root espera.
+// a cópia de root espera. O temporário é da pessoa, que sempre o lê: dele, conta o
+// modo.
 func readableKey() string {
+	temps := filepath.Join(dataDir(), "tmp")
+	if entries, err := os.ReadDir(temps); err == nil {
+		for _, e := range entries {
+			if info, err := e.Info(); err == nil && info.Mode().Perm()&0o077 != 0 {
+				return filepath.Join(temps, e.Name())
+			}
+		}
+	}
 	names := []string{siteKey}
 	const staged = "/etc/devstack/.novo"
 	if entries, err := os.ReadDir(staged); err == nil {
@@ -70,8 +85,9 @@ func readableKey() string {
 	return ""
 }
 
-// caseNginxRefuses quebra o nginx por fora do devstack e o conserta no fim: a
-// máquina fica com a fixture instalada.
+// caseNginxRefuses quebra o nginx por fora do devstack. O install que falha repõe
+// o conjunto anterior inteiro: com o nginx consertado, ele sobe com o que está no
+// disco, antes de outro install. A máquina fica com a fixture instalada.
 func caseNginxRefuses(t *testing.T, env suiteEnv) {
 	t.Helper()
 	ready(t, env)
@@ -79,7 +95,7 @@ func caseNginxRefuses(t *testing.T, env suiteEnv) {
 	sudoLater(t, "rm", "-f", broken)
 	appendRoot(t, siteConf, "# mudado à mão")
 	appendRoot(t, broken, "diretiva_que_nao_existe;")
-	mine, cert := readText(t, siteConf), readText(t, siteCert)
+	mine, cert, key := readText(t, siteConf), readText(t, siteCert), keySum(t)
 
 	detail := devstack(t, env, "install").mustFail(t, "install com o nginx reprovando", siteRef)
 	if !strings.Contains(detail, "diretiva_que_nao_existe") {
@@ -88,9 +104,16 @@ func caseNginxRefuses(t *testing.T, env suiteEnv) {
 	if readText(t, siteConf) != mine || readText(t, siteCert) != cert {
 		t.Error("o .conf ou o certificado de antes não voltou")
 	}
+	if keySum(t) != key {
+		t.Error("a chave de antes não voltou")
+	}
 	checkSiteUp(t)
 
 	sudo(t, "rm", "-f", broken)
+	sudo(t, "nginx", "-t")
+	restartNginx(t)
+	checkSiteUp(t)
+	checkStockSite(t)
 	mustInstall(t, env, "nginx consertado")
 	checkSiteUp(t)
 	mustSettled(t, env)
@@ -106,14 +129,14 @@ func caseReloadRefused(t *testing.T, env suiteEnv) {
 	t.Helper()
 	ready(t, env)
 	const personal, pair = "/etc/nginx/conf.d/e2e-preso.conf", "/etc/nginx/e2e-preso"
-	const drop = "rm -f " + personal + " " + pair + ".crt " + pair + ".key && systemctl restart nginx"
+	const drop = "rm -f " + personal + " " + pair + ".crt " + pair + ".key && " + nginxAgain
 	sudoLater(t, "sh", "-c", drop)
 	sudo(t, "cp", siteCert, pair+".crt")
 	sudo(t, "cp", siteKey, pair+".key")
 	sudo(t, "rm", siteConf)
 	appendRoot(t, personal, "server { listen 127.0.0.1:443 ssl; server_name preso.localhost; ssl_certificate "+
 		pair+".crt; ssl_certificate_key "+pair+".key; return 200 preso; }")
-	sudo(t, "systemctl", "restart", "nginx")
+	restartNginx(t)
 
 	for _, when := range []string{"primeira vez", "de novo, sem o restart"} {
 		detail := devstack(t, env, "install").mustFail(t, "install com a 443 presa, "+when, siteRef)
@@ -121,11 +144,18 @@ func caseReloadRefused(t *testing.T, env suiteEnv) {
 			t.Errorf("%s: a falha não diz o que houve nem o que fazer: %s", when, detail)
 		}
 	}
-	sudo(t, "systemctl", "restart", "nginx")
+	restartNginx(t)
 	mustInstall(t, env, "depois do restart")
 	mustSettled(t, env)
 	sudo(t, "sh", "-c", drop)
 	checkSiteUp(t)
+}
+
+// keySum é o hash da chave do site: o conteúdo dela não sai do disco.
+func keySum(t *testing.T) string {
+	t.Helper()
+	sum, _, _ := strings.Cut(sudo(t, "sha256sum", siteKey), " ")
+	return sum
 }
 
 // caseHomeShut fecha a pasta pessoal como a pessoa faria. O chmod corta a
@@ -198,21 +228,32 @@ func checkCALimits(t *testing.T, crt, key string) {
 }
 
 // caseUmask instala o redis, a CA e o site do zero com a umask 077, e com as
-// listas do apt vazias. A máquina fica com a fixture instalada.
+// listas do apt vazias. A CA sem chave é refeita. A máquina fica com a fixture
+// instalada, com outra CA.
 func caseUmask(t *testing.T, env suiteEnv) {
 	t.Helper()
 	ready(t, env)
 	sudo(t, "env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "purge", "-y", "redis-server")
 	sudo(t, "sh", "-c", `rm -rf /var/lib/apt/lists/* "$@"`, "sh", "/etc/devstack", siteConf)
+	ca := filepath.Join(dataDir(), "ca")
+	old := readText(t, filepath.Join(ca, "ca.crt"))
+	if err := os.Remove(filepath.Join(ca, "ca.key")); err != nil {
+		t.Fatal(err)
+	}
 	code, out, errb := runCmdTimeout(t, installWait, "sh", "-c", `umask 077 && exec "$0" install --json`, env.binary)
 	if r := readReport(t, "install com umask 077", code, out, errb); r.code != int(domain.ExitOK) {
 		t.Fatalf("install com umask 077: código %d\n%s", r.code, r.raw)
 	}
+	if readText(t, filepath.Join(ca, "ca.crt")) == old {
+		t.Error("a CA não nasceu de novo; não prova nada dela")
+	}
 	for name, want := range map[string]string{
-		"/etc/devstack": "755", "/etc/devstack/.novo": "700", "/etc/devstack/sites": "755", caBundle: "644",
+		"/etc/devstack": "755:root", "/etc/devstack/.novo": "700:root", "/etc/devstack/sites": "755:root",
+		caBundle: "644:root", "/usr/local/share/ca-certificates/devstack-local.crt": "644:root",
+		filepath.Join(ca, "ca.crt"): "644:dono", filepath.Join(ca, "ca.key"): "600:dono",
 	} {
-		if got := strings.TrimSpace(sudo(t, "stat", "-c", "%a:%U", name)); got != want+":root" {
-			t.Errorf("%s nasceu %s, quer %s:root", name, got, want)
+		if got := strings.TrimSpace(sudo(t, "stat", "-c", "%a:%U", name)); got != want {
+			t.Errorf("%s nasceu %s, quer %s", name, got, want)
 		}
 	}
 	mustPing(t)

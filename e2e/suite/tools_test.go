@@ -58,17 +58,19 @@ func caseNodeNewShell(t *testing.T, env suiteEnv) {
 	if got := newShell(t, fixtureDir(), "command -v node"); !strings.HasPrefix(got, dataDir()+"/") {
 		t.Errorf("o node do shell novo é %q, quer o do devstack", got)
 	}
-	personalTool(t)
+	personalTool(t, env)
 }
 
-// personalTool põe uma ferramenta própria da pessoa no mise dela, sem rede: um
-// node que só diz a versão. Ela continua valendo na pasta que a pede, e a
+// personalTool faz a máquina de quem já usava o mise: a ferramenta dela, um node
+// que só diz a versão, nasce no mise dela antes de o bloco do devstack existir, e
+// só então o install o grava. Ela continua valendo na pasta que a pede, e a
 // fixture continua com a 22.
-func personalTool(t *testing.T) {
+func personalTool(t *testing.T, env suiteEnv) {
 	t.Helper()
 	fake, other := filepath.Join(home(), "node-da-pessoa"), filepath.Join(home(), "outro")
+	mine := filepath.Join(home(), ".local", "share", "mise")
 	t.Cleanup(func() {
-		for _, dir := range []string{fake, other, filepath.Join(home(), ".local", "share", "mise")} {
+		for _, dir := range []string{fake, other, mine} {
 			if err := os.RemoveAll(dir); err != nil {
 				t.Errorf("limpeza: %v", err)
 			}
@@ -76,13 +78,35 @@ func personalTool(t *testing.T) {
 	})
 	writeText(t, filepath.Join(fake, "bin", "node"), "#!/bin/sh\necho v20.0.0-da-pessoa\n", 0o755)
 	writeText(t, filepath.Join(other, "mise.toml"), "[tools]\nnode = \"20.0.0\"\n", 0o644)
-	newShell(t, home(), "mise link node@20.0.0 "+fake)
+	dropBlock(t)
+	// Sem shell e sem variável nenhuma do devstack.
+	must(t, "env", "-i", "HOME="+home(), "PATH=/usr/bin:/bin", filepath.Join(dataDir(), "bin", "mise"), "link", "node@20.0.0", fake)
+	if _, err := os.Lstat(filepath.Join(mine, "installs", "node", "20.0.0")); err != nil {
+		t.Fatalf("a ferramenta não nasceu no mise da pessoa: %v", err)
+	}
+
+	if got := mustInstall(t, env, "com o mise da pessoa").item("tool/node").Data["changed"]; got != "true" {
+		t.Errorf("sem o bloco no .bashrc, tool/node saiu com changed=%q", got)
+	}
 	if got := newShell(t, other, "node --version"); got != "v20.0.0-da-pessoa" {
 		t.Errorf("a ferramenta da pessoa sumiu: node --version = %q", got)
 	}
 	if got := newShell(t, fixtureDir(), "node --version"); !strings.HasPrefix(got, "v22.") {
 		t.Errorf("com a ferramenta da pessoa, a fixture ficou com o node %q", got)
 	}
+}
+
+// dropBlock tira o bloco do devstack do .bashrc.
+func dropBlock(t *testing.T) {
+	t.Helper()
+	const begin, end = "# devstack:begin mise\n", "# devstack:end mise\n"
+	name := filepath.Join(home(), ".bashrc")
+	before, rest, found := strings.Cut(readText(t, name), begin)
+	_, after, closed := strings.Cut(rest, end)
+	if !found || !closed {
+		t.Fatal("o .bashrc não tem o bloco do devstack")
+	}
+	writeText(t, name, before+after, 0o644)
 }
 
 // newShell abre um bash interativo na pasta e devolve a última linha que ele
@@ -99,8 +123,10 @@ func newShell(t *testing.T, dir, command string) string {
 
 // caseMiseCache apaga o arquivo em que o mise guarda a versão nova dele, e o check
 // não o refaz. Antes, a mesma chamada sem a variável que o desliga tem de o
-// criar: sem isso, o caso não provaria nada. A máquina fica com a fixture
-// instalada.
+// criar: sem isso, o caso não provaria nada. A outra gravação, a limpeza do
+// cache, é por sorteio, em cerca de 1% das chamadas: a falta do
+// MISE_CACHE_PRUNE_AGE só cairia aqui por sorte, e quem a pega é o teste de
+// unidade TestAmbienteDoMise. A máquina fica com a fixture instalada.
 func caseMiseCache(t *testing.T, env suiteEnv) {
 	t.Helper()
 	ready(t, env)

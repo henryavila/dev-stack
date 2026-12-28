@@ -5,6 +5,7 @@ package suite
 import (
 	"net"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -48,8 +49,8 @@ func mustBeNew(t *testing.T) {
 	}
 }
 
-// curl devolve o corpo e, na última linha, o que format pedir. Nunca leva
-// --cacert nem -k: quem confia na CA é o sistema.
+// curl devolve o corpo e, na última linha, o que format pedir. Para o site do
+// devstack, nunca leva --cacert nem -k: quem confia na CA é o sistema.
 func curl(t *testing.T, format, url string, more ...string) string {
 	t.Helper()
 	args := append([]string{"-sS", "--max-time", "20", "-w", "\n" + format, url}, more...)
@@ -147,34 +148,58 @@ func caseOtherSites(t *testing.T, env suiteEnv) {
 	t.Helper()
 	ready(t, env)
 	const personal = "/etc/nginx/conf.d/e2e-pessoal.conf"
-	sudoLater(t, "sh", "-c", "rm -f "+personal+" && systemctl restart nginx")
+	sudoLater(t, "sh", "-c", "rm -f "+personal+" && "+nginxAgain)
 	appendRoot(t, personal, `server { listen 80; server_name pessoal.localhost; return 200 "da pessoa"; }`)
 	sudo(t, "nginx", "-t")
-	sudo(t, "systemctl", "restart", "nginx") // não o reload: aqui não interessa a troca
+	restartNginx(t) // não o reload: aqui não interessa a troca
 
 	if out := curl(t, "%{http_code}", "http://pessoal.localhost/", "-4"); out != "da pessoa\n200" {
 		t.Errorf("o site da pessoa respondeu:\n%s\nquer o texto dele", out)
 	}
-	if out := curl(t, "%{http_code}", "http://localhost/", "-4"); !strings.HasSuffix(out, "\n200") {
-		t.Errorf("o site padrão do nginx respondeu:\n%s\nquer a página dele", out)
-	}
+	checkStockSite(t)
 	checkRedirect(t)
 	checkSiteUp(t)
 }
 
+// checkStockSite pede a página padrão do Ubuntu.
+func checkStockSite(t *testing.T) {
+	t.Helper()
+	out := curl(t, "%{http_code}", "http://localhost/", "-4")
+	if !strings.Contains(out, "<h1>Welcome to nginx!</h1>") || !strings.HasSuffix(out, "\n200") {
+		t.Errorf("o site padrão do nginx respondeu:\n%s\nquer a página dele", out)
+	}
+}
+
+// nginxAgain reinicia o nginx sem contar as partidas anteriores: o systemd
+// recusa a sexta em 10 s.
+const nginxAgain = "systemctl reset-failed nginx && systemctl restart nginx"
+
+func restartNginx(t *testing.T) {
+	t.Helper()
+	sudo(t, "sh", "-c", nginxAgain)
+}
+
 // caseDefaultServer tira o site padrão do Ubuntu, que é o único default_server:
-// o da pessoa tem de responder por IP e por localhost, com o do devstack ao lado.
-// O padrão volta no fim: a máquina fica com a fixture instalada.
+// o da pessoa tem de responder por IP e por localhost, na 80 e na 443, com o do
+// devstack ao lado. O padrão volta no fim: a máquina fica com a fixture instalada.
 func caseDefaultServer(t *testing.T, env suiteEnv) {
 	t.Helper()
 	ready(t, env)
 	const personal, stock, aside = "/etc/nginx/sites-enabled/meu-site", "/etc/nginx/sites-enabled/default", "/root/e2e-default"
-	sudoLater(t, "sh", "-c", "rm -f "+personal+" && mv "+aside+" "+stock+" && systemctl restart nginx")
+	const pair = "/etc/nginx/e2e-meu-site"
+	sudoLater(t, "sh", "-c", "rm -f "+personal+" "+pair+".crt "+pair+".key && mv "+aside+" "+stock+" && "+nginxAgain)
+	cert := filepath.Join(t.TempDir(), "meu.crt")
+	must(t, "openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes",
+		"-keyout", cert+".key", "-out", cert, "-days", "1", "-subj", "/CN=localhost",
+		"-addext", "subjectAltName=DNS:localhost,IP:127.0.0.1")
+	sudo(t, "cp", cert, pair+".crt")
+	sudo(t, "cp", cert+".key", pair+".key")
 	sudo(t, "mv", stock, aside)
-	appendRoot(t, personal, `server { listen 80; server_name pessoal.localhost; return 200 "da pessoa"; }`)
-	sudo(t, "systemctl", "restart", "nginx")
-	for _, url := range []string{"http://127.0.0.1/", "http://localhost/"} {
-		if out := curl(t, "%{http_code}", url, "-4"); out != "da pessoa\n200" {
+	appendRoot(t, personal, "server { listen 80; listen 443 ssl; server_name pessoal.localhost; ssl_certificate "+
+		pair+".crt; ssl_certificate_key "+pair+`.key; return 200 "da pessoa"; }`)
+	restartNginx(t)
+	for _, url := range []string{"http://127.0.0.1/", "http://localhost/", "https://127.0.0.1/", "https://localhost/"} {
+		if out := curl(t, "%{http_code}", url, "-4", "--cacert", cert); out != "da pessoa\n200" {
 			t.Errorf("%s respondeu:\n%s\nquer o site da pessoa", url, out)
 		}
 	}

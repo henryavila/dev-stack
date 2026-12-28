@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -147,15 +148,16 @@ func open(ref string) bool {
 	return false
 }
 
-// caseCutApt interrompe o install com o dpkg no meio da instalação do redis, por
-// morte e por SIGTERM. O install seguinte conserta (ADR 0010: "não há comando de
-// reparo"). A máquina fica com a fixture instalada.
+// caseCutApt interrompe o install com o dpkg no meio da instalação do redis. Com
+// o SIGTERM, o install espera o apt acabar. Com o SIGKILL, o apt e o dpkg morrem
+// também, como numa queda da máquina, e o pacote fica pela metade. O install
+// seguinte conserta (ADR 0010: "não há comando de reparo"). A máquina fica com a
+// fixture instalada.
 func caseCutApt(t *testing.T, env suiteEnv) {
 	t.Helper()
 	unpacking := func() bool { return running("--unpack") }
-	working := func() bool { return running("apt-get") || running("--unpack") || running("--configure") }
-	// O redis é pequeno: com esta pausa em cada chamada, o dpkg ainda trabalha bem
-	// depois do sinal, como num pacote grande.
+	// O redis é pequeno: com esta pausa no fim de cada chamada, o dpkg ainda
+	// trabalha bem depois do sinal, como num pacote grande.
 	const slow = "/etc/dpkg/dpkg.cfg.d/e2e-lento"
 	sudoLater(t, "rm", "-f", slow)
 	prepare := func() {
@@ -173,23 +175,55 @@ func caseCutApt(t *testing.T, env suiteEnv) {
 			signalDuring(t, env, sig, redisRef, prepare, unpacking)
 			t.Logf("dpkg vivo na saída do install: --unpack %v, --configure %v; apt-get %v",
 				running("--unpack"), running("--configure"), running("apt-get"))
-			if sig == syscall.SIGTERM && working() {
-				t.Error("o install soltou a trava e saiu com o apt ainda trabalhando")
-			}
-			for range 600 {
-				if !working() {
-					break
-				}
-				time.Sleep(100 * time.Millisecond)
+			if sig == syscall.SIGKILL {
+				killApt(t)
+			} else if len(aptPIDs()) != 0 {
+				t.Fatal("o install soltou a trava e saiu com o apt ainda trabalhando")
 			}
 			sudo(t, "rm", "-f", slow)
-			_, half, _ := runCmd(t, "dpkg", "--audit")
-			t.Logf("depois do apt, dpkg --audit:\n%s", half)
 			mustInstall(t, env, "apt cortado")
+			if half := audit(t); half != "" {
+				t.Errorf("depois do install, há pacote pela metade:\n%s", half)
+			}
 			mustPing(t)
 			mustSettled(t, env)
 		})
 	}
+}
+
+// aptPIDs são os processos do apt e do dpkg, com o sudo e o timeout deles.
+func aptPIDs() []string {
+	return slices.Concat(findPIDs("apt-get"), findPIDs("--unpack"), findPIDs("--configure"))
+}
+
+// killApt espera o dpkg deixar um pacote pela metade e mata tudo na hora.
+func killApt(t *testing.T) {
+	t.Helper()
+	limit := time.Now().Add(30 * time.Second)
+	for audit(t) == "" {
+		if len(aptPIDs()) == 0 || time.Now().After(limit) {
+			t.Fatal("o apt acabou, ou passaram 30 s, sem um pacote pela metade; não prova nada")
+		}
+	}
+	for pids := aptPIDs(); len(pids) != 0; pids = aptPIDs() {
+		if time.Now().After(limit) {
+			t.Fatalf("o apt e o dpkg não morreram: %v", pids)
+		}
+		// O código não conta: um deles pode ter acabado antes do sinal.
+		_, _, _ = runCmd(t, "sudo", append([]string{"-n", "--", "kill", "-KILL"}, pids...)...)
+	}
+	half := audit(t)
+	if half == "" {
+		t.Fatal("depois da morte do dpkg, nenhum pacote está pela metade; não prova nada")
+	}
+	t.Logf("dpkg --audit:\n%s\nem /var/lib/dpkg/updates: %q", half, entryNames(t, "/var/lib/dpkg/updates"))
+}
+
+// audit é o que o dpkg diz dos pacotes pela metade; "" é nenhum.
+func audit(t *testing.T) string {
+	t.Helper()
+	_, out, _ := runCmd(t, "dpkg", "--audit")
+	return strings.TrimSpace(out)
 }
 
 func running(program string) bool { return len(findPIDs(program)) != 0 }

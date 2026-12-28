@@ -20,7 +20,9 @@ import (
 )
 
 const (
-	suiteLimit = 40 * time.Minute
+	// O job e2e-linux tem 20 min (.github/workflows/e2e.yml): sobram 8 para as
+	// ferramentas, a imagem, a compilação e a rodada sem sudo, que leva segundos.
+	suiteLimit = 12 * time.Minute
 	caseLimit  = 10 * time.Minute
 )
 

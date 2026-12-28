@@ -120,7 +120,8 @@ Primeiro commit da `m1/d13`: este ADR, a linha no índice, e as regras `provider
 
 ## Como é verificado
 
-Contrato fake × real por provider no container; casos `site_com_cadeado`, `redis_responde`, `check_nao_muda_o_host` (A11 parte 1), `install_interrompido` (A18), `porta_443_ocupada`, `mise_num_shell_novo`, `cache_do_mise`, `servidor_padrao` e `reload_recusado`.
+- **No `go test`, sem mudar o host:** o contrato de provider (`testkit`) e os testes de cada um rodam contra o fake da `Platform`, e os do adaptador `linux`, contra um disco e um `Exec` falsos. Não há contrato fake × real por provider: quem encontra a divergência do fake é o e2e.
+- **No container, com o binário e o sistema reais:** o que o usuário vê, caso a caso. A lista é a do código: `containerCases` (`e2e/suite/container_test.go`), sem sudo, e `containerDonoCases` (`e2e/suite/dono_test.go`), com sudo. Entre eles estão os que o plano pede: `check_nao_muda_o_host` (A11, parte 1) e `install_interrompido` (A18).
 
 ## Consequências
 

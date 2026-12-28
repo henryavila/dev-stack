@@ -29,8 +29,6 @@ func containerDonoCases() []e2eCase {
 		{name: "nginx_reprova_o_site", run: caseNginxRefuses, consumers: []string{"app-a-site"}},
 		{name: "pasta_pessoal_fechada_de_novo", run: caseHomeShut, consumers: []string{"app-a-site"}},
 		{name: "ca_trocada", run: caseNewCA, consumers: []string{"app-a-site"}},
-		// Longe dos dois que também reiniciam o nginx: o systemd recusa a sexta
-		// partida em 10 s.
 		{name: "reload_recusado", run: caseReloadRefused, consumers: []string{"app-a-site"}},
 		{name: "umask_fechada", run: caseUmask, consumers: []string{"app-a-site", "app-a-redis"}},
 		{name: "root_cancelado", run: caseRootCancel},
