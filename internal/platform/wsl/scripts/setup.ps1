@@ -1,5 +1,6 @@
-# Comando elevado (ADR 0029, item 4). Vai inteiro na linha de comando, dentro
-# de "& { ... }"; o teto e 32.000 caracteres codificados. So ASCII.
+# Instalador elevado (ADR 0029, item 4). O elevate.ps1, que vai na linha de
+# comando, le este texto do registro da pessoa, confere o SHA-256 e o roda da
+# memoria: ele nunca e aberto como arquivo. So ASCII.
 #   -Mode install | untrust | undo   -Id do pedido, volta no setup.log
 #   -Folder64: pasta do pedido, em base64 de UTF-16LE
 #   -SyncHash e -CaHash: SHA-256 em hexadecimal; -CaHash vazio nao mexe na CA
