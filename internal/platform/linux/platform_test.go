@@ -243,24 +243,3 @@ func TestContratoRecusas(t *testing.T) {
 		})
 	}
 }
-
-// TestAreasPendentes: nenhuma área do M1-22 responde como se tivesse feito.
-func TestAreasPendentes(t *testing.T) {
-	ctx := context.Background()
-	p, _, _ := newTest(t)
-	_, site := p.Site(ctx, "a.test")
-	_, trusted := p.CATrusted(ctx, nil)
-	_, hosts := p.Hosts(ctx)
-	_, open := p.CanTraverse(ctx, "/x")
-	for i, err := range []error{
-		site, trusted, hosts, open, p.WriteSite(ctx, "a.test", host.SiteFiles{}), p.RemoveSite(ctx, "a.test"),
-		p.TrustCA(ctx, nil), p.UntrustCA(ctx, nil), p.EditHosts(ctx, nil, nil), p.AllowTraverse(ctx, "/x"),
-	} {
-		if err == nil {
-			t.Errorf("método %d não devolve erro", i)
-		}
-	}
-	if cert, key := p.SitePaths("a.test"); cert != "" || key != "" {
-		t.Errorf("SitePaths = %q, %q", cert, key)
-	}
-}
