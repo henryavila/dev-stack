@@ -53,7 +53,7 @@ jobs:
   e2e-wsl:
     name: e2e-wsl
     runs-on: windows-2025
-    # As três suítes têm 45 min de prazo somados; o resto é o preparo, medido em
+    # As três suítes têm 45 min de prazo somados; o resto é o preparo, estimado em
     # uns 12 min, e folga. O e2e-wsl-job_test.sh confere a soma.
     timeout-minutes: 75
     env:
