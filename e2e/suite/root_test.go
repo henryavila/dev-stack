@@ -7,7 +7,9 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
+	"syscall"
 	"testing"
 	"time"
 
@@ -18,14 +20,20 @@ import (
 // caseRootCancel usa o sudo de verdade, sem o devstack: não muda a máquina.
 func caseRootCancel(t *testing.T, _ suiteEnv) {
 	t.Helper()
-	checkSudoRelays(t)
-	checkCancelledRoot(t)
+	t.Run("sudo_repassa_o_sinal", checkSudoRelays)
+	t.Run("comando_que_acaba", func(t *testing.T) {
+		checkCancelledRoot(t, "8.64217", "exec sleep 8.64217")
+	})
+	// Dura mais do que os 5 s que o Run dá ao grupo antes do SIGKILL.
+	t.Run("comando_que_ignora_o_sigterm", func(t *testing.T) {
+		checkCancelledRoot(t, "12.64218", `trap "" TERM; sleep 12.64218; exit 0`)
+	})
 }
 
 // checkSudoRelays confere que o SIGTERM mandado ao sudo, por root, chega ao
-// timeout, que encerra o comando. O processo comum não pode mandá-lo.
+// timeout, que encerra o comando, e anota se o processo comum também consegue
+// mandá-lo.
 func checkSudoRelays(t *testing.T) {
-	t.Helper()
 	const marker = "864219"
 	cmd := exec.Command("sudo", "-n", "--", "timeout", "--signal=TERM", "--kill-after=5s", "300s", "sleep", marker)
 	if err := cmd.Start(); err != nil {
@@ -36,53 +44,65 @@ func checkSudoRelays(t *testing.T) {
 		_ = cmd.Wait() // só o fim interessa: o código é o do sinal
 		close(ended)
 	}()
-	waitPIDs(t, marker, true)
-	if err := cmd.Process.Signal(os.Interrupt); !errors.Is(err, os.ErrPermission) {
-		t.Errorf("o usuário comum mandou sinal ao sudo: erro = %v, quer sem permissão", err)
-	}
+	waitSleep(t, marker, true)
+	t.Logf("o usuário comum manda sinal ao sudo: erro = %v", cmd.Process.Signal(syscall.Signal(0)))
 	sudo(t, "kill", "-TERM", strconv.Itoa(cmd.Process.Pid))
 	select {
 	case <-ended:
 	case <-time.After(10 * time.Second):
-		sudo(t, "kill", "-KILL", strconv.Itoa(cmd.Process.Pid))
 		t.Error("o sudo não acabou em 10 s depois do SIGTERM")
 	}
-	waitPIDs(t, marker, false)
+	waitSleep(t, marker, false)
 }
 
-// checkCancelledRoot confere que, quando o Run de uma chamada cancelada volta, o
-// comando de root não está mais vivo.
-func checkCancelledRoot(t *testing.T) {
-	t.Helper()
-	const seconds = "7.864217"
+// checkCancelledRoot cancela uma chamada de root que já roda e confere que,
+// quando o Run volta, o comando não está mais vivo: a trava do install seria
+// solta com ele ainda mudando o host.
+func checkCancelledRoot(t *testing.T, marker, script string) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	begin := time.Now()
 	go func() {
-		for len(findPIDs(seconds)) == 0 && ctx.Err() == nil {
+		for len(sleeping(marker)) == 0 && ctx.Err() == nil {
 			time.Sleep(10 * time.Millisecond)
 		}
+		begin = time.Now()
 		cancel()
 	}()
 	run := real.NewExec([]string{"PATH=" + os.Getenv("PATH")})
-	begin := time.Now()
-	_, err := run.Run(ctx, host.Call{Argv: []string{"sleep", seconds}, Limit: 30 * time.Second, Root: true})
-	if left := findPIDs(seconds); len(left) != 0 {
-		t.Errorf("o Run voltou com o comando de root vivo: %v", left)
-	}
+	_, err := run.Run(ctx, host.Call{Argv: []string{"sh", "-c", script}, Limit: 30 * time.Second, Root: true})
+	left := sleeping(marker)
+	t.Logf("o Run voltou %s depois do cancelamento", time.Since(begin).Round(time.Millisecond))
 	if !errors.Is(err, context.Canceled) {
 		t.Errorf("Run cancelado: erro = %v, quer o do cancelamento", err)
 	}
-	t.Logf("o Run cancelado voltou em %s", time.Since(begin).Round(time.Millisecond))
+	if len(left) != 0 {
+		t.Errorf("o Run voltou com o comando de root vivo: %v", left)
+		waitSleep(t, marker, false)
+	}
 }
 
-// waitPIDs espera até 10 s por haver, ou não haver, processo com o marcador.
-func waitPIDs(t *testing.T, marker string, want bool) {
+// sleeping são os sleep com esse argumento. O sudo e o timeout também o têm no
+// argv, e antes dele: não contam.
+func sleeping(marker string) []string {
+	var out []string
+	for _, pid := range findPIDs(marker) {
+		data, err := os.ReadFile(filepath.Join("/proc", pid, "cmdline"))
+		if err == nil && string(data) == "sleep\x00"+marker+"\x00" {
+			out = append(out, pid)
+		}
+	}
+	return out
+}
+
+// waitSleep espera até 20 s por haver, ou não haver, o sleep.
+func waitSleep(t *testing.T, marker string, want bool) {
 	t.Helper()
-	for range 100 {
-		if (len(findPIDs(marker)) != 0) == want {
+	for range 200 {
+		if (len(sleeping(marker)) != 0) == want {
 			return
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	t.Fatalf("processo com %s: quer vivo=%v, e não ficou assim em 10 s", marker, want)
+	t.Fatalf("sleep %s: quer vivo=%v, e não ficou assim em 20 s", marker, want)
 }

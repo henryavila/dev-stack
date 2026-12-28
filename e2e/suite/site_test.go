@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // caseSiteLock parte da máquina nova: sem lista do apt, sem nada do devstack, e
@@ -50,11 +51,22 @@ func mustBeNew(t *testing.T) {
 // --cacert nem -k: quem confia na CA é o sistema.
 func curl(t *testing.T, format, url string) string {
 	t.Helper()
-	code, out, errb := runCmd(t, "curl", "-sS", "--max-time", "20", "-w", "\n"+format, url)
-	if code != 0 {
-		t.Fatalf("curl %s: código %d, stderr %q", url, code, errb)
+	args := []string{"-sS", "--max-time", "20", "-w", "\n" + format, url}
+	code, out, errb := runCmd(t, "curl", args...)
+	if code == 0 {
+		return out
 	}
-	return out
+	// O install já disse que está pronto: responder só depois também é falha. O
+	// laço só serve para dizer qual das duas é.
+	begin := time.Now()
+	for time.Since(begin) < 10*time.Second {
+		if again, _, _ := runCmd(t, "curl", args...); again == 0 {
+			t.Fatalf("curl %s: código %d logo depois do install, e só %s depois passou; stderr %q",
+				url, code, time.Since(begin).Round(time.Millisecond), errb)
+		}
+	}
+	t.Fatalf("curl %s: código %d, também 10 s depois; stderr %q", url, code, errb)
+	return ""
 }
 
 func checkSiteUp(t *testing.T) {

@@ -197,7 +197,7 @@ func casePortTaken(t *testing.T, env suiteEnv) {
 	sudo(t, "env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "remove", "-y", "nginx", "nginx-common")
 	sudo(t, "systemd-run", "--collect", "--unit", unit, "openssl", "s_server", "-nocert", "-accept", "443")
 	t.Cleanup(func() { _, _, _ = runCmd(t, "sudo", "-n", "systemctl", "stop", unit) })
-	waitPort(t)
+	waitPort(t, unit)
 
 	detail := devstack(t, env, "install").mustFail(t, "install com a 443 ocupada", "service/nginx")
 	if !strings.Contains(detail, `"openssl"`) || !strings.Contains(detail, "443") {
@@ -215,13 +215,17 @@ func casePortTaken(t *testing.T, env suiteEnv) {
 	checkSiteUp(t)
 }
 
-func waitPort(t *testing.T) {
+// waitPort espera a 443 ser do programa posto ali, e não do nginx que sai.
+func waitPort(t *testing.T, unit string) {
 	t.Helper()
+	owners := ""
 	for range 50 {
-		if sudo(t, "ss", "-Hltnp", "sport", "=", ":443") != "" {
+		owners = sudo(t, "ss", "-Hltnp", "sport", "=", ":443")
+		if strings.Contains(owners, `"openssl"`) && !strings.Contains(owners, `"nginx"`) {
 			return
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	t.Fatal("o programa da 443 não subiu")
+	_, log, _ := runCmd(t, "sudo", "-n", "journalctl", "-b", "--no-pager", "-n", "20", "-u", unit)
+	t.Fatalf("a 443 não ficou com o programa; está com %q\n%s", owners, log)
 }
