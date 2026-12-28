@@ -306,6 +306,26 @@ case_sem_nova_tentativa() { # <dir>
 }
 
 
+# Cada código da lista e cada status de servidor tenta de novo; os outros não.
+# Toda transferência leva os três limites.
+case_codigos_de_rede() { # <dir>
+  local code n=0 line
+  for code in 5 6 7 18 28 35 52 55 56 92 22:408 22:429 22:500 22:502 22:504 22:599; do
+    n=$((n + 1))
+    FAKE_CODE=${code%:*} FAKE_HTTP=${code#*:} FAKE_FAILS=1 flaky_run "$1/$n"
+    flaky_is "$1/$n" 0 2 || { echo "  devia tentar de novo: $code"; return 1; }
+  done
+  for code in 1 3 23 60 22:400 22:403 22:600; do
+    n=$((n + 1))
+    FAKE_CODE=${code%:*} FAKE_HTTP=${code#*:} FAKE_FAILS=1 flaky_run "$1/$n"
+    flaky_is "$1/$n" 2 1 || { echo "  não devia tentar de novo: $code"; return 1; }
+  done
+  line="$(head -n 1 "$1/1/estado/calls")"
+  [[ $line =~ --speed-limit\ [1-9] && $line =~ --speed-time\ 30\  && $line =~ --max-time\ 300\  ]] ||
+    { echo "  faltam os limites da transferência: $line"; return 1; }
+}
+
+
 tmp="$(mktemp -d)"
 ( trap 'rm -rf "$tmp"' EXIT; case_hash_errado "$tmp" )
 run_case "hash errado do shellcheck falha fechado" $?
@@ -351,5 +371,8 @@ run_case "tentativas lentas param pelo tempo total" $?
 tmp="$(mktemp -d)"
 ( trap 'rm -rf "$tmp"' EXIT; case_sem_nova_tentativa "$tmp" )
 run_case "hash errado, 404 e erro de disco não tentam de novo" $?
+tmp="$(mktemp -d)"
+( trap 'rm -rf "$tmp"' EXIT; case_codigos_de_rede "$tmp" )
+run_case "cada código e status de rede tenta de novo, com limites na transferência" $?
 
 finish

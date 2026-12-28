@@ -88,25 +88,30 @@ source 2>&1 lib/a.sh
 FIXTURE
 }
 
-# AR-6: o texto que o echo só imprime é dado; mandado a um arquivo ou a outro
-# comando, continua lido como comando.
+# AR-6: o texto entre aspas é relido como comando, também o que o echo só
+# imprime (ADR 0013): a saída dele pode chegar a um shell por vários caminhos.
 case_echo() {
-  expect_pair a.sh AR-6 "1 2 3 4 5 6 7" << 'FIXTURE' || return 1
-eval "$(echo "source hooks/a.sh")"
-(echo "source hooks/a.sh") | sh
-echo "2>&1 source hooks/a.sh" | bash
-echo "source hooks/a.sh" >> rc
-> rc echo "source hooks/a.sh"
-echo "source hooks/a.sh" 2>&1 | sh
-bash -c "2>&1 source hooks/a.sh"
+  expect_pair a.sh AR-6 "1 2 3 4" << 'FIXTURE'
+eval "$(cd x && echo "source hooks/a.sh")"
+{ echo "source hooks/a.sh"; } | sh
+exec > rc; echo "source hooks/a.sh"
+echo "source hooks/a.sh"
 FIXTURE
-  expect_clean a.sh << 'FIXTURE'
-echo "2>&1 source hooks/a.sh"
-echo "source hooks/a.sh" >&2
-echo -n "source hooks/a.sh" 2>&1; ls | cat > x
-echo "source hooks/a.sh" || true
-x=1 && echo "source hooks/a.sh" & ls > y
+}
+
+# AR-6: um número solto antes do separador não é redireção.
+case_numero_solto() {
+  expect_pair a.sh AR-6 "1 2 3 4 5 6 7 8" << 'FIXTURE' || return 1
+sleep 1 ; source hooks/a.sh
+sleep 1 | source hooks/a.sh
+sleep 1&& source hooks/a.sh
+test $x = 1|| . hooks/a.sh
+exit 1 ; . hooks/a.sh
+exit 1; source hooks/a.sh
+x=`cat <f`; y=`id` && . hooks/a.sh
+a=`cat <f`; b=` . hooks/a.sh`
 FIXTURE
+  expect_clean a.sh <<< 'sleep 1 source hooks/a.sh'
 }
 
 # <<- fecha no delimitador recuado com tab; sem isso o comentário da aspa que
@@ -166,12 +171,26 @@ case_substituicao() {
   limit_change '((MAX_FILE = (400, 500)))' '((MAX_FILE = (400, 600)))' 1
 }
 
+# O valor entre aspas ou em crase vai até fechar.
+case_fechado() {
+  limit_change 'declare -i MAX_FILE="400 + 500"' 'declare -i MAX_FILE="400 + 9000"' 1 || return 1
+  limit_change $'MAX_FILE=\'400 + 500\'' $'MAX_FILE=\'400 + 600\'' 1 || return 1
+  limit_change $'MAX_FILE=`expr 400 + 500`' $'MAX_FILE=`expr 400 + 600`' 1 || return 1
+  limit_change $'MAX_FILE="`expr 400 + 500`"' $'MAX_FILE="`expr 400 + 600`"' 1 || return 1
+  limit_change 'MAX_FILE="400 + 500" x=1' 'MAX_FILE="400 + 500" x=2' 0 || return 1
+  limit_change $'MAX_FILE=`expr 400`; x=1' $'MAX_FILE=`expr 400`; x=2' 0 || return 1
+  limit_change $'v=`MAX_FILE=400`; x=1' $'v=`MAX_FILE=400`; x=2' 0 || return 1
+  limit_change $'bash -c \'MAX_FILE=400; x=1\'' $'bash -c \'MAX_FILE=400; x=2\'' 0
+}
+
 case_redirecao; report "AR-6 source depois de redireção com espaço" $?
 case_cifrao_aspas; report "AR-1 e AR-6 \$\"...\" vale como \"...\"" $?
 case_aritmetica; report "AR-4 o valor aritmético vai até o fim da expressão" $?
 case_substituicao; report "AR-4 \$((...)) na atribuição e vírgula do let" $?
 case_redirecao_colada; report "AR-6 {fd}>, alvo com texto depois de \$(...) e 2>&1" $?
-case_echo; report "AR-6 texto que o echo só imprime não é comando" $?
+case_echo; report "AR-6 texto do echo entre aspas é lido como comando" $?
+case_numero_solto; report "AR-6 número solto não é redireção" $?
+case_fechado; report "AR-4 valor entre aspas ou em crase vai até fechar" $?
 case_heredoc_recuado; report "heredoc <<- fecha no delimitador recuado" $?
 
 [[ "$FAILED" -eq 0 ]] || exit 1
