@@ -32,13 +32,9 @@ func (c *checker) project(doc document, in Input) Project {
 	if d := doc.Project.Devstack; d != nil {
 		p.Devstack = c.parseRange(*d, []string{"project", "devstack"})
 	}
-	// escolha do executor: enquanto o perfil não se aplica, pedir um é erro;
-	// devolver a base no lugar dele seria errado em silêncio.
-	if in.Profile != "" {
-		c.add([]string{"profiles", in.Profile}, "o perfil de projeto ainda não é suportado nesta versão")
-	}
+	s := c.withProfile(doc, in.Profile)
 	p.Requirements = slices.Concat(
-		c.apt(doc.Apt), c.runtimes(doc.Runtimes), c.services(doc.Services), c.sites(doc.Sites, in.Dir),
+		c.apt(), c.runtimes(s.Runtimes, in.Files), c.services(s.Services), c.sites(s.Sites, in.Dir),
 	)
 	for i := range p.Requirements {
 		p.Requirements[i].By = p.ID
@@ -46,26 +42,33 @@ func (c *checker) project(doc document, in Input) Project {
 	return p
 }
 
-func (c *checker) apt(names []string) []domain.Requirement {
-	key := []string{"apt"}
+func (c *checker) apt() []domain.Requirement {
 	valid := regexp.MustCompile(aptPattern)
-	for i, n := range names {
+	items := c.list([]string{"apt"}, c.base.Apt, c.over.Apt)
+	var names []string
+	for _, it := range items {
 		// escolha do executor: a regra de nome do Debian, sem "-" nem "." no
 		// fim. O nome vira argumento do apt: "-y" seria opção, "x=1" versão e
 		// "x-" remover o pacote (ADR 0007).
-		if !valid.MatchString(n) {
-			c.addAt(c.idx.line(element(key, i)), key, "%q não é um nome de pacote", n)
+		if !valid.MatchString(it.value) {
+			c.badItem(it, "%q não é um nome de pacote", it.value)
 		}
+		names = append(names, it.value)
 	}
 	var out []domain.Requirement
 	for _, n := range sorted(names) {
-		out = append(out, request(key, domain.KindPackage, n, nil))
+		first := items[slices.Index(names, n)].path
+		out = append(out, request(first[:len(first)-1], domain.KindPackage, n, nil))
 	}
 	return out
 }
 
-func (c *checker) runtimes(table map[string]string) []domain.Requirement {
+func (c *checker) runtimes(table map[string]string, files map[string][]byte) []domain.Requirement {
 	var out []domain.Requirement
+	var sources []source
+	if !c.noSources {
+		sources = readSources(files)
+	}
 	for _, name := range slices.Sorted(maps.Keys(table)) {
 		key := []string{"runtimes", name}
 		// escolha do executor: o M1 só tem fonte e pedido para o node.
@@ -73,7 +76,20 @@ func (c *checker) runtimes(table map[string]string) []domain.Requirement {
 			c.add(key, "a seção runtimes só aceita node nesta versão")
 			continue
 		}
-		out = append(out, request(key, domain.KindTool, name, rangeSpec(c.parseRange(table[name], key))))
+		before := len(c.problems)
+		r := c.parseRange(table[name], key)
+		if len(c.problems) == before {
+			c.againstTOML(sources, mainFile, table[name], r)
+		}
+		out = append(out, request(c.where(key), domain.KindTool, name, rangeSpec(r)))
+	}
+	if _, ok := table["node"]; ok {
+		return out
+	}
+	if s, ok := c.fromSources(sources); ok {
+		out = append(out, domain.Requirement{
+			Resource: domain.Resource{Kind: domain.KindTool, ID: "node", Spec: rangeSpec(s.span)}, Key: s.file,
+		})
 	}
 	return out
 }
@@ -89,7 +105,7 @@ func (c *checker) services(table map[string]serviceTable) []domain.Requirement {
 		spec := rangeSpec(c.serviceRange(table[name], key))
 		spec[domain.SpecRun] = runStarted
 		c.start(table[name].Start, sub(key, "start"))
-		out = append(out, request(key, domain.KindService, name, spec))
+		out = append(out, request(c.where(key), domain.KindService, name, spec))
 	}
 	return out
 }
@@ -151,11 +167,12 @@ func (c *checker) sites(table map[string]siteTable, dir string) []domain.Require
 		if ok {
 			c.match(valid, host, sub(key, "domain"))
 		}
-		aliases := sub(key, "aliases")
-		for i, a := range s.Aliases {
-			if !valid.MatchString(a) {
-				c.addAt(c.idx.line(element(aliases, i)), aliases, "%q não casa com %s", a, domainPattern)
+		var aliases []string
+		for _, it := range c.list(sub(key, "aliases"), c.base.Sites[name].Aliases, c.over.Sites[name].Aliases) {
+			if !valid.MatchString(it.value) {
+				c.badItem(it, "%q não casa com %s", it.value, domainPattern)
 			}
+			aliases = append(aliases, it.value)
 		}
 		root, ok := c.need(s.Root, sub(key, "root"))
 		if ok {
@@ -172,13 +189,14 @@ func (c *checker) sites(table map[string]siteTable, dir string) []domain.Require
 		if !slices.Contains([]string{httpsDefault, "both", "off"}, https) {
 			c.add(sub(key, "https"), "%q não vale: só aceita redirect, both ou off", https)
 		}
+		at := c.where(key)
 		out = append(out,
-			request(key, domain.KindService, "nginx", map[string]string{domain.SpecRun: runStarted}),
-			request(key, domain.KindCA, "local", nil),
+			request(at, domain.KindService, "nginx", map[string]string{domain.SpecRun: runStarted}),
+			request(at, domain.KindCA, "local", nil),
 			// aliases vai mesmo vazio: sem a chave, o plano ignoraria um alias
 			// que saiu do TOML e ficou no host.
-			request(key, domain.KindSite, host, map[string]string{
-				"domain": host, "aliases": strings.Join(sorted(s.Aliases), " "),
+			request(at, domain.KindSite, host, map[string]string{
+				"domain": host, "aliases": strings.Join(sorted(aliases), " "),
 				"root": path.Join(dir, root), "template": template, "https": https,
 			}))
 	}

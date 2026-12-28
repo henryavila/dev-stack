@@ -49,7 +49,7 @@ type siteTable struct {
 	HTTPS    *string  `toml:"https"`
 }
 
-// profileTable só é conferida na forma: o perfil ainda não se aplica.
+// profileTable é um perfil de projeto.
 type profileTable struct {
 	Inherit *bool    `toml:"inherit"`
 	Disable []string `toml:"disable"`

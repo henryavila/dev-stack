@@ -268,7 +268,9 @@ func TestLoadManyUnknown(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			start := time.Now()
 			_, got := load("schema = 1\nproject.id = \"A\"\n" + c.text)
-			if d := time.Since(start); d > 2*time.Second {
+			// 10 s, e não 2: com -race e a máquina carregada o caso certo
+			// passou de 2 s.
+			if d := time.Since(start); d > 10*time.Second {
 				t.Errorf("levou %v", d)
 			}
 			if len(got) != c.problems+1 || got[0].Key != "project.id" || got[1].Line != 3 {
@@ -283,18 +285,30 @@ func TestLoadManyUnknown(t *testing.T) {
 }
 
 func FuzzLoad(f *testing.F) {
-	f.Add([]byte(example))
+	add := func(toml []byte) { f.Add(toml, []byte{}, []byte{}, []byte{}, []byte{}, "") }
+	add([]byte(example))
 	for _, c := range slices.Concat(badTOML(), badTypes(), badValues()) {
-		f.Add([]byte(c.text))
+		add([]byte(c.text))
 	}
-	f.Fuzz(func(t *testing.T, data []byte) {
-		p, problems := load(string(data))
-		if (len(problems) == 0) != (p.ID != "") {
+	f.Add([]byte(layered+"[profiles.prod]\napt = ['acl']\n"), []byte{}, []byte{}, []byte{}, []byte{}, "prod")
+	f.Add([]byte(layered), []byte("[tools]\nnode = ['22']\n"), []byte("node 22\n"), []byte("lts/*"),
+		[]byte(`{"engines":{"node":">= 20"}}`), "dev")
+	f.Add([]byte(minimal), []byte("[tools]\nnode = '22'\n"), []byte{}, []byte("lts/*"), []byte{}, "")
+	f.Fuzz(func(t *testing.T, data, mise, tools, nvmrc, pkg []byte, profile string) {
+		files := map[string][]byte{file: data}
+		for i, content := range [][]byte{mise, tools, nvmrc, pkg} {
+			if len(content) > 0 {
+				files[config.Files()[i+1]] = content
+			}
+		}
+		p, problems := config.Load(config.Input{Dir: "/srv/a", Profile: profile, Files: files})
+		failed := slices.ContainsFunc(problems, func(g config.Problem) bool { return !g.Warn })
+		if failed == (p.ID != "") {
 			t.Fatalf("projeto %+v com problemas %+v", p, problems)
 		}
-		lines := bytes.Count(data, []byte("\n")) + 1
 		for _, g := range problems {
-			if g.File != file || g.Message == "" || g.Line < 0 || g.Line > lines {
+			lines := bytes.Count(files[g.File], []byte("\n")) + 1
+			if !slices.Contains(config.Files(), g.File) || g.Message == "" || g.Line < 0 || g.Line > lines {
 				t.Fatalf("problema %+v num arquivo de %d linhas", g, lines)
 			}
 		}
