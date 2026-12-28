@@ -47,3 +47,4 @@ Registro das decisões de arquitetura e de processo da devstack. Cada ADR vale s
 | [0031](0031-cofre.md) | Cofre: formato, identidade, `apply` seguro e rotação | Proposto | `vault`, `providers`, `config-state` |
 | [0041](0041-tetos-redistribuidos.md) | Tetos redistribuídos para a plataforma e o cofre | Proposto | `architecture` |
 | [0042](0042-teto-proprio-do-vault.md) | Teto próprio para o provider do cofre | Proposto | `architecture`, `gate` |
+| [0043](0043-total-do-nucleo-e-tetos-ate-o-m5.md) | Total do núcleo e tetos por pacote até o M5 | Proposto | `architecture`, `gate` |

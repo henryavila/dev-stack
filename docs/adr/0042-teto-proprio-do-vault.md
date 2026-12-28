@@ -40,6 +40,8 @@ Um commit só: este ADR, a linha no índice, as regras `architecture` e `gate`, 
 - **Enxugar o `vault`:** o tamanho vem do que protege o dado; tirar é voltar a poder perdê-lo.
 - **Subir o teto total:** é decisão do operador, e a soma da tabela cabe nos 15.000 atuais.
 
+**Mudança posterior:** o [ADR 0043](0043-total-do-nucleo-e-tetos-ate-o-m5.md) sobe o teto total para 21.000 e troca os números desta tabela. A linha própria continua valendo.
+
 ## Em aberto
 
 Nenhum item.

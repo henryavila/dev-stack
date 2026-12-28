@@ -18,7 +18,7 @@ O D05-96 decidiu a biblioteca (`golang.org/x/tools/go/analysis`, em versão fixa
 2. **Um pacote só.** Cada lint é um `*analysis.Analyzer` num arquivo próprio do pacote, devolvido por uma função construtora. Não há variável de pacote: o próprio `gatelint` passa no lint do AP-2.
 3. **Importações.** `gatelint` importa a biblioteca padrão e `golang.org/x/tools`, e nada do módulo do produto: ele acha os tipos do produto pelo caminho de importação, como texto da configuração. Nenhum outro pacote importa `golang.org/x/tools`. O cartão D06-LINT põe as duas regras no `depguard`, com fixture no `scripts/depguard_test.sh`.
 4. **Configuração em código.** Os caminhos de que os lints dependem são constantes do `gatelint`, não flags: o tipo `Secret` (`<módulo>/internal/domain`, tipo `Secret`, método `Reveal`), o pacote do vocabulário (`<módulo>/internal/domain`), a lista de pacotes onde `Reveal()` é permitido (D05-98; `internal/seal` e `internal/provider/vault`, pelo [ADR 0031](0031-cofre.md)) e os pacotes das exceções. Mudar um deles muda o `gatelint` e passa pela governança (abaixo).
-5. **Tamanho.** Os limites de arquivo (400 linhas) e de função (`funlen`, 60) valem como em todo `.go`. O `gatelint` não conta no teto do núcleo, porque está fora de `internal/`. O teto do pacote é 1.500 linhas sem teste, conferido pelo `check-limits` junto com a tabela do D05-30.
+5. **Tamanho.** Os limites de arquivo (400 linhas) e de função (`funlen`, 60) valem como em todo `.go`. O `gatelint` não conta no teto do núcleo, porque está fora de `internal/`. O teto do pacote é 1.500 linhas sem teste, conferido pelo `check-limits` junto com a tabela do D05-30. O [ADR 0043](0043-total-do-nucleo-e-tetos-ate-o-m5.md) sobe o teto para 1.600.
 
 ### Versão fixada
 
