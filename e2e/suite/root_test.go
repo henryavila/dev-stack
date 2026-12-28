@@ -24,9 +24,10 @@ func caseRootCancel(t *testing.T, _ suiteEnv) {
 	t.Run("comando_que_acaba", func(t *testing.T) {
 		checkCancelledRoot(t, "8.64217", "exec sleep 8.64217")
 	})
-	// Dura mais do que os 5 s que o Run dá ao grupo antes do SIGKILL.
+	// Dura mais do que os 5 s que o Run dá ao grupo antes do SIGKILL. É o filho
+	// direto do timeout: o neto que ignora o SIGTERM é limite aceito (ADR 0010).
 	t.Run("comando_que_ignora_o_sigterm", func(t *testing.T) {
-		checkCancelledRoot(t, "12.64218", `trap "" TERM; sleep 12.64218; exit 0`)
+		checkCancelledRoot(t, "12.64218", `trap "" TERM; exec sleep 12.64218`)
 	})
 }
 

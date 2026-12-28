@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -24,15 +25,9 @@ func caseInterrupted(t *testing.T, env suiteEnv) {
 	ready(t, env)
 	good := readText(t, siteConf)
 
-	forget := func() {
-		if err := os.RemoveAll(stateDir()); err != nil {
-			t.Fatal(err)
-		}
-		register(t, env)
-	}
 	killDuring(t, env, redisRef, func() {
-		sudo(t, "env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "purge", "-y", "redis-server")
-		forget()
+		purgeRedis(t)
+		forget(t, env)
 	}, func() bool {
 		// O apt sobe o redis ainda no meio da instalação: só vale depois dele.
 		answer, err := pingRedis()
@@ -43,7 +38,7 @@ func caseInterrupted(t *testing.T, env suiteEnv) {
 
 	drift := func() {
 		appendRoot(t, siteConf, "# mudado à mão")
-		forget()
+		forget(t, env)
 	}
 	killDuring(t, env, siteRef, drift, func() bool {
 		now, err := os.ReadFile(siteConf)
@@ -60,10 +55,32 @@ func caseInterrupted(t *testing.T, env suiteEnv) {
 	checkSiteUp(t)
 }
 
+func purgeRedis(t *testing.T) {
+	t.Helper()
+	sudo(t, "env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "purge", "-y", "redis-server", "redis-tools")
+}
+
+// forget apaga o estado gravado e registra a fixture de novo.
+func forget(t *testing.T, env suiteEnv) {
+	t.Helper()
+	if err := os.RemoveAll(stateDir()); err != nil {
+		t.Fatal(err)
+	}
+	register(t, env)
+}
+
 // killDuring prepara a máquina e mata o install quando a ação de ref está no
 // journal sem fim e now diz sim. Quando a ação acaba antes do sinal, tenta de
 // novo.
 func killDuring(t *testing.T, env suiteEnv, ref string, prepare func(), now func() bool) {
+	t.Helper()
+	signalDuring(t, env, syscall.SIGKILL, ref, prepare, now)
+	if !open(ref) {
+		t.Fatalf("%s: o install morreu, e a ação não ficou aberta no journal", ref)
+	}
+}
+
+func signalDuring(t *testing.T, env suiteEnv, sig syscall.Signal, ref string, prepare func(), now func() bool) {
 	t.Helper()
 	for try := 1; try <= killTries; try++ {
 		prepare()
@@ -79,17 +96,19 @@ func killDuring(t *testing.T, env suiteEnv, ref string, prepare func(), now func
 			_ = cmd.Wait() // só o fim interessa: o código é o do sinal
 			close(ended)
 		}()
-		if killWhen(t, cmd, ended, func() bool { return open(ref) && now() }) && open(ref) {
-			t.Logf("%s: morto na tentativa %d", ref, try)
+		hit := signalWhen(t, cmd, sig, ended, func() bool { return open(ref) && now() })
+		if hit && (sig != syscall.SIGKILL || open(ref)) {
+			t.Logf("%s: %v na tentativa %d\n%s", ref, sig, try, out.String())
 			return
 		}
 		t.Logf("%s: tentativa %d sem acertar o instante\n%s", ref, try, out.String())
 	}
-	t.Fatalf("%s: em %d tentativas, o install nunca morreu com a ação aberta", ref, killTries)
+	t.Fatalf("%s: em %d tentativas, o sinal nunca chegou com a ação aberta", ref, killTries)
 }
 
-// killWhen manda o SIGKILL assim que now diz sim. Falso: o install acabou antes.
-func killWhen(t *testing.T, cmd *exec.Cmd, ended <-chan struct{}, now func() bool) bool {
+// signalWhen manda o sinal assim que now diz sim, e espera o install acabar.
+// Falso: o install acabou antes.
+func signalWhen(t *testing.T, cmd *exec.Cmd, sig syscall.Signal, ended <-chan struct{}, now func() bool) bool {
 	t.Helper()
 	limit := time.After(installWait)
 	for {
@@ -102,7 +121,7 @@ func killWhen(t *testing.T, cmd *exec.Cmd, ended <-chan struct{}, now func() boo
 		default:
 		}
 		if now() {
-			_ = cmd.Process.Kill()
+			_ = cmd.Process.Signal(sig)
 			<-ended
 			return true
 		}
@@ -126,6 +145,41 @@ func open(ref string) bool {
 		}
 	}
 	return false
+}
+
+// caseCutApt interrompe o install com o dpkg no meio da instalação do redis, por
+// morte e por SIGTERM. O install seguinte conserta (ADR 0010: "não há comando de
+// reparo"). A máquina fica com a fixture instalada.
+func caseCutApt(t *testing.T, env suiteEnv) {
+	t.Helper()
+	unpacking := func() bool { return running("--unpack") }
+	working := func() bool { return running("apt-get") || running("--unpack") || running("--configure") }
+	prepare := func() {
+		purgeRedis(t)
+		forget(t, env)
+	}
+	for _, sig := range []syscall.Signal{syscall.SIGTERM, syscall.SIGKILL} {
+		t.Run(sig.String(), func(t *testing.T) {
+			// A partida conserta o que a parte anterior deixou pela metade.
+			sudo(t, "env", "DEBIAN_FRONTEND=noninteractive", "dpkg", "--configure", "-a")
+			ready(t, env)
+			signalDuring(t, env, sig, redisRef, prepare, unpacking)
+			if sig == syscall.SIGTERM && working() {
+				t.Error("o install soltou a trava e saiu com o apt ainda trabalhando")
+			}
+			for range 600 {
+				if !working() {
+					break
+				}
+				time.Sleep(100 * time.Millisecond)
+			}
+			_, half, _ := runCmd(t, "dpkg", "--audit")
+			t.Logf("depois do apt, dpkg --audit:\n%s", half)
+			mustInstall(t, env, "apt cortado")
+			mustPing(t)
+			mustSettled(t, env)
+		})
+	}
 }
 
 func running(program string) bool { return len(findPIDs(program)) != 0 }

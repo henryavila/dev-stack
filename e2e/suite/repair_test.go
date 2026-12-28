@@ -117,29 +117,32 @@ func caseHomeShut(t *testing.T, env suiteEnv) {
 }
 
 // caseNewCA perde a chave da CA. O install faz outra, tira a confiança da
-// anterior e troca o certificado do site: a máquina fica com a fixture
-// instalada, com outra CA.
+// anterior e troca o certificado do site. Repete a troca porque o que se confere
+// é o primeiro pedido depois do install, com o nginx acabando de recarregar. A
+// máquina fica com a fixture instalada, com outra CA.
 func caseNewCA(t *testing.T, env suiteEnv) {
 	t.Helper()
 	ready(t, env)
 	crt, key := filepath.Join(dataDir(), "ca", "ca.crt"), filepath.Join(dataDir(), "ca", "ca.key")
 	checkCALimits(t, crt, key)
-	old := strings.TrimSpace(readText(t, crt))
-	if !strings.Contains(readText(t, caBundle), old) {
-		t.Fatal("a CA não está entre as do sistema antes da troca")
+	for range 10 {
+		old := strings.TrimSpace(readText(t, crt))
+		if !strings.Contains(readText(t, caBundle), old) {
+			t.Fatal("a CA não está entre as do sistema antes da troca")
+		}
+		if err := os.Remove(key); err != nil {
+			t.Fatal(err)
+		}
+		mustInstall(t, env, "CA sem chave")
+		checkSiteUp(t)
+		bundle := readText(t, caBundle)
+		if strings.Contains(bundle, old) {
+			t.Error("o sistema ainda confia na CA anterior")
+		}
+		if !strings.Contains(bundle, strings.TrimSpace(readText(t, crt))) {
+			t.Error("o sistema não confia na CA nova")
+		}
 	}
-	if err := os.Remove(key); err != nil {
-		t.Fatal(err)
-	}
-	mustInstall(t, env, "CA sem chave")
-	bundle := readText(t, caBundle)
-	if strings.Contains(bundle, old) {
-		t.Error("o sistema ainda confia na CA anterior")
-	}
-	if !strings.Contains(bundle, strings.TrimSpace(readText(t, crt))) {
-		t.Error("o sistema não confia na CA nova")
-	}
-	checkSiteUp(t)
 	mustSettled(t, env)
 }
 

@@ -1,5 +1,7 @@
 # devstack: sem sudo (caso sudo_negado). dono: sudo sem senha, no papel de quem
 # configura a própria máquina (ADR 0028, item 4).
+# O policy-rc.d da imagem proíbe os pacotes de subir e parar serviços; numa
+# máquina de verdade ele não existe, e instalar o nginx já o sobe.
 FROM ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
 ENV container=docker \
     DEBIAN_FRONTEND=noninteractive \
@@ -14,6 +16,7 @@ RUN apt-get update \
  && printf 'dono ALL=(ALL:ALL) NOPASSWD: ALL\n' > /etc/sudoers.d/dono \
  && chmod 0440 /etc/sudoers.d/dono \
  && install -d -m 0755 /opt/e2e \
- && install -d -m 1777 /mnt/e2e-disk-full
+ && install -d -m 1777 /mnt/e2e-disk-full \
+ && rm -f /usr/sbin/policy-rc.d
 STOPSIGNAL SIGRTMIN+3
 CMD ["/usr/lib/systemd/systemd"]
