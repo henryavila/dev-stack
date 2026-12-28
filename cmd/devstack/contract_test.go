@@ -38,6 +38,8 @@ func samples() map[domain.ResourceKind]testkit.Case {
 				},
 			}},
 		},
+		domain.KindCA:   {Sample: localCA()},
+		domain.KindSite: siteCase(),
 	}
 }
 
@@ -45,7 +47,7 @@ func samples() map[domain.ResourceKind]testkit.Case {
 func pending() []domain.ResourceKind {
 	return []domain.ResourceKind{
 		domain.KindTool, domain.KindPHP, domain.KindWorker,
-		domain.KindSite, domain.KindCA, domain.KindFile, domain.KindVaultItem, domain.KindStep,
+		domain.KindFile, domain.KindVaultItem, domain.KindStep,
 	}
 }
 
