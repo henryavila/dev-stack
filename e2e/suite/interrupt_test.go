@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -154,8 +155,8 @@ func open(ref string) bool {
 // configurados. O install seguinte conserta (ADR 0010: "não há comando de
 // reparo"). A máquina fica com a fixture instalada.
 //
-// Fica de fora a morte no meio do desempacotamento: ali o apt recusa tudo até um
-// dpkg --configure -a, e o install para e pede que a pessoa o rode.
+// Na última parte, a morte vem antes, no meio do desempacotamento. Ali o apt
+// recusa tudo até um dpkg --configure -a, e quem o roda é o install (ADR 0028).
 func caseCutApt(t *testing.T, env suiteEnv) {
 	t.Helper()
 	unpacking := func() bool { return running("--unpack") }
@@ -192,6 +193,47 @@ func caseCutApt(t *testing.T, env suiteEnv) {
 			mustSettled(t, env)
 		})
 	}
+	t.Run("unpacking", func(t *testing.T) {
+		// Se o install não consertar, a falha fica neste caso, e não nos seguintes.
+		sudoLater(t, "env", "DEBIAN_FRONTEND=noninteractive", "dpkg", "--configure", "-a")
+		sudo(t, "rm", "-f", slow)
+		ready(t, env)
+		purgeRedis(t)
+		forget(t, env)
+		cutUnpack(t, env)
+		mustInstall(t, env, "dpkg cortado ao desempacotar")
+		if half := audit(t); half != "" {
+			t.Errorf("depois do install, há pacote pela metade:\n%s", half)
+		}
+		mustPing(t)
+		mustSettled(t, env)
+	})
+}
+
+// cutUnpack roda o install e mata o dpkg e o apt com a anotação do dpkg aberta.
+// Confere que o próprio apt passou a recusar: sem isso, não prova nada.
+func cutUnpack(t *testing.T, env suiteEnv) {
+	t.Helper()
+	killer := exec.Command("sudo", "-n", "--", "timeout", "120", "sh", "-c", `while :; do
+		for f in /var/lib/dpkg/updates/[0-9]*; do
+			[ -e "$f" ] && { kill -KILL $(pidof dpkg) $(pidof apt-get); exit 0; }
+		done
+	done`)
+	if err := killer.Start(); err != nil {
+		t.Fatal(err)
+	}
+	r := devstack(t, env, "install")
+	// O código não conta: ele já acabou, se acertou.
+	_, _, _ = runCmd(t, "sudo", "-n", "--", "kill", strconv.Itoa(killer.Process.Pid))
+	_ = killer.Wait()
+	if r.code != int(domain.ExitFail) {
+		t.Fatalf("install com o dpkg morto: código %d, quer %d\n%s", r.code, domain.ExitFail, r.raw)
+	}
+	code, _, errb := runCmd(t, "sudo", "-n", "--", "env", "LC_ALL=C", "apt-get", "check")
+	if code != 100 || !strings.Contains(errb, "E: dpkg was interrupted") {
+		t.Fatalf("depois da morte, o apt não recusa (código %d, stderr %q); não prova nada", code, errb)
+	}
+	t.Logf("o apt recusa: %s\ndpkg --audit:\n%s", errb, audit(t))
 }
 
 // aptPIDs são os processos do apt e do dpkg, com o sudo e o timeout deles.
