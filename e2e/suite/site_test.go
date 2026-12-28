@@ -49,9 +49,9 @@ func mustBeNew(t *testing.T) {
 
 // curl devolve o corpo e, na última linha, o que format pedir. Nunca leva
 // --cacert nem -k: quem confia na CA é o sistema.
-func curl(t *testing.T, format, url string) string {
+func curl(t *testing.T, format, url string, more ...string) string {
 	t.Helper()
-	args := []string{"-sS", "--max-time", "20", "-w", "\n" + format, url}
+	args := append([]string{"-sS", "--max-time", "20", "-w", "\n" + format, url}, more...)
 	code, out, errb := runCmd(t, "curl", args...)
 	if code == 0 {
 		return out
@@ -113,8 +113,9 @@ func checkHostsOutside(t *testing.T, before string) {
 
 // caseOtherSites confere que os sites que não são do devstack continuam
 // respondendo pelo nome deles: um da pessoa, que escuta na 80 de todos os
-// endereços, como os exemplos do nginx, e o padrão do Ubuntu. O da pessoa sai no
-// fim: a máquina fica com a fixture instalada.
+// endereços, como os exemplos do nginx, e o padrão do Ubuntu. O pedido vai por
+// IPv4, que é o de um nome no /etc/hosts. O da pessoa sai no fim: a máquina fica
+// com a fixture instalada.
 func caseOtherSites(t *testing.T, env suiteEnv) {
 	t.Helper()
 	ready(t, env)
@@ -124,10 +125,10 @@ func caseOtherSites(t *testing.T, env suiteEnv) {
 	sudo(t, "nginx", "-t")
 	sudo(t, "systemctl", "restart", "nginx") // não o reload: aqui não interessa a troca
 
-	if out := curl(t, "%{http_code}", "http://pessoal.localhost/"); out != "da pessoa\n200" {
+	if out := curl(t, "%{http_code}", "http://pessoal.localhost/", "-4"); out != "da pessoa\n200" {
 		t.Errorf("o site da pessoa respondeu:\n%s\nquer o texto dele", out)
 	}
-	if out := curl(t, "%{http_code}", "http://localhost/"); !strings.HasSuffix(out, "\n200") {
+	if out := curl(t, "%{http_code}", "http://localhost/", "-4"); !strings.HasSuffix(out, "\n200") {
 		t.Errorf("o site padrão do nginx respondeu:\n%s\nquer a página dele", out)
 	}
 	checkRedirect(t)

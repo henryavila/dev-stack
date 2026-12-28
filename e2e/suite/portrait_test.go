@@ -15,9 +15,13 @@ func caseCheckReadOnly(t *testing.T, env suiteEnv) {
 	t.Helper()
 	ready(t, env)
 	before := portrait(t)
-	r := devstack(t, env, "check", "--project", fixtureDir())
-	if r.code != int(domain.ExitOK) {
-		t.Fatalf("check com tudo instalado: código %d\n%s", r.code, r.raw)
+	// Muitos, porque um programa chamado pelo check pode escrever só de vez em
+	// quando: o mise limpa o cache dele numa chamada a cada tantas, por sorteio.
+	for range 100 {
+		r := devstack(t, env, "check", "--project", fixtureDir())
+		if r.code != int(domain.ExitOK) {
+			t.Fatalf("check com tudo instalado: código %d\n%s", r.code, r.raw)
+		}
 	}
 	mustBeSame(t, "check com tudo de pé", before, portrait(t))
 
