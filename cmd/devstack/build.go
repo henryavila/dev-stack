@@ -10,8 +10,10 @@ import (
 	"github.com/henryavila/dev-stack/internal/host/real"
 	"github.com/henryavila/dev-stack/internal/platform/linux"
 	"github.com/henryavila/dev-stack/internal/provider"
+	"github.com/henryavila/dev-stack/internal/provider/ca"
 	pkg "github.com/henryavila/dev-stack/internal/provider/package"
 	"github.com/henryavila/dev-stack/internal/provider/service"
+	"github.com/henryavila/dev-stack/internal/provider/site"
 )
 
 // factory junta as três funções de um provider/* (escolha 1, opção B). Não exportado.
@@ -99,5 +101,7 @@ func providers() []factory {
 	return []factory{
 		{describe: pkg.Describe, newObserver: pkg.NewObserver, newApplier: pkg.NewApplier},
 		{describe: service.Describe, newObserver: service.NewObserver, newApplier: service.NewApplier},
+		{describe: ca.Describe, newObserver: ca.NewObserver, newApplier: ca.NewApplier},
+		{describe: site.Describe, newObserver: site.NewObserver, newApplier: site.NewApplier},
 	}
 }

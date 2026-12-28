@@ -39,6 +39,8 @@ Um commit só: este ADR, a linha no índice, a tabela em `scripts/limits/ceiling
 - **Subir o teto total:** o núcleo mede menos de um terço dele.
 - **Pacote novo ao lado do `config`:** separa a leitura de um arquivo só, e pediria dependência entre os dois.
 
+**Mudança posterior:** o [ADR 0041](0041-tetos-redistribuidos.md) baixa o `resolve` para 400.
+
 ## Em aberto
 
 Nenhum item.
