@@ -234,9 +234,11 @@ echo ${t##*/} >> \"\$FAKE_LOG\""
 }
 
 # Sinal no meio do download: o temporário e o curl somem, e o antigo fica. O
-# "binário" é um FIFO sem escritor: o curl real fica parado nele.
+# "binário" é um FIFO sem escritor: o curl real fica parado nele. O próprio teste
+# ignora HUP, INT e QUIT, o pior que quem roda o gate pode entregar (nohup, &).
 case_sinal() {
   local sig pid i tmp
+  trap '' HUP INT QUIT
   for sig in TERM HUP INT; do
     new_machine
     old_binary
@@ -246,7 +248,9 @@ case_sinal() {
     fake_program curl "#!/bin/sh
 echo \$\$ > $W/curl.pid
 exec $(type -P curl) \"\$@\""
-    start_copy
+    set_envs
+    # Os sinais voltam ao padrão: o bash não põe trap em sinal já ignorado.
+    env --default-signal=HUP,INT,QUIT,TERM "${ENVS[@]}" "$BASH" "$COPY" > "$W/out" 2> "$W/err" &
     pid=$!
     for ((i = 0; i < 100; i++)); do
       [[ ! -s "$W/curl.pid" ]] || break
@@ -270,6 +274,7 @@ exec $(type -P curl) \"\$@\""
     fi
     [[ "$STATUS" -eq $((128 + $(kill -l "$sig"))) ]] && old_intact || return 1
   done
+  trap - HUP INT QUIT
 }
 
 # http direto é recusado pelo curl antes de conectar: erro 1, e não o 7 de

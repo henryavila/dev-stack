@@ -162,8 +162,11 @@ function scan(line,   i, len, c, nx, k) {
     else if (c == ")" && k == "P") depth--
     else if (c == "<" && nx == "<") {
       if (substr(line, i + 2, 1) == "<") { put("<<<", 0); i += 2; continue }
-      if (!reading_loose && !arith[depth]) heredoc(substr(line, i + 2))
       put("<<", 0); i++
+      if (arith[depth]) continue
+      # Para o AR-4, \002 em V marca o heredoc: o valor que o tem não é lido.
+      if (names != "") v = substr(v, 1, length(v) - 2) "\002\002"
+      if (!reading_loose) heredoc(substr(line, i + 1))
       continue
     }
     if (c == "`") tick = !tick
@@ -218,7 +221,7 @@ function arg_end(vw, i,   c, d, tick) {
 
 # O argumento do source que começa em i (pulando -- e redirecionamento) passa
 # por uma das pastas de hook? Devolve onde ele termina, ou 0.
-function hook_path(tx, vw, i,   e, a) {
+function hook_path(tx, vw, i,   e, a, op) {
   for (; i <= length(vw); i = e + 1) {
     while (substr(vw, i, 1) ~ /[ \t]/) i++
     if (substr(vw, i, 2) == "&>") i++
@@ -229,8 +232,10 @@ function hook_path(tx, vw, i,   e, a) {
     # Em {fd}>caminho, o caminho ainda conta.
     if (a ~ /^[{].*(catalog|packs|steps|hooks)\//) return e
     if (a ~ redirection && a !~ /^<\(/) {
-      # O alvo pode acabar noutro operador (1>, f>), com o alvo dele.
-      while (substr(vw, e, 1) ~ /[<>]/) {
+      # O alvo pode acabar noutro operador (1>, f>), com o alvo dele. Sem alvo
+      # (fim do texto, ; ou )) o fim não avança, e o laço sai.
+      for (op = 0; e > op && substr(vw, e, 1) ~ /[<>]/; ) {
+        op = e
         if (substr(vw, e + 1, 1) ~ /[&|]/) e++
         while (substr(vw, ++e, 1) ~ /[ \t]/);
         e = arg_end(vw, e)
@@ -320,6 +325,7 @@ function expression(i, kind,   from, c, p, d, val) {
     else if (c == ")") { if (d-- <= 0) break }
     else if (c == ";" || (c == "," && !d)) break
   }
+  fim = i
   val = substr(T, from, i - from)
   gsub(/[ \t\n]+/, " ", val)
   sub(/^ /, "", val)
@@ -342,6 +348,7 @@ function word(i, spaced,   from, c, d, val, quoted, outer, open) {
     else if (c == ")" && d) d--
     else if (!d && !open && (quoted || substr(Q, i, 1) != "1") && substr(T, i, 1) ~ /[ \t\n;)}]/) break
   }
+  fim = i
   val = substr(T, from, i - from)
   gsub(/[ \t\n]+/, " ", val)
   return val
@@ -357,11 +364,21 @@ function values(   s, off, w, val, kind) {
     if (substr(s, 1, 1) == "=") { sub(/^=+/, "", s); off = length(T) - length(s); continue }
     sub(/^[^A-Za-z0-9_]/, "", w)
     val = kind != "" ? expression(off + 1, kind) : word(off + 1, w ~ /[ \t]/)
+    if (index(substr(V, off + 1, fim - off - 1), "\002")) val = "ilegível (heredoc), arquivo " digest()
     c = w
     sub(/[^A-Za-z0-9_].*/, "", c)
     sub(/^[A-Za-z0-9_]+[ \t]*/, "", w)
     out[++nout] = line_of(off) "\t" c "\t" (w == "=" ? "" : w) val
   }
+}
+
+# Resumo do arquivo inteiro: o valor ilegível muda quando o arquivo muda, e o
+# AR-4 falha fechado sem ler o corpo do heredoc.
+function digest(   l, i, h, ord) {
+  for (i = 1; i < 256; i++) ord[sprintf("%c", i)] = i
+  for (l = 1; l <= NR; l++)
+    for (i = 1; i <= length(lines[l]) + 1; i++) h = (h * 131 + ord[substr(lines[l], i, 1)]) % 1000000007
+  return h + 0
 }
 
 # ++ e -- mudam o valor sem =: só em ((...)) e em argumento de let.
