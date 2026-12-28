@@ -65,17 +65,11 @@ func (v vault) Refresh(ctx context.Context, repo string) error {
 	if err != nil {
 		return err
 	}
-	if err := v.settle(ctx, dir); err != nil {
-		return err
-	}
 	if _, err = v.fs.Lstat(dir); errors.Is(err, fs.ErrNotExist) {
-		return v.clone(ctx, repo, dir, true)
+		return v.clone(ctx, repo, dir)
 	}
 	if _, err := v.fs.Lstat(dir + "/.git"); err != nil {
 		return fmt.Errorf("a pasta %q não é um clone do cofre; apague-a e repita: %w", dir, err)
-	}
-	if v.empty(ctx, dir) {
-		return v.clone(ctx, repo, dir, false)
 	}
 	pull, err := v.git(ctx, dir, "pull", "--ff-only", "--quiet")
 	if err != nil || pull.Code == 0 {
@@ -90,7 +84,7 @@ func (v vault) stuck(ctx context.Context, dir string, code int) error {
 	branch, _ := v.ask(ctx, dir, "symbolic-ref", "--short", "HEAD")
 	_, there := v.ask(ctx, dir, "ls-remote", "--exit-code", "origin", "refs/heads/"+branch)
 	if branch != "" && there == 2 { // o remoto responde, e não tem o ramo
-		return fmt.Errorf("%w: o ramo %s do cofre não existe mais no remoto; o que não foi enviado está em %q: "+
+		return fmt.Errorf("%w: o ramo %s do cofre não existe no remoto; o que não foi enviado está em %q: "+
 			"guarde o que quiser, apague a pasta e rode devstack install, que clona de novo", domain.ErrNeedsUser, branch, dir)
 	}
 	count, _ := v.ask(ctx, dir, "rev-list", "--left-right", "--count", "HEAD...@{upstream}")
@@ -111,68 +105,28 @@ func (v vault) ask(ctx context.Context, dir string, args ...string) (string, int
 	return strings.TrimSpace(string(res.Stdout)), res.Code
 }
 
-// empty diz se o clone é o de um remoto vazio, e nada mais: nenhum arquivo, commit,
-// ref nem índice. Na dúvida, não é.
-func (v vault) empty(ctx context.Context, dir string) bool {
-	entries, err := v.fs.ReadDir(dir)
-	_, born := v.ask(ctx, dir, "rev-parse", "--verify", "--quiet", "HEAD")
-	refs, code := v.ask(ctx, dir, "for-each-ref")
-	index, status := v.ask(ctx, dir, "ls-files")
-	return err == nil && len(entries) == 1 && born == 1 && refs+index == "" && code == 0 && status == 0
-}
-
-// clone nasce com o nome .novo e só ganha o dele completo. Um clone vazio só é
-// trocado se o remoto já tem commit e a pasta continua vazia depois do clone.
-func (v vault) clone(ctx context.Context, repo, dir string, first bool) error {
-	url, _ := repoURL(repo) // o cloneDir já conferiu
+// clone só dá o nome à pasta depois do fim: um processo morto deixa a .novo, que
+// sai na vez seguinte. O erro leva fs.ErrNotExist: não há clone nenhum.
+func (v vault) clone(ctx context.Context, repo, dir string) error {
+	url, err := repoURL(repo)
+	if err != nil {
+		return err
+	}
 	if err := v.fs.MkdirAll(path.Dir(dir), 0o700); err != nil {
 		return err
 	}
-	clean := []string{"rm", "-rf", "--", dir + ".novo"}
-	if err := v.must(ctx, dir, clean, gitArgs("clone", "--quiet", "--", url, dir+".novo")); err != nil {
-		return err
-	}
-	if first {
-		return v.must(ctx, dir, []string{"mv", "--", dir + ".novo", dir})
-	}
-	if _, born := v.ask(ctx, dir+".novo", "rev-parse", "--verify", "--quiet", "HEAD"); born != 0 || !v.empty(ctx, dir) {
-		return v.must(ctx, dir, clean)
-	}
-	if err := v.must(ctx, dir, []string{"mv", "--", dir, dir + ".velho"}); err != nil {
-		return err
-	}
-	return v.settle(ctx, dir)
-}
-
-// settle termina a troca, também a de um processo que morreu no meio: sem rede. Da
-// pasta velha só a .git é apagada: o Remove recusa a que ganhou um arquivo.
-func (v vault) settle(ctx context.Context, dir string) error {
-	if _, err := v.fs.Lstat(dir + ".velho"); errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	calls := [][]string{{"rm", "-rf", "--", dir + ".velho/.git"}}
-	if _, err := v.fs.Lstat(dir); errors.Is(err, fs.ErrNotExist) {
-		calls = [][]string{{"mv", "--", dir + ".novo", dir}, calls[0]}
-	}
-	if err := v.must(ctx, dir, calls...); err != nil {
-		return err
-	}
-	if err := v.fs.Remove(dir + ".velho"); err != nil {
-		return fmt.Errorf("guarde o que há em %q e apague a pasta: %w", dir+".velho", err)
-	}
-	return nil
-}
-
-// must roda na pasta de cima do clone. O erro leva fs.ErrNotExist se não há clone.
-func (v vault) must(ctx context.Context, dir string, calls ...[]string) error {
-	for _, argv := range calls {
+	fresh := dir + ".novo"
+	for _, argv := range [][]string{
+		{"rm", "-rf", "--", fresh},
+		gitArgs("clone", "--quiet", "--", url, fresh),
+		{"mv", "--", fresh, dir},
+	} {
 		res, err := v.run(ctx, path.Dir(dir), argv)
 		if err == nil && res.Code != 0 {
 			err = fmt.Errorf("%s saiu com código %d", argv[0], res.Code)
 		}
 		if err != nil {
-			_, there := v.fs.Lstat(dir)
-			return fmt.Errorf("clonar o cofre em %q: %w", dir, errors.Join(err, there))
+			return fmt.Errorf("clonar o cofre em %q: %w", dir, errors.Join(err, fs.ErrNotExist))
 		}
 	}
 	return nil
