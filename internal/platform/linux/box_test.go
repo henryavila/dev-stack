@@ -31,6 +31,7 @@ import (
 type box struct {
 	t       *testing.T
 	disk    *testkit.FS
+	clock   *testkit.Clock
 	calls   []string // sem o env
 	hook    func(n int, c host.Call) (skip bool, err error)
 	after   func(n int)
@@ -45,7 +46,7 @@ type box struct {
 
 func newBox(t *testing.T) (*platform, *box) {
 	t.Helper()
-	b := &box{t: t, disk: testkit.NewFS(), acl: "user::rwx\ngroup::---\nother::---\n"}
+	b := &box{t: t, disk: testkit.NewFS(), clock: testkit.NewClock(time.Now()), acl: "user::rwx\ngroup::---\nother::---\n"}
 	withDirs(t, b.disk, enabledDir, "/etc/ssl/certs", "/proc/self")
 	checkErr(t, b.disk.WriteFile(mountsFile, []byte("85 69 8:48 / / rw - ext4 /dev/sdd rw\n"), 0o444))
 	return b.platform(), b
@@ -53,7 +54,7 @@ func newBox(t *testing.T) (*platform, *box) {
 
 // platform é um processo novo sobre o mesmo disco.
 func (b *box) platform() *platform {
-	return newPlatform(host.Ports{FS: guardFS{b}, Exec: b, Data: testData})
+	return newPlatform(host.Ports{FS: guardFS{b}, Exec: b, Clock: b.clock, Data: testData})
 }
 
 // guardFS é o disco visto pelo processo, que nunca lê uma chave.
