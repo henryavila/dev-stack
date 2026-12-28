@@ -48,7 +48,11 @@ type report struct {
 // devstack roda um comando com --json e lê a saída.
 func devstack(t *testing.T, env suiteEnv, args ...string) report {
 	t.Helper()
-	code, out, errb := runCmdTimeout(t, installWait, env.binary, append(args, "--json")...)
+	argv := env.command(append(args, "--json")...)
+	if env.login { // como o inLoginShell
+		argv = append([]string{"setsid", "-w"}, argv...)
+	}
+	code, out, errb := runCmdTimeout(t, installWait, argv[0], argv[1:]...)
 	return readReport(t, strings.Join(args, " "), code, out, errb)
 }
 

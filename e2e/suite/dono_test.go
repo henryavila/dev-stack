@@ -7,13 +7,21 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/henryavila/dev-stack/internal/domain"
 )
 
 // containerDonoCases são os casos do usuário com sudo sem senha (ADR 0028,
-// item 4).
-func containerDonoCases() []e2eCase {
+// item 4). O bootstrap tem a rodada dele: ele enche as listas do apt, e o
+// site_com_cadeado parte delas vazias.
+func containerDonoCases(round string) []e2eCase {
+	if round == roundBootstrap {
+		return []e2eCase{
+			{name: "bootstrap_ate_o_cadeado", run: caseBootstrap, consumers: []string{"app-a-site"}},
+			{name: "bootstrap_sha_trocado", run: caseBootstrapSHA},
+		}
+	}
 	return []e2eCase{
 		{name: "fixture_validate", run: caseFixtureValidate},
 		{name: "site_com_cadeado", run: caseSiteLock, consumers: []string{"app-a-site"}},
@@ -35,6 +43,13 @@ func containerDonoCases() []e2eCase {
 		// Por último: tira o nginx da máquina.
 		{name: "porta_443_ocupada", run: casePortTaken, consumers: []string{"app-a-site"}},
 	}
+}
+
+func containerDonoLimit(round string) time.Duration {
+	if round == roundBootstrap {
+		return bootstrapLimit
+	}
+	return suiteLimit
 }
 
 // caseFixtureValidate confere o que os casos de instalação vão precisar: o

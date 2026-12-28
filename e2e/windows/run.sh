@@ -185,7 +185,9 @@ make_bin_dir() {
   chmod 0755 "$bin_dir"
   cp "$work/devstack" "$bin_dir/devstack" || return 1
   cp "$work/suite.test" "$bin_dir/suite.test" || return 1
-  chmod 0755 "$bin_dir/devstack" "$bin_dir/suite.test"
+  # Ao lado do binário, onde a suíte o procura.
+  cp "$E2E_ROOT/bootstrap.sh" "$bin_dir/bootstrap.sh" || return 1
+  chmod 0755 "$bin_dir/devstack" "$bin_dir/suite.test" "$bin_dir/bootstrap.sh"
 }
 
 read_uid() {

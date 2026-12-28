@@ -20,9 +20,10 @@ Vale ao escrever teste, fake, harness de contrato ou e2e.
 | `config`, `resolve` e `plan`: tabela + golden, propriedades de união e de plano vazio | [0012](../../docs/adr/0012-estrategia-de-testes.md) |
 | Caso de borda conhecido vira um teste por caso | [0012](../../docs/adr/0012-estrategia-de-testes.md) |
 | E2E de PR usa o binário do próprio job, nunca a release | [0012](../../docs/adr/0012-estrategia-de-testes.md) |
-| A suíte do e2e é uma só (`e2e/suite`, tag `e2e`) e roda dentro do ambiente; o shell de `e2e/linux` (`run.sh` e `Containerfile`, job `e2e-linux`) e o de `e2e/windows` (`run.sh`, job `e2e-wsl`) o cria e destrói; nada de literal `podman` em `.go` | [0025](../../docs/adr/0025-harness-do-e2e.md) |
+| A suíte do e2e é uma só (`e2e/suite`, tag `e2e`) e roda dentro do ambiente; o shell de `e2e/linux` (`run.sh` e `Containerfile`, job `e2e-linux`) e o de `e2e/windows` (`run.sh`, job `e2e-wsl`; o modo `--windows`, do `hosted.sh`, e o `start.ps1`, que prepara o Windows, só no runner hospedado) o cria e destrói; nada de literal `podman` em `.go` | [0025](../../docs/adr/0025-harness-do-e2e.md) |
 | Caso que muda o Windows (CA, hosts, firewall, tarefa, `wsl --shutdown`) só no runner hospedado `windows-2025`, nunca na máquina de alguém | [0025](../../docs/adr/0025-harness-do-e2e.md) |
 | Distro WSL do e2e tem nome próprio e marcador; nunca `wsl --shutdown` nem mudança no Windows fora de máquina descartável | [0025](../../docs/adr/0025-harness-do-e2e.md) |
+| O caminho da pessoa nova começa pelo `bootstrap.sh` e, depois dele, chama `devstack` pelo `PATH` de um shell novo, nunca pelo caminho do binário | [0025](../../docs/adr/0025-harness-do-e2e.md) |
 | Check obrigatório condicional decide dentro do job; nunca por `paths:` | [0012](../../docs/adr/0012-estrategia-de-testes.md) |
 | Cartão fecha com o check da área `success` no SHA final; fake sozinho não fecha (AP-10) | [0012](../../docs/adr/0012-estrategia-de-testes.md) |
 | Sem `t.Skip` sem issue (HARD GATE) | [CLAUDE.md](../../CLAUDE.md) |

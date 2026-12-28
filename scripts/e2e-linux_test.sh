@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Testes de comportamento de e2e/linux/run.sh com o podman falso no PATH:
-# as duas rodadas, o código final, o ambiente de cada usuário e a cópia da
+# as três rodadas, o código final, o ambiente de cada usuário e a cópia da
 # fixture. Nenhum container real é criado.
 set -uo pipefail
 unset CDPATH
@@ -18,6 +18,7 @@ SUITE='/opt/e2e/suite.test -test.v'
 
 setup() {
   mkdir -p "$REPO/e2e/linux" "$REPO/e2e/suite/testdata" "$REPO/.tools/bin" "$FAKEBIN"
+  cp "$ROOT/bootstrap.sh" "$REPO/bootstrap.sh"
   cp "$ROOT/e2e/lib.sh" "$REPO/e2e/lib.sh"
   cp "$ROOT/e2e/linux/run.sh" "$ROOT/e2e/linux/Containerfile" "$REPO/e2e/linux/"
   cp -R "$ROOT/e2e/suite/testdata/fixture" "$REPO/e2e/suite/testdata/fixture"
@@ -42,10 +43,16 @@ case "$sub" in
   cp)
     [[ -e "$1" ]] || exit 1
     [[ -z "${FAKE_FIXTURE_FAIL:-}" || "$2" != *:/home/dono/fixture ]] || exit 1 ;;
+  run)
+    count=0
+    [[ ! -f "$FAKE_LOG.runs" ]] || count=$(< "$FAKE_LOG.runs")
+    echo $((count + 1)) > "$FAKE_LOG.runs"
+    [[ $((count + 1)) != "${FAKE_RUN_FAIL:-}" ]] || exit 1 ;;
   exec)
-    user=root
+    user=root round=""
     while [[ "$1" == -* ]]; do
       [[ "$1" != -u ]] || user=$2
+      [[ "$2" != DEVSTACK_E2E_ROUND=* ]] || round=${2#*=}
       case "$1" in -u | -w | --env) shift 2 ;; *) shift ;; esac
     done
     shift
@@ -56,7 +63,12 @@ case "$sub" in
       "systemctl is-active "*) echo active ;;
       *is-system-running) echo running ;;
       "/opt/e2e/suite.test -test.v")
-        [[ "$user" != dono ]] || exit "${FAKE_RC_DONO:-0}"
+        case "$user/$round" in
+          dono/casos) exit "${FAKE_RC_DONO:-0}" ;;
+          dono/bootstrap) exit "${FAKE_RC_BOOTSTRAP:-0}" ;;
+          devstack/) ;;
+          *) exit 2 ;;
+        esac
         exit "${FAKE_RC_DEVSTACK:-0}" ;;
     esac ;;
 esac
@@ -67,6 +79,7 @@ EOF
 
 run_run() { # <atribuições de ambiente do env...>
   : > "$LOG"
+  rm -f -- "$LOG.runs"
   STATUS=0
   env PATH="$FAKEBIN:/usr/bin:/bin" FAKE_LOG="$LOG" "$@" \
     bash "$REPO/e2e/linux/run.sh" > "$WORK/out" 2> "$WORK/err" || STATUS=$?
@@ -99,15 +112,18 @@ report() {
 }
 
 case_codigos() {
-  local first second want bad=0
+  local first second third want bad=0
   for first in 0 1 2; do
     for second in 0 1 2; do
-      want=$((first > second ? first : second))
-      run_run FAKE_RC_DEVSTACK="$first" FAKE_RC_DONO="$second"
-      if [[ "$STATUS" -ne "$want" || "$(rounds)" != "devstack dono" ]]; then
-        echo "  devstack=$first dono=$second: código $STATUS, rodadas '$(rounds)'"
-        bad=1
-      fi
+      for third in 0 1 2; do
+        want=$((first > second ? first : second))
+        want=$((third > want ? third : want))
+        run_run FAKE_RC_DEVSTACK="$first" FAKE_RC_DONO="$second" FAKE_RC_BOOTSTRAP="$third"
+        if [[ "$STATUS" -ne "$want" || "$(rounds)" != "devstack dono dono" ]]; then
+          echo "  devstack=$first dono=$second bootstrap=$third: código $STATUS, rodadas '$(rounds)'"
+          bad=1
+        fi
+      done
     done
   done
   return "$bad"
@@ -133,6 +149,23 @@ case_ambientes() {
   [[ "$STATUS" -eq 0 ]] || return 1
   round_env devstack 1000 container || return 1
   round_env dono 1001 container-dono
+}
+
+# A rodada do bootstrap é a última e a única do container dela, que nasce depois
+# de o outro ser destruído e recebe o script do repositório.
+case_container_do_bootstrap() {
+  local text second
+  run_run
+  [[ "$STATUS" -eq 0 && "$(<"$LOG.runs")" -eq 2 ]] || return 1
+  text="$(<"$LOG")"
+  second="${text##*$'\n'run -d }"
+  [[ "${text%$'\n'run -d *}" == *"DEVSTACK_E2E_ROUND=casos "*"$SUITE"*$'\n'"rm -f devstack-e2e-"* ]] || return 1
+  [[ "$second" == *"/bootstrap.sh devstack-e2e-"*":/opt/e2e/bootstrap.sh"*":/home/dono/fixture"*"$SUITE"* ]] || return 1
+  [[ "$second" == *"DEVSTACK_E2E_ROUND=bootstrap "*"$SUITE"* ]] || return 1
+  [[ "$second" != *"ROUND=casos"* && "$second" != *"exec -u devstack -w"* ]] || return 1
+  # Sem o segundo container, o caminho do bootstrap não rodou: nunca é verde.
+  run_run FAKE_RUN_FAIL=2
+  [[ "$STATUS" -eq 2 && "$(rounds)" == "devstack dono" ]]
 }
 
 case_gestores() {
@@ -163,14 +196,16 @@ case_fixture_falha() {
 # A rodada cujo usuário não fica pronto vale 2, e a outra roda mesmo assim.
 case_usuario_nao_pronto() {
   run_run FAKE_LINGER_FAIL=devstack FAKE_RC_DONO=1
-  [[ "$STATUS" -eq 2 && "$(rounds)" == dono ]] || return 1
+  [[ "$STATUS" -eq 2 && "$(rounds)" == "dono dono" ]] || return 1
   run_run FAKE_LINGER_FAIL=dono FAKE_RC_DEVSTACK=1
   [[ "$STATUS" -eq 2 && "$(rounds)" == devstack ]]
 }
 
 setup
 case_codigos
-report "duas rodadas: o pior código é o final" $?
+report "três rodadas: o pior código é o final" $?
+case_container_do_bootstrap
+report "o bootstrap roda num container novo, só dele" $?
 case_ambientes
 report "cada rodada com o usuário, o HOME e o ambiente dele" $?
 case_gestores

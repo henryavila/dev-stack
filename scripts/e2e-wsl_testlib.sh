@@ -237,6 +237,7 @@ setup_e2e() {
   FAKEBIN="$WORK/bin"
   mkdir -p "$REPO/e2e/windows" "$REPO/e2e/suite/testdata" \
     "$REPO/internal/platform/wsl/scripts" "$REPO/.tools/bin" "$FAKEBIN"
+  cp "$ROOT/bootstrap.sh" "$REPO/bootstrap.sh"
   cp "$ROOT/e2e/lib.sh" "$REPO/e2e/lib.sh"
   cp "$ROOT"/e2e/windows/*.sh "$REPO/e2e/windows/"
   cp -R "$ROOT/e2e/suite/testdata/fixture" "$REPO/e2e/suite/testdata/fixture"

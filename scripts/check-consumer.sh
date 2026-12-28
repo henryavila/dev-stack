@@ -29,7 +29,7 @@ CASE_RE='^caso ([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+) consumidores=([a-z0-9,-]+)$'
 MAX_LINE=300 MAX_CASE=4096
 NO_PAIR="nenhum par no corpo do PR; escreva duas linhas seguidas, começando na primeira \
 coluna, sem lista nem negrito: 'Consumidor: <id>' e 'Prova: <ambiente>/<caso>'. Exemplo: \
-'Consumidor: app-a-redis' e, na linha de baixo, 'Prova: container/redis_responde'"
+'Consumidor: app-a-redis' e, na linha de baixo, 'Prova: container-dono/redis_responde'"
 
 work="" body="" cases="" base="" pairs=0 pending="" has_pending=0 row_state=0
 findings=() broken=() feature=() ids=() case_names=() case_ids=()

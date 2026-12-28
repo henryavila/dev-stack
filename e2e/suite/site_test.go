@@ -18,6 +18,13 @@ import (
 func caseSiteLock(t *testing.T, env suiteEnv) {
 	t.Helper()
 	mustBeNew(t)
+	siteFromZero(t, env)
+}
+
+// siteFromZero vai do projeto por registrar ao cadeado, num install só, e confere
+// que o seguinte não muda nada.
+func siteFromZero(t *testing.T, env suiteEnv) {
+	t.Helper()
 	hosts := readText(t, "/etc/hosts")
 
 	register(t, env)
