@@ -90,11 +90,11 @@ func (d driver) call(limit time.Duration, args ...string) host.Call {
 	}
 }
 
-// look é a chamada que só olha: sem rede e sem instalar o que falta, que é o
-// padrão do mise exec.
+// look é a chamada que só olha: sem rede, sem instalar o que falta, que é o padrão
+// do mise exec, e sem a limpeza do cache, que ele faz por sorteio (0s a desliga).
 func (d driver) look(ctx context.Context, args ...string) (string, error) {
 	c := d.call(lookLimit, args...)
-	c.Env = append(c.Env, "MISE_OFFLINE=1", "MISE_AUTO_INSTALL=0")
+	c.Env = append(c.Env, "MISE_OFFLINE=1", "MISE_AUTO_INSTALL=0", "MISE_CACHE_PRUNE_AGE=0s")
 	return d.output(ctx, c)
 }
 
