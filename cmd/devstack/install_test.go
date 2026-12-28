@@ -18,7 +18,7 @@ import (
 )
 
 // helperArg faz o binário de teste rodar como o devstack, com providers que
-// chamam um script pelas portas reais: o devstack ainda não tem nenhum.
+// chamam um script pelas portas reais: os do devstack pedem uma plataforma.
 const helperArg = "devstack-com-provider"
 
 // scripted é um provider cujo recurso é o arquivo <dir>/<id>, criado pelo
@@ -86,7 +86,7 @@ func (s sandbox) register(t *testing.T, name, toml string) {
 	}
 }
 
-// No devstack de hoje, sem provider, nada é aplicado e nada sai ok.
+// Sem adaptador de plataforma, nada é aplicado e nada sai ok.
 func TestBinarioInstall(t *testing.T) {
 	s := newSandbox(t)
 	code, out, _ := s.run(t, "", "install", "--json")
@@ -97,8 +97,8 @@ func TestBinarioInstall(t *testing.T) {
 	code, out, errb := s.run(t, "", "install", "--json")
 	env := envelope(t, out)
 	if code != 2 || errb != "" || len(env.Items) != 1 || env.Items[0].ID != "package/acl" ||
-		env.Items[0].State != domain.ItemUnverified || !strings.Contains(env.Items[0].Detail, "sem provider para package") {
-		t.Errorf("sem provider: %d %s %s", code, out, errb)
+		env.Items[0].State != domain.ItemUnverified || !strings.Contains(env.Items[0].Detail, "plataforma não suportada") {
+		t.Errorf("sem plataforma: %d %s %s", code, out, errb)
 	}
 	if entries, err := os.ReadDir(s.home); err != nil || len(entries) != 0 {
 		t.Errorf("HOME = %v, %v; quer vazio", entries, err)

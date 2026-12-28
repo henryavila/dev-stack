@@ -83,18 +83,23 @@ func prepare(c command, fs []factory, inv *invocation, env environment) error {
 	if err != nil {
 		return err
 	}
-	fsys := real.NewFS()
+	data, err := env.dataRoot()
+	if err != nil {
+		return err
+	}
+	fsys, clock := real.NewFS(), real.NewClock()
 	run := real.NewExec(env.execEnv())
+	platform := platformAdapter()
 	lock := real.NewLock(filepath.Join(root, "lock"))
 	inv.deps = app.ReadDeps{
 		FS:        fsys.ReadOnly(),
 		Git:       real.NewReadExec(run, app.GitObservations()),
-		Store:     state.New(root, fsys, lock, real.NewClock()),
-		Observers: observers(fs, fsys, run),
+		Store:     state.New(root, fsys, lock, clock),
+		Observers: observers(fs, host.ReadPorts{FS: fsys.ReadOnly(), Clock: clock, Data: data, Home: env.home}, run, platform),
 		Version:   buildInfo().Version,
 	}
 	if c.applies {
-		inv.appliers = appliers(fs, host.Ports{FS: fsys, Exec: run})
+		inv.appliers = appliers(fs, host.Ports{FS: fsys, Exec: run, Clock: clock, Data: data, Home: env.home}, platform)
 	}
 	if inv.dir != "" {
 		inv.dir, err = resolveDir(inv.dir)
