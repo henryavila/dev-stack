@@ -12,8 +12,7 @@
 # Com -v names=<regex>, escreve só `linha<TAB>nome<TAB>valor` das atribuições
 # às variáveis cujo nome casa (AR-4). Em ((...)) e em argumento de let, o
 # valor vai até o fim da expressão, e o ((...)) quebrado em linhas é um só.
-# Fora deles, o $(...), o $((...)), as aspas e a crase do valor entram
-# inteiros.
+# Fora deles, o $((...)) do valor entra inteiro.
 #
 # O workflow e o corpo de heredoc são lidos linha a linha (só o `\` no fim
 # junta), porque lá um apóstrofo solto é texto. O shell com aspa que não fecha
@@ -190,12 +189,11 @@ function find_flag(   s, off, last) {
 }
 
 # Fim do argumento que começa em i: até o branco ou separador fora de
-# parêntese e de crase. Com inside, o argumento está dentro de crase, e a
-# próxima o encerra.
-function arg_end(vw, i, inside,   c, d, tick) {
+# parêntese e de crase.
+function arg_end(vw, i,   c, d, tick) {
   for (; i <= length(vw); i++) {
     c = substr(vw, i, 1)
-    if (c == "`") { if (inside) break; tick = !tick }
+    if (c == "`") tick = !tick
     else if (c == "(") d++
     else if (c == ")" && d-- <= 0) break
     else if (!d && !tick && c ~ /[ \t\n;|&]/) break
@@ -213,8 +211,10 @@ function hook_path(tx, vw, i,   e, a) {
     if (e < i) return 0
     a = substr(tx, i, e - i + 1)
     if (a == "--") continue
+    # Em {fd}>caminho, o caminho ainda conta.
+    if (a ~ /^[{].*(catalog|packs|steps|hooks)\//) return e
     if (a ~ redirection && a !~ /^<\(/) {
-      if (a ~ /[<>]-?$/) {
+      if (a ~ /[<>]$/) {
         if (substr(vw, e + 1, 1) ~ /[&|]/) e++
         while (substr(vw, ++e, 1) ~ /[ \t]/);
         e = arg_end(vw, e)
@@ -233,10 +233,12 @@ function find_source(tx, vw, off, nested,   i, c, w, e, cmd, tick, np, saved, at
   for (i = 1; i <= length(vw); ) {
     c = substr(vw, i, 1)
     if (c ~ /[ \t]/) { i++; continue }
-    # Passado o alvo de uma redireção, inteiro, a posição de comando volta a
-    # ser a de antes dele.
-    if (till && i > till) { cmd = keep; till = 0 }
-    if (redir && !till) { till = arg_end(vw, i, tick); keep = cmd }
+    # Passado o alvo de uma redireção, inteiro, quem estava em posição de
+    # comando antes dele continua. Aqui ela só liga, nunca desliga: com crase
+    # aberta em outra linha o fim do alvo sai errado, e o erro que se aceita é
+    # o achado falso.
+    if (till && i > till) { cmd = cmd || keep; till = 0 }
+    if (redir && !till) { till = arg_end(vw, i); keep = cmd }
     if (c ~ /[\n;|&()`]/) {
       redir = 0
       if (c == "(") {
@@ -254,16 +256,17 @@ function find_source(tx, vw, off, nested,   i, c, w, e, cmd, tick, np, saved, at
     if (!nested && c ~ /\001/) find_source(w, w, off + i - 1, 1)
     e = i + length(w)
     # O alvo de redireção separado por espaço não muda a posição de comando.
-    if (redir) redir = 0
+    if (redir) { redir = 0; if (w == "{") cmd = 1 }
     else if (w ~ (redirection "[<>]*-?$")) {
-      if (substr(vw, e, 1) ~ /[&|]/) { e++; redir = 1 }
+      # Em {fd}>, só o & que duplica um descritor é parte da redireção.
+      if (substr(vw, e, 1) ~ /[&|]/ && (w !~ /^[{]/ || substr(vw, e, 2) ~ /&[0-9]/)) { e++; redir = 1 }
       else redir = substr(vw, e, 1) ~ /[ \t]/
     } else if (cmd && (w == "source" || w == ".")) {
       c = hook_path(tx, vw, e)
       if (c) hit(off + i, off + c, "AR-6", "source de hook: rode como processo separado (AP-1)")
       cmd = 0
     } else if (w ~ redirection) {
-      if (!till) { till = arg_end(vw, i, tick); keep = cmd }
+      if (!till) { till = arg_end(vw, i); keep = cmd }
     } else if (w == "{" || (cmd && w ~ /^(!|then|do|else|elif|if|while|until|time|command|builtin|coproc|eval)$/)) cmd = 1
     else if (w !~ /^([A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?\+?=|-)/) cmd = 0
     i = e
@@ -304,20 +307,15 @@ function expression(i, kind,   from, c, p, d, val) {
   return val
 }
 
-# O valor de atribuição fora de expressão: a palavra em i, com o $(...), o
-# $((...)), as aspas e a crase dela inteiros. O branco entre aspas é \001 em
-# V; o ; e a quebra de linha encerram também entre aspas, que é como vem o
-# comando de um bash -c.
-function word(i, spaced,   from, c, d, tick, val) {
+# O valor de atribuição fora de expressão: a palavra em i, até o primeiro
+# branco, ;, ) ou }, com o $((...)) dela inteiro.
+function word(i, spaced,   from, c, d, val) {
   if (spaced) while (substr(T, i, 1) ~ /[ \t]/) i++
   for (from = i; i <= length(T); i++) {
     c = substr(V, i, 1)
-    if (c == "(" && (d || substr(V, i - 1, 1) == "$")) d++
+    if (c == "(" && (d || substr(V, i - 1, 3) == "$((")) d++
     else if (c == ")" && d) d--
-    else if (c == "`") {
-      if (!tick && !index(substr(V, i + 1), "`")) break
-      tick = !tick
-    } else if (!d && !tick && (c ~ /[ \t)}]/ || substr(T, i, 1) ~ /[;\n]/)) break
+    else if (!d && substr(T, i, 1) ~ /[ \t\n;)}]/) break
   }
   val = substr(T, from, i - from)
   gsub(/[ \t\n]+/, " ", val)

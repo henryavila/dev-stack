@@ -101,17 +101,29 @@ FIXTURE
 
 # AR-6: um número solto antes do separador não é redireção.
 case_numero_solto() {
-  expect_pair a.sh AR-6 "1 2 3 4 5 6 7 8" << 'FIXTURE' || return 1
+  expect_pair a.sh AR-6 "1 2 3 4 5 6" << 'FIXTURE' || return 1
 sleep 1 ; source hooks/a.sh
 sleep 1 | source hooks/a.sh
 sleep 1&& source hooks/a.sh
 test $x = 1|| . hooks/a.sh
 exit 1 ; . hooks/a.sh
 exit 1; source hooks/a.sh
-x=`cat <f`; y=`id` && . hooks/a.sh
-a=`cat <f`; b=` . hooks/a.sh`
 FIXTURE
   expect_clean a.sh <<< 'sleep 1 source hooks/a.sh'
+}
+
+# AR-6: formas tortas que a leitura sempre acusou continuam acusadas.
+case_tortas() {
+  expect_pair a.sh AR-6 "1 2 3 4 5 6 7 8" << 'FIXTURE'
+echo {fd}> { . hooks/a.sh
+echo {fd}>&- . hooks/a.sh
+. <<- hooks/a.sh
+. {fd}>hooks/a.sh
+source {fd}>hooks/a.sh
+{fd}>|. hooks/a.sh
+{fd}>& . hooks/a.sh
+{fd}>| source hooks/a.sh
+FIXTURE
 }
 
 # <<- fecha no delimitador recuado com tab; sem isso o comentário da aspa que
@@ -161,7 +173,6 @@ case_substituicao() {
   limit_change $'local MAX_FILE="$(( (400) + 1 ))"' $'local MAX_FILE="$(( (400) + 2 ))"' 1 || return 1
   limit_change $'MAX_FILE=4$((1 + 1))' $'MAX_FILE=4$((1 + 2))' 1 || return 1
   limit_change $'MAX_FILE=$(( 400 +\n  500 ))' $'MAX_FILE=$(( 400 +\n  600 ))' 1 || return 1
-  limit_change $'MAX_FILE=$(limite 400)' $'MAX_FILE=$(limite 900)' 1 || return 1
   limit_change $'MAX_FILE=$(( 400 )); x=1' $'MAX_FILE=$(( 400 )); x=2' 0 || return 1
   limit_change $'f() { MAX_FILE=$((400)); x=1; }' $'f() { MAX_FILE=$((400)); x=2; }' 0 || return 1
   limit_change 'let "MAX_FILE = 400, x = 1"' 'let "MAX_FILE = 400, x = 2"' 0 || return 1
@@ -171,16 +182,23 @@ case_substituicao() {
   limit_change '((MAX_FILE = (400, 500)))' '((MAX_FILE = (400, 600)))' 1
 }
 
-# O valor entre aspas ou em crase vai até fechar.
-case_fechado() {
-  limit_change 'declare -i MAX_FILE="400 + 500"' 'declare -i MAX_FILE="400 + 9000"' 1 || return 1
-  limit_change $'MAX_FILE=\'400 + 500\'' $'MAX_FILE=\'400 + 600\'' 1 || return 1
-  limit_change $'MAX_FILE=`expr 400 + 500`' $'MAX_FILE=`expr 400 + 600`' 1 || return 1
-  limit_change $'MAX_FILE="`expr 400 + 500`"' $'MAX_FILE="`expr 400 + 600`"' 1 || return 1
-  limit_change 'MAX_FILE="400 + 500" x=1' 'MAX_FILE="400 + 500" x=2' 0 || return 1
-  limit_change $'MAX_FILE=`expr 400`; x=1' $'MAX_FILE=`expr 400`; x=2' 0 || return 1
-  limit_change $'v=`MAX_FILE=400`; x=1' $'v=`MAX_FILE=400`; x=2' 0 || return 1
-  limit_change $'bash -c \'MAX_FILE=400; x=1\'' $'bash -c \'MAX_FILE=400; x=2\'' 0
+# O fim do valor não muda com aspas nem crase: a crase que não fecha na linha
+# não esvazia o valor, e o parêntese ou a crase de fora não o alongam.
+case_fim_do_valor() {
+  limit_change $'MAX_FILE=`limite_400 |\n  cat`' $'MAX_FILE=`limite_900 |\n  cat`' 1 || return 1
+  limit_change 'echo "limite (MAX_FILE=400) passou"' 'echo "limite (MAX_FILE=400) estourou"' 0 || return 1
+  limit_change $'v=`MAX_FILE=400` x=`id`' $'v=`MAX_FILE=400` x=`pwd`' 0
+}
+
+# AR-6: a crase em volta ou dentro do alvo de uma redireção nunca tira o
+# source da posição, nem com a crase aberta numa linha anterior.
+case_crase() {
+  expect_pair a.sh AR-6 "1 2 3" << 'FIXTURE' || return 1
+x=`cat <f`; y=` . hooks/a.sh`
+x=`cat < f`; y=` . hooks/a.sh`
+x=`wc < f`; y=`id` && . hooks/a.sh
+FIXTURE
+  expect_pair a.sh AR-6 2 <<< $'v=`echo\n` cat < `. hooks/a.sh`'
 }
 
 case_redirecao; report "AR-6 source depois de redireção com espaço" $?
@@ -190,7 +208,9 @@ case_substituicao; report "AR-4 \$((...)) na atribuição e vírgula do let" $?
 case_redirecao_colada; report "AR-6 {fd}>, alvo com texto depois de \$(...) e 2>&1" $?
 case_echo; report "AR-6 texto do echo entre aspas é lido como comando" $?
 case_numero_solto; report "AR-6 número solto não é redireção" $?
-case_fechado; report "AR-4 valor entre aspas ou em crase vai até fechar" $?
+case_fim_do_valor; report "AR-4 aspas e crase não mudam o fim do valor" $?
+case_crase; report "AR-6 crase e redireção não escondem o source" $?
+case_tortas; report "AR-6 forma torta continua acusada" $?
 case_heredoc_recuado; report "heredoc <<- fecha no delimitador recuado" $?
 
 [[ "$FAILED" -eq 0 ]] || exit 1
