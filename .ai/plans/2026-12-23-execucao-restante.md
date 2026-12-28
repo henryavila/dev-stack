@@ -63,7 +63,7 @@ O M0 fecha quando tudo isto é verdade:
 |---|---|---|
 | A1-M1: do bootstrap ao cadeado | runner Windows e container | M1-34, M1-47 |
 | A2, parte 1: site volta depois do `wsl --shutdown` | runner Windows | M1-34 |
-| A9: preflight falha fechado | `scripts/preflight-fetch_test.sh` | M1-41 |
+| A9: preflight falha fechado | `scripts/preflight-fetch_test.sh`, `-lock_test.sh`, `-concurrency_test.sh` e `-failures_test.sh` | M1-41 |
 | A11, parte 1: `check` não muda o host | container | M1-27 |
 | A18: `install` interrompido converge | container | M1-27 |
 | Aceite do D10 | relatório e CI da app-a | operador |
