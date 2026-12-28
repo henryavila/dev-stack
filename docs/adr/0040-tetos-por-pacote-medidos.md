@@ -41,6 +41,8 @@ Um commit só: este ADR, a linha no índice, a tabela em `scripts/limits/ceiling
 
 **Mudança posterior:** o [ADR 0041](0041-tetos-redistribuidos.md) baixa o `resolve` para 400.
 
+**Mudança posterior:** o [ADR 0043](0043-total-do-nucleo-e-tetos-ate-o-m5.md) troca os números desta tabela e sobe o teto total para 21.000.
+
 ## Em aberto
 
 Nenhum item.

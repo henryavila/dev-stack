@@ -49,6 +49,8 @@ Um commit só: este ADR, a linha no índice, a regra `architecture`, `scripts/li
 - **Subir o teto total:** é decisão do operador, e o núcleo mede menos da metade dele.
 - **Pôr o leitor de `.env` noutro pacote:** abriria o texto do segredo a mais um importador.
 
+**Mudança posterior:** o [ADR 0043](0043-total-do-nucleo-e-tetos-ate-o-m5.md) sobe o teto total para 21.000 e troca os tetos deste ADR, menos o do `seal`.
+
 ## Em aberto
 
 Nenhum item.
