@@ -3,6 +3,7 @@ package testkit
 import (
 	"errors"
 	"io/fs"
+	"syscall"
 	"testing"
 
 	"github.com/henryavila/dev-stack/internal/host"
@@ -21,6 +22,7 @@ func TestFS(t *testing.T) {
 		{"escrita_copia_slice", fsWriteCopiesSlice},
 		{"leitura_copia_slice", fsReadCopiesSlice},
 		{"snapshot_copia_funda", fsSnapshotDeepCopy},
+		{"remove_raiz_e_atual", fsRemoveRoots},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -31,6 +33,9 @@ func TestFS(t *testing.T) {
 
 func fsWriteReadOverwrite(t *testing.T, f *FS) {
 	t.Helper()
+	if err := f.MkdirAll("dir", 0o755); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
 	mustWrite(t, f, "dir/a.txt", "um", 0o640)
 	checkContent(t, f, "dir/a.txt", "um")
 	mustWrite(t, f, "dir/a.txt", "dois", 0o600)
@@ -114,6 +119,27 @@ func fsSnapshotDeepCopy(t *testing.T, f *FS) {
 	}
 }
 
+// fsRemoveRoots prova que as duas pastas que nascem com o fake não saem,
+// mesmo vazias. O "/" não roda contra o real.
+func fsRemoveRoots(t *testing.T, f *FS) {
+	t.Helper()
+	for name, want := range map[string]error{".": syscall.EINVAL, "/": syscall.EBUSY} {
+		if err := f.Remove(name); !errors.Is(err, want) {
+			t.Errorf("Remove(%q) = %v, quer %v", name, err, want)
+		}
+		if _, err := f.Stat(name); err != nil {
+			t.Errorf("Stat(%q): %v", name, err)
+		}
+	}
+	// ".." que volta à raiz responde pelo "..", e não pela raiz.
+	if err := f.MkdirAll("/e", 0o755); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+	if err := f.Remove("/e/.."); !errors.Is(err, syscall.ENOTEMPTY) {
+		t.Errorf("Remove(/e/..) = %v, quer ENOTEMPTY", err)
+	}
+}
+
 func TestEqual(t *testing.T) {
 	a := map[string]file{"a.txt": {data: []byte("x"), perm: 0o644}}
 	withB := map[string]file{
@@ -129,6 +155,7 @@ func TestEqual(t *testing.T) {
 		{"conteudo_diferente", a, map[string]file{"a.txt": {data: []byte("y"), perm: 0o644}}, false},
 		{"permissao_diferente", a, map[string]file{"a.txt": {data: []byte("x"), perm: 0o600}}, false},
 		{"arquivo_a_mais", a, withB, false},
+		{"pasta_no_lugar_de_arquivo", a, map[string]file{"a.txt": {data: []byte("x"), perm: 0o644, dir: true}}, false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -139,10 +166,46 @@ func TestEqual(t *testing.T) {
 	}
 }
 
+func TestRestored(t *testing.T) {
+	data := file{data: []byte("x"), perm: 0o644}
+	dir, other := file{perm: 0o755, dir: true}, file{perm: 0o700, dir: true}
+	start := map[string]file{"d": dir, "d/a": data}
+	created := map[string]file{"d": dir, "d/a": data, "n": dir, "n/b": data}
+	cases := []struct {
+		name string
+		end  map[string]file
+		want bool
+	}{
+		{"igual_ao_comeco", start, true},
+		{"fica_a_pasta_do_create", map[string]file{"d": dir, "d/a": data, "n": dir}, true},
+		{"fica_o_arquivo_do_create", created, false},
+		{"pasta_do_create_mudada", map[string]file{"d": dir, "d/a": data, "n": other}, false},
+		{"pasta_nova_na_remocao", map[string]file{"d": dir, "d/a": data, "z": dir}, false},
+		{"pasta_do_comeco_sumiu", map[string]file{"d/a": data}, false},
+		{"pasta_do_comeco_mudada", map[string]file{"d": other, "d/a": data}, false},
+		{"arquivo_do_comeco_sumiu", map[string]file{"d": dir}, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := restored(start, created, c.end); got != c.want {
+				t.Errorf("restored = %v, quer %v", got, c.want)
+			}
+		})
+	}
+	// A pasta do começo que o create mudou tem de voltar.
+	changed := map[string]file{"d": other, "d/a": data}
+	if restored(start, changed, changed) {
+		t.Error("restored aceitou a pasta do começo com a permissão do create")
+	}
+}
+
 func TestReadOnlyNaoEFS(t *testing.T) {
 	f := NewFS()
 	ro := f.ReadOnly()
 	useReadFS(ro)
+	if entries, err := ro.ReadDir("."); err != nil || len(entries) != 0 {
+		t.Errorf("ReadDir = %v, %v", entries, err)
+	}
 	if _, ok := ro.(host.FS); ok {
 		t.Error("ReadOnly devolveu um tipo que implementa host.FS")
 	}

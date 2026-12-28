@@ -35,6 +35,17 @@ func TestFSContrato(t *testing.T) {
 		{"le_ausente", caseLeAusente},
 		{"permissao", casePermissao},
 		{"remove", caseRemove},
+		{"pasta_funda", casePastaFunda},
+		{"escreve_sem_pasta", caseEscreveSemPasta},
+		{"lista", caseLista},
+		{"pasta_no_lugar_de_arquivo", casePastaComoArquivo},
+		{"arquivo_no_lugar_de_pasta", caseArquivoComoPasta},
+		{"remove_pasta", caseRemovePasta},
+		{"caminho_vazio", caseCaminhoVazio},
+		{"ponto_e_ponto_ponto", casePontos},
+		{"remove_pontos", caseRemovePontos},
+		{"mkdir_barra_no_fim", caseMkdirBarra},
+		{"mkdir_preserva_permissao", caseMkdirPreserva},
 	}
 	for _, impl := range impls {
 		for _, c := range cases {
@@ -220,6 +231,9 @@ func TestReadOnlyNaoEFS(t *testing.T) {
 	}
 	if st.Name() != "a.txt" {
 		t.Errorf("nome = %q, quer %q", st.Name(), "a.txt")
+	}
+	if entries, err := ro.ReadDir(dir); err != nil || len(entries) != 1 || entries[0].Name() != "a.txt" {
+		t.Errorf("ReadDir = %v, %v", entries, err)
 	}
 }
 

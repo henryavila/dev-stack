@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"path"
 
 	"github.com/henryavila/dev-stack/internal/domain"
 	"github.com/henryavila/dev-stack/internal/host"
@@ -63,10 +64,18 @@ func (a fileApplier) Apply(_ context.Context, act domain.Action) error {
 	case domain.EffectRead:
 		return nil
 	case domain.EffectCreate, domain.EffectRewrite:
-		return a.fs.WriteFile(path, []byte(act.Resource.Spec["content"]), 0o644)
+		return putFile(a.fs, path, []byte(act.Resource.Spec["content"]))
 	case domain.EffectDestructive:
 		return a.fs.Remove(path)
 	default:
 		return fmt.Errorf("testkit: efeito não suportado: %q", act.Effect)
 	}
+}
+
+// putFile cria a pasta do arquivo, que o WriteFile exige, e grava.
+func putFile(f host.FS, name string, data []byte) error {
+	if err := f.MkdirAll(path.Dir(name), 0o755); err != nil {
+		return err
+	}
+	return f.WriteFile(name, data, 0o644)
 }

@@ -101,8 +101,9 @@ func runCase(t testing.TB, c Case) {
 	d := c.Describe()
 	f := NewFS()
 	start := f.snapshot()
-	ro := host.ReadPorts{FS: f.ReadOnly(), Exec: readExec{decl: d.Observations}}
-	rw := host.Ports{FS: f, Exec: refuseExec{}}
+	// Roteiro vazio: todo comando declarado dá erro, e nenhum roda.
+	ro := host.ReadPorts{FS: f.ReadOnly(), Exec: NewExec(nil).Read(d.Observations)}
+	rw := host.Ports{FS: f, Exec: NewExec(nil)}
 	if !checkDescriptor(t, d) {
 		return
 	}
@@ -192,11 +193,12 @@ func checkCreate(t testing.TB, c Case, ro host.ReadPorts, rw host.Ports, f *FS, 
 
 func checkRemoval(t testing.TB, c Case, ro host.ReadPorts, rw host.Ports, f *FS, start map[string]file) {
 	t.Helper()
+	created := f.snapshot()
 	a := domain.Action{Effect: domain.EffectDestructive, Resource: c.Sample}
 	if !applyChecked(t, c.NewApplier(rw), a, c.Sample.Kind) {
 		return
 	}
-	if !equal(f.snapshot(), start) {
+	if !restored(start, created, f.snapshot()) {
 		t.Errorf("contrato: %s: remoção não voltou o fake ao começo", c.Sample.Kind)
 		return
 	}
