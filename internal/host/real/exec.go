@@ -2,6 +2,7 @@ package real
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -56,9 +57,10 @@ func (e *Exec) Run(ctx context.Context, c host.Call) (host.Result, error) {
 	return e.start(ctx, c, c.Limit)
 }
 
-// checkProgram recusa o argv sem programa, o caminho relativo e o nome que um
-// intermediário leria de outro jeito: com "-" é opção do timeout, e com "=", em
-// root, variável de ambiente.
+// checkProgram recusa o argv sem programa, o caminho relativo e o nome com "-"
+// na frente, que o timeout leria como opção. Em root recusa também o nome com
+// "=", só como defesa: hoje ele vem depois do timeout, que não o lê como
+// variável; logo depois do sudo, seria uma.
 // escolha do executor: caminho com barra só vale absoluto; o relativo mudaria
 // de programa conforme a pasta.
 func checkProgram(argv []string, root bool) error {
@@ -140,10 +142,12 @@ func (e *Exec) runRoot(ctx context.Context, c host.Call) (host.Result, error) {
 	probe := host.Call{Argv: []string{"sudo", "-n", "true"}, Root: true}
 	res, err := e.start(ctx, probe, min(c.Limit, rootMargin))
 	if ctxErr := ctx.Err(); ctxErr != nil {
-		if errors.Is(err, ctxErr) {
-			return host.Result{}, err // traz o pid, se o processo não encerrou
+		if err == nil || errors.Is(err, ctxErr) {
+			return host.Result{}, cmp.Or(err, ctxErr)
 		}
-		return host.Result{}, ctxErr
+		// A conferência falhou antes do cancelamento; o erro dela traz o pid, se o
+		// processo não encerrou.
+		return host.Result{}, fmt.Errorf("%w: %w", ctxErr, err)
 	}
 	if err != nil {
 		return host.Result{}, fmt.Errorf("%w: %w", host.ErrNoRoot, err)
