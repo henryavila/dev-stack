@@ -8,3 +8,4 @@ Cada linha é uma necessidade real de um projeto consumidor, com o nome neutro d
 | app-a-redis | app-a | redis 7 ou 8 | M1 |
 | app-a-node | app-a | node 22 | M1 |
 | app-a-check | app-a | preflight só leitura | M1 |
+| app-a-cofre | app-a | `.env` do time pelo cofre | M2 |

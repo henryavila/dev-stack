@@ -36,6 +36,7 @@ M0 fechado na parte local em 2026-12-27, na branch `m0/decisoes`: o gate (`scrip
 | `.claude/rules/placement.md` | Ao criar plano, pesquisa, memória, ADR ou doc. |
 | `.claude/rules/architecture.md` | `internal/**`, `cmd/**`: modelo, dependências, plataforma, execução (ADRs 0001, 0002, 0009, 0010, 0023). |
 | `.claude/rules/providers.md` | `internal/{domain,provider,platform,host,app}/**`: efeitos, sandbox, `Secret`, motor de hooks (ADRs 0003–0005, 0023). |
+| `.claude/rules/vault.md` | `internal/seal/**`, `internal/provider/vault/**`: cofre (ADR 0031). |
 | `.claude/rules/hooks.md` | `catalog/**`, `packs/**`: hooks como processo (ADR 0005). |
 | `.claude/rules/output.md` | `internal/{ui,app}/**`, `cmd/**`: schema 1 e códigos 0/1/2 (ADRs 0006, 0023). |
 | `.claude/rules/config-state.md` | `internal/{config,resolve,state,plan,provider,app}/**`, `catalog/**`, `packs/**`: TOML, locks e estado (ADRs 0007, 0008). |
