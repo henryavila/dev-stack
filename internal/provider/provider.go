@@ -26,3 +26,16 @@ type Observer interface {
 type Applier interface {
 	Apply(ctx context.Context, a domain.Action) error
 }
+
+// VaultDiff é uma chave que difere entre duas versões de um item do cofre
+// (ADR 0031, item 7). Nunca leva valor. Change é "nova", "mudou" ou "saiu".
+type VaultDiff struct{ Item, Key, Change string }
+
+// Vault são as operações do cofre que não são de um recurso só (ADR 0031, item
+// 7). Os outros métodos do ADR entram com os verbos que os usam.
+type Vault interface {
+	// Refresh clona o repositório ou faz pull --ff-only. O erro diz o que há:
+	// com fs.ErrNotExist, não há clone nenhum; com domain.ErrNeedsUser, o clone
+	// e o remoto divergiram; com outro, vale o clone que já existe.
+	Refresh(ctx context.Context, repo string) error
+}

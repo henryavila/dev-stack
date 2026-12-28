@@ -139,6 +139,7 @@ func TestProvidersRegistrados(t *testing.T) {
 	}
 	want := map[domain.ResourceKind]bool{
 		domain.KindPackage: true, domain.KindService: true, domain.KindCA: true, domain.KindSite: true, domain.KindTool: true,
+		domain.KindVaultItem: true,
 	}
 	if !maps.Equal(got, want) {
 		t.Errorf("providers() = %v, quer %v", got, want)
