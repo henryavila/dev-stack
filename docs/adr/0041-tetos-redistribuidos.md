@@ -13,11 +13,13 @@ O adaptador `linux` mede 1.952 linhas, e a tabela dá 2.000 para `linux`, `wsl` 
 | Pacote | Medido | Teto antes | Teto novo |
 |---|---|---|---|
 | `platform/*` | 1.952, só o `linux` | 2.000 | 2.900 |
-| `seal` | 492 | 500 (ADR 0031) | 800 |
+| `seal` | 885 | 500 (ADR 0031) | 950 |
 | `provider/*` | 1.393 em quatro | 4.500, cada um até 700 | 4.000, cada um até 700 |
-| `plan` | 72 | 700 | 300 |
-| `resolve` | 173 | 500 | 400 |
+| `plan` | 72 | 700 | 200 |
+| `resolve` | 173 | 500 | 350 |
 | `ui/*` | 137 | 600 | 400 |
+
+Em 2026-12-28, com o leitor de `.env`, o JSON e as impressões digitais prontos (cartão M2-02), o `seal` mediu 885 linhas e não coube nos 800 da primeira versão deste ADR. O teto dele foi a 950, com as 150 linhas tiradas do `plan` (de 300 para 200) e do `resolve` (de 400 para 350), que usam menos da metade do que têm.
 
 As outras linhas não mudam. A soma fica em 14.900, com 100 de reserva. **O teto total segue em 15.000 linhas** (decisão 19).
 

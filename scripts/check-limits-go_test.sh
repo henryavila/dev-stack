@@ -102,8 +102,8 @@ copy_check() {
 case_exatos() {
   local row pkg cap adr
   for row in internal/domain:900:0040 internal/config:1800:0040 \
-    internal/resolve:400:0041 internal/plan:300:0041 internal/state:900:0002 \
-    internal/seal:800:0041 \
+    internal/resolve:350:0041 internal/plan:200:0041 internal/state:900:0002 \
+    internal/seal:950:0041 \
     internal/host:250:0002 internal/host/real:800:0002 \
     internal/provider:150:0002 internal/app:1300:0002 gatelint:1500:0024; do
     IFS=: read -r pkg cap adr <<< "$row"
@@ -122,7 +122,7 @@ case_exatos() {
 # contam.
 case_exato_isolado() {
   new_repo
-  fill internal/plan 300
+  fill internal/plan 200
   fill internal/plan/sub 400
   fill internal/plan/testdata 400
   fill internal 400
@@ -197,11 +197,11 @@ case_grupos() {
 # linha com /*, em ordem de nome.
 case_varios() {
   new_repo
-  fill internal/plan 301
+  fill internal/plan 201
   fill internal/provider/php 701
   fill internal/provider/tool 701
   run_check
-  expect 1 "internal/plan: 301 linhas de Go (teto 300, ADR 0041)"$'\n'"internal/provider/php: 701 linhas de Go (teto 700, ADR 0041)"$'\n'"internal/provider/tool: 701 linhas de Go (teto 700, ADR 0041)"$'\n'"total: 3 achado(s)"
+  expect 1 "internal/plan: 201 linhas de Go (teto 200, ADR 0041)"$'\n'"internal/provider/php: 701 linhas de Go (teto 700, ADR 0041)"$'\n'"internal/provider/tool: 701 linhas de Go (teto 700, ADR 0041)"$'\n'"total: 3 achado(s)"
 }
 
 # A tabela vem de scripts/limits/ceilings.tsv: a última linha vale sem \n, e
