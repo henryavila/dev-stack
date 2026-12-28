@@ -31,34 +31,75 @@ type suiteEnv struct {
 	sha256      string
 	environment string
 	diskFull    string
+	half        string // só no windows: a metade antes ou depois do wsl --shutdown
+}
+
+// envSpec é o que muda de um ambiente para o outro.
+type envSpec struct {
+	cases    func(half string) []e2eCase
+	lock     func() error // antes de tudo; nil onde nada muda a máquina
+	limit    func(half string) time.Duration
+	diskFull bool // a DEVSTACK_E2E_DISK_FULL é obrigatória
+}
+
+// specFor devolve false para um ambiente que não existe.
+func specFor(environment string) (envSpec, bool) {
+	inside := func(cases func() []e2eCase) envSpec {
+		return envSpec{
+			cases:    func(string) []e2eCase { return cases() },
+			limit:    func(string) time.Duration { return suiteLimit },
+			diskFull: true,
+		}
+	}
+	spec, ok := map[string]envSpec{
+		"container":      inside(containerCases),
+		"container-dono": inside(containerDonoCases),
+		"wsl":            inside(wslCases),
+		"windows":        {cases: windowsCases, lock: windowsLock, limit: windowsLimit},
+	}[environment]
+	return spec, ok
 }
 
 func TestMain(m *testing.M) {
 	env, err := checkEnv()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "e2e/suite: %v\n", err)
+		if errors.Is(err, errLocked) {
+			os.Exit(2)
+		}
 		os.Exit(1)
 	}
-	if len(casesFor(env.environment)) == 0 {
+	if len(casesFor(env)) == 0 {
 		fmt.Fprintf(os.Stderr, "e2e/suite: ambiente %q sem casos; nada rodou\n", env.environment)
 		os.Exit(2)
 	}
 	// O padrão do go test são 10 min para a suíte inteira, e a dona baixa pacotes
 	// em vários casos. O prazo de cada caso é o do caseRunner.
 	flag.Parse()
-	if err := flag.Set("test.timeout", suiteLimit.String()); err != nil {
+	spec, _ := specFor(env.environment) // o checkEnv já recusou o que não existe
+	limit := spec.limit(env.half)
+	if err := flag.Set("test.timeout", limit.String()); err != nil {
 		fmt.Fprintf(os.Stderr, "e2e/suite: %v\n", err)
 		os.Exit(2)
 	}
 	os.Exit(m.Run())
 }
 
+// checkEnv confere a trava do windows antes de tudo. O TestMain o chama em todo
+// processo, também no filho de cada caso: não há caso que rode sem ela.
 func checkEnv() (suiteEnv, error) {
+	spec, known := specFor(os.Getenv("DEVSTACK_E2E_ENV"))
+	if spec.lock != nil {
+		if err := spec.lock(); err != nil {
+			return suiteEnv{}, err
+		}
+	}
 	env := suiteEnv{
 		binary:      os.Getenv("DEVSTACK_BINARY"),
 		sha256:      os.Getenv("DEVSTACK_SHA256"),
 		environment: os.Getenv("DEVSTACK_E2E_ENV"),
 		diskFull:    os.Getenv("DEVSTACK_E2E_DISK_FULL"),
+		half:        os.Getenv(halfEnv),
 	}
 	if env.binary == "" {
 		return suiteEnv{}, errors.New("variável obrigatória vazia: DEVSTACK_BINARY")
@@ -69,11 +110,10 @@ func checkEnv() (suiteEnv, error) {
 	if env.environment == "" {
 		return suiteEnv{}, errors.New("variável obrigatória vazia: DEVSTACK_E2E_ENV")
 	}
-	validEnv := map[string]bool{"container": true, "container-dono": true, "wsl": true}
-	if !validEnv[env.environment] {
+	if !known {
 		return suiteEnv{}, fmt.Errorf("DEVSTACK_E2E_ENV inválido: %q", env.environment)
 	}
-	if env.diskFull == "" {
+	if env.diskFull == "" && spec.diskFull {
 		return suiteEnv{}, errors.New("variável obrigatória vazia: DEVSTACK_E2E_DISK_FULL")
 	}
 	got, err := fileSHA256(env.binary)
@@ -95,16 +135,12 @@ func fileSHA256(path string) (string, error) {
 	return hex.EncodeToString(sum[:]), nil
 }
 
-func casesFor(environment string) []e2eCase {
-	byEnv := map[string]func() []e2eCase{
-		"container":      containerCases,
-		"container-dono": containerDonoCases,
-		"wsl":            wslCases,
+func casesFor(env suiteEnv) []e2eCase {
+	spec, ok := specFor(env.environment)
+	if !ok {
+		return nil
 	}
-	if cases, ok := byEnv[environment]; ok {
-		return cases()
-	}
-	return nil
+	return spec.cases(env.half)
 }
 
 func runCmd(t *testing.T, name string, args ...string) (int, string, string) {
