@@ -12,8 +12,8 @@ import (
 )
 
 // newPlat é o L-PLAT (ADR 0009, D05-34, D05-99): (a) comparação ou case com
-// runtime.GOOS, com nome de plataforma ou com valor de PlatformID (este
-// também liberado em internal/domain), fora de internal/platform e do
+// runtime.GOOS, com nome de plataforma ou com valor de PlatformID (este,
+// também constante, liberado em internal/domain), fora de internal/platform e do
 // gatelint; (b) build constraint de GOOS e sufixo de GOOS no nome do
 // arquivo, fora de internal/platform e internal/host/real. Todo .go.
 func newPlat(c config) *analysis.Analyzer {
@@ -48,7 +48,7 @@ func platCompares(pass *analysis.Pass, c config, f *ast.File) {
 			}
 		case *ast.CaseClause:
 			for _, e := range x.List {
-				if platName(pass, e) || isPlatID(pass, c, e) {
+				if platName(pass, c, e) || isPlatID(pass, c, e) {
 					report(pass, e.Pos(), "L-PLAT", "case com plataforma fora de internal/platform")
 				}
 			}
@@ -58,7 +58,7 @@ func platCompares(pass *analysis.Pass, c config, f *ast.File) {
 }
 
 func platExpr(pass *analysis.Pass, c config, e ast.Expr) bool {
-	return isGOOS(pass, e) || platName(pass, e) || isPlatID(pass, c, e)
+	return isGOOS(pass, e) || platName(pass, c, e) || isPlatID(pass, c, e)
 }
 
 // isPlatID: e é um valor de domain.PlatformID, ainda que convertido.
@@ -68,8 +68,20 @@ func isPlatID(pass *analysis.Pass, c config, e ast.Expr) bool {
 		return true
 	}
 	tv := pass.TypesInfo.Types[e]
-	return !underAny(c.relDir(pass), domainDir) && tv.IsValue() &&
-		types.TypeString(types.Unalias(tv.Type), nil) == c.vocabPkg+".PlatformID"
+	return !underAny(c.relDir(pass), domainDir) && tv.IsValue() && isID(c, tv.Type)
+}
+
+func isID(c config, t types.Type) bool {
+	return types.TypeString(types.Unalias(t), nil) == c.vocabPkg+".PlatformID"
+}
+
+// idConst: e cita uma constante de tipo PlatformID, mesmo convertida.
+func idConst(pass *analysis.Pass, c config, e ast.Expr) bool {
+	if call, ok := ast.Unparen(e).(*ast.CallExpr); ok && len(call.Args) == 1 {
+		return idConst(pass, c, call.Args[0])
+	}
+	k, ok := pass.TypesInfo.Uses[named(ast.Unparen(e))].(*types.Const)
+	return ok && isID(c, k.Type())
 }
 
 func isGOOS(pass *analysis.Pass, e ast.Expr) bool {
@@ -81,9 +93,10 @@ func isGOOS(pass *analysis.Pass, e ast.Expr) bool {
 	return ok && k.Pkg() != nil && k.Pkg().Path() == "runtime" && k.Name() == "GOOS"
 }
 
-func platName(pass *analysis.Pass, e ast.Expr) bool {
+func platName(pass *analysis.Pass, c config, e ast.Expr) bool {
 	s, ok := constString(pass, e)
-	return ok && set("linux", "darwin", "windows", "wsl", "macos")[s]
+	// A constante de PlatformID fica com o isPlatID, que libera o domain.
+	return ok && set("linux", "darwin", "windows", "wsl", "macos")[s] && !idConst(pass, c, e)
 }
 
 // platFile é o (b): a linha //go:build (ou // +build) e o nome do arquivo.

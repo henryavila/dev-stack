@@ -47,6 +47,7 @@ func TestPlatFile(t *testing.T) {
 		"internal/app/neg.go":              "//go:build !plan9\n\npackage app // want `L-PLAT. build constraint`\n\nfunc g() {}\n",
 		"internal/app/x_linux.go":          "package app // want `L-PLAT. sufixo de GOOS`\n\nfunc h() {}\n",
 		"internal/app/y_linux_amd64.go":    "package app // want `L-PLAT. sufixo de GOOS`\n\nfunc i() {}\n",
+		"internal/app/first.go":            "//go:build (linux || darwin || windows) && !gatelint_never\n\npackage app // want `L-PLAT. build constraint`\n\nfunc l() {}\n",
 		"internal/app/tag_free.go":         "//go:build !gatelint_never\n\npackage app\n\nfunc j() {}\n",
 		"internal/app/my_unix_name.go":     "package app\n\nfunc k() {}\n",
 		"internal/host/real/tag.go":        "//go:build !plan9\n\npackage real" + body,
@@ -70,8 +71,15 @@ type porta interface{ ID() d.PlatformID }
 
 type guarda struct{ id d.PlatformID }
 
+type Alias = d.PlatformID
+
+func apelido(y, z Alias) {
+	_ = y == z` + w + `
+}
+
 func compara(p porta, v, x d.PlatformID, s string, a any) {
 	_ = v == x` + w + `
+	_ = v == d.PlatformLinux` + w + `
 	_ = p.ID() != v` + w + `
 	_ = (string(p.ID())) == s` + w + `
 	_ = s == string(string(v))` + w + `
@@ -102,10 +110,51 @@ func passa(p porta, g guarda, a any, m map[d.PlatformID]int) (d.PlatformID, stri
 `
 }
 
+// Em internal/domain o valor do tipo é livre, também o constante; literal,
+// constante de outro tipo e runtime.GOOS continuam acusados.
+const idDomain = `package domain
+
+import "runtime"
+
+type PlatformID string
+
+const PlatformLinux PlatformID = "linux"
+
+const solta = "linux"
+
+type Apelido = PlatformID
+
+const doApelido Apelido = "wsl"
+
+func livre(p PlatformID, s string) {
+	_ = p == PlatformLinux
+	_ = (PlatformLinux) != p
+	_ = string(PlatformLinux) == s
+	_ = p == doApelido
+	switch p {
+	case PlatformLinux, doApelido:
+	}
+	_ = p == "linux" // want "L-PLAT. ."
+	_ = p == PlatformID("linux") // want "L-PLAT. ."
+	_ = p == solta // want "L-PLAT. ."
+	switch p {
+	case "linux": // want "L-PLAT. ."
+	}
+	_ = runtime.GOOS == s // want "L-PLAT. ."
+}
+`
+
+const idDomainTest = `package domain_test
+
+import d "example.com/m/internal/domain"
+
+func livre(p d.PlatformID) bool { return p == d.PlatformLinux }
+`
+
 func TestPlatID(t *testing.T) {
-	ids := "package domain\n\ntype PlatformID string\n"
 	checkLint(t, newPlat(fixtureConfig()), map[string]string{
-		"internal/domain/platform.go": ids,
+		"internal/domain/platform.go": idDomain,
+		"internal/domain/x_test.go":   idDomainTest,
 		"internal/app/id.go":          idSrc("app", "."),
 		"internal/app/id_test.go":     idSrc("app_test", "."),
 		"internal/testkit/id.go":      idSrc("testkit", "."),
