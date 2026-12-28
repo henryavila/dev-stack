@@ -109,16 +109,32 @@ func TestBinarioFIFO(t *testing.T) {
 	}
 }
 
-// A lista do ambiente do git é fechada (ADR 0026, item 8).
-func TestAmbienteDoGit(t *testing.T) {
-	got := readEnvironment(func(name string) string { return "v-" + name }).execEnv()
-	want := []string{
-		"PATH=v-PATH", "HOME=v-HOME", "XDG_STATE_HOME=v-XDG_STATE_HOME",
-		"XDG_DATA_HOME=v-XDG_DATA_HOME", "XDG_CACHE_HOME=v-XDG_CACHE_HOME",
-		"USER=v-USER", "LANG=v-LANG", "LC_ALL=C.UTF-8",
+// A lista do ambiente dos processos é fechada (ADR 0026, item 8), e o PATH
+// começa pela pasta bin do devstack.
+func TestAmbienteDosProcessos(t *testing.T) {
+	rest := []string{"XDG_CACHE_HOME=v-XDG_CACHE_HOME", "USER=v-USER", "LANG=v-LANG", "LC_ALL=C.UTF-8"}
+	cases := []struct {
+		name, home, data, path string
+		want                   []string
+	}{
+		{"xdg", "/h", "/d", "/usr-bin", []string{
+			"PATH=/d/devstack/bin:/usr-bin", "HOME=/h", "XDG_STATE_HOME=v-XDG_STATE_HOME", "XDG_DATA_HOME=/d"}},
+		{"padrao", "/h", "", "/usr-bin", []string{
+			"PATH=/h/.local/share/devstack/bin:/usr-bin", "HOME=/h", "XDG_STATE_HOME=v-XDG_STATE_HOME"}},
+		{"sem_path", "/h", "/d", "", []string{
+			"PATH=/d/devstack/bin", "HOME=/h", "XDG_STATE_HOME=v-XDG_STATE_HOME", "XDG_DATA_HOME=/d"}},
 	}
-	if !slices.Equal(got, want) {
-		t.Errorf("ambiente = %q, quer %q", got, want)
+	for _, c := range cases {
+		set := map[string]string{"HOME": c.home, "XDG_DATA_HOME": c.data, "PATH": c.path}
+		got := readEnvironment(func(name string) string {
+			if v, ok := set[name]; ok {
+				return v
+			}
+			return "v-" + name
+		}).execEnv()
+		if want := slices.Concat(c.want, rest); !slices.Equal(got, want) {
+			t.Errorf("%s: ambiente = %q, quer %q", c.name, got, want)
+		}
 	}
 }
 

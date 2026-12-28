@@ -16,7 +16,7 @@ import (
 // Validate confere o devstack.toml da pasta dir, um item por problema. Não
 // escreve nada nem olha o estado.
 func Validate(_ context.Context, d ReadDeps, dir string, emit func(domain.Event)) {
-	p, ok := loadProject(d, dir, emit)
+	p, ok := loadProject(d, CheckInput{Dir: dir}, emit)
 	if !ok {
 		return
 	}
@@ -29,16 +29,16 @@ func Validate(_ context.Context, d ReadDeps, dir string, emit func(domain.Event)
 
 // loadProject lê e confere o projeto, emitindo o que achar. Falso: ele não
 // pode ser usado, e ao menos um item fail ou unverified saiu.
-func loadProject(d ReadDeps, dir string, emit func(domain.Event)) (config.Project, bool) {
-	if err := checkDir(d.FS, dir); err != nil {
+func loadProject(d ReadDeps, in CheckInput, emit func(domain.Event)) (config.Project, bool) {
+	if err := checkDir(d.FS, in.Dir); err != nil {
 		emitValidate(emit, mainFile(), domain.ItemUnverified, err.Error())
 		return config.Project{}, false
 	}
-	files, ok := readFiles(d.FS, dir, emit)
+	files, ok := readFiles(d.FS, in.Dir, emit)
 	if !ok {
 		return config.Project{}, false
 	}
-	p, problems := config.Load(config.Input{Dir: dir, Files: files})
+	p, problems := config.Load(config.Input{Dir: in.Dir, Files: files, Profile: in.Profile})
 	ok = true
 	for _, g := range problems {
 		state := domain.ItemWarn

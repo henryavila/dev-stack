@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/henryavila/dev-stack/internal/app"
 	"github.com/henryavila/dev-stack/internal/host/real"
@@ -24,11 +25,17 @@ func readEnvironment(getenv func(string) string) environment {
 }
 
 // execEnv é o ambiente base dos processos: só o que foi lido, mais LC_ALL.
-// Nenhuma GIT_* passa.
+// Nenhuma GIT_* passa. O PATH começa pela pasta bin dos dados do devstack: o
+// que ele instala vence o do sistema.
 func (e environment) execEnv() []string {
 	var out []string
+	path := e.path
+	if data, err := e.dataRoot(); err == nil {
+		path = strings.TrimSuffix(filepath.Join(data, "bin")+string(filepath.ListSeparator)+path,
+			string(filepath.ListSeparator))
+	}
 	for _, v := range [][2]string{
-		{"PATH", e.path},
+		{"PATH", path},
 		{"HOME", e.home},
 		{"XDG_STATE_HOME", e.stateHome},
 		{"XDG_DATA_HOME", e.dataHome},
@@ -43,15 +50,24 @@ func (e environment) execEnv() []string {
 	return append(out, "LC_ALL=C.UTF-8")
 }
 
-// stateRoot é $XDG_STATE_HOME/devstack ou $HOME/.local/state/devstack. Caminho
-// relativo em XDG_STATE_HOME é ignorado, como manda o XDG.
+// stateRoot é $XDG_STATE_HOME/devstack ou $HOME/.local/state/devstack.
 func (e environment) stateRoot() (string, error) {
+	return e.root(e.stateHome, ".local", "state")
+}
+
+// dataRoot é $XDG_DATA_HOME/devstack ou $HOME/.local/share/devstack.
+func (e environment) dataRoot() (string, error) {
+	return e.root(e.dataHome, ".local", "share")
+}
+
+// root é a pasta devstack dentro de base ou, sem ela, dentro da padrão do HOME.
+// Caminho relativo em XDG_* é ignorado, como manda o XDG.
+func (e environment) root(base string, standard ...string) (string, error) {
 	if !filepath.IsAbs(e.home) {
 		return "", errors.New("HOME vazio ou relativo: não há onde guardar o estado")
 	}
-	base := e.stateHome
 	if !filepath.IsAbs(base) {
-		base = filepath.Join(e.home, ".local", "state")
+		base = filepath.Join(append([]string{e.home}, standard...)...)
 	}
 	return filepath.Join(base, "devstack"), nil
 }
@@ -67,12 +83,14 @@ func prepare(c command, inv *invocation, env environment) error {
 		return err
 	}
 	fsys := real.NewFS()
+	run := real.NewExec(env.execEnv())
 	lock := real.NewLock(filepath.Join(root, "lock"))
 	inv.deps = app.ReadDeps{
-		FS:      fsys.ReadOnly(),
-		Git:     real.NewReadExec(real.NewExec(env.execEnv()), app.GitObservations()),
-		Store:   state.New(root, fsys, lock, real.NewClock()),
-		Version: buildInfo().Version,
+		FS:        fsys.ReadOnly(),
+		Git:       real.NewReadExec(run, app.GitObservations()),
+		Store:     state.New(root, fsys, lock, real.NewClock()),
+		Observers: observers(providers(), fsys, run),
+		Version:   buildInfo().Version,
 	}
 	if inv.dir != "" {
 		inv.dir, err = resolveDir(inv.dir)

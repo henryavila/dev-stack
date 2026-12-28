@@ -17,7 +17,7 @@ import (
 // ProjectAdd registra o projeto da pasta dir, absoluta. Valida antes: projeto
 // inválido não é registrado.
 func ProjectAdd(ctx context.Context, d ReadDeps, dir string, emit func(domain.Event)) {
-	p, ok := loadProject(d, dir, emit)
+	p, ok := loadProject(d, CheckInput{Dir: dir}, emit)
 	if !ok {
 		return
 	}

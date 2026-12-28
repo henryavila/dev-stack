@@ -138,7 +138,8 @@ func TestBinarioUso(t *testing.T) {
 		{"project"}, {"project", "remove"}, {"project add"}, {"project", "add"}, {"project", "add", "a", "b"},
 		{"project", "add", ""}, {"project", "list", "x"}, {"project", "list", "--project", "x"},
 		{"validate", "--nada"}, {"validate", "x"}, {"validate", "--project"}, {"validate", "--project="},
-		{"validate", "-h"}, {"project", "add", "x", "--nada"},
+		{"check", "--profile"}, {"check", "--profile="}, {"check", "--profile", "--project", "x"}, {"check", "x"},
+		{"validate", "--profile", "dev"}, {"validate", "-h"}, {"project", "add", "x", "--nada"},
 	} {
 		for _, extra := range [][]string{nil, {"--json"}} {
 			all := append(append([]string{}, args...), extra...)
