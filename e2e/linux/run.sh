@@ -185,6 +185,33 @@ run_suite() { # <usuário> <ambiente>
   return 2
 }
 
+# Os lugares de onde o install baixa: o Ubuntu, o mise e o node. O do Ubuntu é o
+# arquivo que o apt lê: alguns espelhos recusam a listagem da pasta.
+network_up() {
+  local url codename
+  codename="$(podman exec "$name" sed -n 's/^VERSION_CODENAME=//p' /etc/os-release)" || return 1
+  for url in "http://archive.ubuntu.com/ubuntu/dists/$codename/InRelease" https://github.com/ https://nodejs.org/dist/; do
+    if ! podman exec "$name" curl -fsSL -o /dev/null --retry 3 --retry-all-errors \
+      --max-time 30 "$url" > /dev/null 2>&1; then
+      echo "e2e/linux: sem rede para $url" >&2
+      return 1
+    fi
+  done
+}
+
+# Os casos do dono baixam pacotes. Sem rede eles falhariam por fora do produto:
+# é 2, e não 1. A conferência se repete depois de uma falha, porque a rede pode
+# ter caído no meio.
+run_dono() {
+  local status=0
+  network_up || return 2
+  run_round dono container-dono || status=$?
+  if [[ "$status" -eq 1 ]] && ! network_up; then
+    return 2
+  fi
+  return "$status"
+}
+
 run_round() { # <usuário> <ambiente>
   prepare_user "$1" || return 2
   run_suite "$1" "$2"
@@ -203,7 +230,7 @@ main() {
   run_round devstack container || status=$?
   # A segunda roda mesmo se a primeira falhou.
   second=0
-  run_round dono container-dono || second=$?
+  run_dono || second=$?
   if ((second > status)); then
     status=$second
   fi
