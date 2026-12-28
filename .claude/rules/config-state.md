@@ -30,6 +30,7 @@ Vale ao mexer na leitura do `devstack.toml`, do catálogo e dos packs, na resolu
 | Recurso igual ao desejado sem journal é "adotado" e não sai sem flag e confirmação | [0008](../../docs/adr/0008-estado-do-host.md) |
 | Serviço único: interseção das faixas, versão gravada no lock do host, sem migrar dados | [0008](../../docs/adr/0008-estado-do-host.md) |
 | Escreva no estado só pela `Session`, que existe com a trava; `config` recebe bytes e não lê arquivo | [0026](../../docs/adr/0026-nucleo-do-m1.md) |
+| `devstack.lock` é TOML com `schema`, versão e SHA-256 por plataforma; quem baixa confere o hash a cada uso | [0030](../../docs/adr/0030-release-bootstrap-e-preflight.md) |
 
 ## Antes de mudar
 

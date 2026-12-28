@@ -17,6 +17,7 @@ M0 fechado na parte local em 2026-12-27, na branch `m0/decisoes`: o gate (`scrip
 | `.ai/memory/` | memória do projeto (índice `MEMORY.md` + tópicos) |
 | `.claude/rules/` | regras por caminho (`paths:`); poucas carregam sempre |
 | `docs/` | só leitura humana: `SPEC.md`, `adr/`, contratos, notas do Mac |
+| `bootstrap.sh`, `preflight/`, `windows/` | instalação: binário fixado, preflight de produção e WSL (ADR 0030) |
 
 ## HARD GATES
 
