@@ -42,3 +42,4 @@ Registro das decisões de arquitetura e de processo da devstack. Cada ADR vale s
 | [0027](0027-verificador-de-consumidor.md) | Verificador de consumidor | Proposto | `gate`, `testing` |
 | [0028](0028-plataforma-linux-e-providers-do-m1.md) | Plataforma `linux` e providers do M1 | Proposto | `providers`, `architecture`, `testing` |
 | [0040](0040-tetos-por-pacote-medidos.md) | Tetos por pacote medidos no M1 | Proposto | `architecture` |
+| [0041](0041-tetos-redistribuidos.md) | Tetos redistribuídos para a plataforma e o cofre | Proposto | `architecture` |
