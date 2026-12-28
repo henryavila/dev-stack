@@ -60,7 +60,7 @@ func mustLoad(t *testing.T, text string) config.Project {
 }
 
 func TestFiles(t *testing.T) {
-	want := []string{file, "mise.toml", ".tool-versions", ".nvmrc", "package.json"}
+	want := []string{file, "mise.toml", ".tool-versions", ".nvmrc", "package.json", lockFile}
 	if got := config.Files(); !slices.Equal(got, want) {
 		t.Fatalf("Files() = %q", got)
 	}
