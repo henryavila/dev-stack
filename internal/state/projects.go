@@ -11,8 +11,8 @@ import (
 
 const projectsFile = "projects.json"
 
-// ErrProjectID: o mesmo project.id em outra pasta que não é worktree do mesmo
-// repositório (D05-62).
+// ErrProjectID: o mesmo project.id em outra pasta que existe e não é worktree
+// do mesmo repositório (D05-62).
 var ErrProjectID = errors.New("project.id já registrado em outra pasta")
 
 // Project é um projeto registrado. A identidade é a pasta mais o ID, e cada
@@ -96,8 +96,8 @@ func (s *Store) writeProjects(all []Project) error {
 // register devolve a lista com p. Uma pasta tem um registro só: com id novo,
 // ou com outra pasta git comum, ele troca o que havia, no mesmo lugar; sem
 // pasta git comum, não apaga a que havia. Os outros registros do id cuja pasta
-// gone diz que sumiu saem; o que sobra tem de ser worktree de p. Falso sem
-// erro: nada mudou.
+// gone diz que sumiu saem; o que sobra tem de ser worktree de p ou ter uma
+// pasta git comum que também sumiu. Falso sem erro: nada mudou.
 func register(all []Project, p Project, gone func(string) bool) ([]Project, bool, error) {
 	at := slices.IndexFunc(all, func(old Project) bool { return old.Dir == p.Dir })
 	if at >= 0 && all[at].ID == p.ID && (p.CommonDir == "" || p.CommonDir == all[at].CommonDir) {
@@ -115,7 +115,9 @@ func register(all []Project, p Project, gone func(string) bool) ([]Project, bool
 				slot = len(out)
 			}
 			continue
-		case p.CommonDir == "" || old.CommonDir != p.CommonDir:
+		// A pasta git que não existe mais é a de um principal movido: o
+		// registro fica, e se atualiza quando for registrado de novo.
+		case (p.CommonDir == "" || old.CommonDir != p.CommonDir) && (old.CommonDir == "" || !gone(old.CommonDir)):
 			return nil, false, fmt.Errorf("%w: %s está em %s", ErrProjectID, p.ID, old.Dir)
 		default:
 			left = true

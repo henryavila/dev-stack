@@ -242,7 +242,7 @@ var ErrProjectID = errors.New("project.id já registrado em outra pasta")
 - **Retomada,** ao abrir a `Session`, antes de devolver: `create` com `Begin` e sem `Done` vira "criado"; `start` e `rewrite` sem `Done` mantêm a origem que havia ou, sem nenhuma, "adotado".
 - **`Done` com erro** num `create` conta como interrompido: pode ter criado parte. Com `host.ErrNoRoot` o comando não rodou, e a origem fica como era antes do `Begin` (`TestDoneSemRoot`).
 - **Poda:** `Finish` deixa só as entradas da operação atual e as incompletas.
-- **`project add`:** o mesmo ID em outra pasta que existe só passa se o `CommonDir` for igual e não vazio. Os registros do ID cuja pasta não existe mais saem, e os recursos e as origens do projeto continuam (`TestAddProjectPastaQueSumiu`). Só o "não existe" conta: sem permissão, outro erro ou link pendente mantêm o registro. Repetir a mesma pasta com o mesmo ID não muda nada, salvo uma pasta git comum nova, que atualiza o registro. Na união, vale o primeiro registro de cada ID cuja pasta existe: a segunda worktree só tem efeito próprio com os workers, no M3.
+- **`project add`:** o mesmo ID em outra pasta que existe só passa se o `CommonDir` for igual e não vazio, ou se a pasta git comum do registro antigo não existe mais (principal movido): ele fica como está e se atualiza quando for registrado de novo (`TestBinarioRepoMovido`). Os registros do ID cuja pasta não existe mais saem, e os recursos e as origens do projeto continuam (`TestAddProjectPastaQueSumiu`). Só o "não existe" conta: sem permissão, outro erro ou link pendente mantêm o registro. Repetir a mesma pasta com o mesmo ID não muda nada, salvo uma pasta git comum nova, que atualiza o registro. Na união, vale o primeiro registro de cada ID cuja pasta existe: a segunda worktree só tem efeito próprio com os workers, no M3.
 
 ### 7. `internal/app`
 
@@ -296,7 +296,7 @@ A observação que decide é feita uma a uma, e não só no começo, porque apli
 - Uma tabela não exportada descreve cada comando (nome, flags, uma linha de ajuda); o `usage` e o texto versionado `docs/cli.md` saem dela, e um teste com `-update` compara.
 - O `cmd` lê `PATH`, `HOME`, `XDG_STATE_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME`, `USER` e `LANG`, e os passa por construtor. O ambiente base do `Exec` leva só esses, mais `LC_ALL=C.UTF-8`.
 - O `PATH` desse ambiente começa por `<Data>/bin`, e o que o devstack instala vence o do sistema (`TestAmbienteDosProcessos`). `<Data>` é `$XDG_DATA_HOME/devstack` ou, sem caminho absoluto ali, `$HOME/.local/share/devstack`.
-- **Sinal:** o primeiro SIGTERM, SIGINT ou SIGHUP cancela o contexto; sinal que o pai mandou ignorar continua ignorado. No comando que só lê, o segundo sinal encerra o devstack na hora. No `install`, não: ele avisa que espera a ação em andamento terminar (`TestInstallSinal`, `TestInstallInterrompidoNoApply`).
+- **Sinal:** o primeiro SIGTERM, SIGINT ou SIGHUP cancela o contexto; o SIGINT e o SIGHUP que o pai mandou ignorar continuam ignorados, e o SIGTERM sempre cancela. No comando que só lê, o segundo sinal encerra o devstack na hora. No `install`, não: ele avisa que espera a ação em andamento terminar (`TestInstallSinal`, `TestInstallInterrompidoNoApply`).
 
 ### 9. `internal/testkit`
 

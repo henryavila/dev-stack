@@ -5,6 +5,7 @@ import (
 	"context"
 	"flag"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -129,6 +130,57 @@ func TestBinarioWorktree(t *testing.T) {
 	}
 	if code, out, _ := s.run(t, "", "project", "add", other); code != 1 || !strings.Contains(out, "já registrado") {
 		t.Errorf("add de outra pasta: %d %q", code, out)
+	}
+}
+
+// Movido o repositório principal, cada registro vivo guarda a pasta git antiga,
+// que não existe mais e não barra os outros: registrar de novo, em qualquer
+// ordem, conserta, e o estado do meio é lido.
+func TestBinarioRepoMovido(t *testing.T) {
+	for _, order := range [][]string{
+		{"n", "w1", "w2"}, {"n", "w2", "w1"}, {"w1", "n", "w2"},
+		{"w1", "w2", "n"}, {"w2", "n", "w1"}, {"w2", "w1", "n"},
+	} {
+		t.Run(strings.Join(order, "_"), func(t *testing.T) {
+			s := newSandbox(t)
+			at := func(name string) string { return filepath.Join(s.root, name) }
+			main := s.project(t, "m", goodTOML)
+			s.git(t, main, "init", "-q")
+			s.git(t, main, "add", "-A")
+			s.git(t, main, "commit", "-qm", "x")
+			s.git(t, main, "worktree", "add", "-q", at("w1"))
+			s.git(t, main, "worktree", "add", "-q", at("w2"))
+			add := func(name string) {
+				t.Helper()
+				if code, out, errb := s.run(t, "", "project", "add", at(name)); code != 0 {
+					t.Fatalf("add %s: %d %s%s", name, code, out, errb)
+				}
+			}
+			for _, name := range []string{"m", "w1", "w2"} {
+				add(name)
+			}
+			if err := os.Rename(main, at("n")); err != nil {
+				t.Fatal(err)
+			}
+			s.git(t, at("n"), "worktree", "repair")
+			var listed string
+			for _, name := range order {
+				add(name)
+				code, out, _ := s.run(t, "", "project", "list", "--json")
+				if code != 0 {
+					t.Fatalf("list depois de %s: %d %s", name, code, out)
+				}
+				listed = out
+			}
+			got := map[string]string{}
+			for _, it := range envelope(t, listed).Items {
+				got[it.Data["dir"]] = it.Data["common_dir"]
+			}
+			git := filepath.Join(at("n"), ".git")
+			if want := map[string]string{at("n"): git, at("w1"): git, at("w2"): git}; !maps.Equal(got, want) {
+				t.Errorf("registro = %v, quero %v", got, want)
+			}
+		})
 	}
 }
 

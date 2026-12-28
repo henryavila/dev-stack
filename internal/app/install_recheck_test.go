@@ -126,6 +126,15 @@ func TestInstallWorktreeQueSumiu(t *testing.T) {
 	if strings.Contains(got[0].Detail, "pulado") || got[0].Hint == "" {
 		t.Errorf("item = %+v", got[0])
 	}
+
+	// A pasta de outro id, mais adiante, não substitui a que sumiu.
+	w = newWorld(t, map[string]string{mainFile: threeTOML})
+	w.register("fixture-b", "/sumiu")
+	w.register("fixture-a", dir)
+	got = w.install(context.Background(), newMachine(), w.disk)
+	if got[0].ID != "project/fixture-b" || !strings.Contains(got[0].Detail, "o projeto foi pulado") {
+		t.Errorf("item = %+v, quer o projeto pulado", got[0])
+	}
 }
 
 // A pasta que não existe mais é pulada com aviso; a que existe e não dá para
