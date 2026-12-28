@@ -34,7 +34,8 @@ func runProc(ctx context.Context, cmd *exec.Cmd, limit time.Duration, hold bool)
 	return defaultPlan().run(ctx, cmd, limit, hold)
 }
 
-// run roda cmd em grupo próprio e devolve o código de saída. Só esta goroutine
+// run roda cmd em grupo próprio, que o Ctrl+C do terminal não alcança, e devolve o
+// código de saída. Com hold, a chamada de root, nenhum sinal sai. Só esta goroutine
 // manda sinal e recolhe o processo, nesta ordem: até o cmd.Wait, o líder, mesmo
 // morto, segura o pid, e o sinal não alcança um grupo alheio.
 func (k killPlan) run(ctx context.Context, cmd *exec.Cmd, limit time.Duration, hold bool) (int, error) {
@@ -67,40 +68,40 @@ func (k killPlan) run(ctx context.Context, cmd *exec.Cmd, limit time.Duration, h
 	if cause == nil {
 		cause = host.ErrLimit
 	}
-	wait := k.wait
 	if hold {
-		// O processo de root não recebe o sinal. Voltar antes do fim dele
-		// soltaria a trava com o comando ainda mudando o host.
-		wait = max(wait, time.Until(ceiling)-k.grace)
+		// O sudo aceita o sinal da pessoa, e o SIGKILL o mata com o comando de root
+		// ainda vivo: o run voltaria, e a trava seria solta com ele mudando o host.
+		// O comando acaba sozinho, ou pelo timeout, que roda como root.
+		return 0, settle(cmd, exited, time.Until(ceiling), cause)
 	}
-	return 0, k.stop(cmd, exited, wait, cause)
-}
-
-// stop encerra o grupo de cmd e devolve cause. Espera o grace inteiro também
-// quando o líder já morreu: um neto pode estar terminando, e o líder ainda não
-// recolhido não deixa ver se o grupo esvaziou.
-func (k killPlan) stop(cmd *exec.Cmd, exited <-chan struct{}, wait time.Duration, cause error) error {
-	pid := cmd.Process.Pid
+	// O grace corre inteiro também quando o líder já morreu: um neto pode estar
+	// terminando, e o líder ainda não recolhido não deixa ver se o grupo esvaziou.
 	k.signalGroup(pid, syscall.SIGTERM)
 	time.Sleep(k.grace)
 	k.signalGroup(pid, syscall.SIGKILL)
+	return 0, settle(cmd, exited, k.wait, cause)
+}
+
+// settle espera cmd acabar, até wait, e devolve cause; com o pid, se ele não
+// acabou.
+func settle(cmd *exec.Cmd, exited <-chan struct{}, wait time.Duration, cause error) error {
 	select {
 	case <-exited:
 		_, _ = reap(cmd)
 		return cause
 	case <-time.After(wait):
-		// O kernel recusou o sinal (processo de root) ou o processo está preso
-		// nele. Quem chamou não fica preso junto; o processo é recolhido depois.
+		// O comando de root passou do teto, ou o processo está preso no kernel.
+		// Quem chamou não fica preso junto; o processo é recolhido depois.
 		go func() {
 			<-exited
 			_, _ = reap(cmd)
 		}()
-		return fmt.Errorf("%w: o processo %d não encerrou", cause, pid)
+		return fmt.Errorf("%w: o processo %d não encerrou", cause, cmd.Process.Pid)
 	}
 }
 
 // signalGroup manda sig ao grupo que pid lidera. O erro não muda o que fazer:
-// quem confere o fim é o stop.
+// quem confere o fim é o settle.
 func (k killPlan) signalGroup(pid int, sig syscall.Signal) {
 	if target, ok := groupTarget(pid); ok {
 		_ = k.kill(target, sig)
