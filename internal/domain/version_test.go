@@ -110,6 +110,8 @@ func TestParseRangeErro(t *testing.T) {
 		{">=22,", pin},
 		{">=23 <22", pin},
 		{">=22 <22.0", pin},
+		{"<0", pin},
+		{"<0.0", pin},
 		{"999999999", pin},
 		{"^999999999", pin},
 	}
@@ -139,6 +141,15 @@ func TestParseVersion(t *testing.T) {
 	for _, s := range bad {
 		if v, err := domain.ParseVersion(s); err == nil {
 			t.Errorf("ParseVersion(%q) = %q, quer erro", s, v)
+		}
+	}
+}
+
+// O zero à esquerda é decimal, e não octal.
+func TestParseVersionZeroAEsquerda(t *testing.T) {
+	for in, want := range map[string]string{"08": "8", "8.03": "8.3", "010": "10"} {
+		if got := mustVersion(t, in).String(); got != want {
+			t.Errorf("ParseVersion(%q) = %q, quer %q", in, got, want)
 		}
 	}
 }
@@ -207,7 +218,7 @@ func TestNewRange(t *testing.T) {
 		}
 	}
 	bad := []struct{ min, below string }{
-		{"9", "7"}, {"8", "8"}, {"8", "8.0"}, {"v8", ""}, {"", "x"}, {"^8", ""},
+		{"9", "7"}, {"8", "8"}, {"8", "8.0"}, {"", "0"}, {"", "0.0"}, {"v8", ""}, {"", "x"}, {"^8", ""},
 	}
 	for _, c := range bad {
 		if r, err := domain.NewRange(c.min, c.below); err == nil {
