@@ -7,7 +7,7 @@ Registro das decisões de arquitetura e de processo da devstack. Cada ADR vale s
 - **Status:** `Proposto` pode ser editado; `Aceito` é imutável. Uma decisão nova sobre o mesmo assunto ganha um ADR novo, que diz qual substitui (`.claude/rules/keeping-rules-current.md`).
 - **Aceite:** só o operador aceita, trocando o status na mesma mudança que resolve os itens "Em aberto" do ADR.
 - **Regra por caminho:** cada ADR tem pelo menos uma regra em `.claude/rules/` que aponta para ele e carrega quando o agente mexe no código afetado.
-- **Numeração:** os números 0001 a 0013 são os que o escopo cita ("ADR 3", "ADR 10"); 0014 a 0021 registram o gate e a governança que já existiam; 0022 é a tabela de decisões por padrão; 0023 e 0024 são do D06 (as assinaturas Go e o analisador próprio do gate); 0025 é o harness do e2e.
+- **Numeração:** os números 0001 a 0013 são os que o escopo cita ("ADR 3", "ADR 10"); 0014 a 0021 registram o gate e a governança que já existiam; 0022 é a tabela de decisões por padrão; 0023 e 0024 são do D06 (as assinaturas Go e o analisador próprio do gate); 0025 é o harness do e2e; 0026 a 0039 são os desenhos das entregas do M1 ao M6; de 0040 em diante, por ordem de criação.
 
 ## Índice
 
@@ -41,3 +41,4 @@ Registro das decisões de arquitetura e de processo da devstack. Cada ADR vale s
 | [0026](0026-nucleo-do-m1.md) | Núcleo do M1 | Proposto | `architecture`, `config-state`, `testing` |
 | [0027](0027-verificador-de-consumidor.md) | Verificador de consumidor | Proposto | `gate`, `testing` |
 | [0028](0028-plataforma-linux-e-providers-do-m1.md) | Plataforma `linux` e providers do M1 | Proposto | `providers`, `architecture`, `testing` |
+| [0040](0040-tetos-por-pacote-medidos.md) | Tetos por pacote medidos no M1 | Proposto | `architecture` |

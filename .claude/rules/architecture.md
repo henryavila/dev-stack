@@ -15,7 +15,7 @@ Vale ao criar ou mudar qualquer código Go de `internal/` ou `cmd/`.
 | Deixe units do systemd, launchd e caminhos do sistema fora do modelo | [0001](../../docs/adr/0001-modelo-de-recursos-e-providers.md) |
 | Importe só o que a tabela permite; pacote novo, de topo ou subpacote de `internal/`, pede ADR e uma linha em `scripts/gate-packages.txt`; cada linha é um pacote exato; o gate recusa todo outro pacote com pasta no repositório que o `go list` alcança (inclusive `testdata/` e módulo aninhado por `replace`) e o symlink sob `internal/` ou `cmd/`; `GOROOT` ou `GOMODCACHE` sobre arquivo rastreado e `realpath` que falha dão 2 | [0002](../../docs/adr/0002-dependencias-nucleo-e-teto-por-pacote.md) |
 | Não importe `host/real` fora de `cmd/devstack` nem `testkit` fora de `_test.go` | [0002](../../docs/adr/0002-dependencias-nucleo-e-teto-por-pacote.md) |
-| Respeite o teto de 15.000 linhas do núcleo | [0002](../../docs/adr/0002-dependencias-nucleo-e-teto-por-pacote.md) |
+| Respeite o teto de 15.000 linhas do núcleo e o de cada pacote (`scripts/limits/ceilings.tsv`) | [0002](../../docs/adr/0002-dependencias-nucleo-e-teto-por-pacote.md), [0040](../../docs/adr/0040-tetos-por-pacote-medidos.md) |
 | Não crie variável de pacote mutável; leia ambiente só em `cmd` e `config` (AP-2) | [0002](../../docs/adr/0002-dependencias-nucleo-e-teto-por-pacote.md) |
 | Defina vocabulários como tipos em `domain`; não compare literal (AP-5) | [0002](../../docs/adr/0002-dependencias-nucleo-e-teto-por-pacote.md) |
 | Gere schema, help e tabelas do código; nunca edite à mão | [0002](../../docs/adr/0002-dependencias-nucleo-e-teto-por-pacote.md) |
