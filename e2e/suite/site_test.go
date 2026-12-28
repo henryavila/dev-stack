@@ -3,6 +3,7 @@
 package suite
 
 import (
+	"net"
 	"os"
 	"slices"
 	"strings"
@@ -85,21 +86,47 @@ func checkRedirect(t *testing.T) {
 	}
 }
 
-// checkListen confere que a 443 é só desta máquina. A 80 é do site padrão do
-// Ubuntu, que escuta em todos os endereços: o nginx não abre outra ao lado.
+// checkListen confere que o site escuta em todos os endereços, para os sites da
+// pessoa continuarem valendo (ADR 0028, item 3), e que, por um endereço que não é
+// o 127.0.0.1, como o pedido da rede, ele não entrega nada do projeto.
 func checkListen(t *testing.T) {
 	t.Helper()
-	out := must(t, "ss", "-Hltn", "sport", "=", ":443", "or", "sport", "=", ":80")
-	t.Logf("escutas da 80 e da 443:\n%s", out)
-	var tls []string
-	for line := range strings.Lines(out) {
-		if f := strings.Fields(line); len(f) > 3 && strings.HasSuffix(f[3], ":443") {
-			tls = append(tls, f[3])
+	for _, port := range []string{"443", "80"} {
+		out := must(t, "ss", "-Hltn4", "sport", "=", ":"+port)
+		var got []string
+		for line := range strings.Lines(out) {
+			if f := strings.Fields(line); len(f) > 3 {
+				got = append(got, f[3])
+			}
+		}
+		if want := []string{"0.0.0.0:" + port}; !slices.Equal(got, want) {
+			t.Errorf("em IPv4, a %s escuta em %q, quer %q", port, got, want)
 		}
 	}
-	if !slices.Equal(tls, []string{"127.0.0.1:443"}) {
-		t.Errorf("a 443 escuta em %q, quer só 127.0.0.1:443", tls)
+	ip := machineIP(t)
+	for _, c := range []struct{ scheme, port, code string }{{"https", "443", "403"}, {"http", "80", "301"}} {
+		out := curl(t, "%{http_code} %{remote_ip}", c.scheme+"://"+siteName+"/", "--resolve", siteName+":"+c.port+":"+ip)
+		if !strings.HasSuffix(out, "\n"+c.code+" "+ip) || strings.Contains(out, siteText) {
+			t.Errorf("%s por %s respondeu:\n%s\nquer %s, sem o conteúdo do projeto", c.scheme, ip, out, c.code)
+		}
 	}
+}
+
+// machineIP é o endereço IPv4 da máquina na rede. O pedido a ele sai dele mesmo,
+// e não do 127.0.0.1.
+func machineIP(t *testing.T) string {
+	t.Helper()
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range addrs {
+		if n, ok := a.(*net.IPNet); ok && n.IP.To4() != nil && n.IP.IsGlobalUnicast() {
+			return n.IP.String()
+		}
+	}
+	t.Fatalf("a máquina não tem endereço IPv4 fora do 127.0.0.1: %v", addrs)
+	return ""
 }
 
 // checkHostsOutside confere que só o bloco do devstack entrou no /etc/hosts.
@@ -130,6 +157,26 @@ func caseOtherSites(t *testing.T, env suiteEnv) {
 	}
 	if out := curl(t, "%{http_code}", "http://localhost/", "-4"); !strings.HasSuffix(out, "\n200") {
 		t.Errorf("o site padrão do nginx respondeu:\n%s\nquer a página dele", out)
+	}
+	checkRedirect(t)
+	checkSiteUp(t)
+}
+
+// caseDefaultServer tira o site padrão do Ubuntu, que é o único default_server:
+// o da pessoa tem de responder por IP e por localhost, com o do devstack ao lado.
+// O padrão volta no fim: a máquina fica com a fixture instalada.
+func caseDefaultServer(t *testing.T, env suiteEnv) {
+	t.Helper()
+	ready(t, env)
+	const personal, stock, aside = "/etc/nginx/sites-enabled/meu-site", "/etc/nginx/sites-enabled/default", "/root/e2e-default"
+	sudoLater(t, "sh", "-c", "rm -f "+personal+" && mv "+aside+" "+stock+" && systemctl restart nginx")
+	sudo(t, "mv", stock, aside)
+	appendRoot(t, personal, `server { listen 80; server_name pessoal.localhost; return 200 "da pessoa"; }`)
+	sudo(t, "systemctl", "restart", "nginx")
+	for _, url := range []string{"http://127.0.0.1/", "http://localhost/"} {
+		if out := curl(t, "%{http_code}", url, "-4"); out != "da pessoa\n200" {
+			t.Errorf("%s respondeu:\n%s\nquer o site da pessoa", url, out)
+		}
 	}
 	checkRedirect(t)
 	checkSiteUp(t)

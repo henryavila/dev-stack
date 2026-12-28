@@ -120,7 +120,7 @@ Primeiro commit da `m1/d13`: este ADR, a linha no índice, e as regras `provider
 
 ## Como é verificado
 
-Contrato fake × real por provider no container; casos `site_com_cadeado`, `redis_responde`, `check_nao_muda_o_host` (A11 parte 1), `install_interrompido` (A18), `porta_443_ocupada`, `mise_num_shell_novo`.
+Contrato fake × real por provider no container; casos `site_com_cadeado`, `redis_responde`, `check_nao_muda_o_host` (A11 parte 1), `install_interrompido` (A18), `porta_443_ocupada`, `mise_num_shell_novo`, `cache_do_mise`, `servidor_padrao` e `reload_recusado`.
 
 ## Consequências
 

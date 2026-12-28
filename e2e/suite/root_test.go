@@ -25,8 +25,9 @@ func caseRootCancel(t *testing.T, _ suiteEnv) {
 	t.Run("comando_que_acaba", func(t *testing.T) {
 		checkCancelledRoot(t, "8.64217", "exec sleep 8.64217")
 	})
-	// Os dois duram mais do que os 5 s que o Run dá ao grupo antes do SIGKILL. O
-	// neto é o papel do dpkg debaixo do apt-get.
+	// Com root, o Run não manda sinal e espera o comando acabar. Os dois duram mais
+	// do que os 5 s entre os sinais da chamada comum: se eles voltassem a sair, o
+	// sudo morreria antes do comando. O neto é o papel do dpkg debaixo do apt-get.
 	t.Run("filho_que_ignora_o_sigterm", func(t *testing.T) {
 		checkCancelledRoot(t, "12.64218", `trap "" TERM; exec sleep 12.64218`)
 	})

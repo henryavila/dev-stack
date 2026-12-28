@@ -154,8 +154,8 @@ func caseCutApt(t *testing.T, env suiteEnv) {
 	t.Helper()
 	unpacking := func() bool { return running("--unpack") }
 	working := func() bool { return running("apt-get") || running("--unpack") || running("--configure") }
-	// O redis é pequeno: com esta pausa em cada chamada, o dpkg dura mais do que
-	// os 5 s entre os dois sinais de um cancelamento, como num pacote grande.
+	// O redis é pequeno: com esta pausa em cada chamada, o dpkg ainda trabalha bem
+	// depois do sinal, como num pacote grande.
 	const slow = "/etc/dpkg/dpkg.cfg.d/e2e-lento"
 	sudoLater(t, "rm", "-f", slow)
 	prepare := func() {

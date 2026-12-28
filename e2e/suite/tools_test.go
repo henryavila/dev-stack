@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/henryavila/dev-stack/internal/domain"
 )
 
 // caseRedis não muda nada: a máquina fica com a fixture instalada.
@@ -93,4 +95,50 @@ func newShell(t *testing.T, dir, command string) string {
 	}
 	lines := strings.Split(strings.TrimSpace(out), "\n")
 	return lines[len(lines)-1]
+}
+
+// caseMiseCache apaga o arquivo em que o mise guarda a versão nova dele, e o check
+// não o refaz. Antes, a mesma chamada sem a variável que o desliga tem de o
+// criar: sem isso, o caso não provaria nada. A máquina fica com a fixture
+// instalada.
+func caseMiseCache(t *testing.T, env suiteEnv) {
+	t.Helper()
+	ready(t, env)
+	root := filepath.Join(dataDir(), "mise")
+	dropMiseVersion(t, root)
+	must(t, "env", "-u", "CI", "MISE_DATA_DIR="+root, "MISE_CACHE_DIR="+root+"/cache", "MISE_STATE_DIR="+root+"/state",
+		"MISE_CONFIG_DIR="+root+"/config", "MISE_NO_CONFIG=1", "MISE_YES=1", "MISE_OFFLINE=1", "MISE_AUTO_INSTALL=0",
+		"MISE_CACHE_PRUNE_AGE=0s", filepath.Join(dataDir(), "bin", "mise"), "--version")
+	if len(miseVersion(t, root)) == 0 {
+		t.Fatal("sem a variável, o mise não gravou o arquivo; não prova nada")
+	}
+	dropMiseVersion(t, root)
+
+	before := portrait(t)
+	if r := devstack(t, env, "check", "--project", fixtureDir()); r.code != int(domain.ExitOK) {
+		t.Fatalf("check com tudo instalado: código %d\n%s", r.code, r.raw)
+	}
+	mustBeSame(t, "check sem a versão nova do mise no cache", before, portrait(t))
+	if got := miseVersion(t, root); len(got) != 0 {
+		t.Errorf("o check gravou %q", got)
+	}
+}
+
+// miseVersion são os arquivos da versão nova no cache do mise do devstack.
+func miseVersion(t *testing.T, root string) []string {
+	t.Helper()
+	names, err := filepath.Glob(filepath.Join(root, "cache", "latest-version*"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return names
+}
+
+func dropMiseVersion(t *testing.T, root string) {
+	t.Helper()
+	for _, name := range miseVersion(t, root) {
+		if err := os.Remove(name); err != nil {
+			t.Fatal(err)
+		}
+	}
 }

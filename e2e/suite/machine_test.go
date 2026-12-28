@@ -19,7 +19,7 @@ import (
 const (
 	siteName = "fixture-a.test"
 	siteText = "<p>fixture-a</p>"
-	siteConf = "/etc/nginx/sites-enabled/devstack-" + siteName + ".conf"
+	siteConf = "/etc/nginx/sites-enabled/zz-devstack-" + siteName + ".conf"
 	siteKey  = "/etc/devstack/sites/" + siteName + ".key"
 	siteCert = "/etc/devstack/sites/" + siteName + ".crt"
 	caBundle = "/etc/ssl/certs/ca-certificates.crt"

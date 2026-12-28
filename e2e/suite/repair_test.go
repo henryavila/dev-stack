@@ -96,6 +96,34 @@ func caseNginxRefuses(t *testing.T, env suiteEnv) {
 	mustSettled(t, env)
 }
 
+// caseReloadRefused prende a 127.0.0.1:443 num site da pessoa: no reload, o nginx
+// que está no ar não consegue abrir a 0.0.0.0:443 do devstack, e o systemctl diz
+// que deu certo. O install tem de falhar, também na segunda vez, e passar depois
+// do restart que ele pede. A máquina fica com a fixture instalada.
+func caseReloadRefused(t *testing.T, env suiteEnv) {
+	t.Helper()
+	ready(t, env)
+	const personal, pair = "/etc/nginx/conf.d/e2e-preso.conf", "/etc/nginx/e2e-preso"
+	sudoLater(t, "sh", "-c", "rm -f "+personal+" "+pair+".crt "+pair+".key && systemctl restart nginx")
+	sudo(t, "cp", siteCert, pair+".crt")
+	sudo(t, "cp", siteKey, pair+".key")
+	sudo(t, "rm", siteConf)
+	appendRoot(t, personal, "server { listen 127.0.0.1:443 ssl; server_name preso.localhost; ssl_certificate "+
+		pair+".crt; ssl_certificate_key "+pair+".key; return 200 preso; }")
+	sudo(t, "systemctl", "restart", "nginx")
+
+	for _, when := range []string{"primeira vez", "de novo, sem o restart"} {
+		detail := devstack(t, env, "install").mustFail(t, "install com a 443 presa, "+when, siteRef)
+		if !strings.Contains(detail, "não passou para a configuração nova") || !strings.Contains(detail, "systemctl restart nginx") {
+			t.Errorf("%s: a falha não diz o que houve nem o que fazer: %s", when, detail)
+		}
+	}
+	sudo(t, "systemctl", "restart", "nginx")
+	mustInstall(t, env, "depois do restart")
+	checkSiteUp(t)
+	mustSettled(t, env)
+}
+
 // caseHomeShut fecha a pasta pessoal como a pessoa faria. O chmod corta a
 // máscara da ACL: a entrada do servidor web continua escrita e deixa de valer. O
 // install a reabre, e a máquina fica com a fixture instalada.
