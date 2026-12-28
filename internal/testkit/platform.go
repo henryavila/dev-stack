@@ -31,6 +31,7 @@ type Platform struct {
 	candidates map[string]string // id do serviço -> versão no repositório; "" é nenhuma
 	fail       map[string]failure
 	calls      []string // métodos chamados, para o harness
+	refreshes  int      // chamadas ao RefreshPackages
 }
 
 var _ host.Platform = (*Platform)(nil)
@@ -108,6 +109,35 @@ func (p *Platform) Package(ctx context.Context, name string) (host.PackageState,
 	return host.PackageState{Installed: ok, Version: version}, nil
 }
 
+// StaleLists deixa vazias as listas de pacotes, como num sistema novo: nenhum
+// serviço tem candidata até o RefreshPackages ou uma instalação. Num Case do
+// harness, o Prepare a chama: rw.Platform.(*Platform).
+func (p *Platform) StaleLists() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.state.stale = true
+}
+
+// Refreshes conta as chamadas ao RefreshPackages, menos as canceladas.
+func (p *Platform) Refreshes() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.refreshes
+}
+
+func (p *Platform) RefreshPackages(ctx context.Context) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if ctx.Err() == nil {
+		p.refreshes++
+	}
+	if err := p.begin(ctx, "RefreshPackages"); err != nil {
+		return err
+	}
+	p.state.stale = false
+	return nil
+}
+
 func (p *Platform) InstallPackage(ctx context.Context, name string) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -123,6 +153,7 @@ func (p *Platform) install(name string) error {
 	if _, ok := p.state.packages[name]; ok {
 		return nil
 	}
+	p.state.stale = false // o real atualiza as listas antes
 	version := "1.0"
 	for id, known := range knownServices() {
 		if known.pkg != name {
@@ -154,6 +185,9 @@ func (p *Platform) Service(ctx context.Context, id string) (host.ServiceState, e
 		return host.ServiceState{}, err
 	}
 	version, ok := p.state.packages[known.pkg]
+	if !ok && p.state.stale {
+		return host.ServiceState{}, nil
+	}
 	if !ok {
 		return host.ServiceState{Candidate: p.candidates[id]}, nil
 	}

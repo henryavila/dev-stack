@@ -21,6 +21,11 @@ func samples() map[domain.ResourceKind]testkit.Case {
 			Sample: domain.Resource{Kind: domain.KindService, ID: "redis", Spec: map[string]string{
 				domain.SpecMin: "8", domain.SpecBelow: "9", domain.SpecRun: "started",
 			}},
+			// O sistema novo, em que a candidata só aparece com as listas atualizadas.
+			Prepare: func(_ context.Context, rw host.Ports) error {
+				rw.Platform.(*testkit.Platform).StaleLists()
+				return nil
+			},
 			Repairs: []testkit.Repair{{
 				Effect: domain.EffectStart,
 				Break:  func(ctx context.Context, rw host.Ports) error { return rw.Platform.RemoveService(ctx, "redis") },

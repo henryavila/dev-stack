@@ -5,7 +5,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -19,40 +18,6 @@ import (
 )
 
 const needsTOML = "schema = 1\napt = [\"acl\"]\n[project]\nid = \"fixture-a\"\n[profiles.dev]\napt = [\"zip\"]\n"
-
-// Sem adaptador de plataforma, o que o projeto pede sai "não verificado", nunca ok.
-func TestBinarioCheck(t *testing.T) {
-	s := newSandbox(t)
-	s.project(t, "p", needsTOML)
-	s.project(t, "nada", goodTOML)
-	cases := []struct {
-		args []string
-		code int
-		ids  []string
-		last domain.ItemState
-	}{
-		{[]string{"--project", "p"}, 2, []string{"package/acl"}, domain.ItemUnverified},
-		{[]string{"--project", "p", "--profile", "dev"}, 2, []string{"package/acl", "package/zip"}, domain.ItemUnverified},
-		{[]string{"--project", "p", "--profile", "outro"}, 1, []string{"validate:.devstack/devstack.toml"}, domain.ItemFail},
-		{[]string{"--project", "nada"}, 0, []string{"check"}, domain.ItemSkip},
-	}
-	for _, c := range cases {
-		code, out, errb := s.run(t, "", append([]string{"check", "--json"}, c.args...)...)
-		env := envelope(t, out)
-		var ids []string
-		for _, it := range env.Items {
-			ids = append(ids, it.ID)
-		}
-		if code != c.code || env.Command != "check" || errb != "" ||
-			strings.Join(ids, " ") != strings.Join(c.ids, " ") || env.Items[len(ids)-1].State != c.last {
-			t.Errorf("%q: %d %s %s", c.args, code, out, errb)
-		}
-		if c.code == 2 && env.Items[0].Detail != domain.ErrUnsupportedPlatform.Error() {
-			t.Errorf("%q: detail = %q", c.args, env.Items[0].Detail)
-		}
-	}
-	noState(t, s)
-}
 
 // echoObserver roda um comando pela porta que recebeu.
 type echoObserver struct {
@@ -114,12 +79,10 @@ func TestObservers(t *testing.T) {
 	}
 }
 
-// Sem adaptador, o provider de plataforma não é montado e responde "não
-// suportada"; com um, recebe a Platform dele, que observa com a própria
+// O provider recebe a Platform do adaptador, que observa com a própria
 // declaração.
 func TestAdaptador(t *testing.T) {
 	ctx, run := context.Background(), real.NewExec([]string{"PATH=" + os.Getenv("PATH")})
-	var observed domain.State
 	var adapterExec host.ReadExec
 	fake := testkit.NewPlatform(domain.PlatformLinux)
 	ad := &adapter{
@@ -131,19 +94,11 @@ func TestAdaptador(t *testing.T) {
 		write: func(host.Ports) host.Platform { return fake },
 	}
 	pkgOnly := []factory{providers()[0]}
-	none := observers(pkgOnly, host.ReadPorts{}, run, nil)[domain.KindPackage]
-	if _, err := none.Observe(ctx, domain.Resource{ID: "acl"}); !errors.Is(err, domain.ErrUnsupportedPlatform) {
-		t.Errorf("Observe sem adaptador: %v", err)
-	}
-	err := appliers(pkgOnly, host.Ports{}, nil)[domain.KindPackage].Apply(ctx, domain.Action{Effect: domain.EffectCreate})
-	if !errors.Is(err, domain.ErrUnsupportedPlatform) {
-		t.Errorf("Apply sem adaptador: %v", err)
-	}
 	act := domain.Action{Effect: domain.EffectCreate, Resource: domain.Resource{Kind: domain.KindPackage, ID: "acl"}}
 	if err := appliers(pkgOnly, host.Ports{}, ad)[domain.KindPackage].Apply(ctx, act); err != nil {
 		t.Fatal(err)
 	}
-	observed, err = observers(pkgOnly, host.ReadPorts{}, run, ad)[domain.KindPackage].Observe(ctx, act.Resource)
+	observed, err := observers(pkgOnly, host.ReadPorts{}, run, ad)[domain.KindPackage].Observe(ctx, act.Resource)
 	if err != nil || !observed.Exists {
 		t.Errorf("com adaptador: %+v %v", observed, err)
 	}

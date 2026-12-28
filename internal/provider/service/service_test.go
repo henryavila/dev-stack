@@ -125,6 +125,75 @@ type fixed struct {
 
 func (f fixed) Service(context.Context, string) (host.ServiceState, error) { return f.state, nil }
 
+func (f fixed) RefreshPackages(context.Context) error { return nil }
+
+// renewed é o host em que as listas novas trazem outra candidata.
+type renewed struct {
+	host.Platform
+	candidate, fresh string
+	installed        bool
+}
+
+func (r *renewed) Service(context.Context, string) (host.ServiceState, error) {
+	return host.ServiceState{Candidate: r.candidate}, nil
+}
+
+func (r *renewed) RefreshPackages(context.Context) error {
+	r.candidate = r.fresh
+	return nil
+}
+
+func (r *renewed) InstallService(context.Context, string) error {
+	r.installed = true
+	return nil
+}
+
+// Quem decide é a candidata das listas novas, não a que estava no host.
+func TestServicoListasNovas(t *testing.T) {
+	for _, c := range []struct {
+		name, before, after, refusal string
+	}{
+		{"vazia e depois na faixa", "", "8.0.5", ""},
+		{"velha e depois na faixa", "7.0.15", "8.0.5", ""},
+		{"na faixa e depois fora", "8.0.5", "9.0.1", "9.0.1"},
+		{"vazia outra vez", "", "", "o repositório do sistema não tem o pacote"},
+	} {
+		p := &renewed{candidate: c.before, fresh: c.after}
+		err := apply(p, domain.EffectCreate, redis("8", "9"))
+		if refused := err != nil; refused != (c.refusal != "") || p.installed == refused ||
+			refused && !strings.Contains(err.Error(), c.refusal) {
+			t.Errorf("%s: instalou %v, %v; quer a recusa %q", c.name, p.installed, err, c.refusal)
+		}
+	}
+}
+
+// Num sistema novo as listas estão vazias: observar não é erro nem as atualiza,
+// e o create as atualiza uma vez. Com o serviço instalado, não há o que baixar.
+func TestServicoListasVazias(t *testing.T) {
+	p := testkit.NewPlatform(domain.PlatformLinux)
+	p.StaleLists()
+	if st, err := observe(p, redis("8", "9")); err != nil || st.Exists || p.Refreshes() != 0 {
+		t.Errorf("Observe: %+v, %v, %d atualizações", st, err, p.Refreshes())
+	}
+	boom := errors.New("sem rede")
+	p.Fail("RefreshPackages", boom)
+	if err := apply(p, domain.EffectCreate, redis("8", "9")); !errors.Is(err, boom) {
+		t.Errorf("create sem rede: %v", err)
+	}
+	if st, _ := p.Service(context.Background(), "redis"); st.Installed {
+		t.Error("instalou sem as listas novas")
+	}
+	before := p.Refreshes()
+	for range 2 {
+		if err := apply(p, domain.EffectCreate, redis("8", "9")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := p.Refreshes() - before; got != 1 {
+		t.Errorf("%d atualizações em dois create, quer 1", got)
+	}
+}
+
 // Versão que não se lê é erro, nunca "fora da faixa" nem "dentro".
 func TestServicoVersaoIlegivel(t *testing.T) {
 	for name, st := range map[string]host.ServiceState{

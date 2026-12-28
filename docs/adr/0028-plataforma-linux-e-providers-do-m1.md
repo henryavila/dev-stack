@@ -28,6 +28,7 @@ type ReadPlatform interface {
 }
 type Platform interface {
 	ReadPlatform
+	RefreshPackages(ctx context.Context) error // atualiza as listas de pacotes, no máximo uma vez por execução
 	InstallPackage(ctx context.Context, name string) error
 	InstallService(ctx context.Context, id string) error
 	StartService(ctx context.Context, id string) error
@@ -49,13 +50,17 @@ type SiteFiles struct{ Conf, CertPEM, KeyPEM []byte }
 
 `internal/testkit` ganha `NewPlatform(id domain.PlatformID) *Platform`, que implementa `host.Platform` em memória, `(*Platform).ReadOnly() host.ReadPlatform` e `(*Platform).Fail(method string, err error)`, que faz o próximo uso daquele método falhar. O harness de contrato preenche as portas com ele.
 
+**`RefreshPackages`** existe porque a `Candidate` sai das listas de pacotes, que num sistema novo estão vazias, e observar não as atualiza: seria mudar o host. Quem aplica a chama antes de comparar a candidata com a faixa pedida. A vez é a mesma do `InstallPackage`: quem chama os dois atualiza uma vez só. A que falhou é erro e não conta como feita. No fake, `(*Platform).StaleLists()` deixa as listas vazias, e a candidata só aparece depois do `RefreshPackages` ou de uma instalação; `(*Platform).Refreshes() int` conta as chamadas.
+
 ### 2. Adaptador `linux`
 
 `linux.New(p host.Ports) host.Platform`, `linux.NewRead(p host.ReadPorts) host.ReadPlatform`, `linux.Observations() []domain.Observation` e `linux.Probe(ro host.ReadFS, goos string) bool`. O `cmd` monta o `ReadExec` do adaptador com a declaração dele, separado do de cada provider: quem observa por meio da plataforma não ganha os comandos dela.
 
+**Implementado (M1-LIGA):** o `cmd` escolhe o adaptador pelo `linux.Probe`, com `runtime.GOOS` (`TestPlatformAdapter`), e `check` e `install` rodam sobre ele (`TestBinarioPlataforma`, com programas de mentira). Enquanto o adaptador `wsl` não existe, o `linux` atende também o WSL. O devstack que os testes abrem tem um `PATH` de uma pasta só, e dos programas da máquina alcança só o que o teste liga ali por nome: `git` sempre, `mv` e `sleep` onde o teste precisa (`TestBinarioIsoladoDaMaquina`). O teste que esquece o sandbox para em armadilhas, que vêm na frente do `PATH` do processo de teste, e a suíte falha (`TestSuiteAtrasDasArmadilhas`, `TestSuiteComArmadilhaTocada`).
+
 | Área | Como observa | Como aplica |
 |---|---|---|
-| Pacote | `dpkg-query -W -f=${db:Status-Status} ${Version}`; código 1 é "não instalado" | `apt-get update` uma vez por execução e `apt-get install -y --no-install-recommends`, como root, com `DEBIAN_FRONTEND=noninteractive` por `env` no argv de root; limite de 10 min |
+| Pacote | `dpkg-query -W -f=${db:Status-Status} ${Version}\n -- <nome>`, com o `\n` que separa as arquiteturas do mesmo pacote; código 1 é "não instalado", e o que ficou pela metade também não conta | `apt-get update --error-on=any` uma vez por execução, em que a falha de rede passageira também é erro e não gasta a vez; `apt-cache policy -- <nome>`, que tem de mostrar uma candidata no nome exato, porque o `install` lê `nginx+` como o nginx e `libc6.dev` como expressão regular; e `apt-get install -y --no-install-recommends -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold -- <nome>`, como root, com `DEBIAN_FRONTEND=noninteractive` por `env` no argv de root; limite de 10 min |
 | Serviço | `systemctl show <unit> --property=LoadState,UnitFileState,ActiveState` a versão do pacote e, se não está instalado, a candidata de `apt-cache policy` | instala o pacote; `systemctl enable --now` |
 | Site | lê os três arquivos por `ReadFS`, menos a chave | grava e recarrega o nginx |
 | CA do sistema | compara `/usr/local/share/ca-certificates/devstack-local.crt` e procura o certificado em `/etc/ssl/certs/ca-certificates.crt` | grava e `update-ca-certificates` |
@@ -64,11 +69,21 @@ type SiteFiles struct{ Conf, CertPEM, KeyPEM []byte }
 
 - **Serviços conhecidos**, numa função com tabela fechada: `redis` → pacote `redis-server`, unit `redis-server.service`; `nginx` → `nginx`, `nginx.service`. Outro id é erro. O `catalog/` em TOML nasce no M3, com o terceiro consumidor.
 - **Versão:** tira a época (`5:`) e o que vem depois do primeiro `-` ou `+`; o resto vai ao `ParseVersion`.
-- **Gravar como root:** o conteúdo vai para um temporário 0600 em `Ports.Data`, e `install -D -m <modo> -o root -g root <tmp> <destino>`, como root, põe no lugar. O temporário sai sempre, também no erro. A chave do site é 0600 de root: só o mestre do nginx a lê.
+- **Configuração editada:** o pacote removido pode ter deixado em `/etc` um arquivo que a pessoa mudou. Sem as duas opções `--force-conf*`, o dpkg pararia para perguntar, sem terminal; com elas, fica o arquivo da pessoa.
+- **Gravar como root:** o conteúdo passa por um temporário na pasta da pessoa. Outro processo dela pode trocá-lo, também por um link para um arquivo que só root lê; por isso ele não vai direto ao destino. Na ordem, tudo como root menos o passo 4:
+  1. `/etc/devstack` (0755) e `/etc/devstack/.novo` (0700) nascem, se faltam, por `install -d -m <modo> -o root -g root`, uma por vez, para a umask não mudar o modo; a que existe não muda de modo nem de dono;
+  2. `stat -c %F:%a:%u -- /etc/devstack /etc/devstack/.novo`, a cada gravação: as duas têm de ser pasta de verdade e de root, a primeira sem escrita para grupo ou outros, a segunda com os nove bits em 0700 (o setgid herdado vale). Se não, erro que diz o que consertar, antes de qualquer cópia;
+  3. cada pasta que falta até o destino nasce 0755, como no passo 1;
+  4. o conteúdo vai para `<Data>/tmp/<nome>`, 0600, sem root. O `<nome>` é `root-` e os primeiros 32 dígitos do SHA-256 do caminho do destino: único por destino e de tamanho fixo;
+  5. `install -m <modo> -o root -g root -- <Data>/tmp/<nome> /etc/devstack/.novo/<nome>`. Ali só root vê a cópia antes da conferência: o `install -D` do uutils, por exemplo, cria o arquivo 0644 e só depois aplica o modo;
+  6. `sha256sum` dessa cópia, comparado com o conteúdo pedido: diferente é erro, e o destino fica como estava;
+  7. `mv -fT` da cópia para o destino, por rename.
+
+  O temporário e a cópia saem sempre, também no erro e no cancelamento. A chave do site é 0600 de root: só o mestre do nginx a lê.
 - **Caminhos do site:** `/etc/nginx/sites-enabled/devstack-<id>.conf`, `/etc/devstack/sites/<id>.crt` e `.key`.
 - **Nginx:** depois de gravar, `nginx -t` como root. Se reprova, o adaptador repõe o `.conf` anterior (ou o apaga), e devolve o erro com o texto do `nginx -t`. Só depois, `systemctl reload nginx`.
 - **Unit parada por fora:** `systemctl is-system-running` pode dizer `degraded` com tudo o que é nosso de pé; nunca exigir `running`.
-- **Porta 443 com outro dono:** antes de subir o nginx pela primeira vez, `ss -Hltnp sport = :443` como root. Ocupada por processo que não é o nginx: erro com o nome dele.
+- **Porta 443 com outro dono:** `ss -Hltnp sport = :443` como root, em todo caminho que sobe o nginx: antes de instalar o pacote, por `InstallPackage` ou `InstallService`, porque instalar já o sobe, e antes de cada `systemctl enable --now` do que já está instalado. Ocupada por processo que não é o nginx: erro com o nome dele. Sem processo visível, o erro diz que é de fora deste sistema.
 - **Privilégio:** toda aplicação usa `Call.Root`. O produto não instala regra de sudoers no M1; no M3, o `ensure` sem terminal vai precisar de uma, com ADR.
 
 ### 3. Providers
@@ -76,11 +91,12 @@ type SiteFiles struct{ Conf, CertPEM, KeyPEM []byte }
 | Provider | ID | `Spec` observado | Aplica | Remoção |
 |---|---|---|---|---|
 | `package` | nome apt | vazio | `create` instala | não remove (`RemovalNever`): pacote pode ser de outro (ADR 0008) |
-| `service` | `redis`, `nginx` | `min`, `below` ou `version`; `run` | `create` recusa a candidata fora da faixa, sem instalar; senão instala e sobe; `start` habilita e sobe; `rewrite` é erro "a versão instalada (X) está fora da faixa; o devstack não migra versão" | testada: para e desabilita |
+| `service` | `redis`, `nginx` | `min`, `below` ou `version`; `run` | `create` atualiza as listas, recusa a candidata que falta ou está fora da faixa, sem instalar, e senão instala e sobe; `start` habilita e sobe; `rewrite` é erro "a versão instalada (X) está fora da faixa; o devstack não migra versão" | testada: para e desabilita |
 | `ca` | `local` | vazio | `create` gera e confia | testada: tira a confiança e apaga |
 | `site` | domínio | os atributos do pedido | `create` e `rewrite` gravam | testada: tira o `.conf`, o certificado e o nome do hosts |
 | `tool` | `node` | `min`, `below` ou `version` | mise | não remove |
 
+- **Candidata do `service`:** sem o serviço instalado, o `create` sempre chama `RefreshPackages` e lê a candidata de novo: a vazia pode ser só lista por baixar, e a velha não é a que o apt instalaria. Vazia outra vez é erro, "o repositório do sistema não tem o pacote deste serviço". O `Observe` não atualiza nada, e candidata vazia nele não é erro (`TestServicoListasNovas`, `TestServicoListasVazias`).
 - **CA:** ECDSA P-256, 10 anos, `CN=devstack local CA`, `MaxPathLen` 0, só `keyCertSign` e `cRLSign`, e **restrição de nome a `.test`** (`PermittedDNSDomains`, crítica): se a chave vazar, ela não assina um domínio real. Fica em `Data/ca/`: `ca.crt` 0644 e `ca.key` 0600, a pasta 0700. Existe só se os dois arquivos existem, são um par e o host confia; vencimento em menos de 90 dias é "não existe". A restrição foi medida: o OpenSSL aceita `a.test` e recusa `exemplo.com` assinado pela mesma CA.
 - **Certificado do site:** ECDSA P-256, 397 dias, `serverAuth`, com o domínio e os aliases em SAN. Renova (o `Observe` devolve `cert = "vencendo"`, que leva a `rewrite`) com menos de 30 dias, SAN diferente ou assinado por outra CA.
 - **`site` compara o `.conf` inteiro** com o que ele geraria. Igual: devolve os atributos do pedido. Diferente: devolve `conf = "diferente"` e não os atributos, o que leva a `rewrite`.
@@ -99,7 +115,7 @@ Primeiro commit da `m1/d13`: este ADR, a linha no índice, e as regras `provider
 
 **O que fica para o M3, sem consumidor no M1:** o lock do host com a versão de cada serviço (só há uma versão por serviço no repositório da distro) e a espera e o token da trava (`ensure`).
 
-**Plataforma não suportada:** `ErrUnsupportedPlatform` vira item `unverified`, "plataforma não suportada", e o comando sai 2 antes de qualquer efeito (D05-87).
+**Plataforma não suportada:** `ErrUnsupportedPlatform` vira item `unverified`, "plataforma não suportada", e o comando sai 2 antes de qualquer efeito (D05-87). Vale para `check` e `install`, com um item só, que leva o nome do comando, antes da trava, do `HOME`, da pasta dos dados e de ler o projeto, também quando nenhum tipo pedido usa a plataforma; só o erro de uso da linha de comando vem antes. `validate` e `project` não precisam do adaptador (`TestSemPlataforma`, `TestSemPlataformaVemAntes`).
 
 ## Como é verificado
 
