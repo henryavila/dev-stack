@@ -14,7 +14,7 @@ case_instala_o_que_falta() {
   rm -- "$W/bin/gh"
   run_piped "$COPY"
   [[ "$STATUS" -eq 0 && -x "$W/bin/gh" && -x "$DEST" ]] || return 1
-  [[ "$LOG" == *"sudo apt-get update"*"sudo apt-get install"*gh* && "$LOG" != *git* ]] || return 1
+  [[ "$LOG" == *"sudo apt-get update"*"sudo apt-get install -y gh"* && "$LOG" != *git* ]] || return 1
   rm -- "$W/bin/gh" "$W/bin/git"
   run_piped "$COPY"
   [[ "$STATUS" -eq 0 && -x "$W/bin/gh" && -x "$W/bin/git" ]]
@@ -55,6 +55,31 @@ case_root() {
   [[ "$STATUS" -eq 0 && -x "$W/bin/gh" && -x "$DEST" ]]
 }
 
+# Para quem já é root, todo comando mostrado vem sem sudo: o apt-get que falha,
+# o que não instala e o curl que falta.
+case_root_mensagens() {
+  local n
+  new_machine
+  rm -- "$W/bin/gh" "$W/bin/sudo"
+  for n in falha vazio curl; do
+    [[ "$n" != curl ]] || rm -- "$W/bin/curl"
+    run_piped "$COPY" FAKE_UID=0 "FAKE_APT=$n"
+    [[ "$STATUS" -eq 1 && "$ERR" == *": apt-get update && apt-get install -y "* &&
+      "$OUT$ERR" != *sudo* ]] || return 1
+  done
+}
+
+# Função exportada com o nome do programa não é programa instalado.
+case_funcao_exportada() {
+  new_machine
+  rm -- "$W/bin/git"
+  run_piped "$COPY" 'BASH_FUNC_git%%=() { :; }'
+  [[ "$STATUS" -eq 0 && "$LOG" == *"apt-get install -y git"* && -x "$W/bin/git" ]] || return 1
+  rm -- "$W/bin/curl"
+  run_piped "$COPY" 'BASH_FUNC_curl%%=() { :; }'
+  [[ "$STATUS" -eq 1 && "$ERR" == *"falta o curl"* ]]
+}
+
 # apt-get que falha, que não instala ou que não existe: 1, sem o binário.
 case_apt_falha() {
   new_machine
@@ -62,7 +87,7 @@ case_apt_falha() {
   run_piped "$COPY" FAKE_APT=falha
   [[ "$STATUS" -eq 1 && "$ERR" == *"o apt-get falhou"* && "$LOG" != *install* && ! -e "$DEST" ]] || return 1
   run_piped "$COPY" FAKE_APT=vazio
-  [[ "$STATUS" -eq 1 && "$ERR" == *"o gh não apareceu"* && ! -e "$DEST" ]] || return 1
+  [[ "$STATUS" -eq 1 && "$ERR" == *"ainda falta"*gh* && ! -e "$DEST" ]] || return 1
   rm -- "$W/bin/apt-get"
   run_piped "$COPY"
   [[ "$STATUS" -eq 1 && "$ERR" == *"apt-get"* && "$LOG" != *sudo* && ! -e "$DEST" ]]
@@ -89,6 +114,8 @@ case_instala_o_que_falta; report "instala só o que falta, depois do update" $?
 case_sem_sudo_valido; report "sem sudo válido e sem terminal: 1 com o comando" $?
 case_com_terminal; report "com terminal, o sudo pede a senha" $?
 case_root; report "root roda o apt-get sem sudo" $?
+case_root_mensagens; report "root vê os comandos sem sudo" $?
+case_funcao_exportada; report "função exportada não conta como programa" $?
 case_apt_falha; report "apt-get que falha: 1 sem instalar o binário" $?
 case_sem_curl; report "sem curl: 1 com o comando" $?
 case_entrada_padrao; report "nenhum programa lê a entrada padrão" $?

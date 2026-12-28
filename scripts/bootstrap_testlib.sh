@@ -128,6 +128,27 @@ start_copy() {
   env --default-signal=INT "${ENVS[@]}" "$BASH" "$COPY" > "$W/out" 2> "$W/err" &
 }
 
+# Um pedaço dos cortes: <i>, <i>+<passo>, ... até antes de <fim>. Escreve em
+# <pasta>/achado o primeiro corte que chamou um programa ou escreveu algo. O
+# command_not_found_handle anota até o nome que não existe no PATH: o começo do
+# nome de uma função é programa em alguma máquina.
+cut_worker() { # <pasta> <i> <passo> <fim>
+  local d=$1 i=$2 handler
+  handler="() { echo \"\$1\" >> $d/log; }"
+  mkdir -p "$d/home"
+  : > "$d/log"
+  while [[ "$i" -lt "$4" ]]; do
+    head -c "$i" "$COPY" | env -i "HOME=$d/home" "PATH=$W/bin" "FAKE_LOG=$d/log" \
+      "BASH_FUNC_command_not_found_handle%%=$handler" "$BASH" >> "$d/log" 2> /dev/null
+    if [[ -s "$d/log" || -e "$d/home/.local" ]]; then
+      printf 'corte no byte %s: %s\n' "$i" "$(< "$d/log")" > "$d/achado"
+      return 0
+    fi
+    i=$((i + $3))
+  done
+  : > "$d/fim"
+}
+
 # Prepara ENVS, o ambiente inteiro do script.
 set_envs() { # [VAR=valor...]
   : > "$W/log"

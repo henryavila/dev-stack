@@ -11,14 +11,15 @@
    - No repositório, `version`, `sha256_amd64` e `sha256_arm64` ficam vazias, e sem elas o script sai 2. O job da release preenche as três linhas na cópia publicada.
    - `DEVSTACK_BINARY=<arquivo>` com `DEVSTACK_SHA256=<hash>` usa o binário local; um sem o outro sai 2. É o que o e2e de PR usa.
    - SHA diferente: sai 1, apaga o que baixou, não toca no binário instalado.
-   - Todo o corpo fica dentro de `main() { … }; main "$@"`: um download cortado de `curl | bash` não executa metade.
+   - Todo o corpo fica dentro de `main() { … }; main "$@"`, e o arquivo inteiro depois do shebang, dentro de um grupo `{ … }` que fecha na última linha: um download cortado de `curl | bash`, em qualquer byte antes dessa chave, é erro de sintaxe e não executa nada, seja qual for o nome das funções.
    - URL fixa: `https://github.com/henryavila/dev-stack/releases/latest/download/bootstrap.sh`.
-   - **Implementado (M1-40).** Fora das funções só há atribuições: as três linhas acima e a `base_url` da release, no começo da linha e com o valor entre aspas duplas. O que segue vale no código:
+   - **Implementado (M1-40).** Fora das funções e do `main "$@"` só há atribuições: as três linhas acima e a `base_url` da release, na coluna 0 e com o valor entre aspas duplas. O que segue vale no código:
      - sai 2 antes de mexer na máquina: linha vazia ou fora do formato, sistema que não é Linux em x86_64 ou arm64, argumento, `HOME` que não é caminho absoluto, `DEVSTACK_BINARY` e `DEVSTACK_SHA256` incompletas (uma definida e vazia conta como dada, e nunca cai na release), arquivo local ilegível ou hash fora do formato;
-     - `sudo apt-get` só para o que falta. Root roda o `apt-get` direto. Sem `sudo`, ou com `sudo` sem senha guardada e sem `/dev/tty`, sai 1 com o comando. Sem `curl` e com download pela frente, também;
+     - `sudo apt-get` só para o que falta. Root roda o `apt-get` direto. Sem `sudo`, ou com `sudo` sem senha guardada e sem `/dev/tty`, sai 1 com o comando. Sem `curl` e com download pela frente, também. O comando mostrado a quem já é root vem sem `sudo`. Programa instalado é o que o `type -P` acha: função exportada não conta;
      - nenhum programa lê a entrada padrão, que no `curl | bash` é o próprio script;
      - o `curl` só aceita https, também no redirecionamento; `file://` só serve à cópia dos testes. O temporário `.devstack.*` fica em `~/.local/bin`, sem permissão de execução até o hash conferir, e é apagado em toda saída, inclusive em HUP, INT, PIPE e TERM (não em `SIGKILL`, que deixa o temporário e o binário antigo intacto);
-     - `~/.local/bin` fora do `PATH`: o script diz o que fazer e não muda o `.bashrc`.
+     - o `curl` que não consegue gravar (código 23) dá mensagem de disco, com a pasta; as outras falhas dele, de internet;
+     - `~/.local/bin` fora do `PATH`: o script diz o que fazer e não muda o `.bashrc`. As barras do fim do `HOME` são tiradas.
 3. **`.devstack/devstack.lock`** é TOML:
 
    ```toml
@@ -49,7 +50,7 @@ Primeiro commit da `m1/d15`, com a linha no índice, linhas nas regras `gate` e 
 
 ## Como é verificado
 
-`scripts/bootstrap_test.sh` (download, hash, corte em cada linha, sinais, https e o teto de 150 linhas, que o `check-limits` não cobra), `scripts/bootstrap-apt_test.sh` (pacotes, com `sudo` e `apt-get` falsos) e `scripts/preflight-fetch_test.sh`, com `file://` e `curl` real: hash certo, trocado, cache válido sem rede, adulterado, troca de versão, processo morto no meio do download (A9). O job `release-prova` na primeira release.
+`scripts/bootstrap_test.sh` (download, hash, corte em cada byte, renomeação, disco cheio, sinais, https e o teto de 150 linhas, que o `check-limits` não cobra), `scripts/bootstrap-apt_test.sh` (pacotes, com `sudo` e `apt-get` falsos) e `scripts/preflight-fetch_test.sh`, com `file://` e `curl` real: hash certo, trocado, cache válido sem rede, adulterado, troca de versão, processo morto no meio do download (A9). O job `release-prova` na primeira release.
 
 ## Consequências
 

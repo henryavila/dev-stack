@@ -35,7 +35,59 @@ case_download_falha() {
   old_binary
   rm -- "$W/rel/v1.2.3/devstack-linux-amd64"
   run_piped "$COPY"
-  [[ "$STATUS" -eq 1 && "$ERR" == *"baixar"* ]] && old_intact
+  [[ "$STATUS" -eq 1 && "$ERR" == *"baixar"*"internet"* ]] && old_intact
+}
+
+# Disco cheio: o limite de tamanho de arquivo faz a escrita do curl real falhar
+# (23). A mensagem fala do disco, não da internet.
+case_disco_cheio() {
+  new_machine
+  old_binary
+  head -c 100000 /dev/zero > "$W/rel/v1.2.3/devstack-linux-amd64"
+  set_envs
+  STATUS=0
+  OUT="$(trap '' XFSZ; ulimit -f 8; "${ENVS[@]}" "$BASH" "$COPY" 2> "$W/err" < /dev/null)" || STATUS=$?
+  collect
+  [[ "$STATUS" -eq 1 && "$ERR" == *"curl: (23)"*"$W/home/.local/bin"*"espaço"* &&
+    "$ERR" != *internet* ]] && old_intact
+}
+
+# Entre o download (ou a cópia) e a conferência, o temporário não é executável:
+# o sha256sum falso olha o modo dele antes de virar o real.
+case_sem_execucao_ate_conferir() {
+  local b e
+  new_machine
+  b="$W/rel/v1.2.3/devstack-linux-amd64"
+  chmod 755 "$b"
+  fake_program sha256sum "#!/bin/sh
+for f in $W/home/.local/bin/.devstack.*; do
+  if [ -x \"\$f\" ]; then echo executavel; else echo sem-execucao; fi >> $W/modo
+done
+exec $(type -P sha256sum)"
+  for e in "SEM=1" "DEVSTACK_BINARY=$b"; do
+    rm -f -- "$W/modo"
+    if [[ "$e" == SEM=1 ]]; then
+      run_piped "$COPY"
+    else
+      run_piped "$COPY" "$e" "DEVSTACK_SHA256=$(sha_of "$b")"
+    fi
+    [[ "$STATUS" -eq 0 && "$(< "$W/modo")" == sem-execucao && -x "$DEST" ]] || return 1
+  done
+}
+
+# A troca é por renomeação: quem tem o antigo aberto continua lendo o antigo, e
+# o destino é outro inode.
+case_renomeacao() {
+  local fd before old
+  new_machine
+  old_binary
+  before="$(stat -c %i "$DEST")"
+  exec {fd}< "$DEST"
+  run_piped "$COPY"
+  old="$(cat <&"$fd")"
+  exec {fd}<&-
+  [[ "$STATUS" -eq 0 && "$old" == antigo && "$("$DEST")" == amd64 &&
+    "$(stat -c %i "$DEST")" != "$before" ]]
 }
 
 # O arquivo do repositório, e a cópia com qualquer uma das linhas vazia ou fora
@@ -75,20 +127,20 @@ case_binario_local() {
 # nunca cai na release (a cópia está preenchida e funcionaria).
 case_binario_local_incompleto() {
   local b="" s="" n
-  local -a envs=()
+  local -a given=()
   new_machine
   b="$W/rel/v1.2.3/devstack-linux-amd64"
   s="$(sha_of "$b")"
   for n in 1 2 3 4 5 6; do
     case "$n" in
-      1) envs=("DEVSTACK_BINARY=$b") ;;
-      2) envs=("DEVSTACK_SHA256=$s") ;;
-      3) envs=(DEVSTACK_BINARY= "DEVSTACK_SHA256=$s") ;;
-      4) envs=(DEVSTACK_BINARY= DEVSTACK_SHA256=) ;;
-      5) envs=("DEVSTACK_BINARY=$W/nao-existe" "DEVSTACK_SHA256=$s") ;;
-      6) envs=("DEVSTACK_BINARY=$b" "DEVSTACK_SHA256=${s:1}") ;;
+      1) given=("DEVSTACK_BINARY=$b") ;;
+      2) given=("DEVSTACK_SHA256=$s") ;;
+      3) given=(DEVSTACK_BINARY= "DEVSTACK_SHA256=$s") ;;
+      4) given=(DEVSTACK_BINARY= DEVSTACK_SHA256=) ;;
+      5) given=("DEVSTACK_BINARY=$W/nao-existe" "DEVSTACK_SHA256=$s") ;;
+      6) given=("DEVSTACK_BINARY=$b" "DEVSTACK_SHA256=${s:1}") ;;
     esac
-    run_piped "$COPY" "${envs[@]}"
+    run_piped "$COPY" "${given[@]}"
     [[ "$STATUS" -eq 2 && ! -e "$W/home/.local" ]] || { echo "  caso $n"; return 1; }
   done
 }
@@ -119,11 +171,13 @@ case_destino_pasta() {
   [[ "$STATUS" -eq 1 ]] && only_in_bin devstack && rmdir "$DEST"
 }
 
-# HOME ausente ou relativo e argumento: 2, sem mexer em nada.
+# HOME vazio ou relativo e argumento: 2, sem mexer em nada.
 case_uso() {
   new_machine
   run_piped "$COPY" HOME=
-  [[ "$STATUS" -eq 2 && "$LOG" != *apt-get* ]] || return 1
+  [[ "$STATUS" -eq 2 && -z "$LOG" ]] || return 1
+  (cd -- "$W" && run_piped "$COPY" HOME=home && [[ "$STATUS" -eq 2 && -z "$LOG" ]]) || return 1
+  [[ ! -e "$W/home/.local" ]] || return 1
   run_file "$COPY" --qualquer
   [[ "$STATUS" -eq 2 && -z "$LOG" && ! -e "$W/home/.local" ]]
 }
@@ -138,26 +192,45 @@ case_aviso_path() {
   [[ "$STATUS" -eq 0 && "$OUT" != *"export PATH="* ]]
 }
 
-# O script cortado em qualquer linha não chama nenhum programa. Aqui todos os
-# programas são falsos que só anotam a chamada.
+# HOME terminado em barra: caminho sem //, e sem aviso com o PATH escrito das
+# duas formas (a segunda é a do ~/.profile, que usa o $HOME como está).
+case_home_com_barra() {
+  local p
+  new_machine
+  for p in "$W/home/.local/bin" "$W/home//.local/bin"; do
+    run_piped "$COPY" "HOME=$W/home/" "PATH=$W/bin:$p"
+    [[ "$STATUS" -eq 0 && -x "$DEST" && "$OUT" != *"export PATH="* && "$OUT" != *//* ]] || return 1
+  done
+  run_piped "$COPY" "HOME=$W/home//"
+  [[ "$STATUS" -eq 0 && "$OUT" == *"export PATH=\"$W/home/.local/bin:"* && "$OUT" != *//* ]]
+}
+
+# O script cortado em qualquer byte antes da chave final não chama nenhum
+# programa. Aqui todos os programas são falsos que só anotam a chamada.
 case_cortado() {
-  local t n i
-  local -a lines=()
+  local t size n jobs=8 bad=0
+  local -a pids=()
   new_machine
   for t in "$W/bin"/*; do
     fake_program "${t##*/}" "#!/bin/sh
-echo ${t##*/} >> $W/log"
+echo ${t##*/} >> \"\$FAKE_LOG\""
   done
-  mapfile -t lines < "$COPY"
-  n=${#lines[@]}
-  for ((i = 0; i < n; i++)); do
-    head -n "$i" "$COPY" > "$W/corte.sh"
-    run_piped "$W/corte.sh"
-    [[ -z "$LOG" && -z "$OUT" && ! -e "$W/home/.local" ]] || { echo "  corte em $i"; return 1; }
+  size="$(wc -c < "$COPY")"
+  # O arquivo termina em "}" e quebra de linha: sem os dois últimos bytes, falta
+  # a chave.
+  for ((n = 0; n < jobs; n++)); do
+    cut_worker "$W/corte$n" "$n" "$jobs" "$((size - 1))" &
+    pids+=("$!")
   done
+  wait "${pids[@]}"
+  for ((n = 0; n < jobs; n++)); do
+    [[ ! -e "$W/corte$n/achado" ]] || printf '  %s\n' "$(< "$W/corte$n/achado")"
+    [[ -e "$W/corte$n/fim" ]] || bad=1
+  done
+  [[ "$bad" -eq 0 ]] || return 1
   # Controle: inteiro, o mesmo arquivo chama programas.
-  run_piped "$COPY"
-  [[ -n "$LOG" ]]
+  cut_worker "$W/inteiro" "$size" 1 "$((size + 1))"
+  [[ -s "$W/inteiro/achado" ]]
 }
 
 # Sinal no meio do download: o temporário e o curl somem, e o antigo fica. O
@@ -252,15 +325,19 @@ case_tamanho() {
 case_hash_certo; report "hash certo instala o binário da arquitetura" $?
 case_hash_trocado; report "hash trocado: 1, antigo intacto, nada sobrando" $?
 case_download_falha; report "download que falha: 1, antigo intacto" $?
+case_disco_cheio; report "disco cheio: 1, com a pasta e o espaço na mensagem" $?
+case_sem_execucao_ate_conferir; report "temporário sem execução até o hash conferir" $?
+case_renomeacao; report "troca por renomeação" $?
 case_linhas_vazias; report "linhas vazias ou fora do formato: 2" $?
 case_binario_local; report "DEVSTACK_BINARY com DEVSTACK_SHA256" $?
 case_binario_local_incompleto; report "DEVSTACK_BINARY e DEVSTACK_SHA256 incompletos: 2" $?
 case_arquitetura; report "arquitetura ou sistema desconhecido: 2" $?
 case_duas_vezes; report "rodar duas vezes" $?
 case_destino_pasta; report "destino que é pasta: 1" $?
-case_uso; report "HOME vazio e argumento: 2" $?
+case_uso; report "HOME vazio ou relativo e argumento: 2" $?
 case_aviso_path; report "aviso do PATH sem mudar o .bashrc" $?
-case_cortado; report "cortado em cada linha não executa nada" $?
+case_home_com_barra; report "HOME terminado em barra" $?
+case_cortado; report "cortado em cada byte não executa nada" $?
 case_sinal; report "sinal no meio do download limpa tudo" $?
 case_so_https; report "http direto é recusado" $?
 case_redirect_http; report "redirecionamento de https para http é recusado" $?
