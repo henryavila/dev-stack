@@ -29,6 +29,7 @@ type Project struct {
 	ID           string
 	Dir          string
 	Devstack     domain.Range
+	Vault        VaultConfig
 	Requirements []domain.Requirement
 }
 

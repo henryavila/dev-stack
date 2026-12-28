@@ -28,9 +28,9 @@
                 "runtimes",
                 "services",
                 "sites",
+                "vault",
                 "php",
                 "workers",
-                "vault",
                 "steps",
                 "doctor"
               ],
@@ -123,6 +123,62 @@
               "type": "object"
             },
             "type": "object"
+          },
+          "vault": {
+            "additionalProperties": false,
+            "description": "repo é obrigatório na base, no prod e no perfil que não herda.",
+            "properties": {
+              "items": {
+                "additionalProperties": {
+                  "additionalProperties": false,
+                  "description": "kind e path são obrigatórios na base, no prod e no perfil que não herda.",
+                  "properties": {
+                    "except": {
+                      "description": "Chaves que outro dono escreve; só em env-file.",
+                      "items": {
+                        "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "key": {
+                      "description": "Chave do topo do arquivo: obrigatória em json, proibida nos outros.",
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "kind": {
+                      "description": "env-token, login e machines ainda não são suportados.",
+                      "enum": [
+                        "env-file",
+                        "file",
+                        "glob",
+                        "json"
+                      ],
+                      "type": "string"
+                    },
+                    "path": {
+                      "description": "Relativo ao projeto; só json pode começar por ~/. Quem confere é o devstack validate: o que sai do projeto, passa por .git ou .devstack, tem # num json ou * fora do último segmento de um glob é erro.",
+                      "minLength": 1,
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                },
+                "description": "O nome do item tem até 128 bytes, sem barra nem caractere invisível. Cada destino tem um item só; dois json dividem o arquivo com chaves diferentes.",
+                "type": "object"
+              },
+              "repo": {
+                "description": "dono/nome (do GitHub, sem .git), https:// ou file:///, sem usuário nem senha.",
+                "pattern": "^([A-Za-z0-9][A-Za-z0-9_-]*/\\.?[A-Za-z0-9_-][A-Za-z0-9._-]*|https://[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?(/\\.?[A-Za-z0-9_-][A-Za-z0-9._-]*)+|file://(/\\.?[A-Za-z0-9_-][A-Za-z0-9._-]*)+)$",
+                "type": "string"
+              },
+              "scope": {
+                "description": "O padrão é o project.id. Até 128 bytes, sem caractere invisível.",
+                "pattern": "^[^/]+$",
+                "type": "string"
+              }
+            },
+            "type": "object"
           }
         },
         "type": "object"
@@ -146,9 +202,9 @@
                   "runtimes",
                   "services",
                   "sites",
+                  "vault",
                   "php",
                   "workers",
-                  "vault",
                   "steps",
                   "doctor"
                 ],
@@ -249,6 +305,69 @@
                 ],
                 "type": "object"
               },
+              "type": "object"
+            },
+            "vault": {
+              "additionalProperties": false,
+              "description": "repo é obrigatório na base, no prod e no perfil que não herda.",
+              "properties": {
+                "items": {
+                  "additionalProperties": {
+                    "additionalProperties": false,
+                    "description": "kind e path são obrigatórios na base, no prod e no perfil que não herda.",
+                    "properties": {
+                      "except": {
+                        "description": "Chaves que outro dono escreve; só em env-file.",
+                        "items": {
+                          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "key": {
+                        "description": "Chave do topo do arquivo: obrigatória em json, proibida nos outros.",
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "kind": {
+                        "description": "env-token, login e machines ainda não são suportados.",
+                        "enum": [
+                          "env-file",
+                          "file",
+                          "glob",
+                          "json"
+                        ],
+                        "type": "string"
+                      },
+                      "path": {
+                        "description": "Relativo ao projeto; só json pode começar por ~/. Quem confere é o devstack validate: o que sai do projeto, passa por .git ou .devstack, tem # num json ou * fora do último segmento de um glob é erro.",
+                        "minLength": 1,
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "path"
+                    ],
+                    "type": "object"
+                  },
+                  "description": "O nome do item tem até 128 bytes, sem barra nem caractere invisível. Cada destino tem um item só; dois json dividem o arquivo com chaves diferentes.",
+                  "type": "object"
+                },
+                "repo": {
+                  "description": "dono/nome (do GitHub, sem .git), https:// ou file:///, sem usuário nem senha.",
+                  "pattern": "^([A-Za-z0-9][A-Za-z0-9_-]*/\\.?[A-Za-z0-9_-][A-Za-z0-9._-]*|https://[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?(/\\.?[A-Za-z0-9_-][A-Za-z0-9._-]*)+|file://(/\\.?[A-Za-z0-9_-][A-Za-z0-9._-]*)+)$",
+                  "type": "string"
+                },
+                "scope": {
+                  "description": "O padrão é o project.id. Até 128 bytes, sem caractere invisível.",
+                  "pattern": "^[^/]+$",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "repo"
+              ],
               "type": "object"
             }
           },
@@ -368,6 +487,69 @@
         ],
         "type": "object"
       },
+      "type": "object"
+    },
+    "vault": {
+      "additionalProperties": false,
+      "description": "repo é obrigatório na base, no prod e no perfil que não herda.",
+      "properties": {
+        "items": {
+          "additionalProperties": {
+            "additionalProperties": false,
+            "description": "kind e path são obrigatórios na base, no prod e no perfil que não herda.",
+            "properties": {
+              "except": {
+                "description": "Chaves que outro dono escreve; só em env-file.",
+                "items": {
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "key": {
+                "description": "Chave do topo do arquivo: obrigatória em json, proibida nos outros.",
+                "minLength": 1,
+                "type": "string"
+              },
+              "kind": {
+                "description": "env-token, login e machines ainda não são suportados.",
+                "enum": [
+                  "env-file",
+                  "file",
+                  "glob",
+                  "json"
+                ],
+                "type": "string"
+              },
+              "path": {
+                "description": "Relativo ao projeto; só json pode começar por ~/. Quem confere é o devstack validate: o que sai do projeto, passa por .git ou .devstack, tem # num json ou * fora do último segmento de um glob é erro.",
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "path"
+            ],
+            "type": "object"
+          },
+          "description": "O nome do item tem até 128 bytes, sem barra nem caractere invisível. Cada destino tem um item só; dois json dividem o arquivo com chaves diferentes.",
+          "type": "object"
+        },
+        "repo": {
+          "description": "dono/nome (do GitHub, sem .git), https:// ou file:///, sem usuário nem senha.",
+          "pattern": "^([A-Za-z0-9][A-Za-z0-9_-]*/\\.?[A-Za-z0-9_-][A-Za-z0-9._-]*|https://[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?(/\\.?[A-Za-z0-9_-][A-Za-z0-9._-]*)+|file://(/\\.?[A-Za-z0-9_-][A-Za-z0-9._-]*)+)$",
+          "type": "string"
+        },
+        "scope": {
+          "description": "O padrão é o project.id. Até 128 bytes, sem caractere invisível.",
+          "pattern": "^[^/]+$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "repo"
+      ],
       "type": "object"
     }
   },

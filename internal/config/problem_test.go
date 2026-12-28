@@ -52,9 +52,9 @@ func badTOML() []bad {
 		{"maiúscula", "Schema = 1\nschema = 1\n[project]\nID = \"a\"\n", []problem{
 			{1, "Schema", "escreva \"schema\""}, {4, "project.ID", "escreva \"id\""},
 		}},
-		{"seção futura", head + "[php]\nversion = \"8\"\n[php.x]\n[[steps]]\n[[steps]]\n[workers.a]\n[vault]\n[doctor]\n", []problem{
+		{"seção futura", head + "[php]\nversion = \"8\"\n[php.x]\n[[steps]]\n[[steps]]\n[workers.a]\n[doctor]\n", []problem{
 			{4, "php", "a seção php " + future}, {7, "steps", future},
-			{9, "workers", future}, {10, "vault", future}, {11, "doctor", future},
+			{9, "workers", future}, {10, "doctor", future},
 		}},
 		{"seção futura pontilhada e no perfil", "schema = 1\nphp.a = 1\nphp.b = 2\n[project]\nid = \"a\"\n[profiles.dev.steps]\n", []problem{
 			{2, "php", future}, {6, "profiles.dev.steps", future},
@@ -159,7 +159,7 @@ func badValues() []bad {
 }
 
 func TestLoadProblems(t *testing.T) {
-	for _, c := range slices.Concat(badTOML(), badTypes(), badValues()) {
+	for _, c := range slices.Concat(badTOML(), badTypes(), badValues(), badVault(), badVaultPaths()) {
 		t.Run(c.name, func(t *testing.T) {
 			p, got := load(c.text)
 			if !reflect.DeepEqual(p, config.Project{}) {
@@ -298,7 +298,8 @@ func TestLoadManyUnknown(t *testing.T) {
 func FuzzLoad(f *testing.F) {
 	add := func(toml []byte) { f.Add(toml, []byte{}, []byte{}, []byte{}, []byte{}, "") }
 	add([]byte(example))
-	for _, c := range slices.Concat(badTOML(), badTypes(), badValues()) {
+	add([]byte(vaultExample))
+	for _, c := range slices.Concat(badTOML(), badTypes(), badValues(), badVault(), badVaultPaths()) {
 		add([]byte(c.text))
 	}
 	f.Add([]byte(layered+"[profiles.prod]\napt = ['acl']\n"), []byte{}, []byte{}, []byte{}, []byte{}, "prod")

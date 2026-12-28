@@ -9,8 +9,8 @@ import (
 	"github.com/pelletier/go-toml/v2/unstable"
 )
 
-// maxPath é a profundidade do índice. O caminho mais fundo do formato tem seis
-// partes (profiles.x.sites.y.aliases e o elemento); sem limite, uma chave
+// maxPath é a profundidade do índice. O caminho mais fundo do formato tem sete
+// partes (profiles.x.vault.items.y.except e o elemento); sem limite, uma chave
 // pontilhada enorme gastaria memória ao quadrado.
 const maxPath = 8
 

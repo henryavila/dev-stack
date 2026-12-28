@@ -28,7 +28,7 @@ O escopo diz o que o cofre faz. Faltavam o formato em disco, onde a identidade f
 
 - Sem nenhuma `recovery`, ou com mais de uma, nada é cifrado: erro.
 - `scope` é obrigatório e fica dentro do texto cifrado, porque o nome do arquivo não é autenticado: sem ele, quem troca dois `.age` de lugar no repositório grava os segredos de um projeto no outro. Abrir com outro escopo é erro que diz os dois nomes; escopo não é segredo.
-- Escopo, id de item e nome de pessoa têm até 128 bytes, e `path` até 1.024; escopo e id não têm `/`. O id de rotação aceita a soma das partes, para todo `path` cifrado caber nele.
+- Escopo, id de item e nome de pessoa têm até 128 bytes, e `path` até 1.024; escopo e id não têm `/`, e nenhum deles tem caractere que não aparece na tela. O id de rotação aceita a soma das partes, para todo `path` cifrado caber nele.
 - Nos dois TOML, cada linha tem até 4 KiB e cada tabela até 20 linhas com conteúdo: o tempo do leitor cresce ao quadrado do número de chaves.
 - `schema` maior que o conhecido é erro que manda atualizar o devstack.
 - `rotation.toml` mostra nome de chave, nunca valor. O repositório do cofre é privado.
@@ -59,6 +59,9 @@ path = "certs/*.pem"
 
 - Tipos do M2: `env-file`, `file`, `glob`, `json`. `env-token`, `login` e `machines` são "ainda não suportado nesta versão" (M5). Destino por SO espera o adaptador do Mac: não há consumidor.
 - `path` é relativo e não sai do projeto. Só `json` pode começar por `~/`. `except` só existe em `env-file`; `key` é obrigatória em `json` e proibida nos outros. `glob` aceita `*` só no último segmento.
+- **`repo`:** `dono/nome` sem `.git`, `https://servidor/caminho` ou `file:///caminho`, sem usuário, senha, consulta, `%` nem `..`. O pedido leva a forma canônica: no GitHub, sempre a URL com `.git`.
+- **`path`:** é erro qualquer parte `.git`, em qualquer caixa, porque um hook executa comando; a pasta `.devstack` do projeto, onde moram os steps; `~` fora do `~/` do começo; e `#` em `json`, que separa o caminho da chave no ID. `glob` tem `*` e não aceita `?`, `[` nem `]`.
+- **Um destino, um item:** dois itens no mesmo destino, ou um dentro do outro, são erro do `validate`, sem diferenciar a caixa; dois `json` dividem o arquivo com chaves diferentes.
 - **Chave com dois donos:** uma chave que uma seção `services` ou `workers` escreve no mesmo `.env` tem de estar em `except`; se não está, é erro do `validate`. É uma conferência estática: não precisa abrir o cofre.
 
 ### 4. Identidade
@@ -72,6 +75,8 @@ path = "certs/*.pem"
 ### 5. Recurso e observação
 
 `vault-item/<project.id>/<item>`; num `json` fora do projeto, o ID é `vault-item/<caminho>#<chave>`: dois projetos com fontes diferentes para a mesma chave viram conflito do `resolve`.
+
+O `Spec` leva `kind`, `path`, `repo`, `scope`, `dir` (a pasta do projeto), `except` em `env-file` e `key` em `json`. O do `json` em `~/` não leva `dir`, para dois projetos com a mesma fonte darem um recurso só, e leva `item`, o nome do item no cofre, que o ID não diz.
 
 O provider guarda o que aplicou em `Ports.Data/vault/applied.json` (0600, dono único o `provider/vault`): por destino, o SHA-256 do `<escopo>.age` e o HMAC-SHA-256 do conteúdo, com a chave aleatória de `Ports.Data/vault/hmac.key`. Em `env-file` há um HMAC por chave; em `json`, só da subárvore `key`, sem os brancos. A impressão não leva o nome da chave: quem guarda é por nome, e recusa `hmac.key` vazia.
 
