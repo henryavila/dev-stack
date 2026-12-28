@@ -12,7 +12,7 @@ O escopo diz o que o cofre faz. Faltavam o formato em disco, onde a identidade f
 
 ### 1. Pacotes
 
-- **`internal/seal`** (novo, puro, importa só `domain`; teto 800 linhas, pelo [ADR 0041](0041-tetos-redistribuidos.md)): age, formato do conteúdo, leitor de `.env`, merge de JSON e impressões digitais. Entra em `scripts/gate-packages.txt`, `scripts/limits/ceilings.tsv` e numa regra `seal` do `depguard`, que só `internal/provider/vault` importa.
+- **`internal/seal`** (novo, puro, importa só `domain`; teto 1.050 linhas, pelo [ADR 0041](0041-tetos-redistribuidos.md)): age, formato do conteúdo, leitor de `.env`, merge de JSON e impressões digitais. Entra em `scripts/gate-packages.txt`, `scripts/limits/ceilings.tsv` e numa regra `seal` do `depguard`, que só `internal/provider/vault` importa.
 - **`internal/provider/vault`:** o provider de `vault-item` e as operações dos verbos. O `app` as recebe pela interface do item 7; não importa `seal`.
 - **Biblioteca:** `filippo.io/age` v1.4.0. Medido em 2026-12-28, com a chave híbrida: três recipients abrem o mesmo arquivo; tirado um, a identidade dele não abre o novo; a cifra por senha leva cerca de 1 s, e a senha errada é erro (`TestVaultRecipients` e `TestLockIdentity`, em `internal/seal`).
 - **Chave:** só a híbrida pós-quântica do age (ML-KEM-768 com X25519), `age1pq1…`. O histórico do git guarda o texto cifrado para sempre, e quem o copiar hoje abriria a chave X25519 com um computador quântico no futuro. O age v1.4.0 já marca a X25519 como obsoleta, e trocar de tipo depois obrigaria a recifrar tudo. A clássica (`age1…`) é recusada na lista e na identidade, com a instrução de criar outra. A chave pública tem 1.959 caracteres: com 50 pessoas, o `recipients.toml` mede 100 KB e cada `<escopo>.age` começa em 106 KB, dentro dos limites do pacote (512 KiB e 8 MiB; `TestFiftyRecipients`). O `rotation.toml` tem limite próprio, 8 MiB: 20 projetos, 50 chaves e 30 saídas são 30.000 linhas e 4 MB, lidos em cerca de 0,1 s (`TestRotationLarge`).
@@ -73,7 +73,7 @@ path = "certs/*.pem"
 
 `vault-item/<project.id>/<item>`; num `json` fora do projeto, o ID é `vault-item/<caminho>#<chave>`: dois projetos com fontes diferentes para a mesma chave viram conflito do `resolve`.
 
-O provider guarda o que aplicou em `Ports.Data/vault/applied.json` (0600, dono único o `provider/vault`): por destino, o SHA-256 do `<escopo>.age` e o HMAC-SHA-256 do conteúdo, com a chave aleatória de `Ports.Data/vault/hmac.key`. Em `env-file` há um HMAC por chave; em `json`, só da subárvore `key`.
+O provider guarda o que aplicou em `Ports.Data/vault/applied.json` (0600, dono único o `provider/vault`): por destino, o SHA-256 do `<escopo>.age` e o HMAC-SHA-256 do conteúdo, com a chave aleatória de `Ports.Data/vault/hmac.key`. Em `env-file` há um HMAC por chave; em `json`, só da subárvore `key`, sem os brancos. A impressão não leva o nome da chave: quem guarda é por nome, e recusa `hmac.key` vazia.
 
 | Destino | `Observe` devolve | Efeito |
 |---|---|---|
@@ -92,11 +92,37 @@ O provider guarda o que aplicou em `Ports.Data/vault/applied.json` (0600, dono �
 1. Caminho resolvido sem seguir link: qualquer componente dentro do projeto que seja link para fora é erro.
 2. Dentro do projeto, `git check-ignore -q` tem de sair 0. Fora do git, o item leva `note`.
 3. Temporário na mesma pasta, 0600, e renomeação. Pasta nova é 0700.
-4. **`env-file`:** destino ausente recebe os bytes exatos do cofre. Destino existente: troca o valor das chaves do cofre na linha em que estão, acrescenta as que faltam no fim e não toca nas de `except` nem nas que o cofre não tem.
-5. **`json`:** lê o objeto, troca só `key` e grava com dois espaços. Destino que não é objeto JSON é erro.
+4. **`env-file`:** destino ausente recebe os bytes do cofre depois do `Inert`, que são os exatos quando nada neles é ativo. Destino existente: troca o valor das chaves do cofre na linha em que estão, acrescenta as que faltam no fim e não toca nas de `except` nem nas que o cofre não tem. O valor vai como está escrito no cofre: `"${APP_NAME}"`, que a aplicação expande, não vira texto fixo. Valor simples que já é igual não muda a linha. Chave nova entra com o `export` que tem no cofre e termina a linha, com a quebra que o arquivo usa.
+5. **`json`:** lê o objeto, troca só `key` e reindenta o documento com dois espaços; a ordem, os números e os escapes ficam, e o mesmo valor não muda nenhum byte. Destino que não é objeto JSON, ou com chave repetida em qualquer nível, é erro.
 6. Atualiza o `applied.json` só depois da renomeação.
 
-**Leitor de `.env`:** `CHAVE=valor`, `export` opcional, aspas simples e duplas, comentário e linha em branco preservados. Valor de várias linhas só entre aspas duplas. Linha que não se encaixa é erro com o número dela e **sem** o texto. Chave repetida é erro.
+**Leitor de `.env`:** `CHAVE=valor`, `export` opcional, aspas simples e duplas, comentário e linha em branco preservados. Valor de várias linhas só entre aspas duplas. Linha que não se encaixa é erro com o número dela e **sem** o texto. Chave repetida é erro. O arquivo tem até 256 KiB, ao ler e ao gravar.
+
+- Sem aspas, o valor vai até o branco e é literal, como no phpdotenv: `$`, crase, barra e aspas ficam, e o bash os trocaria. O `#` colado faz parte do valor, como no bash: `A=a#b` é `a#b`, e o phpdotenv e o dotenv do Node leem `a`. Entre aspas duplas valem `\n`, `\"`, `\\` e `\$`; outra barra fica como está. `${NOME}` não é trocado. CR sozinho termina a linha.
+- **Também é erro** o que o phpdotenv aceita e o bash lê de outro jeito ou recusa: branco em volta do `=`, `#` colado nas aspas que fecham, ponto no nome da chave.
+
+**Forma que o `Set` grava:** a que o bash, o phpdotenv (5.6 a 5.8) e o dotenv do Node leem igual; sem uma, a do bash e do phpdotenv.
+
+| Valor | Forma | Leem igual |
+|---|---|---|
+| só `[A-Za-z0-9_./:@%+,=-]`, ou vazio | sem aspas | os três |
+| sem `"`, `$`, crase nem `\` | aspas duplas, com a quebra de linha real | os três |
+| com um deles, sem `'` nem quebra de linha | aspas simples | os três; se o valor termina em `\` e há outra `'` adiante no arquivo, o do Node pode juntar as linhas |
+| com `"`, `$` ou `\` e também `'` ou quebra de linha; ou com `="` e aspas sem par | aspas duplas, com `\"`, `\$` e `\\` | bash e phpdotenv; o do Node deixa as barras |
+| crase num desses casos, que o bash executaria; última linha só de `\`; CR; NUL | erro | nenhuma forma comum |
+
+O phpdotenv até a 5.7.0 não conta a aspa que abre uma linha, a não ser sozinha nela. Por isso o comentário depois de um valor que termina em quebra de linha vai para uma linha própria, logo abaixo. Um comentário com `="` também pode fazê-lo juntar linhas; o `Set` escolhe a forma que evita isso, ou é erro.
+
+O `TestSetReadByConsumers` confere a tabela com o bash real e com as regras do phpdotenv 5.6.2, 5.7.0 e 5.8.1 e do dotenv 16.
+
+**`Inert`:** quem grava no repositório do cofre não executa comando pelo valor de uma variável na máquina de quem faz `source .env`. O valor que o bash executaria é regravado como texto, e o bash e o phpdotenv leem o mesmo valor. O dotenv do Node lê igual nas formas em que lê igual o que o `Set` grava: um valor ativo com `'` junto de `$`, `"` ou `\` ganha barras nele.
+
+- **Ativo**, fora de aspas simples: crase, `$(`, `$[`, NUL, `${` que não seja `${NOME}`, `\` seguido de quebra de linha (o bash apaga os dois antes de ler); e, sem aspas, `;&|<>()`, uma aspa solta ou `\` no fim, que fariam o bash juntar a linha seguinte. O BOM sai e o CR sozinho vira LF, porque com eles o bash não vê o começo de um comentário.
+- **É erro, com a chave,** o valor ativo que tem também `${NOME}`, que não tem forma comum ou que o phpdotenv lê de outro jeito que o devstack (`\t`, `\` antes de quebra de linha, `#` sem aspas). Também é erro `RANDOM`, `SRANDOM`, `HISTCMD`, `OPTIND`, `SECONDS` e `MAILCHECK` com valor que não é só dígitos, até entre aspas simples: o bash faz a conta do valor, e `a[$(…)]` executa. No bash 5.3, testadas todas as variáveis que ele conhece, as quatro primeiras executam na atribuição e a `MAILCHECK` no prompt seguinte; a `SECONDS` entra por ter o atributo de inteiro.
+- O `MergeEnv` o aplica ao que vem do cofre. O destino da pessoa nunca é regravado: uma aspa solta que já esteja nele ainda desalinha as aspas do resto do arquivo no bash.
+- **O que não faz:** fora dessas, não julga o nome da variável. `BASH_ENV` e `PATH` continuam possíveis, e também `PROMPT_COMMAND`, `PS0` e `PS1`, que o bash interativo executa no prompt seguinte ao `source`: quem lê o cofre confia em quem grava nele.
+
+O `TestInertRunsNothing` prova com o bash real.
 
 ### 7. Verbos
 
@@ -167,6 +193,7 @@ func (e Env) Keys() []string
 func (e Env) Get(key string) (domain.Secret, bool)
 func (e Env) Set(key string, value domain.Secret) (Env, error) // devolve outro Env
 func (e Env) Bytes() domain.Secret
+func (e Env) Inert() (Env, error) // nenhum valor que o bash execute
 func MergeEnv(dst, src Env, except []string) (Env, error)
 func SubtreeJSON(doc domain.Secret, key string) (domain.Secret, bool, error)
 func MergeJSON(doc domain.Secret, key string, value domain.Secret) (domain.Secret, error)
