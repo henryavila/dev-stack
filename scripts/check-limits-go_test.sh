@@ -103,6 +103,7 @@ case_exatos() {
   local row pkg cap adr
   for row in internal/domain:900:0040 internal/config:1800:0040 \
     internal/resolve:500:0040 internal/plan:700:0002 internal/state:900:0002 \
+    internal/seal:500:0031 \
     internal/host:250:0002 internal/host/real:800:0002 \
     internal/provider:150:0002 internal/app:1300:0002 gatelint:1500:0024; do
     IFS=: read -r pkg cap adr <<< "$row"

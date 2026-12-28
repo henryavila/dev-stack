@@ -1,5 +1,5 @@
 # Teto por pacote do scripts/check-limits.sh: a tabela do ADR 0002 (D05-30)
-# com três linhas do ADR 0040, e a do gatelint, do ADR 0024 (item 5), fora do núcleo. Mudar um
+# com três linhas do ADR 0040, a do seal, do ADR 0031, e a do gatelint, do ADR 0024 (item 5), fora do núcleo. Mudar um
 # número pede ADR (ADR 0015). Conta-se a linha dos .go do pacote, sem
 # _test.go e sem gerado, como no teto do núcleo.
 # Campos separados por um TAB: pacote, teto, teto de cada subpacote (ou -) e
@@ -14,6 +14,7 @@ internal/domain	900	-	0040
 internal/config	1800	-	0040
 internal/resolve	500	-	0040
 internal/plan	700	-	0002
+internal/seal	500	-	0031
 internal/state	900	-	0002
 internal/host	250	-	0002
 internal/host/real	800	-	0002

@@ -14,14 +14,15 @@ O escopo diz o que o cofre faz. Faltavam o formato em disco, onde a identidade f
 
 - **`internal/seal`** (novo, puro, importa só `domain`; teto 500 linhas, da reserva do núcleo): age, formato do conteúdo, leitor de `.env`, merge de JSON e impressões digitais. Entra em `scripts/gate-packages.txt`, `scripts/limits/ceilings.tsv` e numa regra `seal` do `depguard`, que só `internal/provider/vault` importa.
 - **`internal/provider/vault`:** o provider de `vault-item` e as operações dos verbos. O `app` as recebe pela interface do item 7; não importa `seal`.
-- **Biblioteca:** `filippo.io/age` v1.4.0. Medido em 2026-12-23: três recipients abrem o mesmo arquivo; tirado um, a identidade dele não abre o novo; a cifra por senha leva cerca de 1 s, e a senha errada é erro.
+- **Biblioteca:** `filippo.io/age` v1.4.0. Medido em 2026-12-28, com a chave híbrida: três recipients abrem o mesmo arquivo; tirado um, a identidade dele não abre o novo; a cifra por senha leva cerca de 1 s, e a senha errada é erro (`TestVaultRecipients` e `TestLockIdentity`, em `internal/seal`).
+- **Chave:** só a híbrida pós-quântica do age (ML-KEM-768 com X25519), `age1pq1…`. O histórico do git guarda o texto cifrado para sempre, e quem o copiar hoje abriria a chave X25519 com um computador quântico no futuro. O age v1.4.0 já marca a X25519 como obsoleta, e trocar de tipo depois obrigaria a recifrar tudo. A clássica (`age1…`) é recusada na lista e na identidade, com a instrução de criar outra. A chave pública tem 1.959 caracteres: com 50 pessoas, o `recipients.toml` mede 100 KB e cada `<escopo>.age` começa em 106 KB, dentro dos limites do pacote (512 KiB e 8 MiB; `TestFiftyRecipients`).
 - **`Reveal()`** passa a ser aceito em `internal/seal` e `internal/provider/vault` (lista do L-SEC).
 
 ### 2. Repositório do cofre
 
 | Arquivo | Conteúdo |
 |---|---|
-| `recipients.toml` | `schema = 1` e uma tabela `[[recipient]]` por pessoa: `name`, `key` (`age1…`) e `recovery = true` em exatamente uma |
+| `recipients.toml` | `schema = 1` e uma tabela `[[recipient]]` por pessoa: `name`, `key` (`age1pq1…`) e `recovery = true` em exatamente uma |
 | `<escopo>.age` | age com armadura; o texto puro é JSON `{"schema":1,"items":{"<id>":{"kind":"…","files":[{"path":"…","mode":"0600","data":"<base64>"}]}}}` |
 | `rotation.toml` | `schema = 1` e uma tabela `[[pending]]`: `id` (`<escopo>/<item>/<chave>`), `member`, `since`, `rotated` (data ou ausente) |
 
@@ -59,7 +60,7 @@ path = "certs/*.pem"
 ### 4. Identidade
 
 - **Na máquina:** `Ports.Data/identity.txt`, 0600, sem senha, como uma chave SSH de uso diário. Por isso `install` e `check` não pedem senha.
-- **Viajando:** arquivo age cifrado por senha.
+- **Viajando:** arquivo age cifrado por senha, com fator de trabalho 18 no scrypt (cerca de 1 s e 256 MiB). Ao abrir, 18 é também o máximo: o padrão do age é 22, e um arquivo hostil gastaria cerca de 4 GiB.
 - `devstack identity new --out <arquivo>` cria a identidade, pede a senha duas vezes, grava os dois arquivos e imprime a chave pública. Já existe identidade: recusa, sem opção de forçar.
 - `devstack identity import <arquivo>` pede a senha uma vez. `devstack identity show` imprime só a chave pública.
 - **Senha:** pelo terminal, sem eco (`golang.org/x/term` v0.45.0), ou `--passphrase-file <arquivo 0600>`; arquivo com outra permissão é recusado. Nunca por argv nem por ambiente.
