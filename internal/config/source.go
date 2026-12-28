@@ -120,6 +120,15 @@ func shown(v any) string {
 	return strconv.Quote(s)
 }
 
+// reason é o motivo inteiro de um erro do domain, com cada valor que ele cita cortado.
+func reason(err error) string {
+	cited := regexp.MustCompile(`"(\\.|[^"\\])*"`)
+	return cited.ReplaceAllStringFunc(err.Error(), func(q string) string {
+		v, _ := strconv.Unquote(q) // o domain cita com %q
+		return shown(v)
+	})
+}
+
 // cut corta s, maior que maxValue, sem partir um caractere no meio.
 func cut(s string) string {
 	n := maxValue
@@ -254,10 +263,10 @@ func (c *checker) againstTOML(sources []source, from, text string, want domain.R
 	for _, s := range sources {
 		switch {
 		case s.err != nil:
-			c.sourceProblem(s, true, "%s: %v; vale o %q do %s", s.file, s.err, text, from)
+			c.sourceProblem(s, true, "%s: %v; vale o %s do %s", s.file, s.err, shown(text), from)
 		case !within(want, s.span):
-			c.sourceProblem(s, true, "o %s pede node %q e o %s pede %q; vale o %s",
-				from, text, s.file, s.text, from)
+			c.sourceProblem(s, true, "o %s pede node %s e o %s pede %q; vale o %s",
+				from, shown(text), s.file, s.text, from)
 		}
 	}
 }

@@ -185,12 +185,13 @@ func TestInstallParaNoMeio(t *testing.T) {
 		want  wanted
 		hint  string
 		exit  domain.ExitCode
-		// origem do zip: um create que falhou pode ter criado parte
+		// origem do zip: um create que falhou pode ter criado parte; sem root,
+		// nada rodou
 		origin string
 	}{
 		{"erro", applyFails(errors.New("apt quebrou")), failed(zip, "create falhou: apt quebrou"), "", domain.ExitFail, "created"},
 		{"sem_root", applyFails(fmt.Errorf("apt: %w", host.ErrNoRoot)),
-			wanted{zip, domain.ItemAction, []string{"sudo pede senha"}}, "rode sudo -v e repita", domain.ExitFail, "created"},
+			wanted{zip, domain.ItemAction, []string{"sudo pede senha"}}, "rode sudo -v e repita", domain.ExitFail, ""},
 		{"nao_ficou_como_o_pedido", func(m *machine) {
 			m.applied = func(r domain.Ref) {
 				if r.ID == "zip" {
@@ -347,5 +348,10 @@ func TestInstallSegundaWorktree(t *testing.T) {
 	w := newWorld(t, map[string]string{mainFile: valid})
 	w.put("/wt", map[string]string{mainFile: threeTOML})
 	w.registerAt("fixture-a", "/p/.git", dir, "/wt")
+	check(t, w.install(context.Background(), newMachine(), w.disk), planned("nada a fazer"))
+
+	// A segunda que sumiu não muda nada: não há o que avisar.
+	w = newWorld(t, map[string]string{mainFile: valid})
+	w.registerAt("fixture-a", "/p/.git", dir, "/sumiu")
 	check(t, w.install(context.Background(), newMachine(), w.disk), planned("nada a fazer"))
 }

@@ -58,7 +58,7 @@ func (c *checker) apt() []domain.Requirement {
 		// fim. O nome vira argumento do apt: "-y" seria opção, "x=1" versão e
 		// "x-" remover o pacote (ADR 0007).
 		if !valid.MatchString(it.value) {
-			c.badItem(it, "%q não é um nome de pacote", it.value)
+			c.badItem(it, "%s não é um nome de pacote", shown(it.value))
 		}
 		names = append(names, it.value)
 	}
@@ -161,7 +161,7 @@ func (c *checker) start(start *string, key []string) {
 	case *start == "demand" || *start == "manual":
 		c.add(key, "%q ainda não suportado nesta versão; só aceita boot", *start)
 	default:
-		c.add(key, "%q não vale: só aceita boot", *start)
+		c.add(key, "%s não vale: só aceita boot", shown(*start))
 	}
 }
 
@@ -177,7 +177,7 @@ func (c *checker) sites(table map[string]siteTable, dir string) []domain.Require
 		var aliases []string
 		for _, it := range c.list(sub(key, "aliases"), c.base.Sites[name].Aliases, c.over.Sites[name].Aliases) {
 			if !valid.MatchString(it.value) {
-				c.badItem(it, "%q não casa com %s", it.value, domainPattern)
+				c.badItem(it, "%s não casa com %s", shown(it.value), domainPattern)
 			}
 			aliases = append(aliases, it.value)
 		}
@@ -187,14 +187,14 @@ func (c *checker) sites(table map[string]siteTable, dir string) []domain.Require
 		}
 		template, ok := c.need(s.Template, sub(key, "template"))
 		if ok && !slices.Contains(templates(), template) {
-			c.add(sub(key, "template"), "%q não vale: só aceita static", template)
+			c.add(sub(key, "template"), "%s não vale: só aceita static", shown(template))
 		}
 		https := httpsDefault // escopo v2: o padrão é redirect
 		if s.HTTPS != nil {
 			https = *s.HTTPS
 		}
 		if !slices.Contains(httpsModes(), https) {
-			c.add(sub(key, "https"), "%q não vale: só aceita redirect, both ou off", https)
+			c.add(sub(key, "https"), "%s não vale: só aceita redirect, both ou off", shown(https))
 		}
 		at := c.where(key)
 		out = append(out,
@@ -217,14 +217,14 @@ func (c *checker) root(root string, key []string) {
 	case root == "":
 		c.add(key, "caminho vazio; use \".\" para a pasta do projeto")
 	case path.IsAbs(root):
-		c.add(key, "%q tem de ser relativo à pasta do projeto", root)
+		c.add(key, "%s tem de ser relativo à pasta do projeto", shown(root))
 	case clean == ".." || strings.HasPrefix(clean, "../"):
-		c.add(key, "%q sai do projeto", root)
+		c.add(key, "%s sai do projeto", shown(root))
 	case strings.ContainsFunc(root, unicode.IsControl):
 		// escolha do executor: quebra de linha e NUL não chegam ao nginx.
-		c.add(key, "%q tem caractere de controle", root)
+		c.add(key, "%s tem caractere de controle", shown(root))
 	case strings.ContainsAny(root, rootRefused):
-		c.add(key, "%q tem caractere que não vale aqui: nenhum de %s", root, rootRefused)
+		c.add(key, "%s tem caractere que não vale aqui: nenhum de %s", shown(root), rootRefused)
 	}
 }
 
@@ -239,14 +239,14 @@ func (c *checker) need(v *string, key []string) (string, bool) {
 
 func (c *checker) match(re *regexp.Regexp, v string, key []string) {
 	if !re.MatchString(v) {
-		c.add(key, "%q não casa com %s", v, re)
+		c.add(key, "%s não casa com %s", shown(v), re)
 	}
 }
 
 func (c *checker) version(v string, key []string) bool {
 	_, err := domain.ParseVersion(v)
 	if err != nil {
-		c.add(key, "%v", err)
+		c.add(key, "%s", reason(err))
 	}
 	return err == nil
 }
@@ -259,7 +259,7 @@ func (c *checker) parseRange(v string, key []string) domain.Range {
 	}
 	r, err := domain.ParseRange(v)
 	if err != nil {
-		c.add(key, "%v", err)
+		c.add(key, "%s", reason(err))
 	}
 	return r
 }

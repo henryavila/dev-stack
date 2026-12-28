@@ -249,8 +249,6 @@ func TestSchemaAndLoadRefuse(t *testing.T) {
 	}
 }
 
-// TestSchemaCrossRules: o que o schema não alcança o Load recusa, e a
-// descrição do lugar diz.
 // Para o JSON Schema 1.0 é o inteiro 1; o devstack o recusa, e a descrição
 // avisa.
 func TestSchemaFloatVersion(t *testing.T) {
@@ -266,6 +264,8 @@ func TestSchemaFloatVersion(t *testing.T) {
 	}
 }
 
+// TestSchemaCrossRules: o que o schema não alcança o Load recusa, e a
+// descrição do lugar diz.
 func TestSchemaCrossRules(t *testing.T) {
 	schema := published(t)
 	redis := minimal + "[services.redis]\nmin = \"8\"\n"

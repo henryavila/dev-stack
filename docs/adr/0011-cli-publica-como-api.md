@@ -43,7 +43,7 @@ Os dois lados precisam de um contrato que não dependa de onde os arquivos estã
 **Decisões de 2026-12-22**
 
 - **Política de transição** (decidido pelo operador em 2026-12-22, D05-70): a CLI segue semver. Mudança de API só em versão maior, e o comando antigo é aceito, com aviso, por uma versão menor antes.
-- **Flags** (decidido pelo operador em 2026-12-22, D05-71): `ensure`, `step run`, `check` e `doctor` aceitam `--project <pasta>` (padrão: a pasta atual) e `--json`; `--profile` só existe no `check`. **Ainda não implementado (D12).**
+- **Flags** (decidido pelo operador em 2026-12-22, D05-71): `ensure`, `step run`, `check` e `doctor` aceitam `--project <pasta>` (padrão: a pasta atual) e `--json`; `--profile` só existe no `check`. **Implementado no `check`** (M1-11): `--project`, `--profile` e `--json`; `ensure`, `step run` e `doctor` ainda não existem.
 - **Nome do serviço em `ensure`** (decidido pelo operador em 2026-12-22, D05-72): o id da seção `services` do `devstack.toml` (`mysql`, `postgres`), validado contra o catálogo. **Ainda não implementado (M3).**
 
 ## Como é verificado
