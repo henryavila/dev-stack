@@ -562,6 +562,7 @@ const lookScript = "" +
 	"    sync = Get-Part { Get-Text 'sync' }\n" +
 	"    status = Get-Part { Get-Text 'status' }\n" +
 	"    setup = Get-Part { Get-Text 'setup' }\n" +
+	"    ca = Get-Part { Get-Text 'ca' }\n" +
 	"    roots = Get-Part { Get-Roots }\n" +
 	"    hosts = Get-Part { Get-Block }\n" +
 	"}\n" +
@@ -570,3 +571,78 @@ const lookScript = "" +
 	"$out = [Console]::OpenStandardOutput()\n" +
 	"$out.Write($bytes, 0, $bytes.Length)\n" +
 	"$out.Flush()\n"
+
+// writeScript é scripts/write.ps1, byte a byte.
+const writeScript = "" +
+	"# Escrita na conta da pessoa (ADR 0029, itens 4 e 5). Vai na linha de comando,\n" +
+	"# com o read.ps1 colado depois: a resposta e o Windows como ficou. So ASCII.\n" +
+	"# Os dados vem pela entrada padrao, um \"nome base64\" por linha:\n" +
+	"#   sid               conta da pessoa: HKEY_USERS\\<SID>\\Software\\devstack\n" +
+	"#   setup, sync, ca   o que a elevacao le; saem do registro no fim\n" +
+	"#   line              argumentos do PowerShell elevado; sem ele, nada eleva\n" +
+	"#   request, want     o pedido de nomes, e como o status mostra o id dele\n" +
+	"# Sai 3 se o pedido de administrador foi recusado, 4 se nao acabou em 5 min e\n" +
+	"# 5 em outro erro.\n" +
+	"$ErrorActionPreference = 'Stop'\n" +
+	"Set-StrictMode -Version 3.0\n" +
+	"$ascii = [Text.Encoding]::ASCII\n" +
+	"$data = @{}\n" +
+	"foreach ($row in $input) {\n" +
+	"    $name, $text = $row.Split(' ')\n" +
+	"    $data[$name] = [Convert]::FromBase64String($text)\n" +
+	"}\n" +
+	"\n" +
+	"# Bloqueia ate a pessoa responder ao Windows, e depois ate o setup.ps1 acabar.\n" +
+	"function Start-Elevated([string]$Line) {\n" +
+	"    $until = [DateTime]::UtcNow.AddMinutes(5)\n" +
+	"    $info = [Diagnostics.ProcessStartInfo]::new([Environment]::SystemDirectory + '\\WindowsPowerShell\\v1.0\\powershell.exe', $Line)\n" +
+	"    $info.UseShellExecute = $true\n" +
+	"    $info.Verb = 'runas'\n" +
+	"    $info.WorkingDirectory = [Environment]::SystemDirectory\n" +
+	"    $process = [Diagnostics.Process]::Start($info)\n" +
+	"    $left = [Math]::Max(0, ($until - [DateTime]::UtcNow).TotalMilliseconds)\n" +
+	"    if ($process.WaitForExit([int]$left)) { return 0 }\n" +
+	"    return 4\n" +
+	"}\n" +
+	"\n" +
+	"function Get-Status {\n" +
+	"    return [string][Microsoft.Win32.Registry]::GetValue('HKEY_LOCAL_MACHINE\\Software\\devstack', 'status', '')\n" +
+	"}\n" +
+	"\n" +
+	"# Ate 30 s para o status deixar de ser o de antes: a tarefa nova deu sinal.\n" +
+	"function Wait-Beat([string]$Before) {\n" +
+	"    for ($i = 0; $i -lt 60 -and (Get-Status) -ceq $Before; $i++) { [Threading.Thread]::Sleep(500) }\n" +
+	"}\n" +
+	"\n" +
+	"# Ate 30 s pelo status deste pedido. O codigo 2 ainda pode mudar: a tarefa\n" +
+	"# tenta de novo a cada volta.\n" +
+	"function Wait-Status([string]$Want) {\n" +
+	"    for ($i = 0; $i -lt 60; $i++) {\n" +
+	"        [Threading.Thread]::Sleep(500)\n" +
+	"        $status = Get-Status\n" +
+	"        if ($status.Contains($Want) -and -not $status.Contains($Want + '2')) { return }\n" +
+	"    }\n" +
+	"}\n" +
+	"\n" +
+	"$binary = [Microsoft.Win32.RegistryValueKind]::Binary\n" +
+	"$code = 0\n" +
+	"$key = [Microsoft.Win32.Registry]::Users.CreateSubKey($ascii.GetString($data['sid']) + '\\Software\\devstack')\n" +
+	"try {\n" +
+	"    foreach ($name in 'setup', 'sync', 'ca', 'request') {\n" +
+	"        if ($data.ContainsKey($name)) { $key.SetValue($name, [byte[]]$data[$name], $binary) }\n" +
+	"    }\n" +
+	"    if ($data.ContainsKey('line')) {\n" +
+	"        $before = Get-Status\n" +
+	"        $code = Start-Elevated $ascii.GetString($data['line'])\n" +
+	"        if ($code -eq 0 -and $data.ContainsKey('sync')) { Wait-Beat $before }\n" +
+	"    }\n" +
+	"    if ($data.ContainsKey('request')) { Wait-Status $ascii.GetString($data['want']) }\n" +
+	"} catch {\n" +
+	"    $code = 5\n" +
+	"    $why = $_.Exception.GetBaseException()\n" +
+	"    if ($why -is [ComponentModel.Win32Exception] -and $why.NativeErrorCode -eq 1223) { $code = 3 }\n" +
+	"} finally {\n" +
+	"    foreach ($name in 'setup', 'sync', 'ca') { $key.DeleteValue($name, $false) }\n" +
+	"    $key.Close()\n" +
+	"}\n" +
+	"if ($code -ne 0) { exit $code }\n"

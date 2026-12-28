@@ -264,26 +264,3 @@ func TestSoLinuxNaoChama(t *testing.T) {
 		t.Errorf("chamou o Windows: %+v", b.calls)
 	}
 }
-
-// A escrita é do M1-33: até lá recusa, sem mudar nenhum dos dois lados.
-func TestEscritaAindaNao(t *testing.T) {
-	ctx := context.Background()
-	ca, _ := testCA(t)
-	b := newBox(t)
-	p := b.full()
-	for name, err := range map[string]error{
-		"TrustCA": p.TrustCA(ctx, ca), "UntrustCA": p.UntrustCA(ctx, ca), "EditHosts": p.EditHosts(ctx, []string{"a.test"}, nil),
-	} {
-		if err == nil || err.Error() != "o Windows ainda não é mudado por esta versão (M1-33)" {
-			t.Errorf("%s: %v", name, err)
-		}
-	}
-	trusted, errCA := b.linux.CATrusted(ctx, ca)
-	names, errHosts := b.linux.Hosts(ctx)
-	if errors.Join(errCA, errHosts) != nil || trusted || len(names) != 0 || len(b.calls) != 0 {
-		t.Errorf("mudou alguma coisa: %v %q %d", trusted, names, len(b.calls))
-	}
-	if _, writes := b.read().(host.Platform); writes {
-		t.Error("a porta de leitura escreve")
-	}
-}

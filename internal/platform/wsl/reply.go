@@ -2,6 +2,7 @@ package wsl
 
 import (
 	"bytes"
+	"crypto/sha1"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -33,6 +34,7 @@ type windows struct {
 	Now, SID *string // a hora do Windows e a conta da pessoa
 	// Os valores de HKLM\Software\devstack.
 	Sync, Status, Setup *string
+	CA                  *string // SHA-1 das CAs que o setup.ps1 pôs, uma por linha
 	Roots               *string // SHA-256 das CAs de LocalMachine\Root, com espaço no meio
 	Hosts               *string // o arquivo hosts em base64, do primeiro marcador ao último
 
@@ -82,6 +84,16 @@ func (w windows) trusts(der []byte) (bool, error) {
 	}
 	sum := sha256.Sum256(der)
 	return slices.Contains(prints, strings.ToUpper(hex.EncodeToString(sum[:]))), nil
+}
+
+// ours diz se foi o devstack que pôs o certificado no Windows. O SHA-1 é o nome
+// que o Windows dá a ele; quem confere os bytes é o trusts.
+func (w windows) ours(der []byte) (bool, error) {
+	if w.CA == nil {
+		return false, errors.New("o Windows não deixou ler que CAs o devstack pôs nele")
+	}
+	sum := sha1.Sum(der)
+	return slices.Contains(strings.Fields(*w.CA), strings.ToUpper(hex.EncodeToString(sum[:]))), nil
 }
 
 // names são os nomes do bloco do hosts do Windows, em ordem. Marcador sem par é

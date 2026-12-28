@@ -100,21 +100,32 @@ func lookCall(disk string) host.Call { return shellCall(disk, lookScript, lookLi
 // look lê o Windows inteiro numa chamada, que custa perto de um segundo. Não
 // guarda a resposta: quem sabe quando ela envelhece é quem aplica, no cmd.
 func (r *reader) look(ctx context.Context) (windows, error) {
-	const what = "o Windows não foi conferido"
-	disk, err := r.windowsDisk()
+	win, err := r.talk(ctx, lookScript, nil, lookLimit)
 	if err != nil {
-		return windows{}, fmt.Errorf("%s: %w", what, err)
-	}
-	res, err := r.run(ctx, lookCall(disk))
-	if err != nil {
-		return windows{}, fmt.Errorf("%s: %w", what, err)
-	}
-	if res.Code != 0 {
-		return windows{}, fmt.Errorf("%s: o PowerShell saiu com o código %d", what, res.Code)
-	}
-	win, err := parseReply(res.Stdout)
-	if err != nil {
-		return windows{}, fmt.Errorf("%s: %w", what, err)
+		return windows{}, fmt.Errorf("o Windows não foi conferido: %w", err)
 	}
 	return win, nil
+}
+
+// exitCode é o PowerShell que saiu com erro. Só o elevate dá sentido a um código.
+type exitCode int
+
+func (c exitCode) Error() string { return fmt.Sprintf("o PowerShell saiu com o código %d", int(c)) }
+
+// talk roda um script que termina com o read.ps1 e devolve o que ele leu.
+func (r *reader) talk(ctx context.Context, script string, stdin []byte, limit time.Duration) (windows, error) {
+	disk, err := r.windowsDisk()
+	if err != nil {
+		return windows{}, err
+	}
+	c := shellCall(disk, script, limit)
+	c.Stdin = stdin
+	res, err := r.run(ctx, c)
+	if err != nil {
+		return windows{}, err
+	}
+	if res.Code != 0 {
+		return windows{}, exitCode(res.Code)
+	}
+	return parseReply(res.Stdout)
 }
