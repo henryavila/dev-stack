@@ -111,6 +111,23 @@ func TestRootSemSinal(t *testing.T) {
 	}
 }
 
+// TestTetoDoComeco cancela a chamada de root perto do fim do teto: ele conta do
+// começo dela, e o cancelamento não lhe dá outro limite inteiro nem prazo a mais.
+func TestTetoDoComeco(t *testing.T) {
+	t.Parallel()
+	const limit, late = 3 * time.Second, 2500 * time.Millisecond
+	ctx, cancel := context.WithTimeout(context.Background(), late)
+	defer cancel()
+	begin := time.Now()
+	_, err := defaultPlan().run(ctx, sleeper(t, "300"), limit, true)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("erro = %v, quer o do cancelamento", err)
+	}
+	if took := time.Since(begin); took < limit || took > limit+2*time.Second {
+		t.Errorf("voltou em %v, quer %v do começo", took, limit)
+	}
+}
+
 // TestConferenciaPresa prova que o cancelamento durante a conferência do sudo
 // chega junto com o pid do processo que não encerrou, também quando a
 // conferência já tinha estourado o limite dela. Se ela terminou bem, só o
