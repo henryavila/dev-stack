@@ -163,3 +163,19 @@ func Deliver(w io.Writer, s domain.Secret) {
 `,
 	})
 }
+
+// A lista do produto (ADR 0031): só o seal e o provider/vault leem segredo.
+func TestSecProductList(t *testing.T) {
+	const read = "import \"example.com/m/internal/domain\"\n\nfunc Read(s domain.Secret) []byte { return s.Reveal() }"
+	files := map[string]string{
+		"internal/seal/a.go":           "package seal\n\n" + read + "\n",
+		"internal/provider/vault/a.go": "package vault\n\n" + read + "\n",
+	}
+	for dir, name := range map[string]string{
+		"internal/provider": "provider", "internal/provider/tool": "tool", "internal/app": "app",
+		"internal/seal/sub": "sub", "cmd/devstack": "devstack",
+	} {
+		files[dir+"/a.go"] = "package " + name + "\n\n" + read + " // want " + rv + "\n"
+	}
+	checkLint(t, newSec(newConfig(fixtureModule, defaultConfig().revealDirs)), files)
+}

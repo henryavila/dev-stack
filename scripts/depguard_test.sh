@@ -93,6 +93,10 @@ internal/config c_test.go internal/config internal/domain internal/testkit
 internal/resolve r.go internal/domain
 internal/plan p.go internal/domain
 internal/plan p_test.go internal/plan internal/testkit
+internal/seal s.go internal/domain
+internal/seal s_test.go internal/seal internal/domain internal/testkit
+internal/provider/vault v.go internal/domain internal/host internal/provider internal/seal
+internal/provider/vault v_test.go internal/provider/vault internal/seal internal/testkit
 internal/host h.go internal/domain
 internal/host h_test.go internal/host internal/testkit
 internal/host/porta p.go internal/domain
@@ -156,6 +160,18 @@ internal/config v.go internal/domainx pure
 internal/plan v.go internal/platform/linux pure
 internal/resolve v.go internal/testkit pure|testkit-importers
 internal/config v_test.go internal/novo config-test
+internal/seal v.go internal/host seal
+internal/seal v.go internal/provider seal
+internal/seal v_test.go internal/provider seal-test
+internal/app v.go internal/seal app|seal-importers
+internal/app v_test.go internal/seal app-test|seal-importers
+internal/provider/tool v.go internal/seal seal-importers
+internal/provider/tool v_test.go internal/seal seal-importers
+internal/provider v.go internal/seal provider|seal-importers
+internal/platform/linux v.go internal/seal seal-importers
+internal/novo v.go internal/seal seal-importers
+cmd/novo v.go internal/seal seal-importers
+e2e/suite v_test.go internal/seal suite|seal-importers
 internal/host v.go internal/novo host
 internal/host/real v.go internal/provider host-real
 internal/host/porta v.go internal/host host
@@ -210,6 +226,8 @@ internal/domain v.go os/user purity
 internal/plan v.go os/exec purity
 internal/resolve v.go net/http/httptest purity
 internal/resolve v.go net/rpc/jsonrpc purity
+internal/seal v.go os purity
+internal/seal v.go net/http purity
 internal/provider v.go os ports
 internal/provider/tool v.go os ports
 internal/provider/tool v.go os/exec ports

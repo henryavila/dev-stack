@@ -18,15 +18,16 @@ O motor antigo cresceu como arquivos-deus (AP-3: `site/sync.sh` com 1.600 linhas
 |---|---|
 | `domain` | nada |
 | `config`, `resolve`, `plan` | `domain` |
+| `seal` ([ADR 0031](0031-cofre.md)) | `domain`; importado só por `provider/vault` |
 | `host` (e subpacotes que não sejam `real`) | `domain` |
 | `host/real` | `domain`, `host`; importado só por `cmd/devstack` |
 | `state` | `domain`, `host` |
 | `provider` (raiz) | `domain` |
-| `provider/*`, `platform/*` | `domain`, `host`, `provider`. Nunca outro `provider/*` ou `platform/*`, nem subpacote do próprio (`provider/tool` não importa `provider/tool/x`) |
+| `provider/*`, `platform/*` | `domain`, `host`, `provider`. Nunca outro `provider/*` ou `platform/*`, nem subpacote do próprio (`provider/tool` não importa `provider/tool/x`). O `provider/vault` importa também `seal` |
 | `app` | `domain`, `config`, `resolve`, `plan`, `state`, `host`, `provider` |
 | `ui/*` | `app`, `domain` |
 | `testkit` | `domain`, `host`, `provider` e os próprios subpacotes; importado só por `_test.go` |
-| `cmd/devstack` | tudo |
+| `cmd/devstack` | tudo, menos `seal` |
 
 - **Testes:** o `_test.go` de um pacote pode importar o que o pacote importa, o próprio pacote, os subpacotes dele e o `testkit`. Exceções: o `_test.go` da raiz `provider` não importa `provider/*`; o de `host` não importa `host/real`; os de `provider/*` e `platform/*` importam também qualquer `provider/*` e `platform/*`.
 - `catalog/` e `packs/` são dados, sem Go; só `config` os lê.
@@ -47,7 +48,7 @@ O motor antigo cresceu como arquivos-deus (AP-3: `site/sync.sh` com 1.600 linhas
   - `realpath` que falha ou não imprime nada (na pasta de um pacote, do `GOROOT` ou do `GOMODCACHE`), pacote sem `Dir` e `go list` que falha: o passo sai 2. O pacote nunca sai da conta calado.
   - **Limite conhecido** (nota T1 da revisão do cartão): um `GOMODCACHE` vindo do ambiente, numa pasta não rastreada dentro da raiz, com um symlink para um `testdata/` rastreado e um `go.sum` forjado, tira o pacote da conta no hook local. A pasta do cache não cobre arquivo rastreado, então o `tracked_under` a aceita, e o `go list` dá ao pacote uma pasta dentro do cache, que o passo pula sem resolver o symlink. Na CI, o mesmo caso faz o `go list` falhar, e o passo sai 2. Fica registrado como limite: o caso pede montar o cache à mão no host local, e na CI o passo não sai 0.
 - **Symlink:** todo symlink rastreado sob `internal/` ou `cmd/` é achado, importado ou não (o `./...` do `go` não segue symlink).
-- A lista tem os pacotes do núcleo do ADR 0001, os dez providers um a um, os três adaptadores e `ui/cli`. As raízes `internal/platform` e `internal/ui` não são pacotes.
+- A lista tem os pacotes do núcleo do ADR 0001, os dez providers um a um, os três adaptadores, `ui/cli` e o `seal` ([ADR 0031](0031-cofre.md)). As raízes `internal/platform` e `internal/ui` não são pacotes.
 - Pasta `testdata/` que ninguém importa não é pacote, como no `go`; importada, é pacote do grafo e é achado. Pasta sem `.go` não é pacote, e linha da lista sem `.go` ainda (os providers de hoje) não é achado.
 - `cmd/` segue a mesma regra: só `cmd/devstack`. `e2e/` não está na lista; o harness Go do e2e (D05-74, ADR 0012) entra com o ADR dele e uma linha por pacote.
 - Formato da lista: comentário (`#` depois de brancos opcionais) e linha só de brancos são ignorados. Qualquer outra linha tem que casar `^[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)*$`, conferida com `LC_ALL=C` (em outro locale, `[A-Za-z]` casaria letra acentuada). A última linha vale mesmo sem `\n`. Linha com espaço ou tab (inclusive no fim ou no começo), CR, `./`, `..`, glob, acento, barra no começo, no fim ou dobrada, ou comentário no fim da linha não é normalizada: é erro, e a linha repetida também. Byte NUL no arquivo é erro. Com erro na lista o passo sai 2 sem conferir os pacotes e imprime só o número de cada linha ruim.
@@ -62,6 +63,7 @@ O motor antigo cresceu como arquivos-deus (AP-3: `site/sync.sh` com 1.600 linhas
   | `config` | 1.400 | TOML, fontes (`composer.json`, `package.json`, `.nvmrc`, `mise.toml`), precedência, perfis, locks |
   | `resolve` | 900 | união, interseção de faixas, conflitos |
   | `plan` | 700 | diferença desejado × observado |
+  | `seal` | 800 | formato do cofre ([ADR 0031](0031-cofre.md)), pelo [ADR 0041](0041-tetos-redistribuidos.md). Com ele e o [ADR 0040](0040-tetos-por-pacote-medidos.md), são 14.900 linhas distribuídas e 100 de reserva |
   | `state` | 900 | registry, journal, origem, trava, escrita atômica |
   | `host` | 250 | só interfaces |
   | `host/real` | 800 | `Exec` com timeout e árvore de processos, `FS`, `Lock` |
@@ -94,7 +96,7 @@ O motor antigo cresceu como arquivos-deus (AP-3: `site/sync.sh` com 1.600 linhas
 | O quê | Verificador | Situação |
 |---|---|---|
 | Tabela de importação | `depguard` no `golangci-lint`, para GOOS `linux`, `darwin` e `windows` | existe |
-| Fixtures da tabela | `scripts/depguard_test.sh`: o grafo permitido passa e cada importação proibida falha pela regra certa | existe |
+| Fixtures da tabela | `scripts/depguard_test.sh`: o grafo permitido passa e cada importação proibida falha pela regra certa; o `seal` importado por `app`, `cmd`, outro provider, `platform` e `e2e/suite` falha (regra `seal-importers`) | existe |
 | Pacote de topo novo | passo "pacotes permitidos" do `scripts/gate.sh` | existe |
 | Subpacote novo (árvore fechada, D05-28) | o mesmo passo, com pacote exato, grafo do `go list` e symlink; casos em `scripts/gate-packages_test.sh` (árvore listada passa, subpacote e raiz fora da lista são achados, symlink é achado, linha inválida, acento em todo locale e NUL dão 2, última linha sem `\n` vale, auxiliar ausente dá 2) e em `scripts/gate-packages-grafo_test.sh` (`testdata/` importado no `cmd`, só no `windows` e por `_test.go`, módulo aninhado por `replace`, `replace` com `..`, por symlink de fora e em `testdata/.x/` são achados; `go list` que falha, pacote sem `Dir` (por um `go` falso), `realpath` que falha ou sai vazio, e `GOROOT` ou `GOMODCACHE` sobre arquivo rastreado dão 2; pasta com `..` é resolvida; biblioteca padrão e cache de módulos dentro da raiz sem arquivo rastreado e `replace` para fora ficam fora) | existe |
 | Teto total do núcleo | `scripts/check-limits.sh` (`MAX_CORE=15000`) | existe |
