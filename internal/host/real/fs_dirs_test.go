@@ -184,3 +184,48 @@ func casePontos(t *testing.T, f host.FS, base string) {
 	_, err := f.ReadFile(dir + "/falta/../a.txt")
 	wantErrors(t, fs.ErrNotExist, map[string]error{"ReadFile": err})
 }
+
+// caseRemovePontos prova que Remove recusa "." e ".." no fim do caminho. O
+// "." sozinho só roda dentro da pasta do teste.
+func caseRemovePontos(t *testing.T, f host.FS, base string) {
+	t.Helper()
+	if base != "" {
+		t.Chdir(base)
+	}
+	mustMkdirAll(t, f, "e")
+	wantErrors(t, syscall.EINVAL, map[string]error{
+		"Remove .":    f.Remove("."),
+		"Remove e/.":  f.Remove("e/."),
+		"Remove e/./": f.Remove("e/./"),
+	})
+	wantErrors(t, syscall.ENOTEMPTY, map[string]error{"Remove e/..": f.Remove("e/..")})
+	if st, err := f.Stat("e"); err != nil || !st.IsDir() {
+		t.Errorf("a pasta saiu: %v", err)
+	}
+}
+
+func caseMkdirBarra(t *testing.T, f host.FS, base string) {
+	t.Helper()
+	file := filepath.Join(base, "a")
+	mustPut(t, f, file, "x")
+	wantErrors(t, syscall.EEXIST, map[string]error{
+		"MkdirAll a/":  f.MkdirAll(file+"/", 0o700),
+		"MkdirAll a//": f.MkdirAll(file+"//", 0o700),
+	})
+	wantErrors(t, syscall.ENOTDIR, map[string]error{"MkdirAll a/./": f.MkdirAll(file+"/./", 0o700)})
+	mustMkdirAll(t, f, filepath.Join(base, "d")+"/")
+}
+
+func caseMkdirPreserva(t *testing.T, f host.FS, base string) {
+	t.Helper()
+	dir := filepath.Join(base, "d")
+	mustMkdirAll(t, f, dir)
+	for _, p := range []string{dir, filepath.Join(dir, "sub")} {
+		if err := f.MkdirAll(p, 0o750); err != nil {
+			t.Fatalf("MkdirAll: %v", err)
+		}
+	}
+	if st, err := f.Stat(dir); err != nil || st.Mode().Perm() != 0o700 {
+		t.Errorf("Stat = %v, %v, quer a permissão 0700 de antes", st, err)
+	}
+}

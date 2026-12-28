@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/henryavila/dev-stack/internal/domain"
 	"github.com/henryavila/dev-stack/internal/host"
@@ -17,8 +18,10 @@ type Step struct {
 	Err    error
 }
 
-// Exec é o fake de host.Exec: um roteiro, em ordem.
+// Exec é o fake de host.Exec: um roteiro, em ordem. É seguro para uso
+// concorrente.
 type Exec struct {
+	mu    sync.Mutex
 	steps []Step
 }
 
@@ -37,6 +40,8 @@ func (e *Exec) Run(ctx context.Context, c host.Call) (host.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return host.Result{}, err
 	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
 	if len(e.steps) == 0 || !sameCall(e.steps[0].Call, c) {
 		return host.Result{}, fmt.Errorf("testkit: chamada fora do roteiro: %q (dir %q, root %v)",
 			strings.Join(c.Argv, " "), c.Dir, c.Root)
@@ -57,6 +62,8 @@ func (e *Exec) Read(decl []domain.Observation) host.ReadExec {
 
 // Rest devolve os passos que não foram chamados.
 func (e *Exec) Rest() []Step {
+	e.mu.Lock()
+	defer e.mu.Unlock()
 	return slices.Clone(e.steps)
 }
 

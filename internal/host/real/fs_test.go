@@ -43,6 +43,9 @@ func TestFSContrato(t *testing.T) {
 		{"remove_pasta", caseRemovePasta},
 		{"caminho_vazio", caseCaminhoVazio},
 		{"ponto_e_ponto_ponto", casePontos},
+		{"remove_pontos", caseRemovePontos},
+		{"mkdir_barra_no_fim", caseMkdirBarra},
+		{"mkdir_preserva_permissao", caseMkdirPreserva},
 	}
 	for _, impl := range impls {
 		for _, c := range cases {

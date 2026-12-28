@@ -39,6 +39,7 @@ type fake struct {
 	obs                      []domain.Observation
 	readWrites               bool
 	readMkdirs               bool
+	removeMkdirs             bool
 	createNoop               bool
 	removeNoop               bool
 	observeFails             bool
@@ -129,6 +130,11 @@ func (f *fake) Apply(_ context.Context, a domain.Action) error {
 		}
 		f.created = false
 		f.removed = true
+		if f.removeMkdirs {
+			if err := f.rw.FS.MkdirAll("lixo/criado/na/remocao", 0o777); err != nil {
+				return err
+			}
+		}
 		return f.rw.FS.Remove(path)
 	default:
 		return fmt.Errorf("testkit: efeito não suportado: %q", a.Effect)
@@ -355,14 +361,24 @@ func wrongSampleKindCase() Case {
 	return c
 }
 
-// TestPastasNoContrato prova o que o harness vê das pastas: read que cria
-// pasta muda o fake, e a remoção pode deixar para trás a pasta que o create
-// criou.
+// TestPastasNoContrato prova que o harness acusa a pasta criada por uma ação
+// read e a criada pela remoção.
 func TestPastasNoContrato(t *testing.T) {
-	f := &fake{removal: domain.RemovalTested, readMkdirs: true}
-	rec := &recTB{TB: t}
-	Contract(rec, []Case{f.cs()}, pendingExceptFile())
-	if !rec.failed("ação read mudou o fake") {
-		t.Errorf("falhas = %q, quer ação read mudou o fake", rec.msgs)
+	cases := []struct {
+		name string
+		f    *fake
+		want string
+	}{
+		{"read_cria_pasta", &fake{removal: domain.RemovalTested, readMkdirs: true}, "ação read mudou o fake"},
+		{"remocao_cria_pasta", &fake{removal: domain.RemovalTested, removeMkdirs: true}, "remoção não voltou o fake"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			rec := &recTB{TB: t}
+			Contract(rec, []Case{c.f.cs()}, pendingExceptFile())
+			if !rec.failed(c.want) {
+				t.Errorf("falhas = %q, sem %q", rec.msgs, c.want)
+			}
+		})
 	}
 }

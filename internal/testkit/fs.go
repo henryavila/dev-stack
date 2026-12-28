@@ -8,6 +8,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -22,8 +23,11 @@ type file struct {
 }
 
 // FS é o fake de host.FS, em memória. Só a raiz "/" e a pasta atual "."
-// existem no começo. Os erros são os do real; permissão não é conferida.
+// existem no começo. Os erros são os do real; permissão não é conferida, e a
+// umask não é aplicada: o que se pede é o que fica gravado. Os métodos são
+// seguros para uso concorrente.
 type FS struct {
+	mu    sync.Mutex
 	files map[string]file
 }
 
@@ -102,6 +106,8 @@ func (f *FS) lookup(op, name string) (string, file, error) {
 }
 
 func (f *FS) Stat(name string) (fs.FileInfo, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	key, n, err := f.lookup("stat", name)
 	if err != nil {
 		return nil, err
@@ -110,6 +116,8 @@ func (f *FS) Stat(name string) (fs.FileInfo, error) {
 }
 
 func (f *FS) ReadFile(name string) ([]byte, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	_, n, err := f.lookup("open", name)
 	if err != nil {
 		return nil, err
@@ -133,6 +141,8 @@ func (f *FS) children(dir string) []string {
 }
 
 func (f *FS) ReadDir(name string) ([]fs.DirEntry, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	key, n, err := f.lookup("open", name)
 	if err != nil {
 		return nil, err
@@ -149,6 +159,8 @@ func (f *FS) ReadDir(name string) ([]fs.DirEntry, error) {
 
 // WriteFile exige que a pasta do arquivo exista, como o real.
 func (f *FS) WriteFile(name string, data []byte, perm fs.FileMode) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	if name == "" {
 		return pathError("write", name, fs.ErrInvalid)
 	}
@@ -164,12 +176,14 @@ func (f *FS) WriteFile(name string, data []byte, perm fs.FileMode) error {
 }
 
 func (f *FS) Remove(name string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	key, n, err := f.lookup("remove", name)
 	if err != nil {
 		return err
 	}
-	if key == "." || key == "/" {
-		return pathError("remove", name, syscall.EINVAL)
+	if err := refusedRemove(name, key); err != nil {
+		return pathError("remove", name, err)
 	}
 	if n.dir && len(f.children(key)) > 0 {
 		return pathError("remove", name, syscall.ENOTEMPTY)
@@ -178,10 +192,46 @@ func (f *FS) Remove(name string) error {
 	return nil
 }
 
+// refusedRemove recusa, como o kernel, a raiz e o caminho que termina em "."
+// ou "..".
+func refusedRemove(name, key string) error {
+	trimmed := strings.TrimRight(name, "/")
+	switch last := trimmed[strings.LastIndex(trimmed, "/")+1:]; {
+	case last == "..":
+		return syscall.ENOTEMPTY
+	case key == "/":
+		return syscall.EBUSY
+	case last == ".":
+		return syscall.EINVAL
+	default:
+		return nil
+	}
+}
+
+// slashedFile diz se name é um arquivo seguido de barra: o MkdirAll do real
+// responde EEXIST a isso, e não ENOTDIR.
+func (f *FS) slashedFile(name string) bool {
+	trimmed := strings.TrimRight(name, "/")
+	if trimmed == name || trimmed == "" {
+		return false
+	}
+	key, err := f.walk(trimmed, refuseMissing)
+	if err != nil {
+		return false
+	}
+	n, ok := f.node(key)
+	return ok && !n.dir
+}
+
 func (f *FS) MkdirAll(name string, perm fs.FileMode) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	create := func(key string) error {
 		f.files[key] = file{perm: perm.Perm(), dir: true}
 		return nil
+	}
+	if f.slashedFile(name) {
+		return pathError("mkdir", name, syscall.EEXIST)
 	}
 	key, err := f.walk(name, create)
 	if err != nil {
@@ -230,6 +280,8 @@ func (i fileInfo) IsDir() bool        { return i.mode.IsDir() }
 func (i fileInfo) Sys() any           { return nil }
 
 func (f *FS) snapshot() map[string]file {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	out := make(map[string]file, len(f.files))
 	for p, fl := range f.files {
 		fl.data = slices.Clone(fl.data)
@@ -238,11 +290,20 @@ func (f *FS) snapshot() map[string]file {
 	return out
 }
 
-// filesOnly tira as pastas de um snapshot.
-func filesOnly(s map[string]file) map[string]file {
-	out := maps.Clone(s)
-	maps.DeleteFunc(out, func(_ string, f file) bool { return f.dir })
-	return out
+// restored diz se end voltou a start. Só se toleram as pastas que o create
+// criou (estão em created e não em start) e ficaram como ele as deixou.
+// escolha do executor: o ADR 0026 não diz como o harness trata pastas.
+func restored(start, created, end map[string]file) bool {
+	want := maps.Clone(start)
+	for p, n := range created {
+		if _, old := start[p]; old || !n.dir {
+			continue
+		}
+		if _, stays := end[p]; stays {
+			want[p] = n
+		}
+	}
+	return equal(end, want)
 }
 
 func equal(a, b map[string]file) bool {

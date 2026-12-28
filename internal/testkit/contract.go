@@ -193,13 +193,12 @@ func checkCreate(t testing.TB, c Case, ro host.ReadPorts, rw host.Ports, f *FS, 
 
 func checkRemoval(t testing.TB, c Case, ro host.ReadPorts, rw host.Ports, f *FS, start map[string]file) {
 	t.Helper()
+	created := f.snapshot()
 	a := domain.Action{Effect: domain.EffectDestructive, Resource: c.Sample}
 	if !applyChecked(t, c.NewApplier(rw), a, c.Sample.Kind) {
 		return
 	}
-	// Só os arquivos: a pasta que o create criou pode ficar.
-	// escolha do executor: o ADR 0026 não diz como o harness trata pastas.
-	if !equal(filesOnly(f.snapshot()), filesOnly(start)) {
+	if !restored(start, created, f.snapshot()) {
 		t.Errorf("contrato: %s: remoção não voltou o fake ao começo", c.Sample.Kind)
 		return
 	}

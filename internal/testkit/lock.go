@@ -3,13 +3,15 @@ package testkit
 import (
 	"context"
 	"io/fs"
+	"sync"
 
 	"github.com/henryavila/dev-stack/internal/domain"
 	"github.com/henryavila/dev-stack/internal/host"
 )
 
-// Lock é o fake de host.Lock, em memória.
+// Lock é o fake de host.Lock, em memória, seguro para uso concorrente.
 type Lock struct {
+	mu   sync.Mutex
 	held *lease
 }
 
@@ -24,6 +26,8 @@ func (l *Lock) TryAcquire(ctx context.Context, holder domain.Command) (host.Leas
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	if l.held != nil {
 		return nil, &host.BusyError{Holder: l.held.holder}
 	}
@@ -39,6 +43,8 @@ type lease struct {
 // Release solta a trava. A segunda chamada é fs.ErrClosed.
 // escolha do executor: os ADRs não dizem o que o segundo Release devolve.
 func (s *lease) Release() error {
+	s.lock.mu.Lock()
+	defer s.lock.mu.Unlock()
 	if s.lock.held != s {
 		return fs.ErrClosed
 	}
