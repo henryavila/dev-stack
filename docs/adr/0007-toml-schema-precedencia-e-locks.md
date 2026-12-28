@@ -103,6 +103,7 @@ Desta lista, **implementado** no cartão M1-05 (`internal/config`): schema ou ch
 - **Um item por destino:** dois itens no mesmo arquivo, um dentro do outro ou num `glob` que casa com ele são erro, sem diferenciar a caixa. Dois `json` dividem o arquivo com chaves diferentes. Prova: `TestLoadVaultClash`. Entre projetos, dois caminhos em `~/` que só diferem na caixa são pedidos diferentes aqui: quem os confere é o provider (M2-05).
 - **`except`:** o nome ruim sai pela posição na lista, porque o elemento pode ser um `CHAVE=valor` colado. A regra da chave com dois donos olha só o item de caminho `.env`, e nenhuma seção escreve nele ainda. Prova: `TestLoadVaultProfile` e `TestExceptProblems`.
 - **Perfil:** `repo`, `scope` e os campos do item se fundem; a lista `except` é a união. Prova: `TestLoadProfileFields` e `TestLoadVaultProfile`.
+**`devstack.lock` no `config`** (**implementado**, cartão M1-42; [ADR 0030](0030-release-bootstrap-e-preflight.md), item 3): o `config` lê a versão do lock, e o `check --profile prod` a exige (D05-54). A seção de runtimes e a escrita pelo `devstack update` seguem **ainda não implementadas**.
 
 ## Como é verificado
 

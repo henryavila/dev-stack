@@ -47,7 +47,7 @@ func commands() []command {
 		},
 		{
 			name: domain.CommandValidate, project: true, ports: true,
-			help: "confere o devstack.toml de um projeto, sem escrever nada",
+			help: "confere o devstack.toml e o devstack.lock de um projeto, sem escrever nada",
 			run: func(ctx context.Context, inv invocation, emit func(domain.Event)) {
 				app.Validate(ctx, inv.deps, inv.dir, emit)
 			},
@@ -67,7 +67,7 @@ func commands() []command {
 		},
 		{
 			name: domain.CommandCheck, project: true, profile: true, ports: true, adapter: true,
-			help: "compara o host com o que um projeto pede, sem mudar nada",
+			help: "compara o host com o que um projeto pede e, em prod, o devstack com o devstack.lock, sem mudar nada",
 			run: func(ctx context.Context, inv invocation, emit func(domain.Event)) {
 				app.Check(ctx, inv.deps, app.CheckInput{Dir: inv.dir, Profile: inv.profile}, emit)
 			},

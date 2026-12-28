@@ -11,8 +11,8 @@
 # começa por # são ignoradas; qualquer outra fora do formato, pacote
 # repetido ou tabela sem linha fazem o check-limits sair 2.
 internal/domain	900	-	0040
-internal/config	1800	-	0040
-internal/resolve	350	-	0041
+internal/config	1910	-	0041
+internal/resolve	240	-	0041
 internal/plan	200	-	0041
 internal/seal	1050	-	0041
 internal/state	900	-	0002
