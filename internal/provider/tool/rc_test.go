@@ -172,6 +172,7 @@ func TestArquivoDoShellRecusado(t *testing.T) {
 		"zshrc só leitura": {func(b *box) { b.put(zshrc, "a\n", 0o400) }, "chmod u+w", false},
 		"sem fim":          {func(b *box) { b.put(bashrc, blockBegin+"\n", 0o644) }, "pela metade", true},
 		"dois no zshrc":    {func(b *box) { b.put(zshrc, block+block, 0o644) }, "se repete", true},
+		"pipe":             {func(b *box) { b.pipe = bashrc }, "não é um arquivo comum", true},
 		"link pendente":    {func(b *box) { b.links[bashrc] = home + "/sumiu" }, "se \"" + bashrc + "\" é um link", true},
 		"pasta": {func(b *box) {
 			b.ok(b.FS.Remove(bashrc))
@@ -236,6 +237,23 @@ func TestArquivoQueMudou(t *testing.T) {
 		if b.text(bashrc) != "escrito agora\n" || b.writes != nil {
 			t.Errorf("sem o arquivo no começo: %v; gravou %q: %q", missing, b.writes, b.text(bashrc))
 		}
+	}
+}
+
+// O modo que a pessoa mudou depois da leitura também não se perde.
+func TestModoQueMudou(t *testing.T) {
+	b := newBox(t).withMise("22.1.0")
+	n := 0
+	b.spy = func(what string) {
+		if what == "ler "+bashrc {
+			if n++; n == 2 {
+				b.put(bashrc, theirs, 0o600)
+			}
+		}
+	}
+	refused(t, b.apply(node22()), "mudou enquanto")
+	if info, err := b.FS.Stat(bashrc); err != nil || info.Mode() != 0o600 || b.writes != nil {
+		t.Errorf("ficou %v %v, gravou %q", info, err, b.writes)
 	}
 }
 

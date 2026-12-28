@@ -19,8 +19,9 @@ const (
 )
 
 // activation é o bloco, um texto só para o bash e o zsh: um arquivo pode servir
-// aos dois. Ele mostra ao mise da pessoa os node do devstack, sem esconder os
-// dela. Sem o mise, ou noutro shell, não faz nada, também com set -eu.
+// aos dois. Mostra ao mise da pessoa os node do devstack, sem esconder os dela, salvo
+// o shared_install_dirs do config.toml: a variável o vence, e quem o usa põe o valor
+// nela antes do bloco. Sem o mise, ou noutro shell, não faz nada, também com set -eu.
 func activation(home, data string) (string, error) {
 	if strings.ContainsFunc(data, func(r rune) bool { return r < ' ' || r == 0x7f || r == ':' }) {
 		return "", fmt.Errorf("a pasta de dados %q tem \":\" ou caractere de controle: mude o XDG_DATA_HOME", data)

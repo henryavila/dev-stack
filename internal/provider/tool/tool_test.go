@@ -48,6 +48,8 @@ func TestObserve(t *testing.T) {
 		"sem o mise": {nil, func(b *box) { b.ok(b.FS.Remove(data + "/bin/mise")) }, nil, nil},
 		"outro mise": {[]string{"22.4.1"}, func(b *box) { b.answer["--version"] = resultOf("2025.1.0 linux-x64") },
 			map[string]string{"mise": "versão 2025.1.0"}, []string{askVersion}},
+		"mise de versão que é o começo da fixada": {[]string{"22.4.1"}, func(b *box) { b.answer["--version"] = resultOf("9.9.1 linux-x64") },
+			map[string]string{"mise": "versão 9.9.1"}, []string{askVersion}},
 		"mise sem permissão": {[]string{"22.4.1"}, func(b *box) { b.put(data+"/bin/mise", exe, 0o644) },
 			map[string]string{"mise": "sem permissão de execução"}, nil},
 		"sem o bloco": {[]string{"22.4.1"}, func(b *box) { b.put(bashrc, theirs, 0o644) },
@@ -84,6 +86,23 @@ func TestVersaoExata(t *testing.T) {
 		t.Errorf("com ela: %+v %v", st, err)
 	}
 	b.wantRan(askVersion, list, exec("22.4.1"))
+}
+
+// Sem o mise, ou com outro, o pedido que ele não instalaria é erro do Observe: o
+// plano para ali, e nada é baixado.
+func TestPedidoRecusadoSemMise(t *testing.T) {
+	for _, other := range []bool{false, true} {
+		b := newBox(t)
+		if other {
+			b.withMise()
+			b.answer["--version"] = resultOf("2025.1.0 x")
+		}
+		st, err := b.observe(node(domain.SpecBelow, "23"))
+		refused(t, err, "não tem piso")
+		if st.Exists || st.Spec != nil {
+			t.Errorf("com outro mise: %v; devolveu %+v", other, st)
+		}
+	}
 }
 
 // O disco que falha num passo é erro do provider, e nada segue depois dele.

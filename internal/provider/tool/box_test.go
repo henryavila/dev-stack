@@ -26,7 +26,7 @@ const (
 	bashrc  = home + "/.bashrc"
 	zshrc   = home + "/.zshrc"
 	theirs  = "export EDITOR=vi\nalias ll='ls -l'" // sem quebra no fim
-	current = "9.9.1"
+	current = "9.9.14"
 	exe     = "o binário do mise"
 )
 
@@ -93,6 +93,7 @@ type box struct {
 	onlyRead bool
 	data     string
 	spy      func(what string) // depois de cada leitura
+	pipe     string            // o arquivo que é um pipe
 	bad      string            // a operação do disco que falha: "ler /a"
 }
 
@@ -175,10 +176,21 @@ func (b *box) Stat(name string) (fs.FileInfo, error) {
 	if b.bad == "ver "+name {
 		return nil, errBoom
 	}
-	return b.FS.Stat(b.real(name))
+	info, err := b.FS.Stat(b.real(name))
+	if err == nil && b.pipe == name {
+		return pipeInfo{info}, nil
+	}
+	return info, err
 }
+
+type pipeInfo struct{ fs.FileInfo }
+
+func (pipeInfo) Mode() fs.FileMode { return fs.ModeNamedPipe | 0o644 }
 func (b *box) ReadFile(name string) ([]byte, error) {
 	defer b.spy("ler " + name)
+	if b.pipe == name {
+		b.t.Errorf("leu o pipe %s, e não voltaria", name)
+	}
 	if b.bad == "ler "+name {
 		return nil, errBoom
 	}
