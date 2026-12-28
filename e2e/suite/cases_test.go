@@ -30,7 +30,7 @@ func TestSuite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cases := casesFor(env.environment)
+	cases := casesFor(env)
 	if len(cases) == 0 {
 		t.Fatalf("ambiente %q sem casos", env.environment)
 	}
@@ -56,7 +56,7 @@ func TestSuiteCase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	runNamed(t, env, casesFor(env.environment), name)
+	runNamed(t, env, casesFor(env), name)
 }
 
 func runNamed(t *testing.T, env suiteEnv, cases []e2eCase, name string) {

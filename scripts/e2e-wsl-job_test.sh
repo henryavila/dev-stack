@@ -6,7 +6,7 @@
 # Leitura textual, sem parser YAML (o gate não tem um), que falha fechado: no
 # job só vale o que está aqui, e linha que o leitor não entende o recusa.
 #   - chaves do workflow, na coluna 0: name, on, permissions e jobs;
-#   - chaves do job: name, runs-on, timeout-minutes, env (só WSL_UTF8) e
+#   - chaves do job: name, runs-on, timeout-minutes, env (WSL_UTF8 e WSLENV) e
 #     steps; "if", "continue-on-error" e "defaults" não;
 #   - chaves do passo: name, uses, with e run; o uses vem antes do with e é o
 #     actions/checkout ou o actions/upload-artifact, por SHA completo com a
@@ -17,9 +17,15 @@
 #   - "run:" de uma linha só o do core.autocrlf false; nenhuma outra linha do
 #     job fala em autocrlf;
 #   - "run: |" só tem pares: um comando wsl, sem separador fora de aspas
-#     simples, e a conferência do $LASTEXITCODE na linha seguinte;
-#   - o último comando é o que roda o e2e/windows/run.sh, com pipefail e tee,
-#     e depois dele vem um passo de upload.
+#     simples (ou o do start.ps1), e a conferência do $LASTEXITCODE na linha
+#     seguinte;
+#   - o e2e/windows/run.sh roda com pipefail e tee, e depois dele vem o passo
+#     de upload;
+#   - depois do upload vem só a parte que muda o Windows, nesta ordem: o
+#     start.ps1, a primeira metade, o wsl --shutdown e a segunda. A primeira
+#     deixa passar o código 1, que a segunda devolve no fim; o --shutdown não
+#     aparece em nenhum outro lugar do job;
+#   - o WSLENV do job leva ao WSL as duas variáveis da trava, e mais nada.
 set -uo pipefail
 unset CDPATH
 
@@ -44,13 +50,19 @@ READER=""
 read -r -d '' READER << 'AWK'
     function refuse(why) { print "linha " NR ": " why; bad = 1; exit 1 }
     function command_line(line,   rest) {
-      if (line == check) {
+      if (line == (stage == 2 ? check01 : check)) {
         if (!pending) refuse("conferência sem comando wsl antes")
         pending = 0
         return
       }
       if (pending) refuse("comando wsl sem a conferência do código")
-      if (ran) refuse("comando depois do e2e")
+      if (ran) {
+        if (!published) refuse("comando depois do e2e e antes do upload")
+        if (line != hosted[stage + 1]) refuse("fora da ordem da parte do Windows")
+        stage++
+        pending = 1
+        return
+      }
       rest = line
       gsub(q "[^" q "]*" q, "", rest)
       if (line !~ /^wsl / || rest ~ /[;|&<>"`$#(){}]/ || index(rest, q))
@@ -66,6 +78,7 @@ read -r -d '' READER << 'AWK'
       if (action == "upload-artifact") {
         if (nwith != nwant) refuse("with do upload incompleto")
         if (!ran) refuse("upload antes do e2e")
+        if (stage) refuse("upload depois da parte do Windows")
         published++
       }
       action = ""; nwith = 0; split("", seen)
@@ -92,6 +105,13 @@ read -r -d '' READER << 'AWK'
       want["if-no-files-found: error"]
       want["overwrite: true"]
       nwant = 4
+      check01 = "if ($LASTEXITCODE -notin 0, 1) { exit $LASTEXITCODE }"
+      half = "wsl -d devstack-builder -u root -- bash /root/repo/e2e/windows/run.sh --windows"
+      hosted[1] = "powershell -NoProfile -ExecutionPolicy Bypass -File e2e\\windows\\start.ps1"
+      hosted[2] = half
+      hosted[3] = "wsl --shutdown"
+      hosted[4] = half " --depois"
+      wslenv = "WSLENV: GITHUB_ACTIONS/u:RUNNER_ENVIRONMENT/u"
     }
     /^[ \t]*(#.*)?$/ { next }
     /^[^ ]/ && !/^(name: .+|on:|permissions:|jobs:)$/ { refuse("chave do workflow") }
@@ -111,7 +131,8 @@ read -r -d '' READER << 'AWK'
         next
       }
       if (part == "env:") {
-        if (indent != 6 || line !~ /^WSL_UTF8: /) refuse("env do job")
+        if (indent != 6 || (line !~ /^WSL_UTF8: / && line != wslenv)) refuse("env do job")
+        if (line == wslenv) shared = 1
         next
       }
       if (part != "steps:") refuse("linha fora do lugar")
@@ -139,6 +160,8 @@ read -r -d '' READER << 'AWK'
       if (!jobs) { print "sem o job e2e-wsl"; exit 1 }
       if (!ran) { print "o job não roda o e2e/windows/run.sh"; exit 1 }
       if (published != 1) { print "o job não publica a saída do e2e"; exit 1 }
+      if (stage != 4) { print "a parte do Windows está incompleta"; exit 1 }
+      if (!shared) { print "o WSLENV não leva as variáveis da trava"; exit 1 }
     }
 AWK
 
@@ -173,7 +196,8 @@ case_codigo_engolido() {
 
 case_sem_e2e() {
   refused "antes do e2e" '/- name: rodar o e2e$/,+3d' &&
-    refused "não roda" '/^  e2e-wsl:$/,/^  consumidor:$/{/- name: rodar o e2e$/,/overwrite:/d}' &&
+    refused "linha de run" '/^  e2e-wsl:$/,/^  consumidor:$/{/- name: rodar o e2e$/,/overwrite:/d}' &&
+    refused "não roda" '/^  e2e-wsl:$/,/^  consumidor:$/{/- name: rodar o e2e$/,/--depois$/{/--depois$/N;d}}' &&
     refused "sem o job" 's/^  e2e-wsl:$/  outro:/'
 }
 
@@ -207,7 +231,8 @@ case_passo_desligado() {
 # Só dentro do job e2e-wsl: o e2e-linux tem um passo igual.
 case_publicacao() {
   local job='/^  e2e-wsl:$/,/^  consumidor:$/'
-  refused "não publica" "$job{/- name: publicar a saída\$/,/overwrite:/d}" &&
+  refused "antes do upload" "$job{/- name: publicar a saída\$/,/overwrite:/d}" &&
+    refused "não publica" "$job{/- name: publicar a saída\$/,/--depois\$/{/--depois\$/N;d}}" &&
     refused "with do upload" "$job{/if-no-files-found: error/d}" &&
     refused "with do passo" "$job{s/if-no-files-found: error/if-no-files-found: warn/}" &&
     refused "with do passo" "$job{s/path: casos-wsl/path: outros/}" &&
@@ -216,14 +241,35 @@ case_publicacao() {
     refused "uses do passo" "$job{s/upload-artifact@[0-9a-f]*/upload-artifact@v7/}" &&
     refused "uses do passo" "$job{s/actions\/upload-artifact@/outro\/upload-artifact@/}" &&
     refused "chave do passo" "$job{s/^      - name: publicar a saída\$/&\n        continue-on-error: true/}" &&
-    refused "depois do e2e" "$job{s/^      - name: publicar a saída\$/      - run: |\n          wsl -d x -- true\n&/}"
+    refused "antes do upload" "$job{s/^      - name: publicar a saída\$/      - run: |\n          wsl -d x -- true\n&/}"
+}
+
+# A parte que muda o Windows: a ordem, o código de cada metade e o --shutdown.
+case_parte_do_windows() {
+  local first='/run\.sh --windows$/' last='/run\.sh --windows --depois$/' down='/^ *wsl --shutdown$/' start='/start\.ps1$/'
+  refused "sem a conferência" "$first{n;s/-notin 0, 1/-ne 0/}" &&
+    refused "sem a conferência" "$first{n;s/0, 1/0, 1, 2/}" &&
+    refused "sem a conferência" "$last{n;s/-ne 0/-notin 0, 1/}" &&
+    refused "sem a conferência" "$start{n;d}" &&
+    refused "sem a conferência" "$down{n;d}" &&
+    refused "fora da ordem" "$start{N;d}" &&
+    refused "fora da ordem" "$first{N;d}" &&
+    refused "fora da ordem" "$down{N;d}" &&
+    refused "incompleta" "$last{N;d}" &&
+    refused "fora da ordem" "$last{N;s/.*/&\n          wsl --shutdown/}" &&
+    refused "fora da ordem" "$down{s/shutdown/unregister Ubuntu/}" &&
+    refused "antes do upload" '/tee casos-wsl\.txt'\''$/{n;s/$/\n          wsl --shutdown/}' &&
+    refused "linha fora do lugar" "$last{N;s/.*/&\n       wsl --shutdown/}" &&
+    refused "chave do passo" 's/^      - name: rodar o e2e do Windows$/&\n        continue-on-error: true/' &&
+    refused "WSLENV" '/^      WSLENV: /d' &&
+    refused "env do job" 's/^      WSLENV: .*/&:PATH/'
 }
 
 # O comando do passo, com a cópia do checkout trocada por uma pasta de teste:
 # o código é o do run.sh, e o stdout dele fica no arquivo.
 case_comando_do_passo() {
   local body rc code repo="$TMP/repo"
-  body="$(awk -F "'" '/^ *wsl .*bash \/root\/repo\/e2e\/windows\/run\.sh/ { print $2 }' "$E2E_YML")"
+  body="$(awk -F "'" '/^ *wsl .*bash \/root\/repo\/e2e\/windows\/run\.sh \| tee/ { print $2 }' "$E2E_YML")"
   [[ "$body" == *"/root/repo/"* ]] || return 1
   mkdir -p "$repo/e2e/windows" "$TMP/checkout"
   for code in 0 1 2; do
@@ -242,6 +288,7 @@ case_autocrlf; report "mutação: autocrlf true é recusado" $?
 case_job_desligado; report "mutação: job com if:, continue-on-error: ou defaults é recusado" $?
 case_passo_desligado; report "mutação: passo com if: ou continue-on-error: é recusado" $?
 case_publicacao; report "mutação: saída não publicada, ou por outro upload, é recusada" $?
+case_parte_do_windows; report "mutação: parte do Windows fora de ordem, sem código ou com outro shutdown é recusada" $?
 case_comando_do_passo; report "o comando do passo sai com o código do run.sh e guarda a saída" $?
 case_disfarce; report "mutação: defaults disfarçado e ref: no checkout são recusados" $?
 

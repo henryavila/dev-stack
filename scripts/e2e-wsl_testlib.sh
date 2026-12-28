@@ -114,6 +114,16 @@ make_fake_wsl() {
     [ -n "${FAKE_INTEROP-/run/WSL/1_interop}" ] || exit 1
     printf '%s\r\n' "${FAKE_INTEROP-/run/WSL/1_interop}"
     exit 0 ;;
+  *" -u root -- id -u dono"*)
+    printf '1001\r\n'
+    exit 0 ;;
+  *" DEVSTACK_E2E_ENV=windows "*)
+    printf 'caso windows/c consumidores=app-a-site\r\n'
+    case "$*" in
+      *" DEVSTACK_E2E_HALF=antes "*) exit "${FAKE_RC_ANTES:-0}" ;;
+      *" DEVSTACK_E2E_HALF=depois "*) exit "${FAKE_RC_DEPOIS:-0}" ;;
+    esac
+    exit 2 ;;
   *" -u devstack "*)
     if [ -n "${FAKE_SUITE_BLOCK:-}" ]; then
       : > "$FAKE_SUITE_BLOCK"
@@ -152,18 +162,64 @@ EOF
   chmod +x "$WORK/no-mnt-c.sh"
 }
 
+# Uma máquina de mentira num namespace: o /mnt e o /etc de verdade somem, e com
+# eles o Windows desta máquina. O primeiro argumento diz o que existe do runner
+# e que marcador a distro tem; o resto é o comando.
+make_box() {
+  cat > "$WORK/box.sh" <<'EOF'
+#!/usr/bin/env bash
+set -uo pipefail
+have="$1"
+shift
+mount -t tmpfs tmpfs /mnt || exit 99
+mkdir -p /mnt/c || exit 99
+if [[ "$have" == *usuario* ]]; then
+  mkdir -p /mnt/c/Users/runneradmin || exit 99
+fi
+if [[ "$have" == *ferramentas* ]]; then
+  mkdir -p /mnt/c/hostedtoolcache/windows || exit 99
+fi
+if [[ "$have" == *marcador* || "$have" == *alheio* ]]; then
+  mount -t tmpfs tmpfs /etc || exit 99
+  text=devstack-e2e-01020304
+  [[ "$have" != *alheio* ]] || text=outra-distro
+  printf '%s\n' "$text" > /etc/devstack-e2e || exit 99
+fi
+exec "$@"
+EOF
+  chmod +x "$WORK/box.sh"
+}
+
+# As variáveis que o runner do GitHub põe saem do ambiente: no job do gate elas
+# existem, e o teste passaria pela trava sem querer.
+run_windows() { # <máquina> <argumentos do run.sh> <atribuições de ambiente...>
+  local machine="$1" args="$2" err_file="$WORK/$CASE.err"
+  local -a words=()
+  shift 2
+  read -r -a words <<< "$args"
+  STATUS=0
+  OUT="$(env -u GITHUB_ACTIONS -u RUNNER_ENVIRONMENT PATH="$FAKEBIN:$SYS_PATH" \
+    FAKE_WSL_LOG="$LOG" FAKE_WSL_STATE="$STATE" FAKE_MKTEMP_LOG="$STATE/mktemp" "$@" \
+    unshare -rm "$WORK/box.sh" "$machine" \
+    bash "$REPO/e2e/windows/run.sh" "${words[@]}" 2> "$err_file")" || STATUS=$?
+  ERR="$(<"$err_file")"
+}
+
 setup_e2e() {
   WORK="$(mktemp -d)"
   REPO="$WORK/repo"
   FAKEBIN="$WORK/bin"
-  mkdir -p "$REPO/e2e/windows" "$REPO/.tools/bin" "$FAKEBIN"
+  mkdir -p "$REPO/e2e/windows" "$REPO/e2e/suite/testdata" \
+    "$REPO/internal/platform/wsl/scripts" "$REPO/.tools/bin" "$FAKEBIN"
   cp "$ROOT/e2e/lib.sh" "$REPO/e2e/lib.sh"
-  cp "$ROOT/e2e/windows/run.sh" "$REPO/e2e/windows/run.sh"
-  cp "$ROOT/e2e/windows/prepare.sh" "$REPO/e2e/windows/prepare.sh"
+  cp "$ROOT"/e2e/windows/*.sh "$REPO/e2e/windows/"
+  cp -R "$ROOT/e2e/suite/testdata/fixture" "$REPO/e2e/suite/testdata/fixture"
+  cp "$ROOT"/internal/platform/wsl/scripts/*.ps1 "$REPO/internal/platform/wsl/scripts/"
   make_fake_go
   make_fake_wsl
   make_fake_mktemp
   make_without_helper
+  make_box
   cat > "$FAKEBIN/od" <<'EOF'
 #!/bin/sh
 printf ' 01 02 03 04\n'

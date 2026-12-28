@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
 # Prepara, como root, a distro WSL descartável do e2e (ADR 0025). Recebe o
-# nome da distro criada pelo e2e/windows/run.sh. Roda por stdin, com bash -s.
+# nome da distro criada pelo e2e/windows/run.sh, o modo (wsl, ou antes, para os
+# casos que mudam o Windows) e a pasta compartilhada. Roda por stdin, com bash -s.
 # Código: 0 pronta; outro, algum passo falhou.
 set -euo pipefail
 unset CDPATH
 export DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8
 
 name="${1:-}"
+mode="${2:-wsl}"
+share="${3:-}"
 if [[ ! "$name" =~ ^devstack-e2e-[0-9a-f]{8}$ ]]; then
   echo "e2e/windows: nome inválido na preparação: $name" >&2
   exit 2
@@ -20,6 +23,14 @@ allowed_unit=devstack-e2e-allowed
 denied_unit=devstack-e2e-denied
 rule=/etc/polkit-1/rules.d/49-devstack-e2e.rules
 uid=""
+user=devstack
+packages=(libpam-systemd bubblewrap polkitd sudo)
+if [[ "$mode" == antes ]]; then
+  user=dono
+  # O que o Containerfile do e2e no Linux põe, e o script(1), do bsdutils, que dá
+  # o terminal.
+  packages=(libpam-systemd bsdutils sudo git curl ca-certificates xz-utils iproute2 openssl)
+fi
 
 diagnose() { # <unit opcional>
   local unit="${1:-}"
@@ -36,16 +47,16 @@ diagnose() { # <unit opcional>
 
 install_packages() {
   apt-get update
-  apt-get install -y --no-install-recommends libpam-systemd bubblewrap polkitd sudo
+  apt-get install -y --no-install-recommends "${packages[@]}"
 }
 
 make_user() {
-  if ! id -u devstack > /dev/null 2>&1; then
-    useradd --create-home --shell /bin/bash devstack
+  if ! id -u "$user" > /dev/null 2>&1; then
+    useradd --create-home --shell /bin/bash "$user"
   fi
-  uid="$(id -u devstack)"
+  uid="$(id -u "$user")"
   if [[ ! "$uid" =~ ^[0-9]+$ ]]; then
-    echo "e2e/windows: usuário devstack sem uid válido" >&2
+    echo "e2e/windows: usuário $user sem uid válido" >&2
     return 1
   fi
 }
@@ -65,7 +76,7 @@ wait_systemd() {
 }
 
 enable_linger() {
-  if ! loginctl enable-linger devstack; then
+  if ! loginctl enable-linger "$user"; then
     echo "e2e/windows: loginctl enable-linger falhou" >&2
     return 1
   fi
@@ -81,7 +92,7 @@ wait_user_manager() {
       return 1
     fi
     if [[ "$out" == active ]]; then
-      out="$(runuser -u devstack -- env "XDG_RUNTIME_DIR=/run/user/$uid" \
+      out="$(runuser -u "$user" -- env "XDG_RUNTIME_DIR=/run/user/$uid" \
         "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus" \
         systemctl --user is-system-running 2>/dev/null || true)"
       case "$out" in
@@ -146,12 +157,29 @@ start_polkit() {
   return 1
 }
 
+# O dono faz o papel de quem configura a própria máquina, como no container
+# (ADR 0028, item 4). Os arquivos ficam no disco: a pasta compartilhada é
+# memória e some no wsl --shutdown.
+prepare_owner() {
+  printf 'dono ALL=(ALL:ALL) NOPASSWD: ALL\n' > /etc/sudoers.d/dono
+  chmod 0440 /etc/sudoers.d/dono
+  install -d -m 0755 /opt/e2e
+  install -m 0755 "$share/devstack" "$share/suite.test" /opt/e2e/
+  cp -R "$share/scripts" /opt/e2e/scripts
+  cp -R "$share/fixture" /home/dono/fixture
+  chown -R dono:dono /home/dono/fixture
+}
+
 main() {
   install_packages
   make_user
   wait_systemd
   enable_linger
   wait_user_manager
+  if [[ "$mode" == antes ]]; then
+    prepare_owner
+    return 0
+  fi
   mount_disk_full
   write_units
   write_rule

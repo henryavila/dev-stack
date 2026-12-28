@@ -4,6 +4,12 @@
 # Roda de dentro de uma distro WSL, sem chamar wsl.exe de outra distro além da
 # criada nesta execução. Código: 0 passou; 1 um caso falhou; 2 o ambiente não
 # subiu ou nada rodou.
+#
+#   run.sh                      não muda o Windows; roda na máquina de quem desenvolve
+#   run.sh --windows            os casos que mudam o Windows, até o wsl --shutdown
+#   run.sh --windows --depois   os de depois dele, na mesma distro
+#
+# Os dois últimos só rodam no runner hospedado do GitHub (hosted.sh).
 set -euo pipefail
 unset CDPATH
 export LC_ALL=C.UTF-8
@@ -12,6 +18,8 @@ script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 export E2E_ENV=windows
 # shellcheck source=/dev/null # biblioteca comum do e2e, ao lado desta pasta
 source "$script_dir/../lib.sh"
+# shellcheck source=/dev/null # o modo --windows, nesta pasta
+source "$script_dir/hosted.sh"
 
 disk_full=/mnt/e2e-disk-full
 bin_dir=""
@@ -25,6 +33,11 @@ child_pid=""
 uid=""
 interop=""
 caller_interop="${WSL_INTEROP:-}"
+mode=wsl
+user=devstack
+call_limit=900
+# O wsl.exe escreve em UTF-8, e não em UTF-16.
+export WSL_UTF8=1 WSLENV="${WSLENV:+$WSLENV:}WSL_UTF8/w"
 
 find_wsl() {
   local found=""
@@ -55,10 +68,10 @@ wsl_call() {
   local input="$1" status=0
   shift
   if [[ "$input" == "-" ]]; then
-    (cd "$wsl_cwd" && exec timeout --kill-after=10 900 "$wsl_exe" "$@") \
+    (cd "$wsl_cwd" && exec timeout --kill-after=10 "$call_limit" "$wsl_exe" "$@") \
       < /dev/null > "$work/out" 2> "$work/err" &
   else
-    (cd "$wsl_cwd" && exec timeout --kill-after=10 900 "$wsl_exe" "$@") \
+    (cd "$wsl_cwd" && exec timeout --kill-after=10 "$call_limit" "$wsl_exe" "$@") \
       < "$input" > "$work/out" 2> "$work/err" &
   fi
   child_pid=$!
@@ -109,7 +122,7 @@ install_distro() {
 
 prepare_distro() {
   local status=0
-  wsl_call "$script_dir/prepare.sh" -d "$name" -u root -- bash -s -- "$name" || status=$?
+  wsl_call "$script_dir/prepare.sh" -d "$name" -u root -- bash -s -- "$name" "$mode" "$bin_dir" || status=$?
   if [[ "$status" -ne 0 ]]; then
     show_failure
     return 1
@@ -134,14 +147,14 @@ make_bin_dir() {
 
 read_uid() {
   local status=0 value=""
-  wsl_call - -d "$name" -u root -- id -u devstack || status=$?
+  wsl_call - -d "$name" -u root -- id -u "$user" || status=$?
   if [[ "$status" -ne 0 ]]; then
     return 1
   fi
   value="$(tr -d '\000\r' < "$work/out")"
   value="${value//[[:space:]]/}"
   if [[ ! "$value" =~ ^[0-9]+$ ]]; then
-    e2e_die "uid do devstack inválido na distro: ${value:-vazio}"
+    e2e_die "uid do $user inválido na distro: ${value:-vazio}"
   fi
   uid="$value"
 }
@@ -162,7 +175,6 @@ read_interop() {
 }
 
 run_suite() {
-  local status=0
   local -a envs=(
     PATH=/usr/sbin:/usr/bin:/sbin:/bin
     HOME=/home/devstack
@@ -173,20 +185,24 @@ run_suite() {
     DEVSTACK_E2E_ENV=wsl
     "DEVSTACK_E2E_DISK_FULL=$disk_full"
   )
+  suite_call devstack "$bin_dir/suite.test" "${envs[@]}"
+}
+
+# Roda a suíte na distro, com o ambiente dado e mais nada, e mostra a saída.
+suite_call() { # <usuário> <teste compilado> <atribuições...>
+  local status=0 as="$1" binary="$2"
+  shift 2
+  local -a envs=("$@")
   if [[ -n "$interop" ]]; then
     envs+=("WSL_INTEROP=$interop")
   fi
-  wsl_call - -d "$name" -u devstack --exec /usr/bin/env -i "${envs[@]}" \
-    "$bin_dir/suite.test" -test.v || status=$?
+  wsl_call - -d "$name" -u "$as" --exec /usr/bin/env -i "${envs[@]}" "$binary" -test.v || status=$?
   tr -d '\000\r' < "$work/out" || true
   if [[ -s "$work/err" ]]; then
     tr -d '\000\r' < "$work/err" >&2 || true
   fi
-  if [[ "$status" -eq 0 ]]; then
-    return 0
-  fi
-  if [[ "$status" -eq 1 ]]; then
-    return 1
+  if [[ "$status" -le 1 ]]; then
+    return "$status"
   fi
   return 2
 }
@@ -265,9 +281,40 @@ cleanup() {
   exit "$status"
 }
 
+read_mode() {
+  case "$*" in
+    "") ;;
+    "--windows") mode=antes ;;
+    "--windows --depois") mode=depois ;;
+    *) e2e_no_args "$@" ;;
+  esac
+  [[ "$mode" != wsl ]] || return 0
+  user=dono
+  hosted_only
+}
+
+# Cria e prepara a distro, com os binários na pasta compartilhada.
+new_distro() {
+  e2e_new_name 4 || e2e_die "não gerou nome aleatório"
+  name="$E2E_NAME"
+  if distro_exists; then
+    e2e_die "a distro $name já existe; nada foi feito"
+  fi
+  e2e_build_binaries || e2e_die "não construiu os binários"
+  install_distro || e2e_die "wsl.exe --install falhou"
+  make_bin_dir || e2e_die "não copiou os binários para a pasta compartilhada"
+  if [[ "$mode" != wsl ]]; then
+    hosted_share "$bin_dir" || e2e_die "não copiou a fixture e os scripts para a pasta compartilhada"
+  fi
+  prepare_distro || e2e_die "a preparação da distro falhou"
+  e2e_binary_sha || e2e_die "não calculou o SHA-256 do binário"
+  read_uid || e2e_die "não leu o uid do $user"
+  read_interop
+}
+
 main() {
   local status=0
-  e2e_no_args "$@"
+  read_mode "$@"
   find_wsl || e2e_die "wsl.exe ausente no PATH e em /mnt/c/Windows/System32/wsl.exe; nada foi executado"
   e2e_require_go
   trap cleanup EXIT
@@ -279,20 +326,15 @@ main() {
   else
     wsl_cwd=/
   fi
-  e2e_new_name 4 || e2e_die "não gerou nome aleatório"
-  name="$E2E_NAME"
-  if distro_exists; then
-    e2e_die "a distro $name já existe; nada foi feito"
-  fi
-  e2e_build_binaries || e2e_die "não construiu os binários"
-  install_distro || e2e_die "wsl.exe --install falhou"
-  prepare_distro || e2e_die "a preparação da distro falhou"
-  make_bin_dir || e2e_die "não copiou os binários para a pasta compartilhada"
-  e2e_binary_sha || e2e_die "não calculou o SHA-256 do binário"
-  read_uid || e2e_die "não leu o uid do devstack"
-  read_interop
-  run_suite || status=$?
-  e2e_report_status "$status"
+  case "$mode" in
+    antes) hosted_first ;;
+    depois) hosted_second ;;
+    *)
+      new_distro
+      run_suite || status=$?
+      e2e_report_status "$status"
+      ;;
+  esac
 }
 
 main "$@"

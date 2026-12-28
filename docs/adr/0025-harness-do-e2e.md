@@ -26,8 +26,9 @@ Duas restrições pesam no desenho:
    |---|---|
    | `DEVSTACK_BINARY` | caminho absoluto do binário sob teste |
    | `DEVSTACK_SHA256` | SHA-256 esperado desse binário |
-   | `DEVSTACK_E2E_ENV` | `container` ou `wsl` |
+   | `DEVSTACK_E2E_ENV` | `container`, `wsl` ou `windows` (item 9) |
    | `DEVSTACK_E2E_DISK_FULL` | caminho absoluto de um `tmpfs` de 64 KiB; obrigatória no `container` e no `wsl`, onde o `run.sh` de cada ambiente o monta e passa |
+   | `DEVSTACK_E2E_HALF` | `antes` ou `depois` do `wsl --shutdown`; só no `windows`, onde é obrigatória |
 
    Faltou uma, ou o hash não bate: a suíte falha. Nenhum caso é pulado em silêncio. O caso que só existe num ambiente é escolhido pela lista de casos daquele ambiente, e a suíte imprime quantos casos rodou.
 4. **Códigos dos `run.sh`:** 0 passou, 1 um caso falhou, 2 o ambiente não subiu ou nada rodou.
@@ -37,9 +38,15 @@ Duas restrições pesam no desenho:
 8. **CI:** o workflow `e2e.yml` tem o job `e2e-linux`, que roda em todo PR e em push na `main`, sem segredo e com `contents: read`. Ele e o `e2e-wsl` guardam o stdout do `run.sh` com `tee`, sob `pipefail`, para o código continuar sendo o do `run.sh`, e o publicam como artefato para o job `consumidor` ([ADR 0027](0027-verificador-de-consumidor.md), item 5).
 9. **Casos que mudam o Windows rodam no runner hospedado `windows-2025`** (decidido pelo orquestrador em 2026-12-23, por delegação do operador para fechar os pontos difíceis do plano). Vale para CA, hosts, firewall, tarefa agendada e `wsl --shutdown`.
    - **Motivo:** o [relatório do D07](../../.ai/research/2026-12-22-d07-wsl-no-runner/README.md) mediu os quatro primeiros gestos e o `wsl --shutdown` nesse runner, e a máquina nasce limpa e morre com o job. A VM própria pediria virtualização aninhada, um token de administração e um orquestrador.
-   - **O caso só roda com `DEVSTACK_E2E_ENV=windows`**, que o `e2e/windows/run.sh` só aceita com `GITHUB_ACTIONS=true` e `RUNNER_ENVIRONMENT=github-hosted`. Fora disso ele sai 2 sem tocar no Windows. **Ainda não implementado (M1, cartão M1-34).**
+   - **O caso só roda com `DEVSTACK_E2E_ENV=windows`**, que o `e2e/windows/run.sh` só aceita com `GITHUB_ACTIONS=true` e `RUNNER_ENVIRONMENT=github-hosted`. Fora disso ele sai 2 sem tocar no Windows. **Implementado (M1-34); a prova dos casos é o job `e2e-wsl`, que ainda não rodou com eles.** A trava está em três lugares, e cada um confere tudo de novo, antes de qualquer outra coisa:
+     1. `e2e/windows/hosted.sh`, para o `run.sh --windows`: as duas variáveis e as pastas `C:\Users\runneradmin` e `C:\hostedtoolcache\windows`. As variáveis se exportam sem querer, ao repetir um log da CI; as pastas só existem na máquina do runner;
+     2. `windowsLock`, em `e2e/suite/windows_test.go`, para quem chama a suíte direto: o mesmo, mais o marcador `/etc/devstack-e2e` da distro descartável e a `DEVSTACK_E2E_HALF`;
+     3. `e2e/windows/start.ps1`: as duas variáveis, a conta e a pasta. Este só tem a sintaxe conferida fora do runner.
+   - **Duas metades em volta do `wsl --shutdown`.** Só o `e2e.yml` o chama, entre o `run.sh --windows`, que deixa a distro de pé e o nome dela em `.tools/e2e-windows.state`, e o `run.sh --windows --depois`, que confere o marcador, roda o resto e a destrói. O código final é o pior dos dois. O que a segunda metade compara vai em `/var/tmp/devstack-e2e-windows.json`, na distro.
+   - **Partida limpa:** antes da primeira metade, o `start.ps1` recusa um runner com CA, bloco, tarefa, chave ou pasta do devstack, e põe a política de execução em `Restricted`.
+   - **O que o runner não mostra** sai no log do caso como `não verificado`, com o motivo. A saída desta parte fica só no log do job: o job `consumidor` não lê os casos do `windows`.
    - **Quando volta à mesa:** três falhas do runner em 30 dias sem causa no nosso código, ou a imagem perder o WSL 2. A saída é a VM própria, por ADR novo.
-   - O job do hello no WSL (`e2e-wsl`) roda no mesmo runner: uma distro construtora (`devstack-builder`) recebe o checkout, instala as ferramentas e chama o `e2e/windows/run.sh`, cujo código é o do job. **Implementado (M0-D07-CI); a prova é o job no PR.** `scripts/e2e-wsl-job_test.sh` lê o `e2e.yml` como texto e falha fechado: o job `e2e-wsl` roda o `run.sh`, cada comando `wsl` é seguido da conferência do código, e não há `if:`, `continue-on-error:` nem `core.autocrlf` diferente de `false`; o comando do `run.sh` é o último e um passo de `actions/upload-artifact`, por SHA completo, publica a saída dele. O teste também roda esse comando com um `run.sh` falso e confere o código.
+   - O job do hello no WSL (`e2e-wsl`) roda no mesmo runner: uma distro construtora (`devstack-builder`) recebe o checkout, instala as ferramentas e chama o `e2e/windows/run.sh`, cujo código é o do job. **Implementado (M0-D07-CI); a prova é o job no PR.** `scripts/e2e-wsl-job_test.sh` lê o `e2e.yml` como texto e falha fechado: o job `e2e-wsl` roda o `run.sh`, cada comando `wsl` é seguido da conferência do código, e não há `if:`, `continue-on-error:` nem `core.autocrlf` diferente de `false`; depois do comando do `run.sh`, um passo de `actions/upload-artifact`, por SHA completo, publica a saída dele, e só então vem a parte que muda o Windows, com os comandos e a ordem fixos (M1-34). O teste também roda esse comando com um `run.sh` falso e confere o código.
 
 **Implementado (M0-D07-LINUX):** os itens 1 a 4 e 8 no container Linux: o contrato de entrada e os casos do container estão em `e2e/suite/harness_test.go`, `e2e/suite/container_test.go` e `e2e/suite/bwrap_test.go` (tag `e2e`), criados e rodados por `e2e/linux/run.sh` com a imagem de `e2e/linux/Containerfile` (Podman sem root, `--cgroupns=private`) e pelo job `e2e-linux` em `.github/workflows/e2e.yml`; o caso de disco cheio usa `DEVSTACK_E2E_DISK_FULL`. O item 6 e a exceção do `depguard` no item 7 estão no M0-D07-GATE.
 
@@ -50,6 +57,7 @@ Duas restrições pesam no desenho:
 - A suíte do hello passa no container, na CI, e numa distro WSL descartável.
 - Um teste de `scripts/` prova que o gate recusa um erro de `go vet` num arquivo com a tag `e2e`.
 - Um binário com SHA trocado faz a suíte falhar.
+- `scripts/e2e-wsl-windows_test.sh` prova a trava do `run.sh --windows` e a da suíte compilada, sem cada uma das provas, e as duas metades com `wsl.exe` falso.
 - Depois do `run.sh`, também depois de uma falha, não sobra container nem distro `devstack-e2e-*`.
 
 ## Consequências
