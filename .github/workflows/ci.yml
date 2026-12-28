@@ -32,3 +32,10 @@ jobs:
       # são conferidos pelo job terms-verifier (pull_request_target), com o
       # verificador da base; por isso o --ci pula só o check-terms.
       - run: bash scripts/gate.sh --ci
+      # O trailer Entrega de cada commit do PR (ADR 0030, item 7). Sem if:,
+      # fora de PR o script sai 0 pelo GITHUB_EVENT_NAME.
+      - name: trailer
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: bash scripts/check-trailer.sh --range "$BASE..$HEAD_SHA"

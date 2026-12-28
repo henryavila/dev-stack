@@ -24,6 +24,8 @@ terms_repo() { # [sem-hooks]
   cp -R "$SCRIPT_DIR/hooks" "$REPO/scripts/hooks"
   cp "$SCRIPT_DIR/install-hooks.sh" "$SCRIPT_DIR/check-terms.sh" "$REPO/scripts/"
   cp -R "$SCRIPT_DIR/terms" "$REPO/scripts/terms"
+  # O commit-msg chama o check-trailer, que tem os próprios testes.
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$REPO/scripts/check-trailer.sh"
   echo limpo > "$REPO/LEIA"
   commit_all base > /dev/null || return 1
   new_dir BARE
