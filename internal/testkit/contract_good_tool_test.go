@@ -43,9 +43,21 @@ func installNode(ctx context.Context, rw host.Ports) error {
 	return addBlock(rw)
 }
 
-// addBlock põe o bloco no fim do .bashrc, sem tocar no que é da pessoa.
+// addBlock põe o bloco no .bashrc e, se existir, no .zshrc.
 func addBlock(rw host.Ports) error {
-	name := rw.Home + "/.bashrc"
+	zsh := rw.Home + "/.zshrc"
+	if _, err := rw.FS.Stat(zsh); err == nil {
+		if err := addBlockTo(rw, zsh); err != nil {
+			return err
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return addBlockTo(rw, rw.Home+"/.bashrc")
+}
+
+// addBlockTo põe o bloco no fim do arquivo, sem tocar no que é da pessoa.
+func addBlockTo(rw host.Ports, name string) error {
 	data, err := rw.FS.ReadFile(name)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err

@@ -49,12 +49,13 @@ func (i items) lost(now items) []string {
 	return out
 }
 
-// sameItem compara a entrada inteira, menos no .bashrc: ali basta que as linhas
-// de antes continuem.
+// sameItem compara a entrada inteira, menos no .bashrc e no .zshrc da pasta
+// pessoal, em que o provider pode pôr um bloco (ADR 0028, item 3): ali basta que
+// as linhas de antes continuem.
 func sameItem(name string, old, now any) bool {
 	a, okA := old.(file)
 	b, okB := now.(file)
-	if name == "arquivo "+worldRC && okA && okB {
+	if (name == "arquivo "+worldRC || name == "arquivo "+worldZshRC) && okA && okB {
 		return keepsLines(string(a.data), string(b.data))
 	}
 	return reflect.DeepEqual(old, now)

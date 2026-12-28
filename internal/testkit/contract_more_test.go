@@ -76,6 +76,26 @@ func TestContratoBashrc(t *testing.T) {
 	})
 }
 
+// TestContratoZshrc prova a mesma regra no .zshrc que o Prepare pôs: o bloco
+// pode entrar, e as linhas de antes ficam.
+func TestContratoZshrc(t *testing.T) {
+	right := toolMock()
+	right.Prepare = func(_ context.Context, rw host.Ports) error {
+		return rw.FS.WriteFile(rw.Home+"/.zshrc", []byte("setopt autocd\nbindkey -v"), 0o644)
+	}
+	if rec := right.run(t); len(rec.msgs) != 0 {
+		t.Errorf("falhas = %q, quer nenhuma", rec.msgs)
+	}
+	overwrite := func(_ context.Context, rw host.Ports) error {
+		return rw.FS.WriteFile(rw.Home+"/.zshrc", []byte(miseBlock), 0o644)
+	}
+	const zshrc = " mexeu no que o Prepare pôs: arquivo " + worldZshRC
+	runDefects(t, []defect{
+		{"create sobrescreve", right.also(domain.EffectCreate, overwrite), "create" + zshrc},
+		{"reparo sobrescreve", right.also(domain.EffectRewrite, overwrite), "reparo rewrite" + zshrc},
+	})
+}
+
 // TestContratoRecusado prova que o comando que o Exec recusa reprova, mesmo com
 // o erro engolido.
 func TestContratoRecusado(t *testing.T) {

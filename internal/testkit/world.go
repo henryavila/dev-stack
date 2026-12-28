@@ -24,9 +24,10 @@ type worldState struct {
 }
 
 const (
-	worldHome = "/home/pessoa"
-	worldRC   = worldHome + "/.bashrc"               // de outro; o provider pode acrescentar um bloco
-	worldData = worldHome + "/.local/share/devstack" // não existe no começo
+	worldHome  = "/home/pessoa"
+	worldRC    = worldHome + "/.bashrc"               // de outro; o provider pode acrescentar um bloco
+	worldZshRC = worldHome + "/.zshrc"                // só existe se o Prepare o puser
+	worldData  = worldHome + "/.local/share/devstack" // não existe no começo
 )
 
 // neighbors são as coisas de outro projeto que já estão no host.
