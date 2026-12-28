@@ -231,23 +231,43 @@ func TestExecRecusaContrato(t *testing.T) {
 	}
 }
 
-// TestExecRootCancelado cancela durante a conferência do sudo: o comando não
-// roda.
+// TestExecRootCancelado cancela com o timeout de verdade, sem root, atrás do sudo
+// falso. Na conferência, o comando não roda. Com ele rodando, nenhum sinal chega:
+// ele acaba sozinho, ou pelo timeout no limite, e só então o Run volta.
 func TestExecRootCancelado(t *testing.T) {
 	t.Parallel()
-	e, log := fakeSudo(t, `exec sleep 300`, "sleep")
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go func() {
-		waitUntil(10*time.Second, func() bool { return len(calls(t, log)) == 1 })
-		cancel()
-	}()
-	_, err := e.Run(ctx, rootCall(20*time.Second, "prog"))
-	if !errors.Is(err, context.Canceled) || errors.Is(err, host.ErrNoRoot) {
-		t.Errorf("erro = %v, quer só context.Canceled", err)
+	const works = `trap 'echo sinal >> "$OUT"' TERM; echo começo >> "$OUT"; sleep 0.5; sleep 0.5; echo fim >> "$OUT"`
+	cases := []struct {
+		name   string
+		probe  string
+		script string
+		calls  int // a chamada em que o cancelamento chega
+		said   string
+	}{
+		{"na_conferencia", "sleep 1; exit 0", works, 1, ""},
+		{"no_comando", "exit 0", works, 2, "começo\nfim\n"},
+		{"timeout_encerra", "exit 0", `trap 'echo sinal >> "$OUT"; exit 0' TERM; echo começo >> "$OUT"; while :; do sleep 0.05; done`, 2, "começo\nsinal\n"},
 	}
-	if got := calls(t, log); len(got) != 1 {
-		t.Errorf("chamadas = %q, quer só a conferência", got)
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			out := filepath.Join(t.TempDir(), "saida")
+			said := func() string { data, _ := os.ReadFile(out); return string(data) }
+			e, log := fakeSudo(t, `if [ "$2" = true ]; then `+c.probe+`; fi; shift 2; OUT="`+out+`" exec "$@"`, "sh", "sleep", "timeout")
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			go func() {
+				waitUntil(10*time.Second, func() bool { return len(calls(t, log)) == c.calls && (c.calls == 1 || said() != "") })
+				cancel()
+			}()
+			_, err := e.Run(ctx, rootCall(3*time.Second, "sh", "-c", c.script))
+			if !errors.Is(err, context.Canceled) || errors.Is(err, host.ErrNoRoot) {
+				t.Errorf("erro = %v, quer só context.Canceled", err)
+			}
+			if got := calls(t, log); len(got) != c.calls || said() != c.said {
+				t.Errorf("chamadas = %q, saída = %q; quer %d e %q", got, said(), c.calls, c.said)
+			}
+		})
 	}
 }
 
