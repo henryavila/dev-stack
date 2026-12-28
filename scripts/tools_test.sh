@@ -198,6 +198,114 @@ case_binario_solto() { # <dir>
 }
 
 
+# curl, sleep e date falsos para a queda passageira. O curl falha FAKE_FAILS
+# vezes com FAKE_CODE (e o status FAKE_HTTP) e depois copia a URL file://; cada
+# chamada dele avança o relógio falso em FAKE_TAKES segundos.
+flaky_net() { # <fakebin> <estado>
+  mkdir -p "$1" "$2"
+  : >"$2/calls"
+  : >"$2/sleeps"
+  echo 0 >"$2/clock"
+  cat >"$1/curl" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$FAKE_STATE/calls"
+echo $(($(<"$FAKE_STATE/clock") + ${FAKE_TAKES:-0})) >"$FAKE_STATE/clock"
+out="" url="${!#}"
+while [[ $# -gt 0 ]]; do
+  [[ $1 != -o ]] || out=$2
+  shift
+done
+if [[ $(wc -l <"$FAKE_STATE/calls") -le ${FAKE_FAILS:-0} ]]; then
+  printf '%s' "${FAKE_HTTP:-000}"
+  printf 'parcial' >"$out"
+  exit "$FAKE_CODE"
+fi
+cp "${url#file://}" "$out"
+EOF
+  cat >"$1/sleep" <<'EOF'
+#!/usr/bin/env bash
+echo "$1" >>"$FAKE_STATE/sleeps"
+EOF
+  cat >"$1/date" <<'EOF'
+#!/usr/bin/env bash
+cat "$FAKE_STATE/clock"
+EOF
+  chmod +x "$1/curl" "$1/sleep" "$1/date"
+}
+
+# Roda o tools.sh sobre um pacote local com a rede falsa; o código fica em
+# FLAKY_RC e o número de chamadas do curl em FLAKY_CALLS. As variáveis FAKE_*
+# vêm do chamador.
+flaky_run() { # <dir> [sha]
+  local dir=$1 sha
+  mkdir -p "$dir/pkg/bin"
+  printf '#!/usr/bin/env bash\necho fixture\n' >"$dir/pkg/bin/shellcheck"
+  chmod +x "$dir/pkg/bin/shellcheck"
+  tar -czf "$dir/fixture.tar.gz" -C "$dir/pkg" .
+  sha="${2:-$(sha_of_file "$dir/fixture.tar.gz")}"
+  write_fixture_versions "$dir/versions" "$dir" "$sha"
+  flaky_net "$dir/fakebin" "$dir/estado"
+  FLAKY_RC=0
+  FAKE_STATE="$dir/estado" PATH="$dir/fakebin:$PATH" run_tools --versions "$dir/versions" \
+    --dest "$dir/dest" >"$dir/out" 2>"$dir/err" || FLAKY_RC=$?
+  FLAKY_CALLS=$(wc -l <"$dir/estado/calls")
+}
+
+# <código esperado> <chamadas esperadas>
+flaky_is() { # <dir> <código> <chamadas>
+  [[ $FLAKY_RC -eq $2 && $FLAKY_CALLS -eq $3 ]] && return 0
+  echo "  código $FLAKY_RC (quero $2), $FLAKY_CALLS chamadas (quero $3)"
+  cat "$1/err"
+  return 1
+}
+
+case_queda_passageira() { # <dir>
+  local code
+  for code in 35 52 56; do
+    FAKE_CODE=$code FAKE_FAILS=2 flaky_run "$1/$code"
+    flaky_is "$1/$code" 0 3 || return 1
+    [[ "$("$1/$code/dest/bin/shellcheck")" == fixture ]] || { echo "  $code: não instalou"; return 1; }
+  done
+  FAKE_CODE=22 FAKE_HTTP=503 FAKE_FAILS=1 flaky_run "$1/503"
+  flaky_is "$1/503" 0 2
+}
+
+# Sem rede: tentativas limitadas, o pior caso (cada uma até o
+# --connect-timeout, mais as esperas) abaixo de 2 minutos e a mensagem diz o
+# que faltou. Nada fica em cache.
+case_queda_permanente() { # <dir>
+  local worst=0 line n
+  FAKE_CODE=35 FAKE_FAILS=99 flaky_run "$1"
+  flaky_is "$1" 2 4 || return 1
+  while read -r line; do
+    [[ $line =~ --connect-timeout\ ([0-9]+) ]] || { echo "  sem --connect-timeout: $line"; return 1; }
+    worst=$((worst + BASH_REMATCH[1]))
+  done <"$1/estado/calls"
+  while read -r n; do worst=$((worst + n)); done <"$1/estado/sleeps"
+  [[ $worst -le 120 ]] || { echo "  pior caso: ${worst}s"; return 1; }
+  [[ "$(<"$1/err")" == *"não foi possível baixar shellcheck de file://$1/fixture.tar.gz (curl 35, 4 tentativa"* ]] ||
+    { cat "$1/err"; return 1; }
+  [[ -z "$(ls -A "$1/dest/cache")" ]] || { echo "  sobrou arquivo em cache"; return 1; }
+}
+
+# Tempo total: com tentativas lentas, para antes do limite de tentativas.
+case_queda_lenta() { # <dir>
+  FAKE_CODE=56 FAKE_FAILS=99 FAKE_TAKES=60 flaky_run "$1"
+  flaky_is "$1" 2 2
+}
+
+case_sem_nova_tentativa() { # <dir>
+  local wrong
+  wrong="$(printf '0%.0s' {1..64})"
+  FAKE_CODE=0 FAKE_FAILS=0 flaky_run "$1/hash" "$wrong"
+  flaky_is "$1/hash" 1 1 || return 1
+  FAKE_CODE=22 FAKE_HTTP=404 FAKE_FAILS=99 flaky_run "$1/404"
+  flaky_is "$1/404" 2 1 || return 1
+  FAKE_CODE=23 FAKE_FAILS=99 flaky_run "$1/disco"
+  flaky_is "$1/disco" 2 1
+}
+
+
 tmp="$(mktemp -d)"
 ( trap 'rm -rf "$tmp"' EXIT; case_hash_errado "$tmp" )
 run_case "hash errado do shellcheck falha fechado" $?
@@ -231,5 +339,17 @@ run_case "link quebrado em bin/ falha no fim" $?
 tmp="$(mktemp -d)"
 ( trap 'rm -rf "$tmp"' EXIT; case_binario_solto "$tmp" )
 run_case "binário solto instala; texto é formato desconhecido" $?
+tmp="$(mktemp -d)"
+( trap 'rm -rf "$tmp"' EXIT; case_queda_passageira "$tmp" )
+run_case "queda passageira do curl tenta de novo e instala" $?
+tmp="$(mktemp -d)"
+( trap 'rm -rf "$tmp"' EXIT; case_queda_permanente "$tmp" )
+run_case "queda que não passa falha em tempo limitado e diz o que faltou" $?
+tmp="$(mktemp -d)"
+( trap 'rm -rf "$tmp"' EXIT; case_queda_lenta "$tmp" )
+run_case "tentativas lentas param pelo tempo total" $?
+tmp="$(mktemp -d)"
+( trap 'rm -rf "$tmp"' EXIT; case_sem_nova_tentativa "$tmp" )
+run_case "hash errado, 404 e erro de disco não tentam de novo" $?
 
 finish

@@ -59,6 +59,62 @@ x=$$"y"
 FIXTURE
 }
 
+# AR-6: {fd}>, texto colado depois de $(...) ou crase no alvo e a redireção
+# entre o source e o caminho não escondem o source.
+case_redirecao_colada() {
+  expect_pair a.sh AR-6 "1 2 3 4 5 6 7 8 9" << 'FIXTURE' || return 1
+{fd}> f source hooks/a.sh
+{fd}>f . hooks/a.sh
+{fd}>&1 source hooks/a.sh
+> $(cat x).log source hooks/a.sh
+< "$(cat x)"/y . hooks/a.sh
+>$(a)b$(c)d source packs/a.sh
+> `cat x`.log source steps/a.sh
+> >(cat)x source catalog/a.sh
+2>&1>$(x).log . hooks/a.sh
+FIXTURE
+  expect_pair a.sh AR-6 "1 2 3 4" << 'FIXTURE' || return 1
+source 2>&1 hooks/a.sh
+. >&2 hooks/a.sh
+source {fd}> f hooks/a.sh
+source &> f hooks/a.sh
+FIXTURE
+  # O comando que começa por substituição não vira source.
+  expect_clean a.sh << 'FIXTURE'
+$(cat x).sh source hooks/a.sh
+echo > $(cat x).log source hooks/a.sh
+echo {fd}> f source hooks/a.sh
+source 2>&1 lib/a.sh
+FIXTURE
+}
+
+# AR-6: o texto que o echo só imprime é dado; mandado a um arquivo ou a outro
+# comando, continua lido como comando.
+case_echo() {
+  expect_pair a.sh AR-6 "1 2 3 4 5 6 7" << 'FIXTURE' || return 1
+eval "$(echo "source hooks/a.sh")"
+(echo "source hooks/a.sh") | sh
+echo "2>&1 source hooks/a.sh" | bash
+echo "source hooks/a.sh" >> rc
+> rc echo "source hooks/a.sh"
+echo "source hooks/a.sh" 2>&1 | sh
+bash -c "2>&1 source hooks/a.sh"
+FIXTURE
+  expect_clean a.sh << 'FIXTURE'
+echo "2>&1 source hooks/a.sh"
+echo "source hooks/a.sh" >&2
+echo -n "source hooks/a.sh" 2>&1; ls | cat > x
+echo "source hooks/a.sh" || true
+x=1 && echo "source hooks/a.sh" & ls > y
+FIXTURE
+}
+
+# <<- fecha no delimitador recuado com tab; sem isso o comentário da aspa que
+# vem depois seria lido como comentário.
+case_heredoc_recuado() {
+  expect_pair a.sh AR-1 4 <<< $'cat <<-EOF\n\tEOF\necho "a\n# --no-verify"'
+}
+
 # AR-4: troca <de> por <para> na linha 1 e confere o achado (ou a falta dele).
 limit_change() { # <de> <para> <código> [linha]
   new_repo
@@ -94,9 +150,29 @@ case_aritmetica() {
   limit_change 'MAX_FILE=400 + 500' 'MAX_FILE=400 + 600' 0
 }
 
+# A atribuição com $((...)) fora de ((...)) e o let com várias expressões.
+case_substituicao() {
+  limit_change $'MAX_FILE=$(( 400 + 500 ))' $'MAX_FILE=$(( 400 + 9000 ))' 1 || return 1
+  limit_change $'local MAX_FILE="$(( (400) + 1 ))"' $'local MAX_FILE="$(( (400) + 2 ))"' 1 || return 1
+  limit_change $'MAX_FILE=4$((1 + 1))' $'MAX_FILE=4$((1 + 2))' 1 || return 1
+  limit_change $'MAX_FILE=$(( 400 +\n  500 ))' $'MAX_FILE=$(( 400 +\n  600 ))' 1 || return 1
+  limit_change $'MAX_FILE=$(limite 400)' $'MAX_FILE=$(limite 900)' 1 || return 1
+  limit_change $'MAX_FILE=$(( 400 )); x=1' $'MAX_FILE=$(( 400 )); x=2' 0 || return 1
+  limit_change $'f() { MAX_FILE=$((400)); x=1; }' $'f() { MAX_FILE=$((400)); x=2; }' 0 || return 1
+  limit_change 'let "MAX_FILE = 400, x = 1"' 'let "MAX_FILE = 400, x = 2"' 0 || return 1
+  limit_change 'let "MAX_FILE = 400, x = 1"' 'let "MAX_FILE = 500, x = 1"' 1 || return 1
+  # A vírgula entre parênteses é parte do valor.
+  limit_change 'let "MAX_FILE = (400, 500)"' 'let "MAX_FILE = (400, 600)"' 1 || return 1
+  limit_change '((MAX_FILE = (400, 500)))' '((MAX_FILE = (400, 600)))' 1
+}
+
 case_redirecao; report "AR-6 source depois de redireção com espaço" $?
 case_cifrao_aspas; report "AR-1 e AR-6 \$\"...\" vale como \"...\"" $?
 case_aritmetica; report "AR-4 o valor aritmético vai até o fim da expressão" $?
+case_substituicao; report "AR-4 \$((...)) na atribuição e vírgula do let" $?
+case_redirecao_colada; report "AR-6 {fd}>, alvo com texto depois de \$(...) e 2>&1" $?
+case_echo; report "AR-6 texto que o echo só imprime não é comando" $?
+case_heredoc_recuado; report "heredoc <<- fecha no delimitador recuado" $?
 
 [[ "$FAILED" -eq 0 ]] || exit 1
 exit 0

@@ -110,12 +110,46 @@ sha_of() {
 
 hash_error() { echo "tools.sh: hash inválido para $1: esperado $2, obtido $3" >&2; exit 1; }
 
+# Falha de rede que pode passar: resolução e conexão (5, 6, 7), transferência
+# cortada ou parada (18, 28), TLS que cai no handshake ou no meio (35, 52, 55,
+# 56), stream do HTTP/2 (92) e, com o 22 do -f, só 408, 429 e 5xx.
+transient() { # <código do curl> <status http>
+  case "$1" in
+    5 | 6 | 7 | 18 | 28 | 35 | 52 | 55 | 56 | 92) return 0 ;;
+    22) [[ "$2" =~ ^(408|429|5[0-9][0-9])$ ]] ;;
+    *) return 1 ;;
+  esac
+}
+
+# No máximo 4 tentativas, com 2, 4 e 8 s de espera, e nenhuma nova depois de
+# 100 s. Cada uma desiste da conexão em 20 s, da transferência parada em 30 s
+# e de tudo em 300 s: sem rede, o erro sai em menos de 2 minutos.
+# escolha do executor: download que não acontece sai 2 (incompleto).
+download() { # <ferramenta> <url> <destino>
+  local tool=$1 url=$2 out=$3 attempt=0 status http start now
+  start="$(date +%s)"
+  while :; do
+    attempt=$((attempt + 1))
+    status=0
+    http="$(curl -fsSL --connect-timeout 20 --speed-limit 1 --speed-time 30 --max-time 300 \
+      -w '%{http_code}' -o "$out" "$url")" || status=$?
+    [[ $status -ne 0 ]] || return 0
+    now="$(date +%s)"
+    if ! transient "$status" "$http" || [[ $attempt -ge 4 || $((now - start)) -ge 100 ]]; then
+      break
+    fi
+    sleep $((1 << attempt))
+  done
+  echo "tools.sh: não foi possível baixar $tool de $url (curl $status, $attempt tentativa(s))" >&2
+  exit 2
+}
+
 fetch() { # <ferramenta> <url> <arquivo> <sha esperado>
   local tool=$1 url=$2 file=$3 expected=$4
   local archive="$cache/$file" got
   if [[ ! -f "$archive" ]]; then
     tmp_download="$cache/.$file.$$"
-    curl -fsSL --retry 3 -o "$tmp_download" "$url$file"
+    download "$tool" "$url$file" "$tmp_download"
     mv -f "$tmp_download" "$archive"
     tmp_download=""
   fi
