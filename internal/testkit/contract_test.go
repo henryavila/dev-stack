@@ -218,20 +218,21 @@ func TestObserveFalhaAntesDoCreate(t *testing.T) {
 }
 
 func TestObserveAntesDoCreateMudaFake(t *testing.T) {
-	f := NewFS()
 	sample := FixtureCase().Sample
-	start := f.snapshot()
-	ro := host.ReadPorts{FS: f.ReadOnly(), Exec: NewExec(nil).Read(nil)}
+	w, err := newWorld(sample.Kind)
+	must(t, err)
+	start := w.snapshot()
+	ro, _ := w.ports(nil)
 	c := Case{
 		Describe: FixtureCase().Describe,
 		NewObserver: func(host.ReadPorts) provider.Observer {
-			return writingObserver{f: f}
+			return writingObserver{f: w.fs}
 		},
 		NewApplier: FixtureCase().NewApplier,
 		Sample:     sample,
 	}
 	rec := &recTB{TB: t}
-	if checkObserve(rec, c, ro, f, start) {
+	if checkObserve(rec, c, ro, w, start) {
 		t.Error("checkObserve aceitou Observe que mudou o fake")
 	}
 	if !rec.failed("Observe mudou o fake") {

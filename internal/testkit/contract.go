@@ -99,28 +99,30 @@ func observationReason(o domain.Observation) string {
 func runCase(t testing.TB, c Case) {
 	t.Helper()
 	d := c.Describe()
-	f := NewFS()
-	start := f.snapshot()
-	// Roteiro vazio: todo comando declarado dá erro, e nenhum roda.
-	ro := host.ReadPorts{FS: f.ReadOnly(), Exec: NewExec(nil).Read(d.Observations)}
-	rw := host.Ports{FS: f, Exec: NewExec(nil)}
+	w, err := newWorld(d.Kind)
+	if err != nil {
+		t.Errorf("contrato: harness: %v", err)
+		return
+	}
+	start := w.snapshot()
+	ro, rw := w.ports(d.Observations)
 	if !checkDescriptor(t, d) {
 		return
 	}
 	if !checkPorts(t, ro) {
 		return
 	}
-	if !checkObserve(t, c, ro, f, start) {
+	if !checkObserve(t, c, ro, w, start) {
 		return
 	}
-	if !checkRead(t, c, rw, f, start) {
+	if !checkRead(t, c, rw, w, start) {
 		return
 	}
-	if !checkCreate(t, c, ro, rw, f, start) {
+	if !checkCreate(t, c, ro, rw, w, start) {
 		return
 	}
 	if d.Removal == domain.RemovalTested {
-		checkRemoval(t, c, ro, rw, f, start)
+		checkRemoval(t, c, ro, rw, w, start)
 	}
 }
 
@@ -135,46 +137,50 @@ func checkPorts(t testing.TB, ro host.ReadPorts) bool {
 		t.Errorf("contrato: harness: ReadExec implementa host.Exec")
 		ok = false
 	}
+	if _, isPlatform := ro.Platform.(host.Platform); isPlatform {
+		t.Errorf("contrato: harness: ReadPlatform implementa host.Platform")
+		ok = false
+	}
 	return ok
 }
 
-func checkObserve(t testing.TB, c Case, ro host.ReadPorts, f *FS, start map[string]file) bool {
+func checkObserve(t testing.TB, c Case, ro host.ReadPorts, w world, start worldState) bool {
 	t.Helper()
 	if _, err := c.NewObserver(ro).Observe(context.Background(), c.Sample); err != nil {
 		t.Errorf("contrato: %s: Observe falhou: %v", c.Sample.Kind, err)
 		return false
 	}
-	if !equal(f.snapshot(), start) {
+	if !w.snapshot().equal(start) {
 		t.Errorf("contrato: %s: Observe mudou o fake", c.Sample.Kind)
 		return false
 	}
 	return true
 }
 
-func checkRead(t testing.TB, c Case, rw host.Ports, f *FS, start map[string]file) bool {
+func checkRead(t testing.TB, c Case, rw host.Ports, w world, start worldState) bool {
 	t.Helper()
 	a := domain.Action{Effect: domain.EffectRead, Resource: c.Sample}
 	if !applyChecked(t, c.NewApplier(rw), a, c.Sample.Kind) {
 		return false
 	}
-	if !equal(f.snapshot(), start) {
+	if !w.snapshot().equal(start) {
 		t.Errorf("contrato: %s: ação read mudou o fake", c.Sample.Kind)
 		return false
 	}
 	return true
 }
 
-func checkCreate(t testing.TB, c Case, ro host.ReadPorts, rw host.Ports, f *FS, start map[string]file) bool {
+func checkCreate(t testing.TB, c Case, ro host.ReadPorts, rw host.Ports, w world, start worldState) bool {
 	t.Helper()
 	a := domain.Action{Effect: domain.EffectCreate, Resource: c.Sample}
 	if !applyChecked(t, c.NewApplier(rw), a, c.Sample.Kind) {
 		return false
 	}
-	if equal(f.snapshot(), start) {
+	if w.snapshot().equal(start) {
 		t.Errorf("contrato: %s: ação create não mudou o fake", c.Sample.Kind)
 		return false
 	}
-	after := f.snapshot()
+	after := w.snapshot()
 	st, err := c.NewObserver(ro).Observe(context.Background(), c.Sample)
 	if err != nil {
 		t.Errorf("contrato: %s: Observe depois do create falhou: %v", c.Sample.Kind, err)
@@ -184,21 +190,21 @@ func checkCreate(t testing.TB, c Case, ro host.ReadPorts, rw host.Ports, f *FS, 
 		t.Errorf("contrato: %s: Observe depois do create não diz Exists", c.Sample.Kind)
 		return false
 	}
-	if !equal(f.snapshot(), after) {
+	if !w.snapshot().equal(after) {
 		t.Errorf("contrato: %s: Observe depois do create mudou o fake", c.Sample.Kind)
 		return false
 	}
 	return true
 }
 
-func checkRemoval(t testing.TB, c Case, ro host.ReadPorts, rw host.Ports, f *FS, start map[string]file) {
+func checkRemoval(t testing.TB, c Case, ro host.ReadPorts, rw host.Ports, w world, start worldState) {
 	t.Helper()
-	created := f.snapshot()
+	created := w.snapshot()
 	a := domain.Action{Effect: domain.EffectDestructive, Resource: c.Sample}
 	if !applyChecked(t, c.NewApplier(rw), a, c.Sample.Kind) {
 		return
 	}
-	if !restored(start, created, f.snapshot()) {
+	if !restoredWorld(start, created, w.snapshot()) {
 		t.Errorf("contrato: %s: remoção não voltou o fake ao começo", c.Sample.Kind)
 		return
 	}

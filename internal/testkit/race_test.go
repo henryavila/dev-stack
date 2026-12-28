@@ -2,6 +2,7 @@ package testkit
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -112,5 +113,40 @@ func TestFSConcorrente(t *testing.T) {
 	})
 	if n := removed.Load(); n != 1 {
 		t.Errorf("%d remoções deram certo, quer 1", n)
+	}
+}
+
+// TestPlatformConcorrente usa todos os métodos ao mesmo tempo. O nginx fica de
+// pé, porque o WriteSite precisa dele: quem para é o redis.
+func TestPlatformConcorrente(t *testing.T) {
+	cert, _ := testCert(t)
+	ctx, p := context.Background(), platformUp(t)
+	must(t, p.InstallService(ctx, "redis"))
+	all := failing(cert)
+	all["RemoveService"] = func(c context.Context, p *Platform) error { return p.RemoveService(c, "redis") }
+	boom := errors.New("quebrou")
+	p.Fail("RemoveSite", boom)
+	var failed atomic.Int32
+	together(func() {
+		for name, call := range all {
+			err := call(ctx, p)
+			if name == "RemoveSite" && errors.Is(err, boom) {
+				failed.Add(1)
+			} else if err != nil {
+				t.Errorf("%s: %v", name, err)
+			}
+		}
+		if _, err := p.ReadOnly().Hosts(ctx); err != nil {
+			t.Errorf("Hosts: %v", err)
+		}
+		p.snapshot()
+	})
+	if n := failed.Load(); n != 1 {
+		t.Errorf("o Fail valeu %d vezes, quer 1", n)
+	}
+	// Fail também é chamado de várias goroutines; o que vale é o último.
+	together(func() { p.Fail("Hosts", boom) })
+	if _, err := p.Hosts(ctx); !errors.Is(err, boom) {
+		t.Errorf("Hosts = %v, quer o erro do Fail", err)
 	}
 }
