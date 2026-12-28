@@ -27,6 +27,13 @@ type Applier interface {
 	Apply(ctx context.Context, a domain.Action) error
 }
 
+// VaultRef é o cofre de um projeto e os itens que ele declara. No Capture, Dir
+// vazio parte do que o cofre tem, sem olhar os destinos: é o vault edit.
+type VaultRef struct {
+	Project, Dir, Repo, Scope string
+	Items                     []domain.Resource
+}
+
 // VaultDiff é uma chave que difere entre duas versões de um item do cofre
 // (ADR 0031, item 7). Nunca leva valor. Change é "nova", "mudou" ou "saiu".
 type VaultDiff struct{ Item, Key, Change string }
@@ -34,10 +41,36 @@ type VaultDiff struct{ Item, Key, Change string }
 // Vault são as operações do cofre que não são de um recurso só (ADR 0031, item
 // 7). Os outros métodos do ADR entram com os verbos que os usam.
 type Vault interface {
+	// Capture junta os destinos num rascunho e diz o que muda no cofre.
+	Capture(ctx context.Context, v VaultRef) (Draft, []VaultDiff, error)
+	// Apply grava os destinos do item, ou de todos com item vazio. A diferença é o
+	// que a pessoa editou: sem force, ficou como estava; com ele, foi trocado,
+	// depois de copiado.
+	Apply(ctx context.Context, v VaultRef, item string, force bool) ([]VaultDiff, error)
+	// Status só lê: o que a pessoa editou nos destinos e as rotações por fazer.
+	Status(ctx context.Context, v VaultRef) ([]VaultDiff, []Pending, error)
+	// Publish faz o commit do que o Seal gravou e, com push, o envia. Sem message
+	// não há commit, e o erro, domain.ErrNeedsUser, diz como fazê-lo à mão.
+	Publish(ctx context.Context, repo, message string, push bool) error
 	// Refresh clona o repositório ou faz pull --ff-only. O erro diz o que há:
 	// com fs.ErrNotExist, não há clone nenhum; com domain.ErrNeedsUser, o clone
 	// e o remoto divergiram; com outro, vale o clone que já existe.
 	Refresh(ctx context.Context, repo string) error
+}
+
+// Pending é uma chave que Member podia ler quando saiu da lista, e que ainda não
+// foi trocada no provedor.
+type Pending struct{ ID, Member, Since string }
+
+// Draft é um rascunho, com os valores em claro numa pasta 0700.
+type Draft interface {
+	// Edit abre o editor e devolve a diferença contra o cofre.
+	Edit(ctx context.Context) ([]VaultDiff, error)
+	// Seal cifra e grava no clone, sem commit. Pessoa nova na lista só recebe o
+	// cofre depois de um sim no terminal.
+	Seal(ctx context.Context) error
+	// Discard apaga a pasta. Pode ser chamado de novo.
+	Discard() error
 }
 
 // Identity é a identidade do cofre desta máquina (ADR 0031, item 4). Nenhum

@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/henryavila/dev-stack/internal/domain"
+	"github.com/henryavila/dev-stack/internal/provider"
 	"github.com/henryavila/dev-stack/internal/vaultgit"
 )
 
@@ -27,6 +28,8 @@ type view struct {
 	clean   bool // algum destino não foi editado
 	blocked bool // algum destino é recusado, e o Apply só daria erro
 	notes   []string
+	edits   []provider.VaultDiff
+	unsure  error // por que algum destino não foi comparado
 }
 
 func (v *view) note(format string, args ...any) {
@@ -41,7 +44,7 @@ func (v *view) refused(rel string, err error) bool {
 	if !errors.As(err, &why) {
 		return false
 	}
-	v.present, v.blocked = append(v.present, rel), true
+	v.present, v.blocked, v.unsure = append(v.present, rel), true, why
 	v.note("nada foi gravado: %v", why)
 	return true
 }
@@ -160,9 +163,11 @@ func (v *view) judge(a ask, b *book, src vaultgit.Source, rel string, now dest) 
 	}
 	switch {
 	case err != nil:
+		v.unsure = err
 		v.note("editado à mão: %v", err)
 		return
 	case base == nil:
+		v.edits = append(v.edits, diff...)
 		v.note("editado à mão: %s", diffText(diff))
 		return
 	}
@@ -190,7 +195,7 @@ func (o observer) first(a ask, src vaultgit.Source, v *view) error {
 	}
 	files, err := o.open(a, src)
 	if err != nil {
-		v.present = here
+		v.present, v.unsure = here, err
 		switch {
 		case errors.Is(err, domain.ErrNeedsUser):
 			v.note("não comparado: falta a identidade")
@@ -217,13 +222,16 @@ func (o observer) first(a ask, src vaultgit.Source, v *view) error {
 		v.present = append(v.present, rel)
 		want, err := a.wanted(domain.Secret{}, f.Data, rel)
 		if err != nil {
+			v.unsure = err
 			v.note("não comparado: %v", err)
 			continue
 		}
 		have, err := a.marks(domain.Secret{}, now.data, rel, keysOf(want))
 		if err != nil {
+			v.unsure = err
 			v.note("não comparado: %v", err)
 		} else if diff := compare(a.item, want, have); len(diff) != 0 {
+			v.edits = append(v.edits, diff...)
 			v.note("diferente do cofre, e nunca aplicado: %s", diffText(diff))
 		} else {
 			v.clean = true

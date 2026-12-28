@@ -19,6 +19,23 @@ type Source struct {
 	Dir    string // o clone
 	Sum    string // SHA-256
 	Why    string
+	None   bool // o clone há, e o escopo ainda não
+}
+
+// ErrNotFile é o que o repositório traz no lugar de um arquivo: um link, até para
+// um que não tem fim, uma pasta ou algo grande demais.
+var ErrNotFile = errors.New("não é um arquivo comum de até 8 MiB")
+
+// File lê um arquivo do clone.
+func File(fsys host.ReadFS, name string) ([]byte, error) {
+	info, err := fsys.Lstat(name)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() || info.Size() > maxSealed {
+		return nil, fmt.Errorf("%q %w", name, ErrNotFile)
+	}
+	return fsys.ReadFile(name)
 }
 
 // Read lê o arquivo cifrado do escopo, só pela porta de leitura.
@@ -31,18 +48,13 @@ func Read(fsys host.ReadFS, data, repo, scope string) (Source, error) {
 		return Source{Why: "cofre não clonado"}, nil
 	}
 	name := path.Join(dir, scope+".age")
-	info, err := fsys.Lstat(name)
+	sealed, err := File(fsys, name)
 	if errors.Is(err, fs.ErrNotExist) {
-		return Source{Why: fmt.Sprintf("o cofre não tem o escopo %q", scope)}, nil
+		return Source{Why: fmt.Sprintf("o cofre não tem o escopo %q", scope), None: true}, nil
 	}
-	if err != nil {
-		return Source{}, err
+	if errors.Is(err, ErrNotFile) {
+		return Source{Why: err.Error() + ": conserte-o no repositório do cofre"}, nil
 	}
-	// O repositório pode trazer um link, até para um arquivo que não tem fim.
-	if !info.Mode().IsRegular() || info.Size() > maxSealed {
-		return Source{Why: fmt.Sprintf("%q não é um arquivo comum de até %d bytes: conserte-o no repositório do cofre", name, maxSealed)}, nil
-	}
-	sealed, err := fsys.ReadFile(name)
 	sum := sha256.Sum256(sealed)
 	return Source{Sealed: sealed, Dir: dir, Sum: hex.EncodeToString(sum[:])}, err
 }

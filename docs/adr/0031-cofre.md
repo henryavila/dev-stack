@@ -33,7 +33,7 @@ O escopo diz o que o cofre faz. Faltavam o formato em disco, onde a identidade f
 - `schema` maior que o conhecido é erro que manda atualizar o devstack.
 - `rotation.toml` mostra nome de chave, nunca valor. O repositório do cofre é privado.
 - **Clone** em `Ports.Data/vault/<sha256 da url, 12 hex>`. `repo` é `dono/nome` (vira `https://github.com/dono/nome.git`), uma URL `https://` ou `file://`. Qualquer outra forma é erro. O devstack usa o `git` da máquina e as credenciais dela. No GitHub, a pasta do clone não diferencia a caixa da URL. O clone nasce em `<pasta>.novo` e só no fim ganha o nome.
-- **Ramo que não existe no remoto**, porque sumiu ou porque o clone é de um remoto vazio que ganhou commit em outro ramo: `domain.ErrNeedsUser` com a pasta. O devstack nunca renomeia nem apaga um clone que já tem nome, e o cofre que há nele continua valendo; quem guarda o que não foi enviado e apaga a pasta é a pessoa. Publicado no mesmo ramo, o `pull` comum resolve (`TestCofreRamoSumiu`, `TestCofreRemotoVazio`).
+- **Ramo que não existe no remoto**, porque sumiu ou porque o clone é de um remoto vazio que ganhou commit em outro ramo: `domain.ErrNeedsUser` com a pasta. O devstack nunca renomeia nem apaga um clone que já tem nome, e o cofre que há nele continua valendo; quem guarda o que não foi enviado e move a pasta é a pessoa. Publicado no mesmo ramo, o `pull` comum resolve (`TestCofreRamoSumiu`, `TestCofreRemotoVazio`).
 - **O que o git não roda:** no clone, `core.hooksPath` e `core.fsmonitor` ficam desligados, até os do config da pessoa (`TestCofreHooksDaPessoa`), e o git nunca pergunta senha (`TestCofreSemPergunta`).
 - Leitura faz `git pull --ff-only`, com limite de 60 s. Sem rede, usa o clone que há e avisa no item. Clone com commit local não enviado e remoto diferente é erro com a instrução; o devstack não faz merge.
 - **Erro do `Refresh`**, que o `app` separa sem nome novo: `fs.ErrNotExist` é que não há clone nenhum; `domain.ErrNeedsUser`, que o clone e o remoto divergiram, ou que o ramo não existe no remoto; qualquer outro, que a atualização falhou e vale o clone que já existe. Os dois últimos dizem a pasta e o que fazer (`TestCofreRefresh`, `TestCofreDivergencia`, `TestCofrePullRecusado`, `TestCofreErroDizAPasta`). O git não procura repositório acima da pasta do cofre (`TestCofrePastaQueNaoEClone`), e a saída dele não vai para o erro.
@@ -160,15 +160,15 @@ type Vault interface {
 	Refresh(ctx context.Context, repo string) error // clona ou faz pull --ff-only
 }
 type Recipient struct{ Name, Key string; Recovery bool }
-type Draft interface{ Edit(ctx context.Context) error; Seal(ctx context.Context) error; Discard() error }
+type Draft interface{ Edit(ctx context.Context) ([]VaultDiff, error); Seal(ctx context.Context) error; Discard() error }
 ```
 
 | Comando | O que faz |
 |---|---|
-| `vault capture [--project]` | junta os destinos num rascunho em pasta 0700, abre o editor, mostra a diferença por chave, cifra |
-| `vault edit [--project]` | o mesmo, partindo do conteúdo do cofre |
-| `vault apply [--item <id>] [--force]` | grava os destinos; `--force` é o único jeito de sobrescrever o editado à mão, e guarda cópia 0600 em `Data/vault/backup/` |
-| `vault status`, `vault list` | por item: aplicado, editado, atrasado; e as rotações pendentes. Sai 1 com rotação pendente |
+| `vault capture [--project] [--commit [--push]]` | junta os destinos num rascunho em pasta 0700, abre o editor, mostra a diferença por chave, cifra |
+| `vault edit [--project] [--commit [--push]]` | o mesmo, partindo do conteúdo do cofre |
+| `vault apply [--project] [--item <id>] [--force]` | grava os destinos; `--force` é o único jeito de sobrescrever o editado à mão, e guarda cópia 0600 em `Data/vault/backup/` |
+| `vault status [--project]`, `vault list [--project]` | por item: aplicado, editado, atrasado; e as rotações pendentes. Sai 1 com rotação pendente |
 | `vault recipients list` | nomes e chaves públicas |
 | `vault recipients add <nome> <chave>`, `remove <nome>`, `replace <nome> <chave>` | muda `recipients.toml` e recifra **todos** os `*.age` do repositório |
 | `vault rotated <id>…` | marca como rotacionada; `<escopo>/<item>/` marca todas do item |
@@ -178,6 +178,20 @@ type Draft interface{ Edit(ctx context.Context) error; Seal(ctx context.Context)
 - **Recipient que o devstack ainda não viu nesta máquina** pede confirmação antes de cifrar, com nome e chave. Sem isso, um PR que põe uma chave no `recipients.toml` receberia o próximo `capture`. A lista vista fica em `applied.json`.
 - **Commit e push:** com terminal, pergunta cada um. Sem terminal, só com `--commit` e `--push`.
 - **Nada de valor na saída**, em nenhum verbo: nem no erro, nem com `--json`.
+
+**Implementado** (M2-07) em `internal/provider/vault` (`capture.go`, `draft.go`, `publish.go`), `internal/vaultgit` (o git: conferir o clone, commit e push; [ADR 0044](0044-pacote-vaultgit.md)) e `internal/app` (`vault.go`, `vault_items.go`): `capture`, `edit`, `apply`, `status` e `list`. Os de recipients e o `rotated` ainda não.
+
+- **Interface:** o `Edit` devolve a diferença, porque a do `Capture` é a de antes do editor. `VaultRef.Dir` vazio no `Capture` parte do cofre, sem olhar os destinos: é o `vault edit`. `Publish` sem `message` não faz commit e devolve `ErrNeedsUser` com a pasta e os comandos.
+- **Três vias:** por chave no `env-file` e por arquivo nos outros, vai para o cofre o que a pessoa mudou desde o que foi aplicado nesta máquina; o resto é do cofre. O que os dois mudaram é erro, com a chave e as duas saídas. No destino nunca aplicado aqui não há base para saber qual lado é o novo: a chave que só ele tem entra, a que só o cofre tem fica, e a que trocaria ou tiraria um valor do cofre só vai com o sim da pessoa no terminal, também com `--commit --push`; sem terminal é `ErrNeedsUser`, e nada é gravado (`TestCapturaNuncaAplicado`, `TestCapturaNuncaAplicadoGlob`, `TestBinarioVaultNuncaAplicado`). Chave de `except` não troca a do cofre; a que o cofre não tem aparece como `nova` (`TestCapturaTresVias`, `TestCapturaExcept`). Destino ausente não tira nada do cofre, salvo o arquivo de um `glob` em que outros ficaram (`TestCapturaOutrosTipos`). Link e destino que o git não ignora são recusados (`TestCapturaRecusaDestino`). **Limite:** a chave que saiu do cofre por outra máquina e continua no destino daqui volta como `nova`: o registro não guarda o que saiu.
+- **Rascunho:** `Data/tmp/vault-<aleatório>/`, 0700, com um arquivo por item (uma pasta por `glob`), e no `json` só o valor da `key`. Sai inteira, com o que o editor deixar, no sucesso, no erro e no sinal. A de um processo morto sai no `Refresh` seguinte, com a trava, sem seguir link (`TestBinarioVaultEditor`, `TestBinarioVaultRascunho`). Texto que não se lê volta ao editor, se a pessoa quiser (`TestBinarioVaultEditorDeNovo`). Arquivo que não é texto não abre no editor. **Limite aceito:** o histórico que o editor guarda fora da pasta (`~/.viminfo`) é dele.
+- **O clone nunca é desfeito nem refeito:** sem `user.name` ou `user.email`, com mudança sem commit no `<escopo>.age` ou no `recipients.toml`, ou com commit sem envio, a captura para antes de gravar e diz a pasta e o comando (`TestCapturaParaAntes`, `TestBinarioVaultSemCommit`). O commit leva só os arquivos que o comando gravou (`TestCapturaIndiceDaPessoa`). O push nunca é forçado: se o remoto andou, o commit fica no clone (`TestCapturaRemotoAndou`).
+- **Destino capturado** só conta como aplicado depois do push (`TestCapturaRegistra`).
+- **Repositório vazio** é o cofre que vai nascer: a pessoa cria o `recipients.toml` no clone, e a primeira captura o leva no mesmo commit (`TestCapturaPrimeiroCofre`).
+- **Pessoa nova** aparece com o nome e a impressão curta do `identity import`, porque a chave tem 1.959 caracteres. As aceitas ficam em `recipients` do `applied.json`, por clone, como SHA-256 da chave (`TestCapturaPessoaNova`). Sem terminal, é recusa.
+- **Sem terminal,** o `capture` não abre editor, e sem `--commit` nada é gravado; `--push` exige `--commit`; o `edit` recusa (`TestBinarioVaultSemTerminal`).
+- **`apply --force`:** a cópia é `Data/vault/backup/<AAAAMMDD-HHMMSS>-<item>`, uma pasta no `glob`, nunca por cima de outra. Fica pronta antes da primeira gravação; sem ela, nada é trocado (`TestBinarioVaultApply`, `TestBinarioVaultApplySemCopia`, `TestForcaCopiaGlob`).
+- **`status` e `list`** não usam a rede nem gravam. O estado vai em `data.state`; editado e atrasado são `warn`, e o que não se conseguiu comparar é `unverified` (`TestBinarioVaultStatus`).
+- **O editor** recebe `TERM`; nenhum outro processo o recebe.
 
 ### 8. Portas
 

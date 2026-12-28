@@ -39,7 +39,7 @@ func Install(ctx context.Context, d Deps, emit func(domain.Event)) {
 	}
 	in := &installer{d: d, session: session, emit: emit}
 	want, ok := in.desired()
-	if ok && in.refresh(ctx, want) && in.preview(ctx, want) && in.converge(ctx, want) && in.confirm(ctx, want) {
+	if ok && refresh(ctx, in.d, domain.CommandInstall, want, emit) && in.preview(ctx, want) && in.converge(ctx, want) && in.confirm(ctx, want) {
 		if err := session.Finish(); err != nil {
 			emitItem(emit, domain.Item{ID: id, State: domain.ItemUnverified,
 				Detail: fmt.Sprintf("tudo foi aplicado, mas o journal não foi encerrado: %v", err)})
@@ -139,7 +139,9 @@ func (in *installer) load(p state.Project) ([]domain.Requirement, bool) {
 // refresh atualiza o clone de cada cofre pedido, uma vez por repositório e antes
 // de observar. Falso: algum não tem clone nenhum, e nada é aplicado; qualquer
 // outra falha só avisa, porque vale o clone que há (ADR 0031, item 5).
-func (in *installer) refresh(ctx context.Context, want []domain.Resource) bool {
+func refresh(
+	ctx context.Context, d Deps, c domain.Command, want []domain.Resource, emit func(domain.Event),
+) bool {
 	var repos []string
 	for _, r := range want {
 		if r.Kind == domain.KindVaultItem && !slices.Contains(repos, r.Spec["repo"]) {
@@ -148,7 +150,7 @@ func (in *installer) refresh(ctx context.Context, want []domain.Resource) bool {
 	}
 	ok := true
 	for _, repo := range repos {
-		err := in.d.Vault.Refresh(ctx, repo)
+		err := d.Vault.Refresh(ctx, repo)
 		if err == nil {
 			continue
 		}
@@ -159,9 +161,9 @@ func (in *installer) refresh(ctx context.Context, want []domain.Resource) bool {
 		case errors.Is(err, fs.ErrNotExist):
 			it.State, ok = domain.ItemFail, false
 		case errors.Is(err, domain.ErrNeedsUser):
-			it.State, it.Hint = domain.ItemAction, "faça o que falta e rode devstack install de novo"
+			it.State, it.Hint = domain.ItemAction, "faça o que falta e rode devstack "+string(c)+" de novo"
 		}
-		emitItem(in.emit, it)
+		emitItem(emit, it)
 	}
 	return ok
 }

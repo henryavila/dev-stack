@@ -128,6 +128,12 @@ const (
 	CommandIdentityNew    Command = "identity new"
 	CommandIdentityImport Command = "identity import"
 	CommandIdentityShow   Command = "identity show"
+
+	CommandVaultCapture Command = "vault capture"
+	CommandVaultEdit    Command = "vault edit"
+	CommandVaultApply   Command = "vault apply"
+	CommandVaultStatus  Command = "vault status"
+	CommandVaultList    Command = "vault list"
 )
 
 // Valid é verdadeiro só para os comandos declarados.
@@ -135,7 +141,8 @@ func (c Command) Valid() bool {
 	switch c {
 	case CommandVersion, CommandValidate, CommandProjectAdd,
 		CommandProjectList, CommandCheck, CommandInstall,
-		CommandIdentityNew, CommandIdentityImport, CommandIdentityShow:
+		CommandIdentityNew, CommandIdentityImport, CommandIdentityShow,
+		CommandVaultCapture, CommandVaultEdit, CommandVaultApply, CommandVaultStatus, CommandVaultList:
 		return true
 	}
 	return false

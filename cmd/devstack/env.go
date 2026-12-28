@@ -1,9 +1,12 @@
 package main
 
 import (
+	"cmp"
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/henryavila/dev-stack/internal/app"
@@ -16,6 +19,9 @@ import (
 // environment é o que o devstack lê do ambiente (ADR 0026, item 8).
 type environment struct {
 	path, home, stateHome, dataHome, cacheHome, user, lang string
+
+	editor []string // programa e argumentos, separados por espaço
+	term   string   // só o editor recebe
 }
 
 func readEnvironment(getenv func(string) string) environment {
@@ -23,7 +29,22 @@ func readEnvironment(getenv func(string) string) environment {
 		path: getenv("PATH"), home: getenv("HOME"), stateHome: getenv("XDG_STATE_HOME"),
 		dataHome: getenv("XDG_DATA_HOME"), cacheHome: getenv("XDG_CACHE_HOME"),
 		user: getenv("USER"), lang: getenv("LANG"),
+		editor: strings.Fields(cmp.Or(strings.TrimSpace(getenv("EDITOR")), "nano")), term: getenv("TERM"),
 	}
+}
+
+// ttyExec dá o TERM só ao processo que herda o terminal: nos outros, o ambiente é
+// uma lista fechada (ADR 0026, item 8).
+type ttyExec struct {
+	host.Exec
+	term string
+}
+
+func (e ttyExec) Run(ctx context.Context, c host.Call) (host.Result, error) {
+	if c.TTY && e.term != "" {
+		c.Env = append(slices.Clone(c.Env), "TERM="+e.term)
+	}
+	return e.Exec.Run(ctx, c)
 }
 
 // execEnv é o ambiente base dos processos: só o que foi lido, mais LC_ALL.
@@ -99,12 +120,15 @@ func prepare(c command, fs []factory, ad *adapter, inv *invocation, env environm
 		Version:   buildInfo().Version,
 	}
 	rw := host.Ports{FS: fsys, Exec: run, Clock: clock, Data: data, Home: env.home}
-	if c.applies {
+	if c.applies && !c.vault {
 		inv.appliers = appliers(fs, rw, ad)
-		inv.vault = vault.NewVault(rw, nil) // o editor é do capture e do edit
 	}
-	if c.identity {
+	if c.identity || c.vault {
 		inv.identity, inv.prompt = vault.NewIdentity(rw), real.NewPrompt()
+	}
+	if c.applies || c.vault {
+		rw.Prompt, rw.Exec = inv.prompt, ttyExec{run, env.term}
+		inv.vault = vault.NewVault(rw, env.editor)
 	}
 	// O arquivo do identity fica como foi digitado: resolvê-lo seguiria o link.
 	if inv.dir != "" && !c.identity {

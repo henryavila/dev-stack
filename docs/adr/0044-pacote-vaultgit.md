@@ -26,6 +26,8 @@ func New(rw host.Ports) Git
 func (g Git) Refresh(ctx context.Context, repo string) error // clona ou faz pull --ff-only
 ```
 
+O M2-07 acrescentou o que o commit do cofre pede, também sem conteúdo aberto: `File` e `ErrNotFile` (lê um arquivo comum do clone), `Source.None`, `Ready`, `Uncommitted`, `Commit` e `Push`. Com isso o pacote mede 296 linhas.
+
 **Tetos.** "Medido" é depois da mudança.
 
 | Pacote | Medido | Teto antes | Teto novo |

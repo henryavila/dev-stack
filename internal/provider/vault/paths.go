@@ -137,6 +137,18 @@ func (r reader) exposed(ctx context.Context, a ask, rel string) (why string, den
 	}
 }
 
+// ignored recusa o destino que pode ir para um commit do projeto.
+func (r reader) ignored(ctx context.Context, a ask, rel string) error {
+	if a.home {
+		return nil
+	}
+	why, deny, err := r.exposed(ctx, a, rel)
+	if err == nil && deny {
+		err = errors.New(why)
+	}
+	return err
+}
+
 // leftovers são os temporários que um processo morto deixou em dir: têm segredo, e
 // o .gitignore do projeto não os conhece. Só o devstack cria esse nome, com 0600.
 func leftovers(fsys host.ReadFS, base, folder string) ([]string, error) {

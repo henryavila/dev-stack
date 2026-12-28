@@ -68,7 +68,7 @@ func (g Git) Refresh(ctx context.Context, repo string) error {
 		return g.clone(ctx, repo, dir)
 	}
 	if _, err := g.fs.Lstat(dir + "/.git"); err != nil {
-		return fmt.Errorf("a pasta %q não é um clone do cofre; apague-a e repita: %w", dir, errors.Join(err, fs.ErrNotExist))
+		return fmt.Errorf("a pasta %q não é um clone do cofre; mova-a para outro lugar e repita: %w", dir, errors.Join(err, fs.ErrNotExist))
 	}
 	pull, err := g.git(ctx, dir, "pull", "--ff-only", "--quiet")
 	if err != nil || pull.Code == 0 {
@@ -83,8 +83,15 @@ func (g Git) stuck(ctx context.Context, dir string, code int) error {
 	branch, _ := g.ask(ctx, dir, "symbolic-ref", "--short", "HEAD")
 	_, there := g.ask(ctx, dir, "ls-remote", "--exit-code", "origin", "refs/heads/"+branch)
 	if branch != "" && there == 2 { // o remoto responde, e não tem o ramo
+		if _, any := g.ask(ctx, dir, "ls-remote", "--exit-code", "--heads", "origin"); any == 2 {
+			if g.unborn(ctx, dir) {
+				return nil // o cofre que ainda vai nascer
+			}
+			return fmt.Errorf("%w: o remoto do cofre está vazio, e há commit que não foi enviado: confira e rode git push origin HEAD em %q",
+				domain.ErrNeedsUser, dir)
+		}
 		return fmt.Errorf("%w: o ramo %s do cofre não existe no remoto; o que não foi enviado está em %q: "+
-			"guarde o que quiser, apague a pasta e rode devstack install, que clona de novo", domain.ErrNeedsUser, branch, dir)
+			"mova a pasta para outro lugar e rode devstack install, que clona de novo", domain.ErrNeedsUser, branch, dir)
 	}
 	count, _ := g.ask(ctx, dir, "rev-list", "--left-right", "--count", "HEAD...@{upstream}")
 	if ours, theirs, ok := strings.Cut(count, "\t"); ok && ours != "0" && theirs != "0" {
@@ -92,7 +99,7 @@ func (g Git) stuck(ctx context.Context, dir string, code int) error {
 			domain.ErrNeedsUser, dir)
 	}
 	return fmt.Errorf("o cofre não foi atualizado (código %d): rode git pull --ff-only em %q para ver o motivo; "+
-		"se a pasta está estragada, apague-a e repita", code, dir)
+		"se a pasta está estragada, mova-a para outro lugar e repita", code, dir)
 }
 
 // ask é a saída e o código de um git; -1 é que ele não rodou.
@@ -146,6 +153,6 @@ func gitArgs(args ...string) []string {
 // vai para o erro: a URL que ele mostra pode ter credencial do git config.
 func (g Git) run(ctx context.Context, dir string, argv []string) (host.Result, error) {
 	return g.exec.Run(ctx, host.Call{Argv: argv, Dir: dir, Limit: cloneLimit, Env: []string{
-		"GIT_TERMINAL_PROMPT=0", "GIT_CEILING_DIRECTORIES=" + path.Join(g.data, "vault"),
+		"GIT_TERMINAL_PROMPT=0", "GIT_LITERAL_PATHSPECS=1", "GIT_CEILING_DIRECTORIES=" + path.Join(g.data, "vault"),
 	}})
 }

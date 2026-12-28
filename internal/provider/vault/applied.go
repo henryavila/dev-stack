@@ -45,6 +45,8 @@ type record struct {
 type ledger struct {
 	Schema  int               `json:"schema"`
 	Targets map[string]record `json:"targets"`
+	// As pessoas já aceitas nesta máquina: por clone, o SHA-256 de cada chave.
+	Recipients map[string][]string `json:"recipients,omitempty"`
 }
 
 // book é o applied.json e a chave das impressões.
@@ -57,7 +59,7 @@ type book struct {
 
 // readBook só lê. Arquivo ausente é "nunca aplicado"; ilegível é erro.
 func (r reader) readBook() (*book, error) {
-	b := &book{ledger: ledger{appliedSchema, map[string]record{}}, dir: path.Join(r.data, "vault")}
+	b := &book{ledger: ledger{Schema: appliedSchema, Targets: map[string]record{}}, dir: path.Join(r.data, "vault")}
 	raw, err := r.fs.ReadFile(b.dir + "/applied.json")
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
