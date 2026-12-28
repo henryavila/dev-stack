@@ -92,26 +92,37 @@ O provider guarda o que aplicou em `Ports.Data/vault/applied.json` (0600, dono �
 1. Caminho resolvido sem seguir link: qualquer componente dentro do projeto que seja link para fora é erro.
 2. Dentro do projeto, `git check-ignore -q` tem de sair 0. Fora do git, o item leva `note`.
 3. Temporário na mesma pasta, 0600, e renomeação. Pasta nova é 0700.
-4. **`env-file`:** destino ausente recebe os bytes exatos do cofre. Destino existente: troca o valor das chaves do cofre na linha em que estão, acrescenta as que faltam no fim e não toca nas de `except` nem nas que o cofre não tem. O valor vai como está escrito no cofre: `"${APP_NAME}"`, que a aplicação expande, não vira texto fixo. Valor simples que já é igual não muda a linha. Chave nova termina a linha, com a quebra que o arquivo usa.
+4. **`env-file`:** destino ausente recebe os bytes do cofre depois do `Inert`, que são os exatos quando nada neles é ativo. Destino existente: troca o valor das chaves do cofre na linha em que estão, acrescenta as que faltam no fim e não toca nas de `except` nem nas que o cofre não tem. O valor vai como está escrito no cofre: `"${APP_NAME}"`, que a aplicação expande, não vira texto fixo. Valor simples que já é igual não muda a linha. Chave nova entra com o `export` que tem no cofre e termina a linha, com a quebra que o arquivo usa.
 5. **`json`:** lê o objeto, troca só `key` e reindenta o documento com dois espaços; a ordem, os números e os escapes ficam, e o mesmo valor não muda nenhum byte. Destino que não é objeto JSON, ou com chave repetida em qualquer nível, é erro.
 6. Atualiza o `applied.json` só depois da renomeação.
 
-**Leitor de `.env`:** `CHAVE=valor`, `export` opcional, aspas simples e duplas, comentário e linha em branco preservados. Valor de várias linhas só entre aspas duplas. Linha que não se encaixa é erro com o número dela e **sem** o texto. Chave repetida é erro.
+**Leitor de `.env`:** `CHAVE=valor`, `export` opcional, aspas simples e duplas, comentário e linha em branco preservados. Valor de várias linhas só entre aspas duplas. Linha que não se encaixa é erro com o número dela e **sem** o texto. Chave repetida é erro. O arquivo tem até 256 KiB, ao ler e ao gravar.
 
-- Sem aspas, o valor vai até o branco e é literal: `A=a#b` é `a#b`, como no bash; o phpdotenv e o dotenv do Node leem `a`. Entre aspas duplas valem `\n`, `\"`, `\\` e `\$`; outra barra fica como está. `${NOME}` não é trocado. CR sozinho termina a linha.
+- Sem aspas, o valor vai até o branco e é literal, como no phpdotenv: `$`, crase, barra e aspas ficam, e o bash os trocaria. O `#` colado faz parte do valor, como no bash: `A=a#b` é `a#b`, e o phpdotenv e o dotenv do Node leem `a`. Entre aspas duplas valem `\n`, `\"`, `\\` e `\$`; outra barra fica como está. `${NOME}` não é trocado. CR sozinho termina a linha.
 - **Também é erro** o que o phpdotenv aceita e o bash lê de outro jeito ou recusa: branco em volta do `=`, `#` colado nas aspas que fecham, ponto no nome da chave.
 
-**Forma que o `Set` grava:** a que o bash, o phpdotenv e o dotenv do Node leem igual; sem uma, a do bash e do phpdotenv.
+**Forma que o `Set` grava:** a que o bash, o phpdotenv (5.6 a 5.8) e o dotenv do Node leem igual; sem uma, a do bash e do phpdotenv.
 
 | Valor | Forma | Leem igual |
 |---|---|---|
 | só `[A-Za-z0-9_./:@%+,=-]`, ou vazio | sem aspas | os três |
 | sem `"`, `$`, crase nem `\` | aspas duplas, com a quebra de linha real | os três |
-| com um deles, sem `'` nem quebra de linha | aspas simples | os três |
+| com um deles, sem `'` nem quebra de linha | aspas simples | os três; se o valor termina em `\` e há outra `'` adiante no arquivo, o do Node pode juntar as linhas |
 | com `"`, `$` ou `\` e também `'` ou quebra de linha; ou com `="` e aspas sem par | aspas duplas, com `\"`, `\$` e `\\` | bash e phpdotenv; o do Node deixa as barras |
-| crase num desses casos, que o bash executaria; CR; NUL | erro | nenhuma forma comum |
+| crase num desses casos, que o bash executaria; última linha só de `\`; CR; NUL | erro | nenhuma forma comum |
 
-O `TestSetReadByConsumers` confere a tabela com o bash real e com as regras dos outros dois.
+O phpdotenv até a 5.7.0 não conta a aspa que abre uma linha, a não ser sozinha nela. Por isso o comentário depois de um valor que termina em quebra de linha vai para uma linha própria, logo abaixo. Um comentário com `="` também pode fazê-lo juntar linhas; o `Set` escolhe a forma que evita isso, ou é erro.
+
+O `TestSetReadByConsumers` confere a tabela com o bash real e com as regras do phpdotenv 5.6.2, 5.7.0 e 5.8.1 e do dotenv 16.
+
+**`Inert`:** quem grava no repositório do cofre não executa comando pelo valor de uma variável na máquina de quem faz `source .env`. O valor que o bash executaria é regravado como texto, com o mesmo valor lido.
+
+- **Ativo**, fora de aspas simples: crase, `$(`, `$[`, NUL, `${` que não seja `${NOME}`; e, sem aspas, `;&|<>()`, uma aspa solta ou `\` no fim, que fariam o bash juntar a linha seguinte. O BOM sai e o CR sozinho vira LF, porque com eles o bash não vê o começo de um comentário.
+- **É erro, com a chave,** o valor ativo que tem também `${NOME}`, que não tem forma comum ou que o phpdotenv lê de outro jeito que o devstack (`\t`, `#` sem aspas).
+- O `MergeEnv` o aplica ao que vem do cofre. O destino da pessoa nunca é regravado: uma aspa solta que já esteja nele ainda desalinha as aspas do resto do arquivo no bash.
+- **O que não faz:** não julga o nome da variável. `BASH_ENV` ou `PATH` continuam possíveis: quem lê o cofre confia em quem grava nele.
+
+O `TestInertRunsNothing` prova com o bash real.
 
 ### 7. Verbos
 
@@ -182,6 +193,7 @@ func (e Env) Keys() []string
 func (e Env) Get(key string) (domain.Secret, bool)
 func (e Env) Set(key string, value domain.Secret) (Env, error) // devolve outro Env
 func (e Env) Bytes() domain.Secret
+func (e Env) Inert() (Env, error) // nenhum valor que o bash execute
 func MergeEnv(dst, src Env, except []string) (Env, error)
 func SubtreeJSON(doc domain.Secret, key string) (domain.Secret, bool, error)
 func MergeJSON(doc domain.Secret, key string, value domain.Secret) (domain.Secret, error)

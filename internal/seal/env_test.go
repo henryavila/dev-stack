@@ -121,6 +121,13 @@ func TestEnvSet(t *testing.T) {
 		{"mesmo valor simples", "A=\"1\"\n", "1", "A=\"1\"\n"},
 		{"mesmo valor que cada um lê de um jeito", "A=a#b\n", "a#b", "A=\"a#b\"\n"},
 		{"BOM", "\xef\xbb\xbfA=1", "2", "\xef\xbb\xbfA=2"},
+		{"quebra no fim e comentário", "A=1 # c\nB=2\n", "x\n", "A=\"x\n\"\n # c\nB=2\n"},
+		{"quebra no fim e brancos", "A=1  \r\nB=2\r\n", "x\n", "A=\"x\n\"\r\n  \r\nB=2\r\n"},
+		{"quebra no fim, comentário na última linha", "B=2\r\nA=1 # c", "x\n", "B=2\r\nA=\"x\n\"\r\n # c"},
+		{"quebra no fim sem comentário", "A=1\n", "x\n", "A=\"x\n\"\n"},
+		{"igual e aspas no comentário", "A=\"1 2\" # x=\"\n", "3", "A=\"3\" # x=\"\n"},
+		{"mesmo valor, igual e aspas no comentário", "A=3 # x=\"\n", "3", "A=\"3\" # x=\"\n"},
+		{"igual e aspas no comentário, com cifrão", "A=\"1 2\" # x=\"\n", "$", "A=\"\\$\" # x=\"\n"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			e := parseEnv(t, c.text)
@@ -151,6 +158,8 @@ func TestEnvSetRefused(t *testing.T) {
 		{"NUL", "A", sentinel + "\x00", "A: "},
 		{"CR", "A", sentinel + "\r\n", "A: "},
 		{"crase com aspas simples", "A", sentinel + "'`id`", "A: "},
+		{"última linha só de barras", "A", sentinel + "\n\\\\", "A: "},
+		{"grande demais", "A", strings.Repeat("a", 256<<10), "limite"},
 		{"crase com quebra de linha", "A", sentinel + "\n`id`", "A: "},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -165,8 +174,8 @@ func TestEnvSetRefused(t *testing.T) {
 
 func TestMergeEnv(t *testing.T) {
 	const dst = "# topo\nexport A='velho' # a\nMAIL=meu\nSO_MEU=1\nIGUAL=\"x\"\nHASH=a#b\nREF=x"
-	const src = "HASH=\"a#b\"\nIGUAL=x\nNOVA='n' # do cofre\nREF=\"${A}\"\nA=\"l1\nl2\"\nMAIL=outro\nFORA=1\nCRASE=\"'`\"\n"
-	const want = "# topo\nexport A=\"l1\nl2\" # a\nMAIL=meu\nSO_MEU=1\nIGUAL=\"x\"\nHASH=\"a#b\"\nREF=\"${A}\"\nNOVA='n'\nCRASE=\"'`\"\n"
+	const src = "HASH=\"a#b\"\nIGUAL=x\nexport\tNOVA='n' # do cofre\nREF=\"${A}\"\nA=\"l1\nl2\"\nMAIL=outro\nFORA=1\nPAR=\"x\n${A}\"\n"
+	const want = "# topo\nexport A=\"l1\nl2\" # a\nMAIL=meu\nSO_MEU=1\nIGUAL=\"x\"\nHASH=\"a#b\"\nREF=\"${A}\"\nexport\tNOVA='n'\nPAR=\"x\n${A}\"\n"
 	d, s := parseEnv(t, dst), parseEnv(t, src)
 	got, err := seal.MergeEnv(d, s, []string{"MAIL", "FORA", "AUSENTE"})
 	if err != nil {
@@ -205,7 +214,7 @@ func TestEnvMasked(t *testing.T) {
 
 func FuzzEnv(f *testing.F) {
 	for _, s := range []string{"", "A=1", "\xef\xbb\xbfexport \t A='x' # c\r\nB=\"1\n2\\\"\"\r", "A=\"\x00\xff\"\n#\x00", "A=\"x", "A=a#b\n\nB= # c"} {
-		for _, v := range []string{"", "x y", "it's $a", "l1\nl2\"", "\\", "a`b", "x=\"y"} {
+		for _, v := range []string{"", "x y", "it's $a", "l1\nl2\"", "\\", "a`b", "x=\"y", "a\n", "a\n\\", "\n\""} {
 			f.Add([]byte(s), []byte(v))
 		}
 	}
@@ -216,6 +225,17 @@ func FuzzEnv(f *testing.F) {
 		}
 		if !bytes.Equal(e.Bytes().Reveal(), text) {
 			t.Fatal("a ida e volta mudou bytes")
+		}
+		if inert, err := e.Inert(); err == nil {
+			for _, k := range e.Keys() {
+				a, _ := e.Get(k)
+				if b, ok := inert.Get(k); !ok || !bytes.Equal(a.Reveal(), b.Reveal()) {
+					t.Fatal("o Inert mudou um valor")
+				}
+			}
+			if again, err := inert.Inert(); err != nil || !bytes.Equal(again.Bytes().Reveal(), inert.Bytes().Reveal()) {
+				t.Fatal("o Inert deixou valor ativo")
+			}
 		}
 		for _, key := range append(e.Keys(), "NOVA_CHAVE") {
 			set, err := e.Set(key, domain.NewSecret(value))
@@ -236,10 +256,15 @@ func FuzzEnv(f *testing.F) {
 				}
 			}
 		}
-		file := parseEnv(t, "A=1 # um\nB=2\n")
-		if set, err := file.Set("A", domain.NewSecret(value)); err == nil {
-			if got, ok := phpRead(string(set.Bytes().Reveal())); !ok || got["A"] != string(value) || got["B"] != "2" {
-				t.Fatal("o phpdotenv lê outro valor")
+		for _, tail := range []string{"", "  ", " # um", " # x=\"", " # \"x\""} {
+			set, err := parseEnv(t, "KEY=1"+tail+"\nB=2\n").Set("KEY", domain.NewSecret(value))
+			for version, read := range phpReaders() {
+				if err != nil {
+					break
+				}
+				if got, ok := read(string(set.Bytes().Reveal())); !ok || got["KEY"] != string(value) || got["B"] != "2" {
+					t.Fatalf("o phpdotenv %s lê outro valor", version)
+				}
 			}
 		}
 	})
