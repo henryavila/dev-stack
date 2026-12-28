@@ -13,6 +13,16 @@ import (
 
 const lockVersion = "v0.1.0"
 
+// longVersion é uma versão de release com n caracteres.
+func longVersion(n int) string { return "v1.0." + strings.Repeat("1", n-len("v1.0.")) }
+
+// versionOf é a versão que o lock diz, para conferir o que cada leitor leu.
+func versionOf(lock string) string {
+	_, rest, _ := strings.Cut(lock, "version = \"")
+	version, _, _ := strings.Cut(rest, "\"")
+	return version
+}
+
 // lockForm é o lock na forma do ADR 0030. %H é um SHA-256 na forma certa.
 func lockForm() (head, sums string) {
 	return "schema = 1\n\n[devstack]\nversion = \"" + lockVersion + "\"\n\n",
@@ -25,6 +35,7 @@ func acceptedLocks() map[string]string {
 	head, sums := lockForm()
 	form := head + sums
 	return map[string]string{
+		"versão de 32":             strings.Replace(form, lockVersion, longVersion(32), 1),
 		"forma do ADR":             form,
 		"sem linhas vazias":        strings.ReplaceAll(form, "\n\n", "\n"),
 		"sem quebra no fim":        strings.TrimSuffix(form, "\n"),
@@ -42,20 +53,25 @@ func refusedLocks() map[string]string {
 	head, sums := lockForm()
 	form := head + sums
 	refuse := map[string]string{
-		"vazio":                   "",
-		"schema 2":                strings.Replace(form, "schema = 1", "schema = 2", 1),
-		"sem schema":              strings.TrimPrefix(form, "schema = 1\n"),
-		"schema repetido":         "schema = 1\n" + form,
-		"CRLF":                    strings.ReplaceAll(form, "\n", "\r\n"),
-		"BOM":                     "\ufeff" + form,
-		"comentário":              "# feito à mão\n" + form,
-		"comentário no fim":       strings.Replace(form, "schema = 1", "schema = 1 # v1", 1),
-		"linha só com espaço":     strings.Replace(form, "\n\n", "\n \n", 1),
-		"sem espaço no igual":     strings.Replace(form, "schema = 1", "schema=1", 1),
-		"espaço no começo":        strings.Replace(form, "version", "  version", 1),
-		"aspas simples":           strings.ReplaceAll(form, "\"", "'"),
-		"sem aspas":               strings.Replace(form, "\""+lockVersion+"\"", lockVersion, 1),
-		"aspa sem fechar":         strings.Replace(form, lockVersion+"\"", "", 1),
+		"vazio":               "",
+		"schema 2":            strings.Replace(form, "schema = 1", "schema = 2", 1),
+		"sem schema":          strings.TrimPrefix(form, "schema = 1\n"),
+		"schema repetido":     "schema = 1\n" + form,
+		"CRLF":                strings.ReplaceAll(form, "\n", "\r\n"),
+		"BOM":                 "\ufeff" + form,
+		"comentário":          "# feito à mão\n" + form,
+		"comentário no fim":   strings.Replace(form, "schema = 1", "schema = 1 # v1", 1),
+		"linha só com espaço": strings.Replace(form, "\n\n", "\n \n", 1),
+		"sem espaço no igual": strings.Replace(form, "schema = 1", "schema=1", 1),
+		"espaço no começo":    strings.Replace(form, "version", "  version", 1),
+		"aspas simples":       strings.ReplaceAll(form, "\"", "'"),
+		"sem aspas":           strings.Replace(form, "\""+lockVersion+"\"", lockVersion, 1),
+		"aspa sem fechar":     strings.Replace(form, lockVersion+"\"", "", 1),
+		"versão de 33":        strings.Replace(form, lockVersion, longVersion(33), 1),
+		"hash com g":          strings.Replace(form, "%H", strings.Repeat("a", 63)+"g", 1),
+		"chave depois de outra seção": strings.Replace(
+			strings.Replace(form, "[devstack]\n", "[runtimes]\n[devstack]\n", 1),
+			"\n\n[devstack.sha256]", "\ncanal = \"x\"\n[devstack.sha256]", 1),
 		"versão sem a aspa final": strings.Replace(form, lockVersion+"\"", lockVersion, 1),
 		"hash sem a aspa final":   strings.Replace(form, "%H\"", "%H", 1),
 		"chave em devstack":       strings.Replace(form, "\n\n[devstack.sha256]", "\ncanal = \"x\"\n[devstack.sha256]", 1),
@@ -95,6 +111,11 @@ func addHeaders(refuse map[string]string, form string) {
 	} {
 		refuse["cabeçalho "+name] = form + header + "\n"
 	}
+	// Só dentro de outra seção o cabeçalho não visto passaria: no fim da forma,
+	// qualquer linha a mais é recusada.
+	for name, blank := range map[string]string{"\\v": "\v", "\\f": "\f", "CR": "\r"} {
+		refuse["cabeçalho recuado por "+name] = form + "[x]\n" + blank + "[devstack]\n"
+	}
 }
 
 // isolatedBin é o PATH do fetch.sh: só o que ele usa, o awk pedido e um curl
@@ -123,7 +144,7 @@ func isolatedBin(t *testing.T, awk string) string {
 
 // fetchReads diz se o fetch.sh aceitou o lock do projeto: aceito, ele chega ao
 // download, que aqui sempre falha; recusado, sai 2 citando o arquivo.
-func fetchReads(t *testing.T, bin, project string) bool {
+func fetchReads(t *testing.T, bin, project, version string) bool {
 	t.Helper()
 	bash, err := exec.LookPath("bash")
 	if err != nil {
@@ -143,7 +164,7 @@ func fetchReads(t *testing.T, bin, project string) bool {
 		t.Fatalf("fetch.sh: %v\n%s", err, out)
 	}
 	switch {
-	case exit.ExitCode() == 1 && strings.Contains(string(out), "o download de "+lockVersion+" "):
+	case exit.ExitCode() == 1 && strings.Contains(string(out), "o download de "+version+" "):
 		return true
 	case exit.ExitCode() == 2 && strings.Contains(string(out), "devstack.lock"):
 		return false
@@ -154,12 +175,12 @@ func fetchReads(t *testing.T, bin, project string) bool {
 
 // binaryReads diz o mesmo do devstack: aceito, o check de prod compara a
 // versão lida; recusado, o problema é do lock.
-func binaryReads(t *testing.T, s sandbox) bool {
+func binaryReads(t *testing.T, s sandbox, version string) bool {
 	t.Helper()
 	_, out, errb := s.run(t, "", "check", "--profile", "prod", "--project", "p", "--json")
 	items := envelope(t, out).Items
 	switch {
-	case len(items) > 0 && items[0].ID == "devstack/version" && strings.Contains(items[0].Detail+items[0].Label, lockVersion):
+	case len(items) > 0 && items[0].ID == "devstack/version" && strings.Contains(items[0].Detail+items[0].Label, version):
 		return true
 	case len(items) == 1 && items[0].ID == "validate:.devstack/devstack.lock":
 		return false
@@ -193,11 +214,11 @@ func TestLockDoisLeitores(t *testing.T) {
 				if err := os.WriteFile(filepath.Join(project, ".devstack", "devstack.lock"), []byte(lock), 0o644); err != nil {
 					t.Fatal(err)
 				}
-				if got := binaryReads(t, s); got != table.want {
+				if got := binaryReads(t, s, versionOf(lock)); got != table.want {
 					t.Errorf("devstack aceitou = %v, quer %v", got, table.want)
 				}
 				for _, bin := range bins {
-					if got := fetchReads(t, bin, project); got != table.want {
+					if got := fetchReads(t, bin, project, versionOf(lock)); got != table.want {
 						t.Errorf("fetch.sh aceitou = %v, quer %v", got, table.want)
 					}
 				}

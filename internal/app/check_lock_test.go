@@ -85,3 +85,23 @@ func TestCheckLockQueNaoEArquivo(t *testing.T) {
 	check(t, runCheck(context.Background(), d, app.CheckInput{Dir: dir, Profile: "prod"}),
 		wanted{"validate:" + lockName, domain.ItemUnverified, []string{"arquivo comum"}})
 }
+
+// Com recurso no perfil o item do lock sai também, antes dos recursos, e só
+// ele basta para o check sair 1.
+func TestCheckLockComRecurso(t *testing.T) {
+	const withApt = prodTOML + "apt = [\"bash\"]\n"
+	w := newWorld(t, map[string]string{mainFile: withApt, lockName: lockOf("v0.2.0")})
+	m := newMachine()
+	m.set(pkg("bash"))
+	d := app.ReadDeps{FS: w.disk.ReadOnly(), Observers: m.observers(), Version: "v0.1.0"}
+	got := runCheck(context.Background(), d, app.CheckInput{Dir: dir, Profile: "prod"})
+	check(t, got, wanted{lockItem, domain.ItemFail, []string{"v0.2.0", "v0.1.0"}},
+		wanted{"package/bash", domain.ItemOK, nil})
+	var states []domain.ItemState
+	for _, it := range got {
+		states = append(states, it.State)
+	}
+	if code := domain.ExitFor(states); code != domain.ExitFail {
+		t.Errorf("código = %d, quer %d", code, domain.ExitFail)
+	}
+}

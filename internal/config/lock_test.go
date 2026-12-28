@@ -80,3 +80,15 @@ func TestLoadLockWithTOMLProblems(t *testing.T) {
 		t.Errorf("arquivos = %q", files)
 	}
 }
+
+// O teto é de 64 KiB inclusive.
+func TestLoadLockSizeLimit(t *testing.T) {
+	text := lockText("v1.2.3") + "[x]\n"
+	text += strings.Repeat("#", 64*1024-len(text))
+	if p, problems := loadLock(text); len(problems) != 0 || p.Lock.Version != "v1.2.3" {
+		t.Errorf("64 KiB: lock %+v, problemas %+v", p.Lock, problems)
+	}
+	if _, problems := loadLock(text + "#"); len(problems) != 1 || !strings.Contains(problems[0].Message, "64 KiB") {
+		t.Errorf("64 KiB e um byte: problemas %+v", problems)
+	}
+}
