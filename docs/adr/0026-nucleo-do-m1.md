@@ -240,9 +240,9 @@ var ErrProjectID = errors.New("project.id já registrado em outra pasta")
 - **Arquivos** em `root` (0700), cada um 0600, com `"schema": 1`: `projects.json`, `journal.json`, `origins.json`; a trava é `lock`. Schema maior que o conhecido é erro, sem tocar no arquivo.
 - **`origins.json`** guarda por `Ref`: a origem e o SHA-256 do `Spec` em JSON com chaves ordenadas.
 - **Retomada,** ao abrir a `Session`, antes de devolver: `create` com `Begin` e sem `Done` vira "criado"; `start` e `rewrite` sem `Done` mantêm a origem que havia ou, sem nenhuma, "adotado".
-- **`Done` com erro** num `create` conta como interrompido: pode ter criado parte.
+- **`Done` com erro** num `create` conta como interrompido: pode ter criado parte. Com `host.ErrNoRoot` o comando não rodou, e a origem fica como era antes do `Begin` (`TestDoneSemRoot`).
 - **Poda:** `Finish` deixa só as entradas da operação atual e as incompletas.
-- **`project add`:** o mesmo ID em outra pasta só passa se o `CommonDir` for igual e não vazio; repetir a mesma pasta não faz nada. Na união, só o primeiro registro de cada ID conta no M1: a segunda worktree só tem efeito com os workers, no M3.
+- **`project add`:** o mesmo ID em outra pasta que existe só passa se o `CommonDir` for igual e não vazio, ou se o arquivo `.git` da pasta antiga já aponta para dentro de `<CommonDir>/worktrees/` (principal movido e reparado), e então o registro dela recebe o `CommonDir` novo na mesma gravação (`TestBinarioRepoMovido`, `TestBinarioCloneAlheio`). Recusado com a pasta git antiga ausente, a dica manda rodar `git worktree repair`. Os registros do ID cuja pasta não existe mais saem, e os recursos e as origens do projeto continuam (`TestAddProjectPastaQueSumiu`). Só o "não existe" conta: sem permissão, outro erro ou link pendente mantêm o registro. Repetir a mesma pasta com o mesmo ID não muda nada, salvo uma pasta git comum nova, que atualiza o registro. Na união, vale o primeiro registro de cada ID cuja pasta existe: a segunda worktree só tem efeito próprio com os workers, no M3.
 
 ### 7. `internal/app`
 
@@ -281,10 +281,11 @@ func Install(ctx context.Context, d Deps, emit func(domain.Event))
 4. Para cada recurso, na ordem: observa; `plan.For`. Nada a fazer: `Adopt` se não há origem, item `ok` com `data.changed = "false"`.
 5. Há ação: confere o efeito, `Begin`, `Apply`, `Done`, **observa de novo** e chama `plan.For`. Sem diferença: item `ok` com `data.changed = "true"`. Com diferença: item `fail`, "aplicado, mas o host não ficou como o pedido".
 6. Erro ou diferença para o laço. Cada recurso que sobrou vira `skip`, "não aplicado: parou em <ref>".
-7. Tudo certo: `Finish`. Sempre: `Close`.
+7. Tudo certo: se alguma ação foi aplicada, observa todos de novo; o que deixou de estar como o pedido sai `fail` com o ID `confere/<ref>`, e o que não deu para observar sai `unverified`, sem `Finish` (`TestInstallConfereNoFim`). Sem nenhum dos dois: `Finish`. Sempre: `Close`.
 
 A observação que decide é feita uma a uma, e não só no começo, porque aplicar um recurso muda o que o seguinte vê: instalar o pacote do nginx já sobe o serviço.
 
+- **Pasta registrada que não existe mais** sai `warn` e não impede o resto: vale a primeira pasta seguinte do mesmo ID que existe, e o aviso diz qual; sem ela, o projeto é pulado. A dica manda registrar a pasta nova (`TestInstallPastaQueSumiu`, `TestInstallWorktreeQueSumiu`). Pasta sem permissão ou ilegível impede o `install`.
 - **`ErrNoRoot`** vira item `action` (código 1) com a dica `rode sudo -v e repita`.
 - **Sem confirmação interativa no M1:** o `install` só faz `create`, `start` e `rewrite`, e nenhum apaga dado. O plano aparece no passo 3.
 
@@ -294,6 +295,8 @@ A observação que decide é feita uma a uma, e não só no começo, porque apli
 - Comandos: `version`, `validate [--project <pasta>]`, `project add <pasta>`, `project list`, `check [--project <pasta>] [--profile <nome>]`, `install`. Todos com `--json`.
 - Uma tabela não exportada descreve cada comando (nome, flags, uma linha de ajuda); o `usage` e o texto versionado `docs/cli.md` saem dela, e um teste com `-update` compara.
 - O `cmd` lê `PATH`, `HOME`, `XDG_STATE_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME`, `USER` e `LANG`, e os passa por construtor. O ambiente base do `Exec` leva só esses, mais `LC_ALL=C.UTF-8`.
+- O `PATH` desse ambiente começa por `<Data>/bin`, e o que o devstack instala vence o do sistema (`TestAmbienteDosProcessos`). `<Data>` é `$XDG_DATA_HOME/devstack` ou, sem caminho absoluto ali, `$HOME/.local/share/devstack`.
+- **Sinal:** o primeiro SIGTERM, SIGINT ou SIGHUP cancela o contexto; o SIGINT e o SIGHUP que o pai mandou ignorar continuam ignorados, e o SIGTERM sempre cancela. No comando que só lê, o segundo sinal encerra o devstack na hora. No `install`, não: ele avisa que espera a ação em andamento terminar (`TestInstallSinal`, `TestInstallInterrompidoNoApply`).
 
 ### 9. `internal/testkit`
 

@@ -30,7 +30,12 @@ func ProjectAdd(ctx context.Context, d ReadDeps, dir string, emit func(domain.Ev
 	entry := state.Project{ID: p.ID, Dir: dir, CommonDir: common}
 	kept, err := register(ctx, d.Store, entry)
 	if err != nil {
-		emitItem(emit, registerFailure(id, err))
+		it := registerFailure(id, err)
+		if errors.Is(err, state.ErrProjectID) && movedRepo(d, entry) {
+			it.Hint = "se o repositório mudou de lugar, rode git worktree repair nele e registre de novo; " +
+				"se o disco dele não está montado, monte-o"
+		}
+		emitItem(emit, it)
 		return
 	}
 	emitItem(emit, projectItem(kept))
@@ -94,6 +99,19 @@ func registerFailure(id string, err error) domain.Item {
 		it.State, it.Hint = domain.ItemFail, "troque o project.id de um dos dois projetos"
 	}
 	return it
+}
+
+// movedRepo diz se um registro vivo do mesmo id guarda uma pasta git comum
+// que não existe mais. Só escolhe a dica: a recusa já foi feita.
+func movedRepo(d ReadDeps, p state.Project) bool {
+	all, err := d.Store.Projects()
+	missing := func(path string) bool {
+		_, err := d.FS.Stat(path)
+		return errors.Is(err, fs.ErrNotExist)
+	}
+	return err == nil && slices.ContainsFunc(all, func(o state.Project) bool {
+		return o.ID == p.ID && o.CommonDir != "" && !missing(o.Dir) && missing(o.CommonDir)
+	})
 }
 
 // stateFailure é o item de um erro do estado. Trava ocupada é uma recusa; o

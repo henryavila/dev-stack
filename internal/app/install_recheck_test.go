@@ -103,6 +103,40 @@ func (f deniedFS) Stat(path string) (fs.FileInfo, error) {
 	return f.ReadFS.Stat(path)
 }
 
+// Quando a primeira worktree sumiu, o aviso diz qual pasta passou a valer: a
+// primeira das seguintes que existe.
+func TestInstallWorktreeQueSumiu(t *testing.T) {
+	w := newWorld(t, map[string]string{mainFile: threeTOML})
+	for _, at := range []string{"/sumiu", "/tambem"} {
+		if err := w.disk.MkdirAll(at, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w.registerAt("fixture-a", "/repo/.git", "/sumiu", "/tambem", dir)
+	for _, at := range []string{"/sumiu", "/tambem"} {
+		if err := w.disk.Remove(at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := w.install(context.Background(), newMachine(), w.disk)
+	stands := func(at string) wanted {
+		return wanted{"project/fixture-a", domain.ItemWarn, []string{at + " não existe mais; vale a pasta " + dir}}
+	}
+	check(t, got, stands("/sumiu"), stands("/tambem"), planned(), ok(acl), ok(zip), ok(node))
+	if strings.Contains(got[0].Detail, "pulado") || got[0].Hint == "" {
+		t.Errorf("item = %+v", got[0])
+	}
+
+	// A pasta de outro id, mais adiante, não substitui a que sumiu.
+	w = newWorld(t, map[string]string{mainFile: threeTOML})
+	w.register("fixture-b", "/sumiu")
+	w.register("fixture-a", dir)
+	got = w.install(context.Background(), newMachine(), w.disk)
+	if got[0].ID != "project/fixture-b" || !strings.Contains(got[0].Detail, "o projeto foi pulado") {
+		t.Errorf("item = %+v, quer o projeto pulado", got[0])
+	}
+}
+
 // A pasta que não existe mais é pulada com aviso; a que existe e não dá para
 // usar continua bloqueando.
 func TestInstallPastaQueSumiu(t *testing.T) {
@@ -113,19 +147,14 @@ func TestInstallPastaQueSumiu(t *testing.T) {
 	w.register("fixture-b", "/sumiu")
 	got := w.install(context.Background(), m, w.disk)
 	check(t, got, gone("fixture-b", "/sumiu"), planned(), ok(acl), ok(zip), ok(node))
-	if got[0].Hint == "" || domain.ExitFor(states(got)) != domain.ExitOK {
-		t.Errorf("item = %+v, quer dica e código 0", got[0])
+	if !strings.Contains(got[0].Hint, "devstack project add na pasta nova") || domain.ExitFor(states(got)) != domain.ExitOK {
+		t.Errorf("item = %+v, quer a dica de registrar a pasta nova e código 0", got[0])
 	}
 
 	d := app.Deps{ReadDeps: w.deps(), Appliers: m.appliers()}
 	d.Observers, d.FS = m.observers(), deniedFS{w.disk.ReadOnly(), "/sumiu"}
 	got = items(func(emit func(domain.Event)) { app.Install(context.Background(), d, emit) })
 	check(t, got, unverified("project/fixture-b/"+itemFile, "permission denied"))
-
-	// A segunda worktree vale quando a primeira sumiu.
-	w = newWorld(t, map[string]string{mainFile: threeTOML})
-	w.registerAt("fixture-a", "/repo/.git", "/sumiu", dir)
-	check(t, w.install(context.Background(), m, w.disk), gone("fixture-a", "/sumiu"), planned(), ok(acl), ok(zip), ok(node))
 
 	w = newWorld(t, nil)
 	w.register("fixture-a", "/x")

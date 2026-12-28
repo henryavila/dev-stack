@@ -231,6 +231,7 @@ func TestLoadSourceShapes(t *testing.T) {
 		{".tool-versions repetido", ".tool-versions", "node 22\nnodejs 20\n", "", "mais de uma"},
 		{".tool-versions sem versão", ".tool-versions", "node\n", "", `""`},
 		{"mise.toml inválido", "mise.toml", "[tools\n", "", "TOML"},
+		{"mise.toml sem tools", "mise.toml", "[env]\nA = \"1\"\n", "", ""},
 		{"mise.toml sem node", "mise.toml", "[tools]\nruby = \"3\"\n[env]\nA = \"1\"\n", "", ""},
 		{"mise.toml nodejs", "mise.toml", "[tools]\nnodejs = \"22\"\n", "22", ""},
 		{"mise.toml tabela", "mise.toml", "[tools]\nnode = {version = \"22\"}\n", "22", ""},

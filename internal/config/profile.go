@@ -82,7 +82,7 @@ func (c *checker) profileForm(profiles map[string]profileTable) {
 			case s == "project":
 				c.addAt(line, disable, "project não se desliga")
 			case !slices.Contains(known, s):
-				c.addAt(line, disable, "%q não é uma seção; são: %s", s, strings.Join(known, ", "))
+				c.addAt(line, disable, "%s não é uma seção; são: %s", shown(s), strings.Join(known, ", "))
 			case c.written(sub(key, s)):
 				c.addAt(line, disable, "o perfil desliga %q e também declara a seção", s)
 			}
