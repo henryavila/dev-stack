@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/henryavila/dev-stack/internal/domain"
 )
@@ -124,4 +125,29 @@ func TestNewcomerSHA(t *testing.T) {
 		t.Fatalf("o bootstrap deixou %q", before)
 	}
 	mustRefuseSHA(t, env, home())
+}
+
+// TestRoundLimits confere a conta dos prazos do container e escreve o de cada
+// rodada, em segundos: o scripts/e2e-bootstrap_test.sh compara a soma com o prazo
+// do job. O minuto a mais é o dos testes que não são casos.
+func TestRoundLimits(t *testing.T) {
+	for _, r := range []struct{ environment, part string }{
+		{"container", ""}, {"container-dono", roundCases}, {"container-dono", roundBootstrap},
+	} {
+		spec, _ := specFor(r.environment)
+		t.Logf("prazo da rodada %s/%s: %d s", r.environment, r.part, int(spec.limit(r.part).Seconds()))
+	}
+	sum := time.Minute
+	for _, c := range containerDonoCases(roundBootstrap) {
+		sum += c.deadline()
+	}
+	if limit := containerDonoLimit(roundBootstrap); limit < sum {
+		t.Errorf("a rodada do bootstrap tem %s, e os casos dela somam %s com a folga", limit, sum)
+	}
+	if steps := bootstrapWait + installWait; bootstrapSiteWait <= steps {
+		t.Errorf("o caso do bootstrap ao cadeado tem %s, e só o bootstrap e o install podem levar %s", bootstrapSiteWait, steps)
+	}
+	if bootstrapSHAWait <= bootstrapWait {
+		t.Errorf("o caso do SHA trocado tem %s, e um bootstrap pode levar %s", bootstrapSHAWait, bootstrapWait)
+	}
 }

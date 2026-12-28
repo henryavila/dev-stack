@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
-# A saída real do e2e/linux/run.sh, para o consumer-job-real_test.sh: a do e2e do
+# A saída real do e2e/linux/run.sh, para o consumer-job_test.sh: a do e2e do
 # M1-27, de 2026-12-28, da primeira linha da suíte à última do run.sh. É dado
 # copiado, e não texto escrito à mão: quem a trocar põe outra saída inteira.
 
-# Lida pelo consumer-job_test.sh.
 export REAL_OUTPUT
 IFS= read -r -d '' REAL_OUTPUT << 'EOF'
 === RUN   TestSuite

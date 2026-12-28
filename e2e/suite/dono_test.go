@@ -18,8 +18,8 @@ import (
 func containerDonoCases(round string) []e2eCase {
 	if round == roundBootstrap {
 		return []e2eCase{
-			{name: "bootstrap_ate_o_cadeado", run: caseBootstrap, consumers: []string{"app-a-site"}},
-			{name: "bootstrap_sha_trocado", run: caseBootstrapSHA},
+			{name: "bootstrap_ate_o_cadeado", run: caseBootstrap, consumers: []string{"app-a-site"}, limit: bootstrapSiteWait},
+			{name: "bootstrap_sha_trocado", run: caseBootstrapSHA, limit: bootstrapSHAWait},
 		}
 	}
 	return []e2eCase{
@@ -49,7 +49,7 @@ func containerDonoLimit(round string) time.Duration {
 	if round == roundBootstrap {
 		return bootstrapLimit
 	}
-	return suiteLimit
+	return donoLimit
 }
 
 // caseFixtureValidate confere o que os casos de instalação vão precisar: o

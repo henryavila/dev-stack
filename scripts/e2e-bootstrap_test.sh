@@ -6,7 +6,7 @@
 # Tudo roda num namespace com /mnt, /etc, /opt e /home vazios e temporários: o
 # Windows e os arquivos desta máquina não são alcançáveis. Os programas de
 # sistema que o prepare.sh chama são falsos, e da suíte só rodam os testes que não
-# tocam em máquina nenhuma (TestNewcomer*), nunca os casos.
+# tocam em máquina nenhuma (os de $TESTS), nunca os casos.
 set -uo pipefail
 unset CDPATH
 
@@ -15,7 +15,7 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 source "$SCRIPT_DIR/e2e-wsl_testlib.sh"
 
 HOSTED=(GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted)
-TESTS='^(TestNewcomer|TestNewcomerTerminal|TestNewcomerSHA)$'
+TESTS='^(TestNewcomer|TestNewcomerTerminal|TestNewcomerSHA|TestRoundLimits)$'
 
 # A máquina: só o que a trava pede do runner, e o $WORK em /mnt/w, porque ele pode
 # morar numa das pastas que somem.
@@ -110,7 +110,7 @@ passed() { # <teste...>
 case_caminho() {
   run_new
   [[ "$STATUS" -eq 0 ]] || { echo "  código $STATUS"; echo "$OUT"; return 1; }
-  passed TestNewcomer TestNewcomerTerminal TestNewcomerSHA || return 1
+  passed TestNewcomer TestNewcomerTerminal TestNewcomerSHA TestRoundLimits || return 1
   [[ "$(<"$WORK/wsl.log")" == *" -u dono --exec /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/home/dono "* ]] ||
     { echo "  a suíte não começou com o ambiente vazio"; return 1; }
 }
@@ -152,6 +152,28 @@ case_rodadas() {
   done <<< $'casos 0\nbootstrap 0\noutra 1\n- 1'
 }
 
+# O prazo do e2e-linux cobre os das três rodadas, que a suíte escreve, e 10 min
+# de preparo e folga: ferramentas, imagem, compilação e dois containers.
+job_time_ok() { # <e2e.yml>
+  local minutes line sum=0 rounds=0
+  minutes="$(awk '/^  [^ ]/ { injob = /^  e2e-linux:$/ } injob && $1 == "timeout-minutes:" { print $2 }' "$1")"
+  [[ "$minutes" =~ ^[0-9]+$ ]] || return 1
+  while IFS= read -r line; do
+    [[ "$line" =~ prazo\ da\ rodada\ [a-z/-]+:\ ([0-9]+)\ s$ ]] || continue
+    sum=$((sum + BASH_REMATCH[1])) rounds=$((rounds + 1))
+  done <<< "$OUT"
+  [[ "$rounds" -eq 3 && $((minutes * 60)) -ge $((sum + 600)) ]] ||
+    { echo "  job: $minutes min; $rounds rodadas somam $sum s"; return 1; }
+}
+
+case_prazo_do_job() {
+  local yml="$ROOT/.github/workflows/e2e.yml"
+  run_new
+  job_time_ok "$yml" || return 1
+  sed '/^  e2e-linux:$/,/^    steps:$/s/timeout-minutes: .*/timeout-minutes: 61/' "$yml" > "$WORK/curto.yml"
+  ! job_time_ok "$WORK/curto.yml" > /dev/null
+}
+
 setup_e2e
 trap cleanup EXIT
 mkdir -p "$WORK/tmp"
@@ -172,5 +194,8 @@ case_bootstrap_sem_conferir
 report "bootstrap que não confere o hash derruba a prova do SHA trocado" $?
 case_rodadas
 report "container-dono sem rodada válida não roda" $?
+
+case_prazo_do_job
+report "o prazo do e2e-linux cobre as três rodadas, o preparo e a folga; 61 min não" $?
 
 finish

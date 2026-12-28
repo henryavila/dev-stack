@@ -33,6 +33,7 @@ type lineScenario struct {
 	lines []string
 	fails bool
 	child string // teste do processo filho; vazio é o TestLinesCase
+	limit time.Duration
 }
 
 func lineScenarios() []lineScenario {
@@ -71,6 +72,9 @@ func lineScenarios() []lineScenario {
 			lines: []string{"caso container/forja consumidores=app-a-site", lineOfAfter}},
 		{name: "fala_e_espera", ids: redis, run: speakTwice,
 			lines: []string{"caso container/fala_e_espera consumidores=app-a-redis", lineOfAfter}},
+		// Estoura o prazo dele, e não o da suíte: o seguinte ainda roda.
+		{name: "passa_do_prazo", ids: redis, lines: only, fails: true, limit: 500 * time.Millisecond,
+			run: func(*testing.T, suiteEnv) { time.Sleep(20 * time.Second) }},
 		{name: "id_com_caixa", run: pass, ids: []string{"App_A"}, fails: true},
 		{name: "id_com_quebra", run: pass, ids: []string{"app-a\n" + forgedLine}, fails: true},
 		{name: "id_vazio", run: pass, ids: []string{""}, fails: true},
@@ -231,7 +235,7 @@ func scenarioCases(t *testing.T, name string) (lineScenario, []e2eCase) {
 	after := e2eCase{name: "depois", run: func(*testing.T, suiteEnv) {}, consumers: []string{"app-a-redis"}}
 	for _, s := range lineScenarios() {
 		if s.name == name {
-			return s, []e2eCase{{name: s.name, run: s.run, consumers: s.ids}, after}
+			return s, []e2eCase{{name: s.name, run: s.run, consumers: s.ids, limit: s.limit}, after}
 		}
 	}
 	t.Fatalf("cenário %q não existe", name)

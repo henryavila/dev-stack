@@ -16,6 +16,66 @@ STATUS=0
 FAILED=0
 SUITE='/opt/e2e/suite.test -test.v'
 
+# O podman de mentira: guarda cada chamada e o modo do que foi copiado.
+make_fake_podman() {
+  cat > "$FAKEBIN/podman" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$FAKE_LOG"
+sub=$1
+shift
+case "$sub" in
+  inspect) echo true ;;
+  cp)
+    [[ -e "$1" ]] || exit 1
+    # Como o podman, o cp leva o modo da origem.
+    [[ "$2" != *:/opt/e2e/* ]] || cp -p -- "$1" "$FAKE_LOG.fs/${2##*/}"
+    [[ -z "${FAKE_FIXTURE_FAIL:-}" || "$2" != *:/home/dono/fixture ]] || exit 1 ;;
+  run)
+    count=0
+    [[ ! -f "$FAKE_LOG.runs" ]] || count=$(< "$FAKE_LOG.runs")
+    echo $((count + 1)) > "$FAKE_LOG.runs"
+    [[ $((count + 1)) != "${FAKE_RUN_FAIL:-}" ]] || exit 1
+    rm -rf -- "$FAKE_LOG.fs" "$FAKE_LOG.ran"
+    mkdir -p "$FAKE_LOG.fs" ;;
+  exec)
+    user=root round=""
+    while [[ "$1" == -* ]]; do
+      [[ "$1" != -u ]] || user=$2
+      [[ "$2" != DEVSTACK_E2E_ROUND=* ]] || round=${2#*=}
+      case "$1" in -u | -w | --env) shift 2 ;; *) shift ;; esac
+    done
+    shift
+    case "$*" in
+      "id -u devstack") echo 1000 ;;
+      "id -u dono") echo 1001 ;;
+      "loginctl enable-linger "*) [[ "${*: -1}" != "${FAKE_LINGER_FAIL:-}" ]] || exit 1 ;;
+      "systemctl is-active "*) echo active ;;
+      *is-system-running) echo running ;;
+      "chmod 0755 "*)
+        shift 2
+        for f in "$@"; do chmod 0755 "$FAKE_LOG.fs/${f##*/}" || exit 1; done ;;
+      "curl "*)
+        [[ "$(< "$FAKE_LOG.runs")" != "${FAKE_NET_DOWN:-}" ]] || exit 6
+        [[ -z "${FAKE_NET_DROP:-}" || ! -e "$FAKE_LOG.ran" ]] || exit 6 ;;
+      "/opt/e2e/suite.test -test.v")
+        # A suíte roda com outra conta: os três têm de estar abertos a ela.
+        for f in devstack suite.test bootstrap.sh; do
+          [[ "$(stat -c %a "$FAKE_LOG.fs/$f")" == 755 ]] || exit 126
+        done
+        [[ "$user" != dono ]] || : > "$FAKE_LOG.ran"
+        case "$user/$round" in
+          dono/casos) exit "${FAKE_RC_DONO:-0}" ;;
+          dono/bootstrap) exit "${FAKE_RC_BOOTSTRAP:-0}" ;;
+          devstack/) ;;
+          *) exit 2 ;;
+        esac
+        exit "${FAKE_RC_DEVSTACK:-0}" ;;
+    esac ;;
+esac
+exit 0
+EOF
+}
+
 setup() {
   mkdir -p "$REPO/e2e/linux" "$REPO/e2e/suite/testdata" "$REPO/.tools/bin" "$FAKEBIN"
   cp "$ROOT/bootstrap.sh" "$REPO/bootstrap.sh"
@@ -33,47 +93,7 @@ while [ "$#" -gt 0 ]; do
 done
 exit 1
 EOF
-  cat > "$FAKEBIN/podman" <<'EOF'
-#!/usr/bin/env bash
-printf '%s\n' "$*" >> "$FAKE_LOG"
-sub=$1
-shift
-case "$sub" in
-  inspect) echo true ;;
-  cp)
-    [[ -e "$1" ]] || exit 1
-    [[ -z "${FAKE_FIXTURE_FAIL:-}" || "$2" != *:/home/dono/fixture ]] || exit 1 ;;
-  run)
-    count=0
-    [[ ! -f "$FAKE_LOG.runs" ]] || count=$(< "$FAKE_LOG.runs")
-    echo $((count + 1)) > "$FAKE_LOG.runs"
-    [[ $((count + 1)) != "${FAKE_RUN_FAIL:-}" ]] || exit 1 ;;
-  exec)
-    user=root round=""
-    while [[ "$1" == -* ]]; do
-      [[ "$1" != -u ]] || user=$2
-      [[ "$2" != DEVSTACK_E2E_ROUND=* ]] || round=${2#*=}
-      case "$1" in -u | -w | --env) shift 2 ;; *) shift ;; esac
-    done
-    shift
-    case "$*" in
-      "id -u devstack") echo 1000 ;;
-      "id -u dono") echo 1001 ;;
-      "loginctl enable-linger "*) [[ "${*: -1}" != "${FAKE_LINGER_FAIL:-}" ]] || exit 1 ;;
-      "systemctl is-active "*) echo active ;;
-      *is-system-running) echo running ;;
-      "/opt/e2e/suite.test -test.v")
-        case "$user/$round" in
-          dono/casos) exit "${FAKE_RC_DONO:-0}" ;;
-          dono/bootstrap) exit "${FAKE_RC_BOOTSTRAP:-0}" ;;
-          devstack/) ;;
-          *) exit 2 ;;
-        esac
-        exit "${FAKE_RC_DEVSTACK:-0}" ;;
-    esac ;;
-esac
-exit 0
-EOF
+  make_fake_podman
   chmod +x "$REPO/.tools/bin/go" "$FAKEBIN/podman"
 }
 
@@ -168,6 +188,34 @@ case_container_do_bootstrap() {
   [[ "$STATUS" -eq 2 && "$(rounds)" == "devstack dono" ]]
 }
 
+# Num checkout com umask 077, o que se copia só o dono do arquivo lê: o run.sh
+# abre os três para a conta da suíte, nos dois containers.
+case_umask_fechada() {
+  local before
+  before="$(umask)"
+  chmod 0600 "$REPO/bootstrap.sh"
+  umask 077
+  run_run
+  umask "$before"
+  chmod 0755 "$REPO/bootstrap.sh"
+  [[ "$STATUS" -eq 0 && "$(rounds)" == "devstack dono dono" ]]
+}
+
+# Sem rede, a rodada do dono não começa e vale 2, em cada container; a outra roda.
+# A rede que cai no meio troca o 1 do caso por 2.
+case_sem_rede() {
+  run_run FAKE_NET_DOWN=1
+  [[ "$STATUS" -eq 2 && "$(rounds)" == "devstack dono" ]] || return 1
+  log_has "ROUND=bootstrap" && ! log_has "ROUND=casos" || return 1
+  run_run FAKE_NET_DOWN=2
+  [[ "$STATUS" -eq 2 && "$(rounds)" == "devstack dono" ]] || return 1
+  log_has "ROUND=casos" && ! log_has "ROUND=bootstrap" || return 1
+  run_run FAKE_NET_DROP=1 FAKE_RC_DONO=1
+  [[ "$STATUS" -eq 2 ]] || return 1
+  run_run FAKE_NET_DROP=1 FAKE_RC_BOOTSTRAP=1
+  [[ "$STATUS" -eq 2 ]]
+}
+
 case_gestores() {
   local user uid
   run_run
@@ -206,6 +254,10 @@ case_codigos
 report "três rodadas: o pior código é o final" $?
 case_container_do_bootstrap
 report "o bootstrap roda num container novo, só dele" $?
+case_umask_fechada
+report "umask 077: binário, suíte e bootstrap.sh abertos à outra conta" $?
+case_sem_rede
+report "sem rede, antes ou depois: 2, nas duas rodadas do dono" $?
 case_ambientes
 report "cada rodada com o usuário, o HOME e o ambiente dele" $?
 case_gestores

@@ -22,12 +22,20 @@ import (
 )
 
 const (
-	// O job e2e-linux tem 20 min (.github/workflows/e2e.yml): com as duas rodadas
-	// do dono no prazo máximo, sobram 4 para as ferramentas, a imagem, a compilação
-	// e a rodada sem sudo, que leva segundos. No M1-27, os casos levaram 4 min.
-	suiteLimit     = 12 * time.Minute
-	bootstrapLimit = 4 * time.Minute
-	caseLimit      = 10 * time.Minute
+	// O job e2e-linux (.github/workflows/e2e.yml) cobre a soma das três rodadas do
+	// container, mais o preparo: o e2e-bootstrap_test.sh confere. Medido em
+	// 2026-12-28, com o apt lento: 8 min a dos casos do dono, dos quais 4 só no
+	// primeiro install, e 1,6 min a do bootstrap.
+	suiteLimit = 12 * time.Minute
+	donoLimit  = 20 * time.Minute
+	caseLimit  = 10 * time.Minute // o de um caso que não diz o seu
+
+	// A rodada do bootstrap cabe os prazos dos casos dela, somados, e cada um cabe
+	// o que espera: o caso que estoura falha com o nome dele, e não vira pânico da
+	// suíte inteira (TestRoundLimits).
+	bootstrapLimit    = 20 * time.Minute
+	bootstrapSiteWait = 14 * time.Minute
+	bootstrapSHAWait  = 5 * time.Minute
 
 	// As duas rodadas do container-dono, cada uma num container novo.
 	roundEnv       = "DEVSTACK_E2E_ROUND"

@@ -279,7 +279,7 @@ case_job_do_linux() {
   e2e-linux:
     name: e2e-linux
     runs-on: ubuntu-26.04
-    timeout-minutes: 20
+    timeout-minutes: 65
     steps:
       - uses: actions/checkout@SHA
         with:

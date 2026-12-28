@@ -121,7 +121,7 @@ type SiteFiles struct{ Conf, CertPEM, KeyPEM []byte }
 
 ### 4. e2e no container
 
-O container ganha um segundo usuário, `dono`, com `NOPASSWD: ALL`, no papel de quem configura a própria máquina. O usuário `devstack` continua sem sudo, e o caso `sudo_negado` continua com ele. É uma diferença do [ADR 0012](0012-estrategia-de-testes.md), que só previa regras instaladas pelo produto: elas chegam no M3, e serão provadas com o `devstack`. O `run.sh` roda a suíte duas vezes, uma por usuário, com `DEVSTACK_E2E_ENV=container` e `container-dono`.
+O container ganha um segundo usuário, `dono`, com `NOPASSWD: ALL`, no papel de quem configura a própria máquina. O usuário `devstack` continua sem sudo, e o caso `sudo_negado` continua com ele. É uma diferença do [ADR 0012](0012-estrategia-de-testes.md), que só previa regras instaladas pelo produto: elas chegam no M3, e serão provadas com o `devstack`. O `run.sh` roda a suíte em três rodadas: a do `devstack`, com `DEVSTACK_E2E_ENV=container`, e duas do `dono`, com `container-dono`, a dos casos e a do bootstrap, esta num container novo só dela (ADR [0025](0025-harness-do-e2e.md), item 10).
 
 ## Como entra
 
