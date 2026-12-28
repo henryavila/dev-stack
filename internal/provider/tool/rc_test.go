@@ -1,6 +1,7 @@
 package tool
 
 import (
+	"fmt"
 	"io/fs"
 	"path"
 	"slices"
@@ -8,8 +9,15 @@ import (
 	"testing"
 )
 
+// block é o bloco inteiro, com a pasta de dados dentro da pessoal.
 const block = `# devstack:begin mise
-if [ -x '/d/bin/mise' ]; then eval "$('/d/bin/mise' activate bash)"; fi
+if [ -x "$HOME/d/bin/mise" ] && [ -n "${BASH_VERSION-}${ZSH_VERSION-}" ]; then
+  case ":${MISE_SHARED_INSTALL_DIRS-}:" in
+    *":$HOME/d/mise/installs:"*) ;;
+    *) export MISE_SHARED_INSTALL_DIRS="${MISE_SHARED_INSTALL_DIRS:+${MISE_SHARED_INSTALL_DIRS}:}$HOME/d/mise/installs" ;;
+  esac
+  if [ -n "${BASH_VERSION-}" ]; then eval "$("$HOME/d/bin/mise" activate bash)"; else eval "$("$HOME/d/bin/mise" activate zsh)"; fi
+fi
 # devstack:end mise
 `
 
@@ -52,25 +60,44 @@ func TestBloco(t *testing.T) {
 	}
 }
 
-func TestLinhaDeAtivacao(t *testing.T) {
-	if got, err := activation("/d/bin/mise", "bash"); err != nil || got != block {
+// O caminho usa $HOME quando a pasta de dados está dentro da pessoal.
+func TestAtivacao(t *testing.T) {
+	if got, err := activation("/h", "/h/d"); err != nil || got != block {
 		t.Errorf("%q %v", got, err)
 	}
-	got, err := activation(`/a $(x)'b/mise`, "zsh")
-	if want := `if [ -x '/a $(x)'\''b/mise' ]; then eval "$('/a $(x)'\''b/mise' activate zsh)"; fi`; err != nil ||
-		strings.Split(got, "\n")[1] != want {
-		t.Errorf("%q %v, quer %q", got, err, want)
-	}
-	for _, bad := range []string{"/a\nb", "/a\rb", "/a\x7fb"} {
-		if got, err := activation(bad, "bash"); err == nil {
-			t.Errorf("%q virou %q", bad, got)
+	for _, c := range [][3]string{
+		{"/h/", "/h/d", "$HOME/d"},
+		{"/h", "/h2/d", "/h2/d"},
+		{"/h", "/d/h/d", "/d/h/d"},
+		{"/", "/d", "/d"},
+		{"/h", "/h/a $(x)`y`\"z'\\", "$HOME/a \\$(x)\\`y\\`\\\"z'\\\\"},
+	} {
+		got, err := activation(c[0], c[1])
+		if want := strings.ReplaceAll(block, "$HOME/d", c[2]); err != nil || got != want {
+			t.Errorf("%q: %q %v, quer %q", c, got, err, want)
 		}
+	}
+	for _, bad := range []string{"/h/a\nb", "/h/a\rb", "/h/a\x7fb", "/h/a:b"} {
+		_, err := activation("/h", bad)
+		refused(t, err, fmt.Sprintf("%q", bad))
 	}
 }
 
-func ours(t *testing.T, shell string) string {
+// A pasta de dados com ":" é erro antes de qualquer efeito.
+func TestPastaDeDadosComDoisPontos(t *testing.T) {
+	b := newBox(t)
+	b.data = home + "/a:b"
+	_, seen := b.observe(node22())
+	refused(t, seen, b.data)
+	refused(t, b.apply(node22()), b.data)
+	if b.calls != nil || b.writes != nil {
+		t.Errorf("rodou %q, gravou %q", b.ran(), b.writes)
+	}
+}
+
+func ours(t *testing.T) string {
 	t.Helper()
-	b, err := activation(data+"/bin/mise", shell)
+	b, err := activation(home, data)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,6 +119,16 @@ func TestArquivosDoShell(t *testing.T) {
 			b.put(dot+"/rc", "do dotfiles\r\n", 0o600)
 			b.links[bashrc] = dot + "/rc"
 		}, map[string]string{dot + "/rc -rw-------": "do dotfiles\r\n"}},
+		"os dois são links do mesmo": {func(b *box) {
+			b.ok(b.FS.MkdirAll(dot, 0o755))
+			b.put(dot+"/rc", "os dois\n", 0o600)
+			b.put(zshrc, "", 0o644)
+			b.links[bashrc], b.links[zshrc] = dot+"/rc", dot+"/rc"
+		}, map[string]string{dot + "/rc -rw-------": "os dois\n"}},
+		"o zshrc é link do bashrc": {func(b *box) {
+			b.put(zshrc, "", 0o644)
+			b.links[zshrc] = bashrc
+		}, map[string]string{bashrc + " -rw-r-----": theirs + "\n"}},
 	} {
 		b := newBox(t).withMise("22.1.0")
 		c.prepare(b)
@@ -101,20 +138,16 @@ func TestArquivosDoShell(t *testing.T) {
 		}
 		for file, start := range c.want {
 			target, mode, _ := strings.Cut(file, " ")
-			shell := map[string]string{zshrc: "zsh"}[target]
-			if shell == "" {
-				shell = "bash"
-			}
 			info, err := b.FS.Stat(target)
 			b.ok(err)
-			if got := b.text(target); got != start+ours(t, shell) || info.Mode().String() != mode {
+			if got := b.text(target); got != start+ours(t) || info.Mode().String() != mode {
 				t.Errorf("%s: %s %v ficou %q", name, target, info.Mode(), got)
 			}
 		}
-		if _, linked := b.links[bashrc]; linked && slices.Contains(b.writes, bashrc) {
-			t.Errorf("%s: gravou no lugar do link: %q", name, b.writes)
+		if len(b.writes) != len(c.want) {
+			t.Errorf("%s: gravou %q, quer uma vez cada arquivo", name, b.writes)
 		}
-		if _, err := b.FS.Stat(zshrc); err == nil && name != "com o zshrc" {
+		if _, err := b.FS.Stat(zshrc); err == nil && name != "com o zshrc" && b.links[zshrc] == "" {
 			t.Errorf("%s: criou o .zshrc", name)
 		}
 		// De novo, nada muda.
@@ -161,7 +194,7 @@ func TestArquivoDoShellRecusado(t *testing.T) {
 	}
 	// Com o bloco certo, o arquivo fechado não atrapalha.
 	b := newBox(t).withMise("22.1.0")
-	b.put(bashrc, ours(t, "bash"), 0o444)
+	b.put(bashrc, ours(t), 0o444)
 	b.ok(b.apply(node22()))
 }
 
@@ -180,10 +213,36 @@ func TestLinkQueMudou(t *testing.T) {
 	}
 }
 
+// O que a pessoa gravou depois da leitura não se perde: nem no arquivo comum, nem
+// no que não existia.
+func TestArquivoQueMudou(t *testing.T) {
+	for _, missing := range []bool{false, true} {
+		b := newBox(t).withMise("22.1.0")
+		at := "ler " + bashrc
+		if missing {
+			b.ok(b.FS.Remove(bashrc))
+			at = "listar " + home
+		}
+		n := 0
+		b.spy = func(what string) {
+			// A primeira leitura é a da recusa antes de baixar.
+			if what == at {
+				if n++; n == 2 {
+					b.put(bashrc, "escrito agora\n", 0o644)
+				}
+			}
+		}
+		refused(t, b.apply(node22()), "mudou enquanto")
+		if b.text(bashrc) != "escrito agora\n" || b.writes != nil {
+			t.Errorf("sem o arquivo no começo: %v; gravou %q: %q", missing, b.writes, b.text(bashrc))
+		}
+	}
+}
+
 // Só sai o temporário que o devstack deixou.
 func TestTemporarioDeOutro(t *testing.T) {
 	b := newBox(t).withMise("22.1.0")
-	next := theirs + "\n" + ours(t, "bash")
+	next := theirs + "\n" + ours(t)
 	keep := map[string]string{".devstack-9": "de outro", ".devstack-": next, ".devstack-1x": next, "x.devstack-1": next, ".devstack-6": next}
 	for name, text := range keep {
 		b.put(path.Join(home, name), text, 0o600)

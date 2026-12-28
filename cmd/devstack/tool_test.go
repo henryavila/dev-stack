@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,8 +17,7 @@ const (
 
 // miseScript faz o papel do mise: cada pasta de installs/node é uma versão.
 const miseScript = `#!/bin/sh
-echo "$*" >> "$MISE_DATA_DIR/calls"
-[ "$MISE_NO_CONFIG$MISE_YES" = 11 ] || exit 90
+[ "$1" = activate ] || [ "$MISE_NO_CONFIG$MISE_YES" = 11 ] || exit 90
 case $1 in
 --version) echo '2026.12.14 linux-x64 (2026-12-14)' ;;
 ls)
@@ -42,7 +40,7 @@ install)
 	fi
 	mkdir -p "$MISE_DATA_DIR/installs/node/22.21.1"
 	;;
-activate) echo "ATIVADO=$2" ;;
+activate) echo "ATIVADO='$2 $MISE_SHARED_INSTALL_DIRS'" ;;
 *) exit 91 ;;
 esac
 `
@@ -52,8 +50,10 @@ func nodeHost(t *testing.T) (s sandbox, mise, rc string) {
 	t.Helper()
 	s = newSandbox(t)
 	s.link(t, "mkdir", "mv", "sleep", "readlink")
+	s.env = append(slices.DeleteFunc(s.env, func(v string) bool { return strings.HasPrefix(v, "XDG_DATA_HOME=") }),
+		"XDG_DATA_HOME="+filepath.Join(s.home, ".local", "share"))
 	s.register(t, "p", nodeTOML)
-	data := filepath.Join(s.root, "data", "devstack")
+	data := filepath.Join(s.home, ".local", "share", "devstack")
 	mise, rc = filepath.Join(data, "bin", "mise"), filepath.Join(s.home, ".bashrc")
 	for _, dir := range []string{filepath.Dir(mise), filepath.Join(data, "mise")} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -81,16 +81,23 @@ func read(t *testing.T, name string) string {
 	return string(text)
 }
 
-func activated(mise string) string {
-	return personRC + "\n# devstack:begin mise\nif [ -x '" + mise + "' ]; then eval \"$('" + mise +
-		"' activate bash)\"; fi\n# devstack:end mise\n"
-}
+const activated = personRC + `
+# devstack:begin mise
+if [ -x "$HOME/.local/share/devstack/bin/mise" ] && [ -n "${BASH_VERSION-}${ZSH_VERSION-}" ]; then
+  case ":${MISE_SHARED_INSTALL_DIRS-}:" in
+    *":$HOME/.local/share/devstack/mise/installs:"*) ;;
+    *) export MISE_SHARED_INSTALL_DIRS="${MISE_SHARED_INSTALL_DIRS:+${MISE_SHARED_INSTALL_DIRS}:}$HOME/.local/share/devstack/mise/installs" ;;
+  esac
+  if [ -n "${BASH_VERSION-}" ]; then eval "$("$HOME/.local/share/devstack/bin/mise" activate bash)"; else eval "$("$HOME/.local/share/devstack/bin/mise" activate zsh)"; fi
+fi
+# devstack:end mise
+`
 
 // O install com o .bashrc sendo um link: grava no destino, com o modo dele, e
-// repetir não muda nada. O bash abre com o mise e, sem ele, também.
+// repetir não muda nada.
 func TestBinarioNode(t *testing.T) {
 	traps := trapParent(t)
-	s, mise, rc := nodeHost(t)
+	s, _, rc := nodeHost(t)
 	dot := filepath.Join(s.root, "dotfiles")
 	if err := os.Mkdir(dot, 0o755); err != nil {
 		t.Fatal(err)
@@ -111,7 +118,7 @@ func TestBinarioNode(t *testing.T) {
 	s.result(t, "install").want(t, "install", result{0, []string{
 		planned + "create tool/node: pedido: " + nodeAsked + "; " + notThere, "ok tool/node: aplicado: create"}})
 	before, err := os.Stat(target)
-	if err != nil || before.Mode() != 0o640 || read(t, target) != activated(mise) {
+	if err != nil || before.Mode() != 0o640 || read(t, target) != activated {
 		t.Errorf("o destino ficou %v %v %q", before, err, read(t, target))
 	}
 	if to, err := os.Readlink(rc); err != nil || to != "../dotfiles/bashrc" {
@@ -122,43 +129,75 @@ func TestBinarioNode(t *testing.T) {
 	if after, err := os.Stat(target); err != nil || !os.SameFile(before, after) {
 		t.Errorf("a segunda vez trocou o arquivo: %v", err)
 	}
-	for _, want := range []string{"ATIVADO=bash|", "ATIVADO=|"} {
-		if out := s.shell(t, rc); out != want {
-			t.Errorf("o bash abriu com %q, quer %q", out, want)
-		}
-		_ = os.Remove(mise)
-	}
 	untouched(t, traps)
 }
 
-// shell carrega o arquivo num bash do sandbox, e devolve o que ele disse, nos
-// dois canais, e o valor que a ativação põe.
-func (s sandbox) shell(t *testing.T, rc string) string {
-	t.Helper()
-	bash, err := exec.LookPath("bash")
-	if err != nil {
-		t.Fatal(err)
+// blockCase abre o arquivo do shell de um jeito.
+type blockCase struct {
+	name, script string
+	dirs         string // o MISE_SHARED_INSTALL_DIRS que já havia
+	mise         string // o mise que está no lugar; o vazio é nenhum
+	want         string // as pastas que o mise vê; o vazio é que nada ativa
+}
+
+func blockCases(own string) []blockCase {
+	const load = `. "$1"`
+	return []blockCase{
+		{"novo", load, "", miseScript, own},
+		{"set -eu", "set -eu; " + load, "", miseScript, own},
+		{"com pastas da pessoa", load, "/a b:/c", miseScript, "/a b:/c:" + own},
+		{"aberto dentro de outro", load + "; " + load, "/c", miseScript, "/c:" + own},
+		{"já com a pasta no meio", load, "/c:" + own + ":/e", miseScript, "/c:" + own + ":/e"},
+		{"pasta de nome parecido", load, own + "2", miseScript, own + "2:" + own},
+		{"mise que falha, set -eu", "set -eu; " + load, "", "#!/bin/sh\nexit 1\n", ""},
+		{"sem o mise, set -eu", "set -eu; " + load, "", "", ""},
 	}
-	// O \r do arquivo da pessoa é dela: só o bloco é carregado.
-	block := filepath.Join(s.root, "bloco")
-	_, text, _ := strings.Cut(read(t, rc), "alias ll='ls -l'\n")
-	write(t, block, text, 0o600)
-	var out bytes.Buffer
-	cmd := exec.Command(bash, "--noprofile", "--norc", "-euc", `. "$1"; printf 'ATIVADO=%s|' "${ATIVADO-}"`, "bash", block)
-	cmd.Env = append(slices.Clone(s.env), "MISE_DATA_DIR="+filepath.Join(s.root, "data", "devstack", "mise"),
-		"MISE_NO_CONFIG=1", "MISE_YES=1")
-	cmd.Dir, cmd.Stdout, cmd.Stderr = s.home, &out, &out
-	if err := cmd.Run(); err != nil {
-		t.Errorf("o bash falhou: %v %s", err, &out)
+}
+
+// O bloco que o install grava, num shell de verdade e com o mise falso: qual
+// ativação ele pede, e as pastas que o mise vê. O arquivo é o mesmo nos três.
+func TestBlocoNoShell(t *testing.T) {
+	s, mise, rc := nodeHost(t)
+	if r := s.result(t, "install"); r.code != 0 {
+		t.Fatalf("%+v", r)
 	}
-	return out.String()
+	own := filepath.Join(filepath.Dir(filepath.Dir(mise)), "mise", "installs")
+	for _, sh := range []struct{ name, flag, activates string }{
+		{"bash", "--norc", "bash"}, {"zsh", "-f", "zsh"}, {"dash", "-e", ""},
+	} {
+		shell, err := exec.LookPath(sh.name)
+		if err != nil && sh.name != "bash" {
+			t.Logf("sem o %s nesta máquina", sh.name)
+			continue
+		}
+		for _, c := range blockCases(own) {
+			if err := os.Remove(mise); err != nil && !os.IsNotExist(err) {
+				t.Fatal(err)
+			}
+			if c.mise != "" {
+				write(t, mise, c.mise, 0o755)
+			}
+			cmd := exec.Command(shell, sh.flag, "-c", c.script+`; printf '%s|' "${ATIVADO-}"`, sh.name, rc)
+			cmd.Env, cmd.Dir = slices.Clone(s.env), s.home
+			if c.dirs != "" {
+				cmd.Env = append(cmd.Env, "MISE_SHARED_INSTALL_DIRS="+c.dirs)
+			}
+			want := "|"
+			if c.want != "" && sh.activates != "" {
+				want = sh.activates + " " + c.want + "|"
+			}
+			if out, err := cmd.CombinedOutput(); err != nil || string(out) != want {
+				t.Errorf("%s, %s: %q %v, quer %q", sh.name, c.name, out, err, want)
+			}
+		}
+	}
 }
 
 // Morto com SIGKILL no meio da instalação, o shell fica como estava, e o install
 // seguinte chega ao pedido.
 func TestBinarioNodeMorto(t *testing.T) {
 	s, mise, rc := nodeHost(t)
-	root := filepath.Join(s.root, "data", "devstack", "mise")
+	root := filepath.Join(filepath.Dir(filepath.Dir(mise)), "mise")
 	hang := filepath.Join(root, "hang")
 	write(t, hang, "", 0o600)
 	write(t, filepath.Join(filepath.Dir(mise), ".devstack-123"), "meio mise", 0o600)
@@ -184,7 +223,7 @@ func TestBinarioNodeMorto(t *testing.T) {
 		t.Errorf("a volta: %+v", r)
 	}
 	left, err := os.ReadDir(filepath.Dir(mise))
-	if err != nil || len(left) != 1 || read(t, rc) != activated(mise) {
+	if err != nil || len(left) != 1 || read(t, rc) != activated {
 		t.Errorf("sobrou %v %v; .bashrc = %q", left, err, read(t, rc))
 	}
 }

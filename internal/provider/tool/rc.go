@@ -18,17 +18,28 @@ const (
 	leftover   = ".devstack-" // o começo do nome do temporário do FS real
 )
 
-// activation é o bloco do arquivo de início do shell. Sem o mise no lugar, a
-// linha não faz nada, e o shell da pessoa abre sem erro.
-// escolha do executor: o ADR 0028 mostra só o eval, com "bash". O teste do
-// arquivo é para o shell abrir, e o .zshrc recebe a ativação do zsh.
-func activation(mise, shell string) (string, error) {
-	if strings.ContainsFunc(mise, func(r rune) bool { return r < ' ' || r == 0x7f }) {
-		return "", fmt.Errorf("o caminho %q tem um caractere de controle, e não cabe no arquivo do shell", mise)
+// activation é o bloco, um texto só para o bash e o zsh: um arquivo pode servir
+// aos dois. Ele mostra ao mise da pessoa os node do devstack, sem esconder os
+// dela. Sem o mise, ou noutro shell, não faz nada, também com set -eu.
+func activation(home, data string) (string, error) {
+	if strings.ContainsFunc(data, func(r rune) bool { return r < ' ' || r == 0x7f || r == ':' }) {
+		return "", fmt.Errorf("a pasta de dados %q tem \":\" ou caractere de controle: mude o XDG_DATA_HOME", data)
 	}
-	quoted := "'" + strings.ReplaceAll(mise, "'", `'\''`) + "'"
-	return fmt.Sprintf("%s\nif [ -x %s ]; then eval \"$(%s activate %s)\"; fi\n%s\n",
-		blockBegin, quoted, quoted, shell, blockEnd), nil
+	// Com $HOME, o arquivo serve em outra máquina e não leva o nome da pessoa.
+	rest, inside := strings.CutPrefix(data, path.Clean(home)+"/")
+	at := strings.NewReplacer(`\`, `\\`, `"`, `\"`, "$", `\$`, "`", "\\`").Replace(rest)
+	if inside {
+		at = "$HOME/" + at
+	}
+	return blockBegin + strings.ReplaceAll(`
+if [ -x "@/bin/mise" ] && [ -n "${BASH_VERSION-}${ZSH_VERSION-}" ]; then
+  case ":${MISE_SHARED_INSTALL_DIRS-}:" in
+    *":@/mise/installs:"*) ;;
+    *) export MISE_SHARED_INSTALL_DIRS="${MISE_SHARED_INSTALL_DIRS:+${MISE_SHARED_INSTALL_DIRS}:}@/mise/installs" ;;
+  esac
+  if [ -n "${BASH_VERSION-}" ]; then eval "$("@/bin/mise" activate bash)"; else eval "$("@/bin/mise" activate zsh)"; fi
+fi
+`, "@", at) + blockEnd + "\n", nil
 }
 
 // withBlock devolve o texto com o bloco dado, uma vez. Os bytes de fora dele não
@@ -64,36 +75,35 @@ func withBlock(text, block string) (string, error) {
 
 // rcFile é um arquivo de início, na pasta pessoal, e o que ele tem de virar.
 type rcFile struct {
-	path       string
-	link       bool
-	mode       fs.FileMode
-	text, next string
+	path          string
+	link, missing bool
+	mode          fs.FileMode
+	text, next    string
 }
 
 // rcFiles lê os arquivos de início da pessoa: o .bashrc sempre, também quando
 // falta, e o .zshrc só se existe. É a existência, e não o $SHELL, que diz que ela
 // usa o zsh.
 func (d driver) rcFiles() ([]rcFile, error) {
+	block, err := activation(d.home, d.data)
+	if err != nil {
+		return nil, err
+	}
 	entries, err := d.fs.ReadDir(d.home)
 	if err != nil {
 		return nil, err
 	}
 	var out []rcFile
-	for _, c := range []struct{ name, shell string }{{".bashrc", "bash"}, {".zshrc", "zsh"}} {
-		f := rcFile{path: path.Join(d.home, c.name), mode: 0o644}
-		i := slices.IndexFunc(entries, func(e fs.DirEntry) bool { return e.Name() == c.name })
-		if i < 0 && c.shell != "bash" {
-			continue
-		}
-		if i >= 0 {
+	for _, name := range []string{".bashrc", ".zshrc"} {
+		f := rcFile{path: path.Join(d.home, name), mode: 0o644}
+		i := slices.IndexFunc(entries, func(e fs.DirEntry) bool { return e.Name() == name })
+		if f.missing = i < 0; !f.missing {
 			f.link = entries[i].Type()&fs.ModeSymlink != 0
 			if f.mode, f.text, err = readRC(d.fs, f.path); err != nil {
 				return nil, err
 			}
-		}
-		block, err := activation(misePath(d.data), c.shell)
-		if err != nil {
-			return nil, err
+		} else if name == ".zshrc" {
+			continue
 		}
 		if f.next, err = withBlock(f.text, block); err != nil {
 			return nil, fmt.Errorf("%q: %w", f.path, err)
@@ -129,45 +139,44 @@ func (a applier) rcToWrite() ([]rcFile, error) {
 	return files, err
 }
 
-// activate grava o bloco onde ele falta, no arquivo de verdade: gravar no nome do
-// link poria um arquivo no lugar dele.
+// activate grava o bloco onde ele falta.
 func (a applier) activate(ctx context.Context) error {
 	files, err := a.rcToWrite()
-	if err != nil {
-		return err
-	}
 	for _, f := range files {
-		name := f.path
-		if f.link {
-			if name, err = a.target(ctx, f); err != nil {
-				return err
-			}
-		}
-		// O que sobrou de um processo morto é o começo deste mesmo texto.
-		ours := func(left []byte) bool { return strings.HasPrefix(f.next, string(left)) }
-		if err := sweep(a.rw.FS, path.Dir(name), ours); err != nil {
-			return err
-		}
-		if err := a.rw.FS.WriteFile(name, []byte(f.next), f.mode); err != nil {
-			return err
+		if err == nil {
+			err = a.save(ctx, f)
 		}
 	}
-	return nil
+	return err
 }
 
-// target é o arquivo no fim do link, que tem de ser o que foi lido por ele. A
-// porta FS não lê link; quem lê é o readlink.
-func (a applier) target(ctx context.Context, f rcFile) (string, error) {
-	said, err := a.output(ctx, host.Call{Argv: []string{"readlink", "-f", "--", f.path}, Limit: lookLimit})
-	if err != nil {
-		return "", err
+// save grava no arquivo de verdade: no nome do link, poria um arquivo no lugar
+// dele. A porta FS não lê link, e quem lê é o readlink; ela também não mostra o
+// grupo nem o hardlink, e a troca por renomeação perde os dois.
+func (a applier) save(ctx context.Context, f rcFile) error {
+	name := f.path
+	if f.link {
+		said, err := a.output(ctx, host.Call{Argv: []string{"readlink", "-f", "--", f.path}, Limit: lookLimit})
+		if err != nil {
+			return err
+		}
+		name = strings.TrimSuffix(said, "\n")
 	}
-	name := strings.TrimSuffix(said, "\n")
+	// O que sobrou de um processo morto é o começo deste mesmo texto.
+	left := sweep(a.rw.FS, path.Dir(name), func(left []byte) bool { return strings.HasPrefix(f.next, string(left)) })
 	mode, text, err := readRC(a.rw.FS, name)
-	if err == nil && (mode != f.mode || text != f.text) {
-		err = fmt.Errorf("%q mudou enquanto o devstack o lia; nada foi gravado: repita", f.path)
+	switch {
+	case left != nil:
+		return left
+	case f.missing && errors.Is(err, fs.ErrNotExist): // continua sem existir
+	case err != nil:
+		return err
+	case text == f.next: // os dois nomes dão no mesmo arquivo
+		return nil
+	case mode != f.mode || text != f.text:
+		return fmt.Errorf("%q mudou enquanto o devstack o lia; nada foi gravado: repita", f.path)
 	}
-	return name, err
+	return a.rw.FS.WriteFile(name, []byte(f.next), f.mode)
 }
 
 // sweep apaga de dir os temporários do FS real que um processo morto deixou e

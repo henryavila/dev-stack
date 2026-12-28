@@ -91,12 +91,15 @@ type box struct {
 	writes   []string
 	n, at    int
 	onlyRead bool
+	data     string
+	spy      func(what string) // depois de cada leitura
+	bad      string            // a operação do disco que falha: "ler /a"
 }
 
 func newBox(t *testing.T) *box {
 	t.Helper()
 	b := &box{
-		FS: testkit.NewFS(), t: t, next: "22.21.1", links: map[string]string{}, answer: map[string]host.Result{},
+		FS: testkit.NewFS(), t: t, next: "22.21.1", links: map[string]string{}, data: data, spy: func(string) {}, answer: map[string]host.Result{},
 		pkg: pack(t, entry{name: "mise/", kind: tar.TypeDir}, entry{name: "mise/README.md", body: "leia"}, entry{name: member, body: exe}),
 	}
 	b.trust()
@@ -168,8 +171,19 @@ func (b *box) real(name string) string {
 	return name
 }
 
-func (b *box) Stat(name string) (fs.FileInfo, error) { return b.FS.Stat(b.real(name)) }
-func (b *box) ReadFile(name string) ([]byte, error)  { return b.FS.ReadFile(b.real(name)) }
+func (b *box) Stat(name string) (fs.FileInfo, error) {
+	if b.bad == "ver "+name {
+		return nil, errBoom
+	}
+	return b.FS.Stat(b.real(name))
+}
+func (b *box) ReadFile(name string) ([]byte, error) {
+	defer b.spy("ler " + name)
+	if b.bad == "ler "+name {
+		return nil, errBoom
+	}
+	return b.FS.ReadFile(b.real(name))
+}
 func (b *box) Remove(name string) error {
 	return b.change(name, func() error { return b.FS.Remove(name) })
 }
@@ -183,6 +197,9 @@ func (b *box) change(name string, do func() error) error {
 		b.t.Errorf("o Observe mudou %s", name)
 	}
 	b.writes = append(b.writes, name)
+	if b.bad == "mudar "+name {
+		return errBoom
+	}
 	if b.n++; b.at != 0 && b.n >= b.at {
 		return errDead
 	}
@@ -203,6 +220,10 @@ type linkEntry struct{ fs.DirEntry }
 func (linkEntry) Type() fs.FileMode { return fs.ModeSymlink }
 
 func (b *box) ReadDir(name string) ([]fs.DirEntry, error) {
+	defer b.spy("listar " + name)
+	if b.bad == "listar "+name {
+		return nil, errBoom
+	}
 	out, err := b.FS.ReadDir(name)
 	for i, e := range out {
 		if _, ok := b.links[path.Join(name, e.Name())]; ok {
@@ -258,13 +279,13 @@ func (b *box) Run(_ context.Context, c host.Call) (host.Result, error) {
 func (b *box) observe(r domain.Resource) (domain.State, error) {
 	b.onlyRead = true
 	defer func() { b.onlyRead = false }()
-	o := NewObserver(host.ReadPorts{FS: b, Exec: b, Data: data, Home: home}).(observer)
+	o := NewObserver(host.ReadPorts{FS: b, Exec: b, Data: b.data, Home: home}).(observer)
 	o.rel = b.rel
 	return o.Observe(context.Background(), r)
 }
 
 func (b *box) apply(r domain.Resource) error {
-	a := NewApplier(host.Ports{FS: b, Exec: b, Data: data, Home: home}).(applier)
+	a := NewApplier(host.Ports{FS: b, Exec: b, Data: b.data, Home: home}).(applier)
 	a.rel = b.rel
 	return a.Apply(context.Background(), domain.Action{Effect: domain.EffectCreate, Resource: r})
 }

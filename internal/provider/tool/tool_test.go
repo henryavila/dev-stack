@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/henryavila/dev-stack/internal/domain"
 	"github.com/henryavila/dev-stack/internal/host"
@@ -51,11 +52,11 @@ func TestObserve(t *testing.T) {
 			map[string]string{"mise": "sem permissão de execução"}, nil},
 		"sem o bloco": {[]string{"22.4.1"}, func(b *box) { b.put(bashrc, theirs, 0o644) },
 			map[string]string{"shell": "sem o bloco do mise em " + bashrc}, []string{askVersion, list, exec("22.4.1")}},
-		"sem o bloco no zshrc": {[]string{"22.4.1"}, func(b *box) { b.put(zshrc, ours(b.t, "bash"), 0o644) },
+		"sem o bloco no zshrc": {[]string{"22.4.1"}, func(b *box) { b.put(zshrc, "", 0o644) },
 			map[string]string{"shell": "sem o bloco do mise em " + zshrc}, []string{askVersion, list, exec("22.4.1")}},
 	} {
 		b := newBox(t).withMise(c.have...)
-		b.put(bashrc, ours(t, "bash"), 0o644)
+		b.put(bashrc, ours(t), 0o644)
 		if c.do != nil {
 			c.do(b)
 		}
@@ -65,6 +66,79 @@ func TestObserve(t *testing.T) {
 		}
 		if got := b.ran(); !slices.Equal(got, c.ran) {
 			t.Errorf("%s: rodou %q, quer %q", name, got, c.ran)
+		}
+	}
+}
+
+// Com a versão exata pedida, outra da mesma faixa não serve.
+func TestVersaoExata(t *testing.T) {
+	exact := node(attrVersion, "22.4.1")
+	b := newBox(t).withMise("22.4.0", "22.9.0")
+	b.put(bashrc, ours(t), 0o644)
+	if st, err := b.observe(exact); err != nil || !maps.Equal(st.Spec, map[string]string{attrVersion: "22.9.0"}) {
+		t.Errorf("com outra: %+v %v", st, err)
+	}
+	b.ran()
+	b.have = append(b.have, "22.4.1")
+	if st, err := b.observe(exact); err != nil || !maps.Equal(st.Spec, exact.Spec) {
+		t.Errorf("com ela: %+v %v", st, err)
+	}
+	b.wantRan(askVersion, list, exec("22.4.1"))
+}
+
+// O disco que falha num passo é erro do provider, e nada segue depois dele.
+func TestDiscoQueFalha(t *testing.T) {
+	const dot, left = home + "/dot", "/.devstack-1"
+	for _, c := range []struct {
+		bad     string
+		fresh   bool // sem o mise
+		observe bool // o Observe também passa por ele
+	}{
+		{"listar " + home, false, true},
+		{"ver " + bashrc, false, true},
+		{"ler " + bashrc, false, true},
+		{"ver " + data + "/bin/mise", false, true},
+		{"listar " + data + "/bin", false, false},
+		{"mudar " + data + "/bin" + left, false, false},
+		{"mudar " + data + "/bin", true, false},
+		{"mudar " + data + "/bin/mise", true, false},
+		{"listar " + dot, false, false},
+		{"mudar " + dot + left, false, false},
+		{"mudar " + dot + "/rc", false, false},
+	} {
+		b := newBox(t)
+		if !c.fresh {
+			b.withMise("22.1.0")
+			b.put(data+"/bin"+left, "", 0o600)
+		}
+		b.ok(b.FS.MkdirAll(dot, 0o755))
+		b.put(dot+left, "", 0o600)
+		b.put(dot+"/rc", theirs, 0o600)
+		b.links[bashrc] = dot + "/rc"
+		b.bad = c.bad
+		if _, err := b.observe(node22()); errors.Is(err, errBoom) != c.observe {
+			t.Errorf("%s: o Observe devolveu %v", c.bad, err)
+		}
+		if err := b.apply(node22()); !errors.Is(err, errBoom) || b.text(dot+"/rc") != theirs {
+			t.Errorf("%s: o Apply devolveu %v; %q", c.bad, err, b.text(dot+"/rc"))
+		}
+		if n := len(b.writes); strings.HasPrefix(c.bad, "mudar ") && b.writes[n-1] != strings.TrimPrefix(c.bad, "mudar ") {
+			t.Errorf("%s: seguiu até %q", c.bad, b.writes)
+		}
+	}
+}
+
+// O comando que falha no Apply para tudo, e o erro cita o fim do stderr.
+func TestComandoQueFalhaNoApply(t *testing.T) {
+	for _, key := range []string{"--version", "ls", "readlink"} {
+		b := newBox(t).withMise("22.1.0")
+		b.put(home+"/rc", theirs, 0o644)
+		b.links[bashrc] = home + "/rc"
+		b.answer[key] = host.Result{Code: 3, Stdout: []byte(home + "/rc"), Stderr: []byte(strings.Repeat("a", 500) + strings.Repeat("b", 399))}
+		err := b.apply(node22())
+		refused(t, err, key, `código 3: "a`+strings.Repeat("b", 399)+`"`)
+		if b.writes != nil || b.text(home+"/rc") != theirs {
+			t.Errorf("%s: mudou %q", key, b.writes)
 		}
 	}
 }
@@ -114,7 +188,8 @@ func TestAmbienteDoMise(t *testing.T) {
 	b.ok(err)
 	base := []string{
 		"MISE_DATA_DIR=" + data + "/mise", "MISE_CACHE_DIR=" + data + "/mise/cache",
-		"MISE_STATE_DIR=" + data + "/mise/state", "MISE_NO_CONFIG=1", "MISE_YES=1",
+		"MISE_STATE_DIR=" + data + "/mise/state", "MISE_CONFIG_DIR=" + data + "/mise/config",
+		"MISE_NODE_DEFAULT_PACKAGES_FILE=" + data + "/mise/sem-pacotes-padrao", "MISE_NO_CONFIG=1", "MISE_YES=1",
 	}
 	seen := map[string]bool{}
 	for _, c := range b.calls {
@@ -124,6 +199,10 @@ func TestAmbienteDoMise(t *testing.T) {
 			want, dir = nil, ""
 		case c.Argv[1] != "install":
 			want = append(slices.Clone(base), "MISE_OFFLINE=1", "MISE_AUTO_INSTALL=0")
+		}
+		limit := map[string]time.Duration{"install": 15 * time.Minute, "-fsSL": 10 * time.Minute}[c.Argv[1]]
+		if c.Limit != max(limit, time.Minute) {
+			t.Errorf("%q com limite %v", c.Argv, c.Limit)
 		}
 		seen[c.Argv[1]] = true
 		if !slices.Equal(c.Env, want) || c.Dir != dir {
@@ -142,6 +221,9 @@ func TestApplyDoZero(t *testing.T) {
 	info, err := b.FS.Stat(data + "/bin/mise")
 	if err != nil || b.text(data+"/bin/mise") != exe || info.Mode() != 0o755 {
 		t.Errorf("o mise ficou %v %v", info, err)
+	}
+	if info, err := b.FS.Stat(data + "/bin"); err != nil || info.Mode().Perm() != 0o755 {
+		t.Errorf("a pasta dele ficou %v %v", info, err)
 	}
 	// O shell muda por último.
 	if want := []string{data + "/bin", data + "/bin/mise", "o node", bashrc}; !slices.Equal(b.writes, want) {
@@ -254,7 +336,7 @@ func TestQuedaEmCadaPasso(t *testing.T) {
 			t.Errorf("morte %d: %v", at, err)
 		}
 		for name, whole := range map[string][]string{
-			data + "/bin/mise": {exe}, home + "/dot/rc": {theirs, theirs + "\n" + ours(t, "bash")}, zshrc: {"z\n", "z\n" + ours(t, "zsh")},
+			data + "/bin/mise": {exe}, home + "/dot/rc": {theirs, theirs + "\n" + ours(t)}, zshrc: {"z\n", "z\n" + ours(t)},
 		} {
 			if got, err := b.FS.ReadFile(name); err == nil && !slices.Contains(whole, string(got)) {
 				t.Errorf("morte %d: %s pela metade: %q", at, name, got)
@@ -288,5 +370,9 @@ func TestMiseFixado(t *testing.T) {
 		path.Base(r.url) != fmt.Sprintf("mise-v%s-linux-x64.tar.gz", r.version) ||
 		!strings.HasPrefix(r.url, "https://github.com/jdx/mise/releases/download/v"+r.version+"/") {
 		t.Errorf("%+v", r)
+	}
+	// Os tetos do ADR e o do download, que tem de deixar passar os 70 MB dele.
+	if maxPlain != 300_000_000 || maxPackage != 150_000_000 {
+		t.Errorf("tetos %d e %d", maxPlain, maxPackage)
 	}
 }

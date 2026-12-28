@@ -74,17 +74,18 @@ func clip(s string) string {
 	return strings.ToValidUTF8(s[max(0, len(s)-400):], "")
 }
 
-// call monta uma chamada ao mise. Ele leria configuração da pasta atual e das de
-// cima, e com MISE_YES=1 confiaria na de um repositório qualquer: por isso roda
-// na pasta do devstack e com MISE_NO_CONFIG=1, que vale também para a global da
-// pessoa. O cache e o estado ficam junto dos dados, fora dos do mise dela.
+// call monta uma chamada ao mise. Ele leria a configuração da pessoa e a da pasta
+// atual e das de cima, e com MISE_YES=1 confiaria na de um repositório qualquer: por
+// isso o MISE_NO_CONFIG=1. As pastas dele ficam nos dados do devstack.
 func (d driver) call(limit time.Duration, args ...string) host.Call {
 	root := path.Join(d.data, program)
 	return host.Call{
 		Argv: append([]string{program}, args...), Limit: limit, Dir: binFolder(d.data),
 		Env: []string{
 			"MISE_DATA_DIR=" + root, "MISE_CACHE_DIR=" + path.Join(root, "cache"),
-			"MISE_STATE_DIR=" + path.Join(root, "state"), "MISE_NO_CONFIG=1", "MISE_YES=1",
+			"MISE_STATE_DIR=" + path.Join(root, "state"), "MISE_CONFIG_DIR=" + path.Join(root, "config"),
+			// Não existe: sem ele, o install poria no node os pacotes de ~/.default-npm-packages.
+			"MISE_NODE_DEFAULT_PACKAGES_FILE=" + path.Join(root, "sem-pacotes-padrao"), "MISE_NO_CONFIG=1", "MISE_YES=1",
 		},
 	}
 }

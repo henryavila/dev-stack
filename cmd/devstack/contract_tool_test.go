@@ -42,7 +42,7 @@ func toolCase() testkit.Case {
 		before, _, _ := strings.Cut(text, "# devstack:begin mise")
 		return before
 	}
-	old := func(text string) string { return strings.ReplaceAll(text, "activate bash", "activate fish") }
+	old := func(text string) string { return strings.ReplaceAll(text, "MISE_SHARED", "OUTRA_SHARED") }
 	installed := []testkit.Step{version, list(node)}
 	return testkit.Case{
 		Sample: domain.Resource{Kind: domain.KindTool, ID: "node", Spec: map[string]string{
@@ -69,14 +69,15 @@ func toolCase() testkit.Case {
 
 // activeShells confere que os dois arquivos têm a ativação, uma vez.
 func activeShells(_ context.Context, ro host.ReadPorts) error {
-	for name, shell := range map[string]string{".bashrc": "bash", ".zshrc": "zsh"} {
+	for _, name := range []string{".bashrc", ".zshrc"} {
 		text, err := ro.FS.ReadFile(ro.Home + "/" + name)
 		if err != nil {
 			return err
 		}
-		line := fmt.Sprintf("eval \"$('%s/bin/mise' activate %s)\"", ro.Data, shell)
-		if strings.Count(string(text), line) != 1 || strings.Count(string(text), "# devstack:begin mise\n") != 1 {
-			return fmt.Errorf("o %s está sem a ativação: %q", name, text)
+		for _, want := range []string{"# devstack:begin mise\n", "export MISE_SHARED_INSTALL_DIRS=", "/bin/mise\" activate zsh)\""} {
+			if strings.Count(string(text), want) != 1 {
+				return fmt.Errorf("o %s está sem a ativação: %q", name, text)
+			}
 		}
 	}
 	return nil
