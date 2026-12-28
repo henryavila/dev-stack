@@ -167,7 +167,7 @@ func TestRemocao(t *testing.T) {
 		{"zero", &fake{}, "remoção inválida"},
 		{"never", &fake{removal: domain.RemovalNever, removeNoop: true}, ""},
 		{"tested_sem_voltar", &fake{removal: domain.RemovalTested, removeNoop: true}, "remoção não voltou o fake"},
-		{"destructive_ainda_existe", &fake{removal: domain.RemovalTested, alwaysExists: true}, "ainda diz Exists"},
+		{"destructive_ainda_existe", &fake{removal: domain.RemovalTested, alwaysExists: true}, "Observe antes do create já diz Exists"},
 		{"observe_falha_depois_remocao", &fake{removal: domain.RemovalTested, observeFailAfterRemoval: true}, "Observe depois da remoção falhou"},
 	}
 	for _, c := range cases {

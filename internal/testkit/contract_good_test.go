@@ -230,17 +230,27 @@ func writeWholeSite(ctx context.Context, rw host.Ports) error {
 	return rw.Platform.EditHosts(ctx, siteNames(), nil)
 }
 
-// checkSite diz se o .conf é o do pedido e se o certificado vale mais 30 dias.
-func checkSite(ctx context.Context, ro host.ReadPorts) error {
+// siteCert lê o certificado do site.
+func siteCert(ctx context.Context, ro host.ReadPorts) (host.SiteState, *x509.Certificate, error) {
 	st, err := ro.Platform.Site(ctx, siteID)
 	if err != nil {
-		return err
+		return st, nil, err
 	}
-	block, _ := pem.Decode(st.CertPEM)
+	cert, err := parseCert(st.CertPEM)
+	return st, cert, err
+}
+
+func parseCert(data []byte) (*x509.Certificate, error) {
+	block, _ := pem.Decode(data)
 	if block == nil {
-		return errors.New("site sem certificado")
+		return nil, errors.New("sem certificado")
 	}
-	cert, err := x509.ParseCertificate(block.Bytes)
+	return x509.ParseCertificate(block.Bytes)
+}
+
+// checkSite diz se o .conf é o do pedido e se o certificado vale mais 30 dias.
+func checkSite(ctx context.Context, ro host.ReadPorts) error {
+	st, cert, err := siteCert(ctx, ro)
 	if err != nil {
 		return err
 	}
@@ -248,6 +258,24 @@ func checkSite(ctx context.Context, ro host.ReadPorts) error {
 		return errors.New("o site não está como o pedido")
 	}
 	return nil
+}
+
+// checkSigned diz se a CA de Data/ca assinou o certificado do site.
+func checkSigned(ctx context.Context, ro host.ReadPorts) error {
+	_, cert, err := siteCert(ctx, ro)
+	if err != nil {
+		return err
+	}
+	caPath, _ := caPaths(ro.Data)
+	data, err := ro.FS.ReadFile(caPath)
+	if err != nil {
+		return err
+	}
+	ca, err := parseCert(data)
+	if err != nil {
+		return err
+	}
+	return cert.CheckSignatureFrom(ca)
 }
 
 func siteMock() mock {
@@ -272,6 +300,8 @@ func siteMock() mock {
 					},
 					Check: checkSite,
 				},
+				// A CA trocou: o que o Break muda no que o Prepare pôs não conta.
+				{Effect: domain.EffectRewrite, Break: createCA, Check: checkSigned},
 			},
 		},
 		observe: func(ctx context.Context, ro host.ReadPorts) (domain.State, error) {
@@ -291,82 +321,27 @@ func siteMock() mock {
 	}
 }
 
-const miseBlock = "# devstack:begin mise\neval\n# devstack:end mise\n"
-
-func miseCall(args ...string) host.Call {
-	return host.Call{Argv: append([]string{"mise"}, args...), Limit: time.Minute}
-}
-
-func curlCall() host.Call {
-	return host.Call{Argv: []string{"curl", "-fsSL", "--proto", "=https", "https://exemplo.test/mise"}, Limit: time.Minute}
-}
-
-// installNode é o create e o rewrite do tool: o runtime e a ativação.
-func installNode(ctx context.Context, rw host.Ports) error {
-	res, err := rw.Exec.Run(ctx, miseCall("install", "node@22"))
-	if err != nil {
-		return err
+// askingCA pergunta por um comando quando o recurso não existe: antes do create
+// e, de novo, depois da remoção.
+func askingCA() mock {
+	m := caMock()
+	ask := host.Call{Argv: []string{"trust", "list"}, Limit: time.Minute}
+	m.Describe = describe(domain.KindCA, domain.RemovalTested, domain.Observation{Program: "trust", Limit: time.Minute})
+	m.Script.Absent = []Step{{Call: ask, Result: host.Result{Code: 1}}}
+	m.observe = func(ctx context.Context, ro host.ReadPorts) (domain.State, error) {
+		st, err := caMock().observe(ctx, ro)
+		if err == nil && !st.Exists {
+			_, err = ro.Exec.Observe(ctx, ask)
+		}
+		return st, err
 	}
-	if res.Code != 0 {
-		return fmt.Errorf("mise install: código %d", res.Code)
-	}
-	return rw.FS.WriteFile(rw.Home+"/.bashrc", []byte(miseBlock), 0o644)
-}
-
-func toolMock() mock {
-	list, version := miseCall("ls", "--installed", "--json", "node"), miseCall("exec", "node@22", "--", "node", "--version")
-	install := Step{Call: miseCall("install", "node@22")}
-	return mock{
-		Case: Case{
-			Describe: describe(domain.KindTool, domain.RemovalNever,
-				domain.Observation{Program: "mise", Prefix: []string{"ls"}, Limit: time.Minute},
-				domain.Observation{Program: "mise", Prefix: []string{"exec"}, Limit: time.Minute}),
-			Sample: domain.Resource{Kind: domain.KindTool, ID: "node", Spec: map[string]string{domain.SpecMin: "22"}},
-			Script: Script{
-				Create:  []Step{{Call: curlCall(), Result: host.Result{Stdout: []byte("binário")}}, install},
-				Present: []Step{{Call: list, Result: host.Result{Stdout: []byte("[22]")}}, {Call: version}},
-			},
-			Repairs: []Repair{{
-				Effect: domain.EffectRewrite,
-				Break:  func(_ context.Context, rw host.Ports) error { return rw.FS.Remove(rw.Home + "/.bashrc") },
-				Check: func(_ context.Context, ro host.ReadPorts) error {
-					_, err := ro.FS.ReadFile(ro.Home + "/.bashrc")
-					return err
-				},
-				Script: []Step{install},
-			}},
-		},
-		observe: func(ctx context.Context, ro host.ReadPorts) (domain.State, error) {
-			if _, err := ro.FS.Stat(ro.Data + "/bin/mise"); errors.Is(err, fs.ErrNotExist) {
-				return domain.State{}, nil
-			}
-			for _, c := range []host.Call{list, version} {
-				if res, err := ro.Exec.Observe(ctx, c); err != nil || res.Code != 0 {
-					return domain.State{}, err
-				}
-			}
-			return domain.State{Exists: true}, nil
-		},
-		apply: map[domain.Effect]applyFunc{
-			domain.EffectRewrite: installNode,
-			domain.EffectCreate: func(ctx context.Context, rw host.Ports) error {
-				res, err := rw.Exec.Run(ctx, curlCall())
-				if err != nil {
-					return err
-				}
-				if err := putFile(rw.FS, rw.Data+"/bin/mise", res.Stdout); err != nil {
-					return err
-				}
-				return installNode(ctx, rw)
-			},
-		},
-	}
+	return m
 }
 
 func TestContratoAprova(t *testing.T) {
 	for name, m := range map[string]mock{
 		"package": packageMock(), "redis": serviceMock("redis"), "nginx": serviceMock("nginx"),
-		"ca": caMock(), "site": siteMock(), "tool": toolMock(),
+		"ca": caMock(), "ca com comando": askingCA(), "site": siteMock(), "tool": toolMock(), "tool com pergunta": askingTool(),
 	} {
 		t.Run(name, func(t *testing.T) {
 			if rec := m.run(t); len(rec.msgs) != 0 {

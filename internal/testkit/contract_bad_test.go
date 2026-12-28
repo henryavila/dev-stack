@@ -74,7 +74,7 @@ func TestContratoRemocao(t *testing.T) {
 		{"instala outro pacote", siteMock().also(domain.EffectDestructive, packageMock().apply[domain.EffectCreate]), back},
 		{"apaga o que o Prepare pôs", siteMock().also(domain.EffectDestructive, func(_ context.Context, rw host.Ports) error {
 			return removeCAFiles(rw)
-		}), back},
+		}), "remoção mexeu no que o Prepare pôs: arquivo"},
 	})
 }
 
@@ -269,8 +269,8 @@ func TestContratoErroEngolido(t *testing.T) {
 			return nil
 		}), "create engoliu o erro de InstallService"},
 		{"comando do create", toolMock().with(domain.EffectCreate, func(ctx context.Context, rw host.Ports) error {
-			res, _ := rw.Exec.Run(ctx, curlCall())
-			return errors.Join(putFile(rw.FS, rw.Data+"/bin/mise", res.Stdout), installNode(ctx, rw))
+			_, _ = rw.Exec.Run(ctx, curlCall())
+			return errors.Join(putFile(rw.FS, rw.Data+"/bin/mise", []byte("x")), installNode(ctx, rw))
 		}), "create engoliu o erro do comando 1: curl"},
 		{"comando do observe", noScript, "Observe depois do create engoliu o erro do comando 1: mise"},
 	})
@@ -295,8 +295,8 @@ func TestContratoRoteiro(t *testing.T) {
 		{"sobra na remoção", script(caMock(), func(c *Case) { c.Script.Remove = []Step{extra} }), "remoção deixou passo no roteiro"},
 		{"sobra no reparo", script(toolMock(), func(c *Case) { c.Repairs[0].Script = append(c.Repairs[0].Script, extra) }), "reparo rewrite deixou passo no roteiro"},
 		{"sem roteiro", script(toolMock(), func(c *Case) { c.Script = Script{} }), "create falhou: testkit: chamada fora do roteiro"},
-		{"fora do roteiro e engolido", toolMock().also(domain.EffectCreate, stray), "create rodou comando fora do roteiro: mise prune"},
-		{"não declarado e engolido", undeclared, "Observe rodou comando fora do roteiro: curl"},
+		{"fora do roteiro e engolido", toolMock().also(domain.EffectCreate, stray), "create rodou comando recusado: mise prune"},
+		{"não declarado e engolido", undeclared, "Observe rodou comando recusado: curl"},
 	})
 }
 

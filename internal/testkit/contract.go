@@ -20,8 +20,9 @@ type Case struct {
 	Sample      domain.Resource
 
 	// Prepare põe no host o que o provider espera achar pronto, como a CA que o
-	// site lê em Data/ca. Faz parte do começo: não conta como mudança do create e
-	// a remoção não pode tirar. Roda uma vez por host novo.
+	// site lê em Data/ca; nunca o próprio recurso. Faz parte do começo: não conta
+	// como mudança do create, e nada do que o provider faz pode mexer nele. Roda
+	// uma vez por host novo.
 	Prepare func(ctx context.Context, rw host.Ports) error
 	// Script são os comandos do provider. Sem ele, todo comando é erro.
 	Script Script
@@ -31,7 +32,9 @@ type Case struct {
 }
 
 // Script é o roteiro de cada chamada ao provider, em ordem. Passo que sobra
-// reprova, como o comando fora do roteiro.
+// reprova, como o comando fora do roteiro. No Apply, cada comando é repetido
+// com código de saída 1, e o provider tem de devolver erro; o passo que já tem
+// outro código é resposta esperada e não é repetido assim.
 type Script struct {
 	Absent  []Step // Observe antes do create e depois da remoção
 	Create  []Step // Apply de create
@@ -39,11 +42,13 @@ type Script struct {
 	Remove  []Step // Apply de destructive
 }
 
-// Repair é um conserto: num host novo, depois do create, o harness chama Break,
-// confere que Check falha, aplica Effect e confere que Check passa.
+// Repair é um conserto: num host novo, o harness aplica o create e confere que
+// Check passa, chama Break, confere que Check falha, aplica Effect e confere que
+// Check passa de novo.
 type Repair struct {
 	Effect domain.Effect // start ou rewrite
-	// Break estraga o host. Para envelhecer um certificado:
+	// Break estraga o host, sem mexer no que é de outro projeto; o que ele muda
+	// no que o Prepare pôs deixa de ser conferido. Para envelhecer um certificado:
 	// rw.Clock.(*Clock).Advance.
 	Break func(ctx context.Context, rw host.Ports) error
 	// Check devolve erro se o recurso não está como o pedido. Não tem comandos:
@@ -104,6 +109,10 @@ func checkDescriptor(t testing.TB, d provider.Descriptor) bool {
 		t.Errorf("contrato: %s: remoção inválida", d.Kind)
 		return false
 	}
+	if want, ok := rules()[d.Kind]; ok && d.Removal != want.removal {
+		t.Errorf("contrato: %s: a remoção declarada tem de ser %s", d.Kind, want.removal)
+		return false
+	}
 	for _, o := range d.Observations {
 		if reason := observationReason(o); reason != "" {
 			t.Errorf("contrato: %s: observação inválida: %s", d.Kind, reason)
@@ -141,14 +150,29 @@ func runCase(t testing.TB, c Case) {
 	}
 }
 
+// rule é o que o ADR 0028, item 3, fixa para um tipo.
+type rule struct {
+	removal domain.Removal
+	repair  domain.Effect // reparo que o Case tem de trazer; zero é nenhum
+}
+
+// rules é a tabela dos tipos do M1; tipo fora dela não tem regra.
+func rules() map[domain.ResourceKind]rule {
+	return map[domain.ResourceKind]rule{
+		domain.KindPackage: {removal: domain.RemovalNever},
+		domain.KindTool:    {removal: domain.RemovalNever},
+		domain.KindCA:      {removal: domain.RemovalTested},
+		domain.KindService: {removal: domain.RemovalTested, repair: domain.EffectStart},
+		domain.KindSite:    {removal: domain.RemovalTested, repair: domain.EffectRewrite},
+	}
+}
+
 // checkRepairs confere a lista de reparos, sem rodar nenhum.
 func checkRepairs(t testing.TB, c Case, d provider.Descriptor) bool {
 	t.Helper()
-	required := map[domain.ResourceKind]domain.Effect{
-		domain.KindService: domain.EffectStart,
-		domain.KindSite:    domain.EffectRewrite,
-	}
-	want, missing := required[d.Kind]
+	var none domain.Effect
+	want := rules()[d.Kind].repair
+	missing := want != none
 	for _, r := range c.Repairs {
 		if r.Effect != domain.EffectStart && r.Effect != domain.EffectRewrite {
 			t.Errorf("contrato: %s: reparo com efeito que não é start nem rewrite: %q", d.Kind, r.Effect)

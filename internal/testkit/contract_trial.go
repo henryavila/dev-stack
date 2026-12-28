@@ -19,6 +19,7 @@ type stage struct {
 	steps []Step
 	call  func(ctx context.Context, ro host.ReadPorts, rw host.Ports) error
 	probe bool // é do provider e se está provando: o erro de cada porta tem de voltar
+	apply bool // comando que termina mal também é erro
 }
 
 // played é uma fase que passou e os métodos da Platform que ela chamou.
@@ -35,6 +36,9 @@ type trial struct {
 	w     world
 	start worldState // depois do Prepare
 	past  []played
+
+	others   items // de outro projeto: o que havia antes do Prepare
+	prepared items // o que o Prepare pôs
 }
 
 // newTrial monta o host e roda o Prepare.
@@ -46,6 +50,7 @@ func newTrial(t testing.TB, c Case, d provider.Descriptor) (*trial, bool) {
 		return nil, tr.fail("host do harness: %v", err)
 	}
 	tr.w, tr.start = w, w.snapshot()
+	tr.others = tr.start.items()
 	if c.Prepare != nil {
 		ok := tr.play(stage{name: "Prepare", call: func(ctx context.Context, _ host.ReadPorts, rw host.Ports) error {
 			return c.Prepare(ctx, rw)
@@ -54,6 +59,7 @@ func newTrial(t testing.TB, c Case, d provider.Descriptor) (*trial, bool) {
 			return nil, false
 		}
 		tr.start = w.snapshot()
+		tr.prepared = tr.start.items().since(tr.others)
 	}
 	return tr, true
 }
@@ -73,8 +79,8 @@ func (tr *trial) play(s stage) bool {
 	if err != nil {
 		return tr.fail("%s falhou: %v", s.name, err)
 	}
-	if len(exec.stray) > 0 {
-		return tr.fail("%s rodou comando fora do roteiro: %s", s.name, exec.stray[0])
+	if len(exec.refused) > 0 {
+		return tr.fail("%s rodou comando recusado: %s", s.name, exec.refused[0])
 	}
 	if rest := exec.Rest(); len(rest) > 0 {
 		return tr.fail("%s deixou passo no roteiro: %s", s.name, strings.Join(rest[0].Call.Argv, " "))
@@ -94,8 +100,17 @@ func (w world) run(d provider.Descriptor, s stage, exec *Exec) ([]string, error)
 // keepsOthers confere que a fase não mexeu nos vizinhos.
 func (tr *trial) keepsOthers(name string) bool {
 	tr.t.Helper()
-	if what := tr.w.others.touched(tr.start, tr.w.snapshot()); what != "" {
-		return tr.fail("%s mexeu no que é de outro projeto: %s", name, what)
+	if lost := tr.others.lost(tr.w.snapshot().items()); len(lost) > 0 {
+		return tr.fail("%s mexeu no que é de outro projeto: %s", name, lost[0])
+	}
+	return true
+}
+
+// keepsPrepared confere que a fase não mexeu no que o Prepare pôs.
+func (tr *trial) keepsPrepared(name string) bool {
+	tr.t.Helper()
+	if lost := tr.prepared.lost(tr.w.snapshot().items()); len(lost) > 0 {
+		return tr.fail("%s mexeu no que o Prepare pôs: %s", name, lost[0])
 	}
 	return true
 }
@@ -116,13 +131,13 @@ func (tr *trial) observe(name string, steps []Step) (domain.State, bool) {
 	return st, ok
 }
 
-// apply roda a ação e confere os vizinhos.
+// apply roda a ação e confere os vizinhos e o preparo.
 func (tr *trial) apply(name string, e domain.Effect, steps []Step, probe bool) bool {
 	tr.t.Helper()
 	a := domain.Action{Effect: e, Resource: tr.c.Sample}
-	return tr.play(stage{name: name, steps: steps, probe: probe, call: func(ctx context.Context, _ host.ReadPorts, rw host.Ports) error {
+	return tr.play(stage{name: name, steps: steps, probe: probe, apply: true, call: func(ctx context.Context, _ host.ReadPorts, rw host.Ports) error {
 		return applyValid(ctx, tr.c.NewApplier(rw), a)
-	}}) && tr.keepsOthers(name)
+	}}) && tr.keepsOthers(name) && tr.keepsPrepared(name)
 }
 
 // applyValid recusa a ação inválida antes do Apply, como o executor.
@@ -144,8 +159,12 @@ func checkLife(t testing.TB, c Case, d provider.Descriptor) bool {
 	if !checkPorts(t, ro) {
 		return false
 	}
-	if _, ok := tr.observe("Observe", c.Script.Absent); !ok {
+	st, ok := tr.observe("Observe", c.Script.Absent)
+	if !ok {
 		return false
+	}
+	if st.Exists {
+		return tr.fail("Observe antes do create já diz Exists")
 	}
 	if !tr.apply("ação read", domain.EffectRead, nil, false) {
 		return false
@@ -159,7 +178,7 @@ func checkLife(t testing.TB, c Case, d provider.Descriptor) bool {
 	if tr.w.snapshot().equal(tr.start) {
 		return tr.fail("ação create não mudou o fake")
 	}
-	st, ok := tr.observe("Observe depois do create", c.Script.Present)
+	st, ok = tr.observe("Observe depois do create", c.Script.Present)
 	if !ok {
 		return false
 	}
@@ -198,24 +217,40 @@ func checkRepair(t testing.TB, c Case, d provider.Descriptor, r Repair) bool {
 	if !ok || !tr.apply("create", domain.EffectCreate, c.Script.Create, false) {
 		return false
 	}
+	if err := tr.check(r); err != nil {
+		return tr.fail("reparo %s: o Check falhou depois do create: %v", r.Effect, err)
+	}
 	ok = tr.play(stage{name: "Break", call: func(ctx context.Context, _ host.ReadPorts, rw host.Ports) error {
 		return r.Break(ctx, rw)
 	}})
 	if !ok || !tr.keepsOthers("Break") {
 		return false
 	}
-	ro, _ := tr.w.ports(nil, NewExec(nil))
-	if r.Check(context.Background(), ro) == nil {
+	for _, k := range tr.prepared.lost(tr.w.snapshot().items()) {
+		delete(tr.prepared, k)
+	}
+	if tr.check(r) == nil {
 		return tr.fail("reparo %s: o Check passou depois do Break", r.Effect)
 	}
 	name := "reparo " + string(r.Effect)
 	if !tr.apply(name, r.Effect, r.Script, true) {
 		return false
 	}
-	if err := r.Check(context.Background(), ro); err != nil {
+	if err := tr.check(r); err != nil {
 		return tr.fail("%s não consertou: %v", name, err)
 	}
 	return tr.checkErrors()
+}
+
+// check roda o Check do reparo, que não tem comandos.
+func (tr *trial) check(r Repair) error {
+	exec := NewExec(nil)
+	ro, _ := tr.w.ports(nil, exec)
+	err := r.Check(context.Background(), ro)
+	if len(exec.refused) > 0 {
+		return fmt.Errorf("o Check rodou comando: %s", exec.refused[0])
+	}
+	return err
 }
 
 // checkErrors repete cada fase provada, uma vez por chamada que ela fez à
@@ -238,16 +273,34 @@ func (tr *trial) checkErrors() bool {
 				ok = tr.fail("%s engoliu o erro de %s (uso %d): devolveu %v", p.name, method, uses[method], err)
 			}
 		}
-		for j, step := range p.steps {
-			steps := slices.Clone(p.steps)
-			steps[j] = Step{Call: step.Call, Err: boom}
-			if err := tr.replay(i, steps, func(world) {}); !errors.Is(err, boom) {
-				ok = tr.fail("%s engoliu o erro do comando %d: %s: devolveu %v",
-					p.name, j+1, strings.Join(step.Call.Argv, " "), err)
-			}
+		for j := range p.steps {
+			ok = tr.checkCommand(i, j, boom) && ok
 		}
 	}
 	return ok
+}
+
+// checkCommand repete a fase i com o comando j falhando dos dois jeitos: sem
+// rodar e, no Apply, terminando com código 1. A saída do comando não muda: só o
+// código diz que ele falhou.
+func (tr *trial) checkCommand(i, j int, boom error) bool {
+	tr.t.Helper()
+	p := tr.past[i]
+	argv := strings.Join(p.steps[j].Call.Argv, " ")
+	steps := slices.Clone(p.steps)
+	steps[j].Err = boom
+	if err := tr.replay(i, steps, func(world) {}); !errors.Is(err, boom) {
+		return tr.fail("%s engoliu o erro do comando %d: %s: devolveu %v", p.name, j+1, argv, err)
+	}
+	// O passo que já falha no roteiro é resposta que o provider espera.
+	if !p.apply || p.steps[j].Err != nil || p.steps[j].Result.Code != 0 {
+		return true
+	}
+	steps[j].Err, steps[j].Result.Code = nil, 1
+	if tr.replay(i, steps, func(world) {}) == nil {
+		return tr.fail("%s engoliu o código de saída do comando %d: %s", p.name, j+1, argv)
+	}
+	return true
 }
 
 // replay refaz num host novo o que veio antes da fase i e roda a fase, com a

@@ -3,7 +3,6 @@ package testkit
 import (
 	"context"
 	"errors"
-	"reflect"
 	"strings"
 	"time"
 
@@ -16,7 +15,6 @@ type world struct {
 	fs       *FS
 	platform *Platform
 	clock    *Clock
-	others   neighbors
 }
 
 // worldState é tudo o que uma ação pode mudar nele.
@@ -27,6 +25,7 @@ type worldState struct {
 
 const (
 	worldHome = "/home/pessoa"
+	worldRC   = worldHome + "/.bashrc"               // de outro; o provider pode acrescentar um bloco
 	worldData = worldHome + "/.local/share/devstack" // não existe no começo
 )
 
@@ -60,47 +59,28 @@ func mentions(r domain.Resource, name string) bool {
 	return strings.Contains(r.ID, name)
 }
 
-// newWorld monta o host que o provider do exemplo encontra: a pasta pessoal e
-// os vizinhos. O site acha o nginx de pé, porque chega depois dos serviços
+// newWorld monta o host que o provider do exemplo encontra: a pasta pessoal,
+// com o .bashrc de alguém, e os vizinhos. O site acha o nginx de pé, porque chega depois dos serviços
 // (plan.Order).
 func newWorld(sample domain.Resource) (world, error) {
 	w := world{
 		fs:       NewFS(),
 		platform: NewPlatform(domain.PlatformLinux),
 		clock:    NewClock(time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)),
-		others:   neighborsOf(sample),
 	}
-	ctx, n := context.Background(), w.others
+	ctx, n := context.Background(), neighborsOf(sample)
 	// O site do vizinho entra por baixo da porta: com o nginx de exemplo, ele
 	// está no disco e o nginx ainda não.
 	w.platform.state.sites[n.domain] = host.SiteFiles{Conf: []byte("de outro projeto")}
 	return w, errors.Join(
 		w.fs.MkdirAll(worldHome, 0o755),
 		w.fs.WriteFile(n.file, []byte("de outro projeto"), 0o600),
+		// Sem quebra de linha no fim: quem acrescenta sem olhar cola na última.
+		w.fs.WriteFile(worldRC, []byte("export EDITOR=vi\nalias ll='ls -l'"), 0o644),
 		w.platform.EditHosts(ctx, []string{n.domain}, nil),
 		w.platform.InstallService(ctx, n.service),
 		w.platform.InstallPackage(ctx, n.pkg),
 	)
-}
-
-// touched diz qual vizinho mudou entre a e b; "" é nenhum.
-func (n neighbors) touched(a, b worldState) string {
-	service := knownServices()[n.service].pkg
-	switch {
-	case a.platform.hosts[n.domain] != b.platform.hosts[n.domain]:
-		return "hosts"
-	case !reflect.DeepEqual(a.platform.sites[n.domain], b.platform.sites[n.domain]):
-		return "site"
-	case a.platform.running[n.service] != b.platform.running[n.service]:
-		return "serviço"
-	case a.platform.packages[n.pkg] != b.platform.packages[n.pkg],
-		a.platform.packages[service] != b.platform.packages[service]:
-		return "pacote"
-	case !reflect.DeepEqual(a.files[n.file], b.files[n.file]):
-		return "arquivo"
-	default:
-		return ""
-	}
 }
 
 // ports devolve as portas das duas fases, com os comandos do roteiro.
