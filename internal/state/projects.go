@@ -84,14 +84,15 @@ func (s *Store) writeProjects(all []Project) error {
 }
 
 // register devolve a lista com p. Uma pasta tem um registro só: com id novo,
-// ele troca o que havia, no mesmo lugar. Falso sem erro: nada mudou.
+// ou com outra pasta git comum, ele troca o que havia, no mesmo lugar; sem
+// pasta git comum, não apaga a que havia. Falso sem erro: nada mudou.
 func register(all []Project, p Project) ([]Project, bool, error) {
 	at := slices.IndexFunc(all, func(old Project) bool { return old.Dir == p.Dir })
-	if at >= 0 && all[at].ID == p.ID {
+	if at >= 0 && all[at].ID == p.ID && (p.CommonDir == "" || p.CommonDir == all[at].CommonDir) {
 		return all, false, nil
 	}
-	for _, old := range all {
-		if old.ID == p.ID && (p.CommonDir == "" || old.CommonDir != p.CommonDir) {
+	for i, old := range all {
+		if i != at && old.ID == p.ID && (p.CommonDir == "" || old.CommonDir != p.CommonDir) {
 			return nil, false, fmt.Errorf("%w: %s está em %s", ErrProjectID, p.ID, old.Dir)
 		}
 	}

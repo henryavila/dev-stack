@@ -98,7 +98,8 @@ func (s *Session) refuseOpen(r domain.Ref) error {
 }
 
 // AddProject registra o projeto. Repetir a mesma pasta com o mesmo ID não faz
-// nada, e com ID novo troca o registro dela; o mesmo ID em outra pasta só
+// nada, salvo atualizar uma pasta git comum nova; com ID novo, troca o registro
+// dela; o mesmo ID em outra pasta só
 // passa se for worktree do mesmo repositório.
 func (s *Session) AddProject(p Project) error {
 	if err := errors.Join(s.check(), p.validate()); err != nil {
