@@ -12,6 +12,7 @@ import (
 	"github.com/henryavila/dev-stack/internal/host"
 	"github.com/henryavila/dev-stack/internal/seal"
 	"github.com/henryavila/dev-stack/internal/testkit"
+	"github.com/henryavila/dev-stack/internal/vaultgit"
 )
 
 const (
@@ -43,7 +44,7 @@ func newBox(t *testing.T) *box {
 		t.Fatal(err)
 	}
 	b := &box{FS: testkit.NewFS(), t: t, id: id, before: func(string) {}, to: []seal.Recipient{{Name: "ana", Key: public, Recovery: true}}}
-	dir, _ := cloneDir(data, repo)
+	dir, _ := vaultgit.Dir(data, repo)
 	b.ok(errors.Join(b.MkdirAll(project+"/.git", 0o755), b.MkdirAll(dir, 0o700)))
 	b.put(data+"/identity.txt", string(id.Reveal()))
 	return b
@@ -78,7 +79,7 @@ func (b *box) vault(item, kind string, pairs ...string) {
 	}
 	sealed, err := seal.Encrypt("fixture-a", []seal.Item{it}, b.to)
 	b.ok(err)
-	dir, _ := cloneDir(data, repo)
+	dir, _ := vaultgit.Dir(data, repo)
 	b.ok(b.FS.WriteFile(dir+"/fixture-a.age", sealed, 0o600))
 }
 

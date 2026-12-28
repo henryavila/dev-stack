@@ -84,7 +84,7 @@ func (p applier) write(ctx context.Context, a ask) error {
 		}
 		jobs = append(jobs, j)
 	}
-	return p.commit(ctx, a, b, src.sum, jobs, edited)
+	return p.commit(ctx, a, b, src.Sum, jobs, edited)
 }
 
 const errEdited refusal = "o destino foi editado à mão, e nada foi gravado nele"

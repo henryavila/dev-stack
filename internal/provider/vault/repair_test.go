@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/henryavila/dev-stack/internal/testkit"
+	"github.com/henryavila/dev-stack/internal/vaultgit"
 )
 
 // Morrer em cada gravação, e só então o cofre mudar a chave que nasceu na versão
@@ -164,7 +165,7 @@ func TestSobra(t *testing.T) {
 // O <escopo>.age do repositório que não é arquivo comum não é lido.
 func TestCofreQueNaoEArquivo(t *testing.T) {
 	r := ask4(kindFile, "a")
-	dir, _ := cloneDir(data, repo)
+	dir, _ := vaultgit.Dir(data, repo)
 	for name, spoil := range map[string]func(b *box, age string){
 		"link": func(b *box, age string) {
 			b.ok(b.FS.WriteFile(home+"/outro.age", []byte(b.text(age)), 0o600))

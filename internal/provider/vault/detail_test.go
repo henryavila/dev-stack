@@ -8,6 +8,7 @@ import (
 
 	"github.com/henryavila/dev-stack/internal/domain"
 	"github.com/henryavila/dev-stack/internal/testkit"
+	"github.com/henryavila/dev-stack/internal/vaultgit"
 )
 
 // foldFS é o disco que não diferencia a caixa.
@@ -73,7 +74,7 @@ func TestAvisos(t *testing.T) {
 // O cofre que volta a uma versão já trocada é aplicado, com aviso.
 func TestVersaoAntiga(t *testing.T) {
 	b, r := newBox(t), ask4(kindFile, "a")
-	dir, _ := cloneDir(data, repo)
+	dir, _ := vaultgit.Dir(data, repo)
 	b.vault("item", kindFile, "a", "1")
 	old := b.text(dir + "/fixture-a.age")
 	b.ok(b.apply(r))

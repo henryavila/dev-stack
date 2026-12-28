@@ -12,6 +12,7 @@ import (
 	"github.com/henryavila/dev-stack/internal/host"
 	"github.com/henryavila/dev-stack/internal/provider"
 	"github.com/henryavila/dev-stack/internal/testkit"
+	"github.com/henryavila/dev-stack/internal/vaultgit"
 )
 
 const (
@@ -238,7 +239,7 @@ func TestIdentityCanceled(t *testing.T) {
 
 // Todo erro do Refresh sem clone leva fs.ErrNotExist: o app decide por ele.
 func TestRefreshSemClone(t *testing.T) {
-	dir, err := cloneDir(data, repo)
+	dir, err := vaultgit.Dir(data, repo)
 	if err != nil {
 		t.Fatal(err)
 	}

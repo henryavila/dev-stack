@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Testes de comportamento de scripts/check-limits.sh só para Go: o teto por
 # pacote da tabela scripts/limits/ceilings.tsv (ADR 0002, D05-30; os números
-# de hoje são dos ADRs 0041 e 0043 e a linha própria do vault, do ADR 0042) e o cabeçalho de gerado fora da primeira linha útil
+# de hoje são dos ADRs 0041, 0043 e 0044 e a linha própria do vault, do ADR 0042) e o cabeçalho de gerado fora da primeira linha útil
 # (ADR 0015, D05-32). Os outros limites estão em scripts/check-limits_test.sh.
 # Cada caso monta um repositório git temporário e gera nele as fixtures;
 # nenhuma fixture que viola limite é versionada. Os números esperados são os
@@ -105,7 +105,7 @@ case_exatos() {
     internal/resolve:350:0043 internal/plan:150:0043 internal/state:1100:0043 \
     internal/seal:1050:0041 \
     internal/host:400:0043 internal/host/real:1050:0043 internal/provider:150:0002 \
-    internal/provider/vault:2200:0043 internal/app:2200:0043 gatelint:1600:0043; do
+    internal/provider/vault:2200:0043 internal/app:2100:0044 internal/vaultgit:300:0044 gatelint:1600:0043; do
     IFS=: read -r pkg cap adr <<< "$row"
     new_repo
     fill "$pkg" "$cap"

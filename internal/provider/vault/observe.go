@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/henryavila/dev-stack/internal/domain"
+	"github.com/henryavila/dev-stack/internal/vaultgit"
 )
 
 // attrSource vai no lugar dos atributos, para o plano dizer o motivo do rewrite.
@@ -109,8 +110,8 @@ func (o observer) see(a ask) (view, error) {
 	}
 	if len(known) == 0 {
 		err = o.first(a, src, &v)
-	} else if src.why != "" {
-		v.note("%s", src.why)
+	} else if src.Why != "" {
+		v.note("%s", src.Why)
 	}
 	if err != nil || len(v.present) == 0 {
 		return v, err
@@ -150,12 +151,12 @@ func (b *book) files(a ask) []string {
 
 // judge compara um destino com o que foi aplicado nele. O que não se consegue ler
 // foi mexido pela pessoa: é nota, e não erro, que pararia o install inteiro.
-func (v *view) judge(a ask, b *book, src source, rel string, now dest) {
+func (v *view) judge(a ask, b *book, src vaultgit.Source, rel string, now dest) {
 	rec := b.Targets[a.id(rel)]
 	base, diff, err := a.matched(b.mac, rec, rel, now.data)
-	if a.kind == kindGlob && base == nil && src.why == "" {
+	if a.kind == kindGlob && base == nil && src.Why == "" {
 		// O cofre novo pode ter outro arquivo: uma vez por versão, o Apply olha.
-		v.stale = v.stale || rec.Seen != src.sum && (rec.Applied == nil || rec.Applied.Sealed != src.sum)
+		v.stale = v.stale || rec.Seen != src.Sum && (rec.Applied == nil || rec.Applied.Sealed != src.Sum)
 	}
 	switch {
 	case err != nil:
@@ -166,10 +167,10 @@ func (v *view) judge(a ask, b *book, src source, rel string, now dest) {
 		return
 	}
 	v.clean = true
-	if rec.Next != nil || src.why == "" && base.Sealed != src.sum || base.Except != strings.Join(a.except, " ") {
+	if rec.Next != nil || src.Why == "" && base.Sealed != src.Sum || base.Except != strings.Join(a.except, " ") {
 		v.stale = true
 	}
-	if src.why == "" && slices.Contains(rec.Past, src.sum) {
+	if src.Why == "" && slices.Contains(rec.Past, src.Sum) {
 		v.note("o cofre voltou a uma versão antiga, que já tinha sido trocada nesta máquina")
 	}
 	for _, w := range a.warnings(now.data, base.Marks) {
@@ -179,7 +180,7 @@ func (v *view) judge(a ask, b *book, src source, rel string, now dest) {
 
 // first é o destino que o devstack nunca aplicou: compara com o cofre, se dá para
 // abrir. A chave das impressões só serve a esta comparação.
-func (o observer) first(a ask, src source, v *view) error {
+func (o observer) first(a ask, src vaultgit.Source, v *view) error {
 	here, err := o.onDisk(a)
 	if v.refused(a.rel, err) {
 		return nil
@@ -193,8 +194,8 @@ func (o observer) first(a ask, src source, v *view) error {
 		switch {
 		case errors.Is(err, domain.ErrNeedsUser):
 			v.note("não comparado: falta a identidade")
-		case src.why != "":
-			v.note("%s", src.why)
+		case src.Why != "":
+			v.note("%s", src.Why)
 		default:
 			v.note("não comparado: %v", err)
 		}
