@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"maps"
 	"strings"
 	"testing"
 
@@ -130,14 +131,15 @@ func TestRunPanico(t *testing.T) {
 	}
 }
 
-func TestProvidersVazio(t *testing.T) {
-	if got := len(providers()); got != 0 {
-		t.Errorf("providers() tem %d itens, quer 0", got)
-	}
+// Os providers do registro, e quais precisam do adaptador de plataforma.
+func TestProvidersRegistrados(t *testing.T) {
+	got := map[domain.ResourceKind]bool{}
 	for _, f := range providers() {
-		_ = f.describe
-		_ = f.newObserver
-		_ = f.newApplier
+		got[f.describe().Kind] = f.platform
+	}
+	want := map[domain.ResourceKind]bool{domain.KindPackage: true, domain.KindService: true}
+	if !maps.Equal(got, want) {
+		t.Errorf("providers() = %v, quer %v", got, want)
 	}
 }
 

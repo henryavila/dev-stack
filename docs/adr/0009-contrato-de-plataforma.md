@@ -10,7 +10,7 @@ A primeira plataforma a provar é o WSL, mas o `wsl` não é um sistema à parte
 
 ## Decisão
 
-**Porta.** `Platform` é uma porta de `internal/host` (só interface). Os adaptadores ficam em `internal/platform/{linux,wsl,macos}` e implementam essa porta. O `cmd/devstack` escolhe o adaptador e o injeta; providers e `app` falam só com a porta.
+**Porta.** `Platform` é uma porta de `internal/host` (só interface). Os adaptadores ficam em `internal/platform/{linux,wsl,macos}` e implementam essa porta. O `cmd/devstack` escolhe o adaptador e o injeta; providers e `app` falam só com a porta. **Implementado em parte (M1-23):** o `cmd` tem o ponto da escolha (`platformAdapter`) e monta o `ReadExec` do adaptador com a declaração dele, separado do de cada provider; sem adaptador, o provider que fala com a `Platform` não é montado, o recurso sai "não verificado", "plataforma não suportada", e nada é aplicado (`TestAdaptador`, `TestBinarioInstall`). **Ainda não implementado:** a escolha pelo `linux.Probe`, que entra com o adaptador `linux`; até lá, todo host é plataforma sem adaptador.
 - **Porta mínima, com o primeiro adaptador** (decidido pelo operador em 2026-12-15, D05-104, tamanho da porta `Platform`; o momento mudou no mesmo dia pela escolha 6 do [ADR 0023](0023-esqueleto-do-d06-assinaturas-go.md)): a porta e o vocabulário de plataforma nascem com o primeiro adaptador (D12 e D14), por ADR, só com o que ele usa, e crescem por ADR quando um provider pede uma área nova. O D06 não tem nenhum dos dois, porque o hello do D07 não os usa e uma porta sem consumidor é o AP-7. A lista abaixo é o que os adaptadores cobrem ao fim.
 
 **O que um adaptador cobre:**
