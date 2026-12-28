@@ -1,0 +1,379 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "O .devstack/devstack.toml. Só o devstack validate confere: o limite de 64 KiB; e o que um perfil escreve, conferido quando o perfil é pedido (--profile).",
+  "properties": {
+    "apt": {
+      "items": {
+        "pattern": "^[a-z0-9][a-z0-9+.-]*[a-z0-9+]$",
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "profiles": {
+      "additionalProperties": {
+        "additionalProperties": false,
+        "properties": {
+          "apt": {
+            "items": {
+              "pattern": "^[a-z0-9][a-z0-9+.-]*[a-z0-9+]$",
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "disable": {
+            "items": {
+              "enum": [
+                "apt",
+                "runtimes",
+                "services",
+                "sites",
+                "php",
+                "workers",
+                "vault",
+                "steps",
+                "doctor"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "inherit": {
+            "description": "true é o padrão; o perfil prod nunca herda.",
+            "type": "boolean"
+          },
+          "runtimes": {
+            "additionalProperties": false,
+            "description": "Nesta versão, só node.",
+            "properties": {
+              "node": {
+                "description": "Faixa de versão: 8.3, 8.3.x, 8, ^8.3, ~8.3.0, >=22, <23 ou >=22 <23. O schema só recusa o texto vazio; a sintaxe quem confere é o devstack validate.",
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "services": {
+            "additionalProperties": false,
+            "description": "Nesta versão, só redis.",
+            "properties": {
+              "redis": {
+                "additionalProperties": false,
+                "description": "min é obrigatório na base, no prod e no perfil que não herda; max não pode ser menor que min.",
+                "properties": {
+                  "max": {
+                    "description": "Inclui tudo que começa por ele. Não pode ser menor que min, nem um número que não tenha sucessor com 9 dígitos.",
+                    "pattern": "^[0-9]{1,9}(\\.[0-9]{1,9}){0,3}$",
+                    "type": "string"
+                  },
+                  "min": {
+                    "pattern": "^[0-9]{1,9}(\\.[0-9]{1,9}){0,3}$",
+                    "type": "string"
+                  },
+                  "start": {
+                    "description": "demand e manual ainda não são suportados.",
+                    "enum": [
+                      "boot"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "type": "object"
+          },
+          "sites": {
+            "additionalProperties": {
+              "additionalProperties": false,
+              "description": "domain, root e template são obrigatórios na base, no prod e no perfil que não herda.",
+              "properties": {
+                "aliases": {
+                  "items": {
+                    "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*\\.test$",
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "domain": {
+                  "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*\\.test$",
+                  "type": "string"
+                },
+                "https": {
+                  "enum": [
+                    "redirect",
+                    "both",
+                    "off"
+                  ],
+                  "type": "string"
+                },
+                "root": {
+                  "description": "Pasta relativa ao projeto. O schema só recusa o .. no começo; um .. no meio que saia do projeto também é erro.",
+                  "pattern": "^(\\.|\\.?[^./;{}$\"'\\\\#`\\x00-\\x1f\\x7f-\\x9f][^/;{}$\"'\\\\#`\\x00-\\x1f\\x7f-\\x9f]*|\\.\\.[^/;{}$\"'\\\\#`\\x00-\\x1f\\x7f-\\x9f]+)(/[^;{}$\"'\\\\#`\\x00-\\x1f\\x7f-\\x9f]*)?$",
+                  "type": "string"
+                },
+                "template": {
+                  "enum": [
+                    "static"
+                  ],
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "type": "object"
+          }
+        },
+        "type": "object"
+      },
+      "description": "Um perfil não pode desligar em disable uma seção que ele mesmo declara. O perfil com inherit = false tem de declarar tudo que as tabelas dele pedem.",
+      "properties": {
+        "prod": {
+          "additionalProperties": false,
+          "properties": {
+            "apt": {
+              "items": {
+                "pattern": "^[a-z0-9][a-z0-9+.-]*[a-z0-9+]$",
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "disable": {
+              "items": {
+                "enum": [
+                  "apt",
+                  "runtimes",
+                  "services",
+                  "sites",
+                  "php",
+                  "workers",
+                  "vault",
+                  "steps",
+                  "doctor"
+                ],
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "inherit": {
+              "const": false,
+              "description": "true é o padrão; o perfil prod nunca herda.",
+              "type": "boolean"
+            },
+            "runtimes": {
+              "additionalProperties": false,
+              "description": "Nesta versão, só node.",
+              "properties": {
+                "node": {
+                  "description": "Faixa de versão: 8.3, 8.3.x, 8, ^8.3, ~8.3.0, >=22, <23 ou >=22 <23. O schema só recusa o texto vazio; a sintaxe quem confere é o devstack validate.",
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "services": {
+              "additionalProperties": false,
+              "description": "Nesta versão, só redis.",
+              "properties": {
+                "redis": {
+                  "additionalProperties": false,
+                  "description": "min é obrigatório na base, no prod e no perfil que não herda; max não pode ser menor que min.",
+                  "properties": {
+                    "max": {
+                      "description": "Inclui tudo que começa por ele. Não pode ser menor que min, nem um número que não tenha sucessor com 9 dígitos.",
+                      "pattern": "^[0-9]{1,9}(\\.[0-9]{1,9}){0,3}$",
+                      "type": "string"
+                    },
+                    "min": {
+                      "pattern": "^[0-9]{1,9}(\\.[0-9]{1,9}){0,3}$",
+                      "type": "string"
+                    },
+                    "start": {
+                      "description": "demand e manual ainda não são suportados.",
+                      "enum": [
+                        "boot"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "min"
+                  ],
+                  "type": "object"
+                }
+              },
+              "type": "object"
+            },
+            "sites": {
+              "additionalProperties": {
+                "additionalProperties": false,
+                "description": "domain, root e template são obrigatórios na base, no prod e no perfil que não herda.",
+                "properties": {
+                  "aliases": {
+                    "items": {
+                      "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*\\.test$",
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "domain": {
+                    "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*\\.test$",
+                    "type": "string"
+                  },
+                  "https": {
+                    "enum": [
+                      "redirect",
+                      "both",
+                      "off"
+                    ],
+                    "type": "string"
+                  },
+                  "root": {
+                    "description": "Pasta relativa ao projeto. O schema só recusa o .. no começo; um .. no meio que saia do projeto também é erro.",
+                    "pattern": "^(\\.|\\.?[^./;{}$\"'\\\\#`\\x00-\\x1f\\x7f-\\x9f][^/;{}$\"'\\\\#`\\x00-\\x1f\\x7f-\\x9f]*|\\.\\.[^/;{}$\"'\\\\#`\\x00-\\x1f\\x7f-\\x9f]+)(/[^;{}$\"'\\\\#`\\x00-\\x1f\\x7f-\\x9f]*)?$",
+                    "type": "string"
+                  },
+                  "template": {
+                    "enum": [
+                      "static"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "domain",
+                  "root",
+                  "template"
+                ],
+                "type": "object"
+              },
+              "type": "object"
+            }
+          },
+          "type": "object"
+        }
+      },
+      "type": "object"
+    },
+    "project": {
+      "additionalProperties": false,
+      "properties": {
+        "devstack": {
+          "description": "Faixa de versão: 8.3, 8.3.x, 8, ^8.3, ~8.3.0, >=22, <23 ou >=22 <23. O schema só recusa o texto vazio; a sintaxe quem confere é o devstack validate.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "id": {
+          "pattern": "^[a-z][a-z0-9-]{0,39}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "runtimes": {
+      "additionalProperties": false,
+      "description": "Nesta versão, só node.",
+      "properties": {
+        "node": {
+          "description": "Faixa de versão: 8.3, 8.3.x, 8, ^8.3, ~8.3.0, >=22, <23 ou >=22 <23. O schema só recusa o texto vazio; a sintaxe quem confere é o devstack validate.",
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "schema": {
+      "const": 1,
+      "type": "integer"
+    },
+    "services": {
+      "additionalProperties": false,
+      "description": "Nesta versão, só redis.",
+      "properties": {
+        "redis": {
+          "additionalProperties": false,
+          "description": "min é obrigatório na base, no prod e no perfil que não herda; max não pode ser menor que min.",
+          "properties": {
+            "max": {
+              "description": "Inclui tudo que começa por ele. Não pode ser menor que min, nem um número que não tenha sucessor com 9 dígitos.",
+              "pattern": "^[0-9]{1,9}(\\.[0-9]{1,9}){0,3}$",
+              "type": "string"
+            },
+            "min": {
+              "pattern": "^[0-9]{1,9}(\\.[0-9]{1,9}){0,3}$",
+              "type": "string"
+            },
+            "start": {
+              "description": "demand e manual ainda não são suportados.",
+              "enum": [
+                "boot"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "min"
+          ],
+          "type": "object"
+        }
+      },
+      "type": "object"
+    },
+    "sites": {
+      "additionalProperties": {
+        "additionalProperties": false,
+        "description": "domain, root e template são obrigatórios na base, no prod e no perfil que não herda.",
+        "properties": {
+          "aliases": {
+            "items": {
+              "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*\\.test$",
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "domain": {
+            "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*\\.test$",
+            "type": "string"
+          },
+          "https": {
+            "enum": [
+              "redirect",
+              "both",
+              "off"
+            ],
+            "type": "string"
+          },
+          "root": {
+            "description": "Pasta relativa ao projeto. O schema só recusa o .. no começo; um .. no meio que saia do projeto também é erro.",
+            "pattern": "^(\\.|\\.?[^./;{}$\"'\\\\#`\\x00-\\x1f\\x7f-\\x9f][^/;{}$\"'\\\\#`\\x00-\\x1f\\x7f-\\x9f]*|\\.\\.[^/;{}$\"'\\\\#`\\x00-\\x1f\\x7f-\\x9f]+)(/[^;{}$\"'\\\\#`\\x00-\\x1f\\x7f-\\x9f]*)?$",
+            "type": "string"
+          },
+          "template": {
+            "enum": [
+              "static"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "domain",
+          "root",
+          "template"
+        ],
+        "type": "object"
+      },
+      "type": "object"
+    }
+  },
+  "required": [
+    "schema",
+    "project"
+  ],
+  "title": "devstack.toml, schema 1",
+  "type": "object"
+}

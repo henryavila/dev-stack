@@ -319,3 +319,20 @@ func FuzzLoad(f *testing.F) {
 		}
 	})
 }
+
+// TestLoadControlChars: o erro de TOML traz o nome da chave, e o caractere de
+// controle dele não chega cru ao terminal.
+func TestLoadControlChars(t *testing.T) {
+	const twice = "\"a\\u001b[2J\" = 1\n\"a\\u001b[2J\" = 2\n"
+	for name, text := range map[string]string{
+		"chave repetida":            head + twice,
+		"repetida antes do schema":  twice + head,
+		"repetida em tabela inline": "schema = 1\nx = {" + strings.ReplaceAll(strings.TrimSpace(twice), "\n", ", ") + "}\n",
+	} {
+		_, got := load(text)
+		if len(got) != 1 || !strings.Contains(got[0].Message, "TOML inválido") ||
+			!strings.Contains(got[0].Message, `\x1b`) || strings.ContainsRune(got[0].Message, '\x1b') {
+			t.Errorf("%s: problemas = %#v", name, got)
+		}
+	}
+}

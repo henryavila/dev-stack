@@ -30,6 +30,9 @@ func baseSections() []string {
 	return []string{"apt", "runtimes", "services", "sites"}
 }
 
+// knownSections são as que o disable aceita.
+func knownSections() []string { return slices.Concat(baseSections(), futureSections()) }
+
 // withProfile confere a forma de todos os perfis e devolve as seções do
 // pedido, já fundidas, para serem validadas uma vez só.
 func (c *checker) withProfile(doc document, name string) sections {
@@ -62,7 +65,7 @@ func (c *checker) withProfile(doc document, name string) sections {
 // profileForm confere o que não depende do perfil pedido: prod com inherit
 // (D05-57) e o disable (D05-56).
 func (c *checker) profileForm(profiles map[string]profileTable) {
-	known := slices.Concat(baseSections(), futureSections())
+	known := knownSections()
 	for _, name := range slices.Sorted(maps.Keys(profiles)) {
 		key, prof := []string{"profiles", name}, profiles[name]
 		if name == prodProfile && prof.Inherit != nil && *prof.Inherit {
