@@ -54,7 +54,7 @@ A primeira plataforma a provar é o WSL, mas o `wsl` não é um sistema à parte
 | Adaptador isolado de providers e de outros adaptadores | `depguard` (regra `adapters`) e `scripts/depguard_test.sh` | existe |
 | Nome de plataforma fora de `platform/` | L-PLAT do `gatelint`, nos passos "gatelint" do gate (um por GOOS); testes com fixture que viola (1), que cumpre (0) e que quebra (2), e desligar cada parte ou exceção derruba o teste | existe (cartão de lints do D06; o valor de `domain.PlatformID` entrou no M1-28, provado por `TestPlatID`) |
 | Caminho absoluto fora de `platform/` | L-ABS do `gatelint`, nos passos "gatelint" do gate; testes como os do L-PLAT | existe (cartão de lints do D06) |
-| Adaptador igual ao real | contrato fake × real (ADR 0012): `linux` no container, partes Windows no runner Windows | nasce no D07, D11 e D14 |
+| Adaptador igual ao real | `TestContratoAreas` e `TestContratoRecusas` comparam o adaptador `linux`, sobre disco e comandos falsos, com a `Platform` do `testkit`. Com o sistema real, a prova é o e2e (ADR 0012): o `linux` no container, as partes Windows no runner Windows | os testes do `linux` existem; o job `e2e-wsl` ainda não rodou com os casos do Windows (ADR 0029) |
 | `macos` não suportado | `TestTudoSemSuporte`, do adaptador, e `TestSemPlataforma`, do `cmd` | existe (M1-31) |
 | WSL detectado sem interop; partes Windows saem 2 sem interop (D05-65) | `TestProbe`, `TestProbeContainer` e `TestSemInterop`, do adaptador `wsl`; `TestPlatformAdapter` e `TestCheckSemInterop`, do `cmd` | existe (M1-31), com o Windows de mentira; o caso real é o `sem_interop` do runner (ADR 0029) |
 

@@ -74,7 +74,13 @@ Os campos de `sites`, `workers` e `vault` acima são os que o escopo já fixa. O
 - **Comando que atualiza os locks** (decidido pelo operador em 2026-12-22, D05-59): `devstack update`. Ele resolve de novo as versões e grava os locks; não aplica nada no host.
 - **Efeito do step** (consequência do D05-44, [ADR 0003](0003-efeitos-executor-so-leitura-e-sandbox.md)): cada item de `steps` declara em `effects` os efeitos além de `read`; sem declaração, o `step run` recusa.
 
-Desta lista, **implementado** no cartão M1-05 (`internal/config`): schema ou chave desconhecidos são erro, com o caminho da chave e a linha, e `project.devstack` é lida como faixa. A biblioteca aceita `ID` no lugar de `id`; o `config` recusa e diz a forma certa. Prova: `TestLoadProblems` e `TestLoadExample`. O resto da lista, menos os perfis (abaixo): **ainda não implementado (D12)**.
+Desta lista, **implementado**:
+- Schema ou chave desconhecidos são erro, com o caminho da chave e a linha. A biblioteca aceita `ID` no lugar de `id`; o `config` recusa e diz a forma certa (`TestLoadProblems`, `TestLoadExample`).
+- `project.devstack` é a faixa. O `app` a confere contra a versão do binário em cada projeto que lê: no `validate`, no `check`, no `project add` e, no `install`, em todos os registrados. Fora da faixa é falha; versão que não é de release é aviso (`TestValidate`).
+- `disable` e `prod` com `inherit = true` ("Perfis de projeto", abaixo).
+- A versão exata do lock em prod ("`devstack.lock` no `config`", abaixo).
+
+**Ainda não implementados:** o `devstack update`, que grava os locks, e o efeito do step: a seção `steps` é recusada.
 
 **Limites e recusas do `config`** (decididos pelo orquestrador na revisão do M1-05, 2026-12-27; **implementado**):
 - **Tamanho:** `devstack.toml` acima de 64 KiB é erro, antes de decodificar. Prova: `TestLoadSizeLimit`.

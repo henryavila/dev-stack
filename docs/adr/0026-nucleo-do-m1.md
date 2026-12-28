@@ -286,7 +286,7 @@ func Install(ctx context.Context, d Deps, emit func(domain.Event))
 A observação que decide é feita uma a uma, e não só no começo, porque aplicar um recurso muda o que o seguinte vê: instalar o pacote do nginx já sobe o serviço.
 
 - **Pasta registrada que não existe mais** sai `warn` e não impede o resto: vale a primeira pasta seguinte do mesmo ID que existe, e o aviso diz qual; sem ela, o projeto é pulado. A dica manda registrar a pasta nova (`TestInstallPastaQueSumiu`, `TestInstallWorktreeQueSumiu`). Pasta sem permissão ou ilegível impede o `install`.
-- **`ErrNoRoot`** vira item `action` (código 1) com a dica `rode sudo -v e repita`. **`domain.ErrNeedsUser`** (falta algo que só a pessoa faz, como aceitar o UAC) também vira `action`, com a dica `faça o que falta e rode devstack install de novo` (`TestSemAceite`).
+- **`ErrNoRoot`** vira item `action` (código 1) com a dica `rode sudo -v e repita`. **`domain.ErrNeedsUser`** (falta algo que só a pessoa faz, como aceitar o UAC) também vira `action`, com a dica `faça o que falta e rode devstack install de novo` (`TestInstallParaNoMeio`, `TestOrigemDoQueEsperou`).
 - **Sem confirmação interativa no M1:** o `install` só faz `create`, `start` e `rewrite`, e nenhum apaga dado. O plano aparece no passo 3.
 
 ### 8. `cmd/devstack`
