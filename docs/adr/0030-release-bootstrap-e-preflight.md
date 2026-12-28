@@ -13,6 +13,12 @@
    - SHA diferente: sai 1, apaga o que baixou, não toca no binário instalado.
    - Todo o corpo fica dentro de `main() { … }; main "$@"`: um download cortado de `curl | bash` não executa metade.
    - URL fixa: `https://github.com/henryavila/dev-stack/releases/latest/download/bootstrap.sh`.
+   - **Implementado (M1-40).** Fora das funções só há atribuições: as três linhas acima e a `base_url` da release, no começo da linha e com o valor entre aspas duplas. O que segue vale no código:
+     - sai 2 antes de mexer na máquina: linha vazia ou fora do formato, sistema que não é Linux em x86_64 ou arm64, argumento, `HOME` que não é caminho absoluto, `DEVSTACK_BINARY` e `DEVSTACK_SHA256` incompletas (uma definida e vazia conta como dada, e nunca cai na release), arquivo local ilegível ou hash fora do formato;
+     - `sudo apt-get` só para o que falta. Root roda o `apt-get` direto. Sem `sudo`, ou com `sudo` sem senha guardada e sem `/dev/tty`, sai 1 com o comando. Sem `curl` e com download pela frente, também;
+     - nenhum programa lê a entrada padrão, que no `curl | bash` é o próprio script;
+     - o `curl` só aceita https, também no redirecionamento; `file://` só serve à cópia dos testes. O temporário `.devstack.*` fica em `~/.local/bin`, sem permissão de execução até o hash conferir, e é apagado em toda saída, inclusive em HUP, INT, PIPE e TERM (não em `SIGKILL`, que deixa o temporário e o binário antigo intacto);
+     - `~/.local/bin` fora do `PATH`: o script diz o que fazer e não muda o `.bashrc`.
 3. **`.devstack/devstack.lock`** é TOML:
 
    ```toml
@@ -43,7 +49,7 @@ Primeiro commit da `m1/d15`, com a linha no índice, linhas nas regras `gate` e 
 
 ## Como é verificado
 
-`scripts/bootstrap_test.sh` e `scripts/preflight-fetch_test.sh`, com `file://` e `curl` real: hash certo, trocado, cache válido sem rede, adulterado, troca de versão, processo morto no meio do download (A9). O job `release-prova` na primeira release.
+`scripts/bootstrap_test.sh` (download, hash, corte em cada linha, sinais, https e o teto de 150 linhas, que o `check-limits` não cobra), `scripts/bootstrap-apt_test.sh` (pacotes, com `sudo` e `apt-get` falsos) e `scripts/preflight-fetch_test.sh`, com `file://` e `curl` real: hash certo, trocado, cache válido sem rede, adulterado, troca de versão, processo morto no meio do download (A9). O job `release-prova` na primeira release.
 
 ## Consequências
 
