@@ -224,6 +224,42 @@ func TestAddProject(t *testing.T) {
 	}
 }
 
+// Uma pasta tem um registro só: o id novo troca o que havia, no mesmo lugar,
+// salvo se ele já é de outro repositório.
+func TestAddProjectTrocaID(t *testing.T) {
+	app := state.Project{ID: "app", Dir: "/src/app", CommonDir: "/src/app/.git"}
+	other := state.Project{ID: "other", Dir: "/src/other", CommonDir: "/src/other/.git"}
+	cases := []struct {
+		name string
+		add  state.Project
+		err  error
+		want state.Project
+	}{
+		{"id_livre", state.Project{ID: "novo", Dir: "/src/app/", CommonDir: "/src/git"}, nil,
+			state.Project{ID: "novo", Dir: "/src/app", CommonDir: "/src/git"}},
+		{"mesmo_id_sem_git", state.Project{ID: "app", Dir: "/src/app"}, nil, app},
+		{"id_de_outra_pasta", state.Project{ID: "other", Dir: "/src/app", CommonDir: "/src/app/.git"}, state.ErrProjectID, app},
+		{"id_da_worktree", state.Project{ID: "other", Dir: "/src/app", CommonDir: "/src/other/.git"}, nil,
+			state.Project{ID: "other", Dir: "/src/app", CommonDir: "/src/other/.git"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			e := newEnv()
+			s := e.open(t)
+			must(t, s.AddProject(app))
+			must(t, s.AddProject(other))
+			if err := s.AddProject(c.add); !errors.Is(err, c.err) {
+				t.Fatalf("AddProject = %v, quero %v", err, c.err)
+			}
+			got, err := e.store().Projects()
+			must(t, err)
+			if want := []state.Project{c.want, other}; !slices.Equal(got, want) {
+				t.Errorf("Projects = %v, quero %v", got, want)
+			}
+		})
+	}
+}
+
 func TestRecusas(t *testing.T) {
 	cases := map[string]func(s *state.Session) error{
 		"id_vazio":       func(s *state.Session) error { return s.AddProject(state.Project{Dir: "/a"}) },

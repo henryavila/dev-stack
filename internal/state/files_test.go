@@ -15,6 +15,14 @@ func originsJSON(rows ...string) string {
 	return `{"schema":1,"origins":[` + strings.Join(rows, ",") + `]}`
 }
 
+func projectsJSON(rows ...string) string {
+	return `{"schema":1,"projects":[` + strings.Join(rows, ",") + `]}`
+}
+
+func projectRow(id, dir string) string {
+	return `{"id":"` + id + `","dir":"` + dir + `","common_dir":""}`
+}
+
 func originRow(kind, id, origin, hash string) string {
 	return `{"kind":"` + kind + `","id":"` + id + `","origin":"` + origin + `","hash":"` + hash + `"}`
 }
@@ -49,6 +57,22 @@ func TestArquivoRuim(t *testing.T) {
 		{"origens_tipo_novo", "origins.json", originsJSON(originRow("outro", "x", "adopted", h))},
 		{"origens_hash_curto", "origins.json", originsJSON(originRow("file", "x", "adopted", "aa"))},
 		{"origens_repetida", "origins.json", originsJSON(originRow("file", "x", "adopted", h), originRow("file", "x", "created", h))},
+		{"projetos_pasta_repetida", "projects.json", projectsJSON(projectRow("a", "/a"), projectRow("b", "/a"))},
+		{"projetos_pasta_repetida_com_barra", "projects.json", projectsJSON(projectRow("a", "/a"), projectRow("b", "/a/"))},
+		{"projetos_lista_repetida", "projects.json", `{"schema":1,"projects":[` + projectRow("a", "/a") + `],"projects":[]}`},
+		{"projetos_caixa", "projects.json", `{"schema":1,"Projects":[]}`},
+		{"origens_lista_repetida", "origins.json", `{"schema":1,"origins":[` + originRow("file", "x", "adopted", h) + `],"origins":[]}`},
+		{"origens_lista_repetida_herda", "origins.json", `{"schema":1,"origins":[` + originRow("file", "x", "created", h) +
+			`],"origins":[{"kind":"file","id":"y","hash":"` + h + `"}]}`},
+		{"origens_origem_repetida", "origins.json", originsJSON(`{"kind":"file","id":"x","origin":"adopted","origin":"created","hash":"` + h + `"}`)},
+		{"origens_origem_caixa", "origins.json", originsJSON(`{"kind":"file","id":"x","origin":"adopted","Origin":"created","hash":"` + h + `"}`)},
+		{"origens_so_caixa", "origins.json", originsJSON(`{"kind":"file","id":"x","ORIGIN":"created","hash":"` + h + `"}`)},
+		{"origens_letra_parecida", "origins.json", originsJSON(`{"kind":"file","id":"x","origin":"adopted","ha\u017fh":"` + h + `"}`)},
+		{"origens_repetida_com_escape", "origins.json", originsJSON(`{"kind":"file","id":"x","origin":"adopted","\u006frigin":"created","hash":"` + h + `"}`)},
+		{"origens_schema_repetido", "origins.json", `{"schema":2,"schema":1,"origins":[]}`},
+		{"journal_lista_repetida", "journal.json", `{"schema":1,"entries":[` + good + `],"entries":[]}`},
+		{"journal_situacao_repetida", "journal.json", journalJSON(good[:len(good)-1] + `,"stage":"done"}`)},
+		{"journal_caixa", "journal.json", journalJSON(good[:len(good)-1] + `,"Stage":"done"}`)},
 		{"journal_cortado", "journal.json", journalJSON(good)[:80]},
 		{"journal_schema_2", "journal.json", `{"schema":2,"entries":[]}`},
 		{"journal_sem_lista", "journal.json", `{"schema":1}`},

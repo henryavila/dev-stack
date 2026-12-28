@@ -2,6 +2,7 @@ package state_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"testing"
@@ -12,8 +13,9 @@ import (
 
 // scenario é um install inteiro. "old", "changed", "started" e "broken" já
 // existiam na máquina; "new" e "half" são criados aqui. begun diz quais
-// create tiveram o Begin gravado, isto é, podem ter sido aplicados.
-func scenario(s *state.Store) (begun map[string]bool, err error) {
+// create tiveram o Begin gravado, isto é, podem ter sido aplicados. Depois de
+// uma falha, heal conserta o disco, e a mesma Session tem de recusar tudo.
+func scenario(s *state.Store, heal func()) (begun map[string]bool, err error) {
 	begun = map[string]bool{}
 	session, err := s.Lock(context.Background(), domain.CommandInstall)
 	if err != nil {
@@ -21,12 +23,43 @@ func scenario(s *state.Store) (begun map[string]bool, err error) {
 	}
 	// O processo que morre solta a trava, e nada mais.
 	defer func() { _ = session.Close() }()
+	if err = install(session, begun); err != nil {
+		heal()
+		for name, call := range writes() {
+			if call(session) == nil {
+				err = errors.Join(err, fmt.Errorf("%w: %s", errAccepted, name))
+			}
+		}
+	}
+	return begun, err
+}
+
+var errAccepted = errors.New("a Session gravou depois de uma falha")
+
+// writes são os métodos que gravam, sobre os recursos do cenário.
+func writes() map[string]func(s *state.Session) error {
+	out := map[string]func(s *state.Session) error{
+		"AddProject": func(s *state.Session) error { return s.AddProject(state.Project{ID: "b", Dir: "/b"}) },
+		"repetido":   func(s *state.Session) error { return s.AddProject(state.Project{ID: "a", Dir: "/a"}) },
+		"Begin":      func(s *state.Session) error { _, err := s.Begin(act(domain.EffectStart, "z")); return err },
+		"Finish":     func(s *state.Session) error { return s.Finish() },
+	}
+	for _, id := range []string{"new", "half", "changed"} {
+		out["Adopt "+id] = func(s *state.Session) error { return s.Adopt(file(id)) }
+	}
+	for id := range 7 {
+		out[fmt.Sprintf("Done %d", id)] = func(s *state.Session) error { return s.Done(id, nil) }
+	}
+	return out
+}
+
+func install(session *state.Session, begun map[string]bool) error {
 	if err := session.AddProject(state.Project{ID: "a", Dir: "/a"}); err != nil {
-		return begun, err
+		return err
 	}
 	for _, id := range []string{"old", "started"} {
 		if err := session.Adopt(file(id)); err != nil {
-			return begun, err
+			return err
 		}
 	}
 	steps := []struct {
@@ -44,16 +77,16 @@ func scenario(s *state.Store) (begun map[string]bool, err error) {
 	for _, st := range steps {
 		n, err := session.Begin(act(st.effect, st.id))
 		if err != nil {
-			return begun, err
+			return err
 		}
 		if st.effect == domain.EffectCreate {
 			begun[st.id] = true
 		}
 		if err := session.Done(n, st.applyErr); err != nil {
-			return begun, err
+			return err
 		}
 	}
-	return begun, session.Finish()
+	return session.Finish()
 }
 
 // checkOrigins confere a propriedade: o que já existia nunca é "criado", e o
@@ -83,7 +116,11 @@ func TestQuedaEmCadaEscrita(t *testing.T) {
 				points = n
 				for m := 1; ; m++ {
 					e := newEnv()
-					begun, err := scenario(e.storeOn(&failFS{FS: e.disk, failAt: n, late: late}))
+					disk := &failFS{FS: e.disk, failAt: n, late: late}
+					begun, err := scenario(e.storeOn(disk), func() { disk.failAt = 0 })
+					if errors.Is(err, errAccepted) {
+						t.Error(err)
+					}
 					passed = err == nil
 					e.free(t)
 					if crashResume(t, e, begun, m, late) {
@@ -121,22 +158,20 @@ func crashResume(t *testing.T, e env, begun map[string]bool, m int, late bool) b
 	return err == nil
 }
 
-// Depois de uma escrita que falhou, a mesma Session tenta de novo e termina.
-func TestRepeteDepoisDaFalha(t *testing.T) {
-	for _, failAt := range []int{3, 4} { // 1 raiz, 2 Begin, 3 origens, 4 journal
-		e := newEnv()
-		disk := &failFS{FS: e.disk, failAt: failAt}
-		s, err := e.storeOn(disk).Lock(context.Background(), domain.CommandInstall)
-		must(t, err)
-		id, err := s.Begin(act(domain.EffectCreate, "x"))
-		must(t, err)
-		if err := s.Done(id, nil); err == nil {
-			t.Fatalf("Done passou com falha na escrita %d", failAt)
-		}
-		disk.failAt = 0
-		must(t, s.Done(id, nil))
-		must(t, s.Finish())
-		must(t, s.Close())
-		wantOrigin(t, e.store(), "x", domain.OriginCreated, true)
+// O Begin que chegou ao disco e devolveu erro: o Adopt do mesmo recurso não
+// pode passar, porque a retomada o trocaria para "criado".
+func TestAdoptDepoisDeBeginQueFalhou(t *testing.T) {
+	e := newEnv()
+	disk := &failFS{FS: e.disk, failAt: 2, late: true} // 1 raiz, 2 Begin
+	s, err := e.storeOn(disk).Lock(context.Background(), domain.CommandInstall)
+	must(t, err)
+	if _, err := s.Begin(act(domain.EffectCreate, "x")); !errors.Is(err, errDisk) {
+		t.Fatalf("Begin = %v, quero a falha do disco", err)
 	}
+	disk.failAt = 0
+	if err := s.Adopt(file("x")); !errors.Is(err, errDisk) {
+		t.Errorf("Adopt = %v, quero recusa que cita a falha", err)
+	}
+	must(t, s.Close())
+	e.free(t)
 }

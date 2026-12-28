@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"unicode/utf8"
 )
 
@@ -13,7 +14,8 @@ const projectsFile = "projects.json"
 // repositório (D05-62).
 var ErrProjectID = errors.New("project.id já registrado em outra pasta")
 
-// Project é um projeto registrado. A identidade é a pasta mais o ID.
+// Project é um projeto registrado. A identidade é a pasta mais o ID, e cada
+// pasta tem um registro só.
 type Project struct {
 	ID        string
 	Dir       string
@@ -53,11 +55,17 @@ func (s *Store) readProjects() ([]Project, error) {
 		return nil, badFile(path, errors.New("falta a lista projects"))
 	}
 	var out []Project
+	seen := map[string]bool{}
 	for _, row := range doc.Projects {
 		p := Project(row)
 		if err := p.validate(); err != nil {
 			return nil, badFile(path, err)
 		}
+		dir := filepath.Clean(p.Dir)
+		if seen[dir] {
+			return nil, badFile(path, fmt.Errorf("pasta repetida: %s", dir))
+		}
+		seen[dir] = true
 		out = append(out, p)
 	}
 	return out, nil
@@ -71,22 +79,22 @@ func (s *Store) writeProjects(all []Project) error {
 	return s.write(projectsFile, projectsDoc{Schema: schemaVersion, Projects: rows})
 }
 
-// admit diz se p é um registro novo. Falso sem erro: já está registrado.
-func admit(all []Project, p Project) (bool, error) {
-	var other *Project
+// register devolve a lista com p. Uma pasta tem um registro só: com id novo,
+// ele troca o que havia, no mesmo lugar. Falso sem erro: nada mudou.
+func register(all []Project, p Project) ([]Project, bool, error) {
+	at := slices.IndexFunc(all, func(old Project) bool { return old.Dir == p.Dir })
+	if at >= 0 && all[at].ID == p.ID {
+		return all, false, nil
+	}
 	for _, old := range all {
-		if old.ID != p.ID {
-			continue
-		}
-		if old.Dir == p.Dir {
-			return false, nil
-		}
-		if p.CommonDir == "" || old.CommonDir != p.CommonDir {
-			other = &old
+		if old.ID == p.ID && (p.CommonDir == "" || old.CommonDir != p.CommonDir) {
+			return nil, false, fmt.Errorf("%w: %s está em %s", ErrProjectID, p.ID, old.Dir)
 		}
 	}
-	if other != nil {
-		return false, fmt.Errorf("%w: %s está em %s", ErrProjectID, p.ID, other.Dir)
+	out := slices.Clone(all)
+	if at < 0 {
+		return append(out, p), true, nil
 	}
-	return true, nil
+	out[at] = p
+	return out, true, nil
 }

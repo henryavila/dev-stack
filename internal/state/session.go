@@ -13,23 +13,42 @@ import (
 )
 
 // Session é a única que escreve no estado, e só existe com a trava. É uma
-// operação do journal. A memória só muda depois que o disco mudou. Não é
-// segura para uso concorrente.
+// operação do journal. Depois de uma escrita que falhou não se sabe o que
+// chegou ao disco: todo método que grava passa a devolver erro, e só o Close
+// funciona; a próxima Session relê os arquivos. Não é segura para uso
+// concorrente.
 type Session struct {
 	store    *Store
 	lease    host.Lease
 	op       int
 	closed   bool
+	failed   error // a primeira escrita que falhou
 	projects []Project
 	journal  []entry
 	origins  origins
 }
 
-func (s *Session) check() error {
+func (s *Session) checkOpen() error {
 	if s.closed {
 		return fmt.Errorf("sessão do estado: %w", fs.ErrClosed)
 	}
 	return nil
+}
+
+// check vem antes de tudo em todo método que grava.
+func (s *Session) check() error {
+	if s.failed != nil {
+		return errors.Join(s.checkOpen(), fmt.Errorf("sessão do estado inutilizada por uma escrita que falhou: %w", s.failed))
+	}
+	return s.checkOpen()
+}
+
+// wrote guarda a falha de uma escrita, que inutiliza a Session.
+func (s *Session) wrote(err error) error {
+	if err != nil {
+		s.failed = err
+	}
+	return err
 }
 
 // resume grava a retomada: as origens antes do journal. Uma queda entre as
@@ -55,7 +74,7 @@ func (s *Session) saveOrigins(all origins) error {
 	if maps.Equal(all, s.origins) {
 		return nil
 	}
-	if err := s.store.writeOrigins(all); err != nil {
+	if err := s.wrote(s.store.writeOrigins(all)); err != nil {
 		return err
 	}
 	s.origins = all
@@ -63,7 +82,7 @@ func (s *Session) saveOrigins(all origins) error {
 }
 
 func (s *Session) saveJournal(journal []entry) error {
-	if err := s.store.writeJournal(journal); err != nil {
+	if err := s.wrote(s.store.writeJournal(journal)); err != nil {
 		return err
 	}
 	s.journal = journal
@@ -78,8 +97,9 @@ func (s *Session) refuseOpen(r domain.Ref) error {
 	return nil
 }
 
-// AddProject registra o projeto. Repetir a mesma pasta não faz nada; o mesmo
-// ID em outra pasta só passa se for worktree do mesmo repositório.
+// AddProject registra o projeto. Repetir a mesma pasta com o mesmo ID não faz
+// nada, e com ID novo troca o registro dela; o mesmo ID em outra pasta só
+// passa se for worktree do mesmo repositório.
 func (s *Session) AddProject(p Project) error {
 	if err := errors.Join(s.check(), p.validate()); err != nil {
 		return err
@@ -88,12 +108,11 @@ func (s *Session) AddProject(p Project) error {
 	if p.CommonDir != "" {
 		p.CommonDir = filepath.Clean(p.CommonDir)
 	}
-	fresh, err := admit(s.projects, p)
-	if err != nil || !fresh {
+	all, changed, err := register(s.projects, p)
+	if err != nil || !changed {
 		return err
 	}
-	all := append(slices.Clone(s.projects), p)
-	if err := s.store.writeProjects(all); err != nil {
+	if err := s.wrote(s.store.writeProjects(all)); err != nil {
 		return err
 	}
 	s.projects = all
@@ -186,7 +205,7 @@ func (s *Session) Finish() error {
 // Close solta a trava. Sem Finish, a operação fica incompleta. Depois dele,
 // todo método devolve erro, também quando soltar falhou.
 func (s *Session) Close() error {
-	if err := s.check(); err != nil {
+	if err := s.checkOpen(); err != nil {
 		return err
 	}
 	s.closed = true
