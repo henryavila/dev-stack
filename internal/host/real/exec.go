@@ -23,6 +23,7 @@ import (
 type Exec struct {
 	env []string
 	run runner // runProc; os testes deste pacote o trocam
+	tty string // ttyPath; os testes deste pacote o trocam
 }
 
 // runner roda cmd e devolve o código de saída. Com hold, só volta quando o
@@ -34,7 +35,7 @@ var _ host.Exec = (*Exec)(nil)
 // NewExec recebe o ambiente base dos processos. O do processo atual nunca é
 // herdado: com env vazio, o filho roda sem variável nenhuma.
 func NewExec(env []string) *Exec {
-	return &Exec{env: slices.Clone(env), run: runProc}
+	return &Exec{env: slices.Clone(env), run: runProc, tty: ttyPath}
 }
 
 // Run roda c e devolve o código de saída em Result.Code; código diferente de
@@ -50,6 +51,9 @@ func (e *Exec) Run(ctx context.Context, c host.Call) (host.Result, error) {
 	}
 	if err := checkProgram(c.Argv, c.Root); err != nil {
 		return host.Result{}, err
+	}
+	if c.TTY && (c.Root || c.Stdin != nil) {
+		return host.Result{}, errors.New("chamada com TTY não leva Root nem Stdin")
 	}
 	if c.Root {
 		return e.runRoot(ctx, c)
@@ -91,6 +95,13 @@ func (e *Exec) start(ctx context.Context, c host.Call, limit time.Duration) (hos
 		cmd.Stdin = bytes.NewReader(c.Stdin)
 	}
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if c.TTY {
+		detach, err := attach(cmd, e.tty)
+		if err != nil {
+			return host.Result{}, err
+		}
+		defer detach()
+	}
 	code, err := e.run(ctx, cmd, limit, c.Root)
 	if err != nil {
 		// Os buffers ficam de fora: um processo que não morreu ainda escreve neles.
@@ -203,6 +214,9 @@ func (r readExec) Observe(ctx context.Context, c host.Call) (host.Result, error)
 	}
 	if c.Limit > limit {
 		return host.Result{}, host.ErrOverLimit
+	}
+	if c.TTY {
+		return host.Result{}, fmt.Errorf("%w: TTY", host.ErrUndeclared)
 	}
 	// escolha do executor: o PATH trocado não muda o programa achado, mas
 	// mudaria os que ele chama (o interpretador de um script, por exemplo).

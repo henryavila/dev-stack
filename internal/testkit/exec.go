@@ -14,7 +14,7 @@ import (
 
 // Step é uma chamada esperada e a resposta dela.
 type Step struct {
-	Call   host.Call // compara Argv, Dir e Root; Limit só tem de ser > 0
+	Call   host.Call // compara Argv, Dir, Root e TTY; Limit só tem de ser > 0
 	Result host.Result
 	Err    error
 }
@@ -72,6 +72,9 @@ func (e *Exec) refusal(ctx context.Context, c host.Call) error {
 	if c.Root && len(c.Env) > 0 {
 		return errors.New("testkit: chamada de root com Env: o sudo descartaria as variáveis")
 	}
+	if c.TTY && (c.Root || c.Stdin != nil) {
+		return errors.New("testkit: chamada com TTY não leva Root nem Stdin")
+	}
 	if len(e.steps) == 0 || !sameCall(e.steps[0].Call, c) {
 		return fmt.Errorf("testkit: chamada fora do roteiro: %q (dir %q, root %v)",
 			strings.Join(c.Argv, " "), c.Dir, c.Root)
@@ -80,7 +83,7 @@ func (e *Exec) refusal(ctx context.Context, c host.Call) error {
 }
 
 func sameCall(want, got host.Call) bool {
-	return slices.Equal(want.Argv, got.Argv) && want.Dir == got.Dir && want.Root == got.Root
+	return slices.Equal(want.Argv, got.Argv) && want.Dir == got.Dir && want.Root == got.Root && want.TTY == got.TTY
 }
 
 // Read devolve a porta de leitura sobre o mesmo roteiro, presa à declaração.
@@ -126,6 +129,9 @@ func (r readExec) check(c host.Call) error {
 	}
 	if c.Limit > limit {
 		return host.ErrOverLimit
+	}
+	if c.TTY {
+		return fmt.Errorf("%w: TTY", host.ErrUndeclared)
 	}
 	if slices.ContainsFunc(c.Env, func(kv string) bool { return strings.HasPrefix(kv, "PATH=") }) {
 		return fmt.Errorf("%w: Env troca o PATH", host.ErrUndeclared)

@@ -14,6 +14,7 @@ type Call struct {
 	Env   []string      // "NOME=valor", por cima do ambiente do construtor; nunca segredo (ADR 0004)
 	Stdin []byte        // nil fecha o stdin
 	Root  bool          // roda por sudo; uma porta de leitura recusa (ADR 0026, item 3)
+	TTY   bool          // o processo herda o terminal e a saída não é capturada; não vai com Stdin nem Root
 }
 
 // Result é o fim de um processo.

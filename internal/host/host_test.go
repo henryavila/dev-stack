@@ -92,6 +92,7 @@ func TestPortasPorFase(t *testing.T) {
 		"Clock":    reflect.TypeFor[host.Clock](),
 		"Data":     reflect.TypeFor[string](),
 		"Home":     reflect.TypeFor[string](),
+		"Prompt":   reflect.TypeFor[host.Prompt](),
 	}; !reflect.DeepEqual(got, want) {
 		t.Errorf("Ports = %v, quer %v", got, want)
 	}
@@ -115,6 +116,7 @@ func TestCallResult(t *testing.T) {
 				"Env":   reflect.TypeFor[[]string](),
 				"Stdin": reflect.TypeFor[[]byte](),
 				"Root":  reflect.TypeFor[bool](),
+				"TTY":   reflect.TypeFor[bool](),
 			},
 		},
 		{
@@ -177,6 +179,7 @@ func TestClockLock(t *testing.T) {
 		{"Clock", reflect.TypeFor[host.Clock](), []string{"Now"}},
 		{"Lock", reflect.TypeFor[host.Lock](), []string{"TryAcquire"}},
 		{"Lease", reflect.TypeFor[host.Lease](), []string{"Release"}},
+		{"Prompt", reflect.TypeFor[host.Prompt](), []string{"Confirm", "Interactive", "Secret"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
