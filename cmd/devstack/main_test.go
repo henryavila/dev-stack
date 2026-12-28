@@ -137,7 +137,9 @@ func TestProvidersRegistrados(t *testing.T) {
 	for _, f := range providers() {
 		got[f.describe().Kind] = true
 	}
-	want := map[domain.ResourceKind]bool{domain.KindPackage: true, domain.KindService: true, domain.KindCA: true, domain.KindSite: true}
+	want := map[domain.ResourceKind]bool{
+		domain.KindPackage: true, domain.KindService: true, domain.KindCA: true, domain.KindSite: true, domain.KindTool: true,
+	}
 	if !maps.Equal(got, want) {
 		t.Errorf("providers() = %v, quer %v", got, want)
 	}
