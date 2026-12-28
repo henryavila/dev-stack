@@ -212,6 +212,42 @@ func TestRecusas(t *testing.T) {
 	}
 }
 
+// O que o Windows não deixa ler sai nulo, nunca vazio: vazio é "não existe".
+func TestLeituraNaoInventa(t *testing.T) {
+	if got, want := function(t, lookScript, "Get-Part"),
+		"([scriptblock]$Do) {\n    try { return & $Do } catch { return $null }"; got != want {
+		t.Errorf("Get-Part = %q", got)
+	}
+	inOrder(t, lookScript, "$ErrorActionPreference = 'Stop'\n", "function Get-Part", "$doc = [ordered]@{\n")
+	_, rest, _ := strings.Cut(lookScript, "$doc = [ordered]@{\n")
+	body, _, closed := strings.Cut(rest, "\n}\n")
+	if !closed {
+		t.Fatal("sem o fim do $doc")
+	}
+	part := regexp.MustCompile(`\A    (\w+) = Get-Part \{ .+ \}\z`)
+	var names []string
+	for i, line := range strings.Split(body, "\n") {
+		found := part.FindStringSubmatch(line)
+		if i == 0 && strings.HasPrefix(line, "    now = [DateTime]::UtcNow.") {
+			continue
+		}
+		if found == nil {
+			t.Errorf("fora do Get-Part: %q", line)
+			continue
+		}
+		names = append(names, found[1])
+	}
+	if got := strings.Join(names, " "); got != "sid sync status setup roots hosts" {
+		t.Errorf("partes = %q", got)
+	}
+	block := function(t, lookScript, "Get-Block")
+	inOrder(t, block, `[IO.FileStream]::new([Environment]::SystemDirectory + '\drivers\etc\hosts', 'Open', 'Read', 'ReadWrite, Delete') }`,
+		"catch [IO.FileNotFoundException] { return '' }\n")
+	if strings.Count(lookScript, "catch") != 2 {
+		t.Error("só o Get-Part e o hosts ausente tratam erro")
+	}
+}
+
 // Nada nativo, nada compilado e nenhum arquivo da pessoa.
 func TestTextoProibido(t *testing.T) {
 	comment := regexp.MustCompile(`(?m)^\s*#.*$`)

@@ -25,7 +25,20 @@ const (
 // conseguir ler, não é.
 func Probe(ro host.ReadFS) bool {
 	text, err := ro.ReadFile(releaseFile)
-	return err == nil && strings.Contains(strings.ToLower(string(text)), "microsoft")
+	return err == nil && strings.Contains(strings.ToLower(string(text)), "microsoft") && !inContainer(ro)
+}
+
+// inContainer diz se é um container sobre o kernel do WSL, que não tem lado
+// Windows. A distro sempre tem a /run/WSL, e a importada de uma imagem traz
+// também o /.dockerenv.
+func inContainer(ro host.ReadFS) bool {
+	exists := func(name string) bool { _, err := ro.Stat(name); return err == nil }
+	if exists("/run/WSL") {
+		return false
+	}
+	text, _ := ro.ReadFile("/run/systemd/container")
+	kind := strings.TrimSpace(string(text))
+	return exists("/run/.containerenv") || exists("/.dockerenv") || (kind != "" && kind != string(domain.PlatformWSL))
 }
 
 // Observations declara a única chamada da porta de leitura: o read.ps1, inteiro.
@@ -54,7 +67,9 @@ func NewRead(linux host.ReadPlatform, p host.ReadPorts) host.ReadPlatform {
 func (r *reader) ID() domain.PlatformID { return domain.PlatformWSL }
 
 // CATrusted pergunta ao Windows também quando o Linux já disse não: sem
-// interop, a resposta é "não sei", e o install para antes de mudar algo.
+// interop, a resposta é "não sei". Isso não segura toda primeira instalação: sem
+// a CA ou o site no disco, o provider responde "não existe" sem chegar aqui, e a
+// parte do Linux é feita antes do erro do Windows. Rodar de novo completa.
 func (r *reader) CATrusted(ctx context.Context, certPEM []byte) (bool, error) {
 	linux, err := r.ReadPlatform.CATrusted(ctx, certPEM)
 	if err != nil {
@@ -139,9 +154,9 @@ func (p *platform) CATrusted(ctx context.Context, certPEM []byte) (bool, error) 
 
 func (p *platform) Hosts(ctx context.Context) ([]string, error) { return p.read.Hosts(ctx) }
 
-// errNotYet sai antes de mexer no Linux: metade aplicada não serve ao navegador.
+// errNotYet só fala do Windows: o provider pode já ter mudado o Linux.
 func errNotYet() error {
-	return errors.New("a parte do Windows ainda não foi implementada (M1-33): nada foi mudado")
+	return errors.New("o Windows ainda não é mudado por esta versão (M1-33)")
 }
 
 func (p *platform) TrustCA(context.Context, []byte) error { return errNotYet() }

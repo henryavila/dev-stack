@@ -149,17 +149,41 @@ func (w windows) task() (task, error) {
 	if text == "" {
 		return task{}, nil
 	}
-	var s struct {
-		Heartbeat time.Time
-		ID, Error string
-		Code      int
-	}
-	if json.Unmarshal([]byte(text), &s) != nil || s.Heartbeat.IsZero() || s.Code < 0 || s.Code > 2 ||
-		!regexp.MustCompile(`\A[a-z0-9-]{0,64}\z`).MatchString(s.ID) ||
-		utf8.RuneCountInString(s.Error) > maxReason || strings.ContainsFunc(s.Error, unsafe) {
+	var (
+		beat       time.Time
+		id, reason string
+		code       int
+	)
+	if !decodeExact(text, map[string]any{"heartbeat": &beat, "id": &id, "code": &code, "error": &reason}) ||
+		beat.IsZero() || code < 0 || code > 2 || !regexp.MustCompile(`\A[a-z0-9-]{0,64}\z`).MatchString(id) ||
+		utf8.RuneCountInString(reason) > maxReason || strings.ContainsFunc(reason, unsafe) {
 		return task{}, bad
 	}
-	return task{alive: w.now.Sub(s.Heartbeat).Abs() <= maxSilence, id: s.ID, code: s.Code, reason: s.Error}, nil
+	return task{alive: w.now.Sub(beat).Abs() <= maxSilence, id: id, code: code, reason: reason}, nil
+}
+
+// decodeExact lê um objeto JSON que tem de ter cada chave de into uma vez só,
+// nessa caixa, e nenhuma outra. O Unmarshal aceitaria a que falta, a nula e a
+// repetida, e um code assim viraria 0, "aplicado".
+func decodeExact(text string, into map[string]any) bool {
+	dec := json.NewDecoder(strings.NewReader(text))
+	if open, err := dec.Token(); err != nil || open != json.Delim('{') {
+		return false
+	}
+	seen := map[string]bool{}
+	for dec.More() {
+		token, err := dec.Token()
+		key, _ := token.(string)
+		var raw json.RawMessage
+		if err != nil || seen[key] || dec.Decode(&raw) != nil || string(raw) == "null" ||
+			json.Unmarshal(raw, into[key]) != nil {
+			return false
+		}
+		seen[key] = true
+	}
+	_, errClose := dec.Token()
+	_, errEnd := dec.Token()
+	return errClose == nil && errors.Is(errEnd, io.EOF) && len(seen) == len(into)
 }
 
 // unsafe é o caractere de controle, de direção ou de quebra, que mexeria no

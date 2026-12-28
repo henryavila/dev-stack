@@ -80,11 +80,19 @@ func (a runApplier) Apply(ctx context.Context, _ domain.Action) error {
 	return err
 }
 
+// platformApplier muda o host só pela Platform, como os providers.
+type platformApplier struct{ rw host.Ports }
+
+func (a platformApplier) Apply(ctx context.Context, _ domain.Action) error {
+	return a.rw.Platform.RefreshPackages(ctx)
+}
+
 // windowsHost é um WSL de mentira: um disco do testkit com a montagem do Windows
 // numa pasta de verdade, em que o powershell.exe é um script do teste.
 type windowsHost struct {
 	disk      *testkit.FS
 	root      string
+	adapter   *adapter
 	observers map[domain.ResourceKind]provider.Observer
 	appliers  map[domain.ResourceKind]provider.Applier
 }
@@ -119,6 +127,7 @@ func newWindowsHost(t *testing.T, script string) windowsHost {
 	}}
 	run := real.NewExec([]string{"PATH=" + decoy + ":" + os.Getenv("PATH"), "SEGREDO=1"})
 	ad := platformAdapter(h.disk.ReadOnly(), string(domain.PlatformLinux))
+	h.adapter = ad
 	h.observers = observers(fs, host.ReadPorts{FS: h.disk.ReadOnly()}, run, ad)
 	h.appliers = appliers(fs, host.Ports{FS: h.disk, Exec: run}, ad)
 	return h
@@ -188,6 +197,68 @@ func TestWindowsErroUmaVez(t *testing.T) {
 	}
 	if got := h.calls(t); len(got) != 1 {
 		t.Errorf("chamadas %q", got)
+	}
+}
+
+// O comando que a Platform roda também faz esquecer o que se leu. O roteiro vazio
+// recusa o apt: nenhum processo roda.
+func TestWindowsEsquecePelaPlatform(t *testing.T) {
+	ctx := context.Background()
+	h := newWindowsHost(t, answering)
+	see := func(want string) {
+		t.Helper()
+		st, err := h.observers[domain.KindSite].Observe(ctx, domain.Resource{})
+		if err != nil || st.Spec["names"] != want {
+			t.Errorf("%q, %v; quer %q", st.Spec["names"], err, want)
+		}
+	}
+	h.names(t, "a.test")
+	see("a.test")
+	h.names(t, "a.test", "b.test")
+	see("a.test")
+	fs := []factory{{
+		describe:   func() provider.Descriptor { return provider.Descriptor{Kind: domain.KindPackage} },
+		newApplier: func(rw host.Ports) provider.Applier { return platformApplier{rw} },
+	}}
+	rw := host.Ports{FS: h.disk, Exec: testkit.NewExec(nil)}
+	if err := appliers(fs, rw, h.adapter)[domain.KindPackage].Apply(ctx, domain.Action{}); err == nil {
+		t.Error("o roteiro vazio respondeu")
+	}
+	see("a.test b.test")
+}
+
+// O erro do próprio Run fica guardado, ainda que o programa passe a responder,
+// até uma ação.
+func TestWindowsErroDoRunFicaGuardado(t *testing.T) {
+	const limit = 200 * time.Millisecond
+	for name, script := range map[string]string{
+		"limite":   "#!/bin/sh\nwhile :; do :; done\n",
+		"nao_roda": "#!/nao/existe\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			bin := filepath.Join(t.TempDir(), "x")
+			w := newWindowsExec([]domain.Observation{{Program: "x", Limit: time.Minute}})
+			put := func(text string) {
+				if err := errors.Join(os.WriteFile(bin+".novo", []byte(text), 0o755), os.Rename(bin+".novo", bin)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			call := host.Call{Argv: []string{bin}, Limit: limit}
+			put(script)
+			_, first := w.Observe(context.Background(), call)
+			if first == nil || (name == "limite") != errors.Is(first, host.ErrLimit) {
+				t.Fatalf("primeira: %v", first)
+			}
+			put("#!/bin/sh\n")
+			call.Limit = time.Minute
+			if _, err := w.Observe(context.Background(), call); !errors.Is(err, first) {
+				t.Errorf("segunda: %v, quer %v", err, first)
+			}
+			w.forget()
+			if _, err := w.Observe(context.Background(), call); err != nil {
+				t.Errorf("depois da ação: %v", err)
+			}
+		})
 	}
 }
 

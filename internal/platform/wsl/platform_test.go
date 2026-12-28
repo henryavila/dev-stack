@@ -31,6 +31,38 @@ func TestProbe(t *testing.T) {
 	}
 }
 
+// O container herda o kernel da Microsoft e não tem lado Windows.
+func TestProbeContainer(t *testing.T) {
+	for name, c := range map[string]struct {
+		dirs  []string
+		files map[string]string
+		want  bool
+	}{
+		"distro":                     {[]string{"/run/WSL"}, map[string]string{"/run/systemd/container": "wsl\n"}, true},
+		"distro_importada_de_imagem": {[]string{"/run/WSL"}, map[string]string{"/.dockerenv": ""}, true},
+		"distro_com_todos_os_sinais": {[]string{"/run/WSL"}, map[string]string{"/.dockerenv": "", "/run/.containerenv": "", "/run/systemd/container": "outro\n"}, true},
+		"sem_sinal":                  {nil, nil, true},
+		"systemd_diz_wsl":            {nil, map[string]string{"/run/systemd/container": "wsl\n"}, true},
+		"systemd_vazio":              {nil, map[string]string{"/run/systemd/container": "\n"}, true},
+		"containerenv":               {nil, map[string]string{"/run/.containerenv": ""}, false},
+		"dockerenv":                  {nil, map[string]string{"/.dockerenv": ""}, false},
+		"systemd_diz_outro":          {nil, map[string]string{"/run/systemd/container": "outro\n"}, false},
+		"containerenv_e_systemd_wsl": {nil, map[string]string{"/run/.containerenv": "", "/run/systemd/container": "wsl\n"}, false},
+	} {
+		b := newBox(t)
+		b.write("/proc/sys/kernel/osrelease", "6.18.58.1-microsoft-standard-WSL2\n")
+		for _, dir := range c.dirs {
+			checkErr(t, b.disk.MkdirAll(dir, 0o755))
+		}
+		for file, text := range c.files {
+			b.write(file, text)
+		}
+		if got := Probe(b.disk); got != c.want {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
+}
+
 // both roda o caso na porta de leitura e na completa: as duas observam igual.
 func both(t *testing.T, b *windowsBox, do func(t *testing.T, p host.ReadPlatform)) {
 	t.Helper()
@@ -242,7 +274,7 @@ func TestEscritaAindaNao(t *testing.T) {
 	for name, err := range map[string]error{
 		"TrustCA": p.TrustCA(ctx, ca), "UntrustCA": p.UntrustCA(ctx, ca), "EditHosts": p.EditHosts(ctx, []string{"a.test"}, nil),
 	} {
-		if err == nil || !strings.Contains(err.Error(), "M1-33") {
+		if err == nil || err.Error() != "o Windows ainda não é mudado por esta versão (M1-33)" {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
