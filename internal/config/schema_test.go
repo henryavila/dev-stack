@@ -39,7 +39,8 @@ func words() map[string]keywords {
 	return map[string]keywords{
 		"": {"description": "O .devstack/devstack.toml. Só o devstack validate confere: o limite de 64 KiB; " +
 			"e o que um perfil escreve, conferido quando o perfil é pedido (--profile)."},
-		"schema":           {"const": schemaVersion},
+		"schema": {"const": schemaVersion,
+			"description": "Inteiro. 1.0 é recusado, embora o JSON Schema o leia como 1."},
 		"project.id":       {"pattern": idPattern},
 		"project.devstack": span,
 		"apt[]":            {"pattern": aptPattern},

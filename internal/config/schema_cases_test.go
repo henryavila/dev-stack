@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"math"
 	"os"
 	"reflect"
 	"regexp"
@@ -98,7 +99,10 @@ func checkType(want string, doc any) error {
 	case "boolean":
 		_, ok = doc.(bool)
 	case "integer":
+		// Como no JSON Schema, o número sem parte fracionária é inteiro.
+		f, float := doc.(float64)
 		_, ok = doc.(int64)
+		ok = ok || float && f == math.Trunc(f)
 	}
 	if !ok {
 		return fmt.Errorf("quer %s, veio %T", want, doc)
@@ -247,6 +251,21 @@ func TestSchemaAndLoadRefuse(t *testing.T) {
 
 // TestSchemaCrossRules: o que o schema não alcança o Load recusa, e a
 // descrição do lugar diz.
+// Para o JSON Schema 1.0 é o inteiro 1; o devstack o recusa, e a descrição
+// avisa.
+func TestSchemaFloatVersion(t *testing.T) {
+	schema := published(t)
+	bySchema, byLoad := judge(t, schema, strings.Replace(minimal, "schema = 1", "schema = 1.0", 1))
+	if bySchema != nil || byLoad == nil {
+		t.Errorf("schema = %v, Load = %v; quero só o Load recusando", bySchema, byLoad)
+	}
+	props, _ := schema["properties"].(keywords)
+	word, _ := props["schema"].(keywords)
+	if text, _ := word["description"].(string); !strings.Contains(text, "1.0 é recusado") {
+		t.Errorf("descrição de schema = %q", text)
+	}
+}
+
 func TestSchemaCrossRules(t *testing.T) {
 	schema := published(t)
 	redis := minimal + "[services.redis]\nmin = \"8\"\n"

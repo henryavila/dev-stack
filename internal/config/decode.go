@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"errors"
 	"reflect"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/pelletier/go-toml/v2"
@@ -131,7 +133,7 @@ func (c *checker) manyUnknown() ([]place, bool) {
 func (c *checker) decodeError(err error, typed bool) {
 	var de *toml.DecodeError
 	if !errors.As(err, &de) {
-		c.addAt(0, nil, "TOML inválido: %s", shown(err))
+		c.addAt(0, nil, "TOML inválido: %s", escaped(err.Error()))
 		return
 	}
 	at := c.place(de)
@@ -140,7 +142,7 @@ func (c *checker) decodeError(err error, typed bool) {
 		if dup, ok := c.idx.dups[position{line, col}]; ok {
 			at = dup
 		}
-		c.addAt(at.line, at.path, "TOML inválido: %s", shown(strings.TrimPrefix(de.Error(), "toml: ")))
+		c.addAt(at.line, at.path, "TOML inválido: %s", escaped(strings.TrimPrefix(de.Error(), "toml: ")))
 		return
 	}
 	for _, v := range c.idx.values {
@@ -156,6 +158,11 @@ func (c *checker) decodeError(err error, typed bool) {
 		t, ok = typeAt(at.path)
 	}
 	c.addAt(at.line, at.path, "tipo errado: a chave pede %s", typeName(t))
+}
+
+// escaped tira o controle e a inversão de texto crus do motivo do erro.
+func escaped(s string) string {
+	return regexp.MustCompile(`[\p{Cc}\x{061C}\x{200E}\x{200F}\x{202A}-\x{202E}\x{2066}-\x{2069}]`).ReplaceAllStringFunc(s, func(m string) string { return strings.Trim(strconv.QuoteRune([]rune(m)[0]), "'") })
 }
 
 // mismatch devolve a chave que v põe no tipo errado: a dele, ou a tabela que

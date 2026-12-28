@@ -45,7 +45,11 @@ func (c *checker) withProfile(doc document, name string) sections {
 	if !ok {
 		have := "não há nenhum"
 		if len(doc.Profiles) > 0 {
-			have = "existem: " + strings.Join(slices.Sorted(maps.Keys(doc.Profiles)), ", ")
+			names := slices.Sorted(maps.Keys(doc.Profiles))
+			for i := range names {
+				names[i] = keyName(names[i : i+1]) // entre aspas e escapado, se preciso
+			}
+			have = "existem: " + strings.Join(names, ", ")
 		}
 		c.add([]string{"profiles", name}, "o perfil de projeto %q não existe; %s", name, have)
 		return doc.sections
