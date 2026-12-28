@@ -3,6 +3,7 @@ package pkg_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/henryavila/dev-stack/internal/domain"
@@ -58,5 +59,23 @@ func TestPacoteErro(t *testing.T) {
 	}
 	if st, err := p.Package(ctx, "acl"); err != nil || st.Installed {
 		t.Errorf("efeito recusado instalou: %+v %v", st, err)
+	}
+}
+
+// O package não tem atributo: pedido com um é erro, sem instalar.
+func TestPacoteComAtributo(t *testing.T) {
+	ctx, p := context.Background(), testkit.NewPlatform(domain.PlatformLinux)
+	want := acl()
+	want.Spec = map[string]string{"version": "1"}
+	_, err := pkg.NewObserver(host.ReadPorts{Platform: p.ReadOnly()}).Observe(ctx, want)
+	if err == nil || !strings.Contains(err.Error(), "version") {
+		t.Errorf("Observe: %v", err)
+	}
+	err = pkg.NewApplier(host.Ports{Platform: p}).Apply(ctx, domain.Action{Effect: domain.EffectCreate, Resource: want})
+	if err == nil || !strings.Contains(err.Error(), "version") {
+		t.Errorf("create: %v", err)
+	}
+	if st, err := p.Package(ctx, "acl"); err != nil || st.Installed {
+		t.Errorf("o pedido recusado instalou: %+v %v", st, err)
 	}
 }

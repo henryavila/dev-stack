@@ -170,3 +170,55 @@ func TestServicoErro(t *testing.T) {
 		t.Error("efeito desconhecido sem erro")
 	}
 }
+
+// with é o pedido de redis com um atributo a mais.
+func with(r domain.Resource, key, value string) domain.Resource {
+	r.Spec[key] = value
+	return r
+}
+
+// A versão exata vale como a faixa: o pedido volta quando ela bate.
+func TestServicoVersaoExata(t *testing.T) {
+	exact := func(v string) domain.Resource { return with(redis("", ""), "version", v) }
+	for asked, seen := range map[string]string{"8.0.5": "8.0.5", "8.0.4": "8.0.5"} {
+		st, err := observe(installed(t, true), exact(asked))
+		if err != nil || !maps.Equal(st.Spec, exact(seen).Spec) {
+			t.Errorf("pedida %s: %+v, %v", asked, st, err)
+		}
+	}
+	p := testkit.NewPlatform(domain.PlatformLinux)
+	if err := apply(p, domain.EffectCreate, exact("8.0.4")); err == nil || !strings.Contains(err.Error(), "=8.0.4") {
+		t.Errorf("create de outra versão: %v", err)
+	}
+	if err := apply(p, domain.EffectCreate, exact("8.0.5")); err != nil {
+		t.Errorf("create da versão exata: %v", err)
+	}
+}
+
+// O que o provider não sabe conferir é erro, antes de tocar na plataforma.
+func TestServicoPedidoDesconhecido(t *testing.T) {
+	for key, value := range map[string]string{"porta": "1", domain.SpecRun: "stopped", "version": "x"} {
+		p, want := installed(t, false), with(redis("8", "9"), key, value)
+		if _, err := observe(p, want); err == nil || !strings.Contains(err.Error(), key) {
+			t.Errorf("Observe com %s=%s: %v", key, value, err)
+		}
+		for _, e := range []domain.Effect{domain.EffectCreate, domain.EffectStart, domain.EffectDestructive} {
+			if err := apply(p, e, want); err == nil || !strings.Contains(err.Error(), key) {
+				t.Errorf("%s com %s=%s: %v", e, key, value, err)
+			}
+		}
+		if st, _ := p.Service(context.Background(), "redis"); st.Active {
+			t.Errorf("%s=%s: o pedido recusado subiu o serviço", key, value)
+		}
+	}
+}
+
+// O Observe não muda o pedido que recebeu.
+func TestServicoObserveNaoMudaOPedido(t *testing.T) {
+	for _, want := range []domain.Resource{redis("9", ""), redis("8", "9")} {
+		before := maps.Clone(want.Spec)
+		if _, err := observe(installed(t, false), want); err != nil || !maps.Equal(want.Spec, before) {
+			t.Errorf("pedido = %v, era %v (%v)", want.Spec, before, err)
+		}
+	}
+}

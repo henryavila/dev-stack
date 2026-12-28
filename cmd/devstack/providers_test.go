@@ -12,7 +12,9 @@ import (
 	"github.com/henryavila/dev-stack/internal/domain"
 	"github.com/henryavila/dev-stack/internal/host"
 	"github.com/henryavila/dev-stack/internal/host/real"
+	"github.com/henryavila/dev-stack/internal/plan"
 	"github.com/henryavila/dev-stack/internal/provider"
+	"github.com/henryavila/dev-stack/internal/provider/service"
 	"github.com/henryavila/dev-stack/internal/testkit"
 )
 
@@ -150,5 +152,26 @@ func TestAdaptador(t *testing.T) {
 	}
 	if _, err := adapterExec.Observe(ctx, host.Call{Argv: []string{"ls"}, Limit: time.Second}); !errors.Is(err, host.ErrUndeclared) {
 		t.Errorf("o adaptador rodou o que não declara: %v", err)
+	}
+}
+
+// halfUp é um serviço instalado com um dos dois: habilitado ou de pé.
+type halfUp struct {
+	host.ReadPlatform
+	enabled, active bool
+}
+
+func (h halfUp) Service(context.Context, string) (host.ServiceState, error) {
+	return host.ServiceState{Installed: true, Enabled: h.enabled, Active: h.active, Version: "8.0.5"}, nil
+}
+
+// Ativo sem estar habilitado, ou o contrário, o plano manda subir.
+func TestServicoPelaMetadeViraStart(t *testing.T) {
+	want := samples()[domain.KindService].Sample
+	for name, h := range map[string]halfUp{"só de pé": {active: true}, "só habilitado": {enabled: true}} {
+		got, err := service.NewObserver(host.ReadPorts{Platform: h}).Observe(context.Background(), want)
+		if a, needed := plan.For(want, got); err != nil || !needed || a.Effect != domain.EffectStart {
+			t.Errorf("%s: %+v %v %v", name, a, needed, err)
+		}
 	}
 }
