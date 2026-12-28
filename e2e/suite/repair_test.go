@@ -99,12 +99,15 @@ func caseNginxRefuses(t *testing.T, env suiteEnv) {
 // caseReloadRefused prende a 127.0.0.1:443 num site da pessoa: no reload, o nginx
 // que está no ar não consegue abrir a 0.0.0.0:443 do devstack, e o systemctl diz
 // que deu certo. O install tem de falhar, também na segunda vez, e passar depois
-// do restart que ele pede. A máquina fica com a fixture instalada.
+// do restart que ele pede. O caso só pede o site no ar depois de tirar o da
+// pessoa: enquanto ele está lá, o nginx lhe entrega todo pedido ao 127.0.0.1:443,
+// também o do nome do devstack. A máquina fica com a fixture instalada.
 func caseReloadRefused(t *testing.T, env suiteEnv) {
 	t.Helper()
 	ready(t, env)
 	const personal, pair = "/etc/nginx/conf.d/e2e-preso.conf", "/etc/nginx/e2e-preso"
-	sudoLater(t, "sh", "-c", "rm -f "+personal+" "+pair+".crt "+pair+".key && systemctl restart nginx")
+	const drop = "rm -f " + personal + " " + pair + ".crt " + pair + ".key && systemctl restart nginx"
+	sudoLater(t, "sh", "-c", drop)
 	sudo(t, "cp", siteCert, pair+".crt")
 	sudo(t, "cp", siteKey, pair+".key")
 	sudo(t, "rm", siteConf)
@@ -120,8 +123,9 @@ func caseReloadRefused(t *testing.T, env suiteEnv) {
 	}
 	sudo(t, "systemctl", "restart", "nginx")
 	mustInstall(t, env, "depois do restart")
-	checkSiteUp(t)
 	mustSettled(t, env)
+	sudo(t, "sh", "-c", drop)
+	checkSiteUp(t)
 }
 
 // caseHomeShut fecha a pasta pessoal como a pessoa faria. O chmod corta a
