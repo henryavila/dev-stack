@@ -15,7 +15,7 @@ import (
 func hostPrograms() []string {
 	return []string{
 		"sudo", "apt-get", "apt-cache", "dpkg", "dpkg-query", "systemctl", "update-ca-certificates",
-		"timeout", "env", "ss", "install", "nginx", "setfacl",
+		"timeout", "env", "ss", "install", "nginx", "setfacl", "mise", "curl",
 	}
 }
 
