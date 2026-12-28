@@ -6,9 +6,11 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"runtime"
 	"syscall"
 
 	"github.com/henryavila/dev-stack/internal/domain"
+	"github.com/henryavila/dev-stack/internal/host/real"
 	"github.com/henryavila/dev-stack/internal/ui/cli"
 )
 
@@ -21,11 +23,14 @@ func main() {
 }
 
 func run(args []string, getenv func(string) string, stdout, stderr io.Writer) domain.ExitCode {
-	return runWith(providers(), args, getenv, stdout, stderr)
+	ad := platformAdapter(real.NewFS().ReadOnly(), runtime.GOOS)
+	return runWith(providers(), ad, args, getenv, stdout, stderr)
 }
 
-// runWith recebe o registro de providers: os testes passam os deles.
-func runWith(fs []factory, args []string, getenv func(string) string, stdout, stderr io.Writer) (code domain.ExitCode) {
+// runWith recebe o registro de providers e o adaptador: os testes passam os deles.
+func runWith(
+	fs []factory, ad *adapter, args []string, getenv func(string) string, stdout, stderr io.Writer,
+) (code domain.ExitCode) {
 	defer func() {
 		if r := recover(); r != nil {
 			_, _ = fmt.Fprintf(stderr, "devstack: erro inesperado: %v\n", r)
@@ -49,7 +54,11 @@ func runWith(fs []factory, args []string, getenv func(string) string, stdout, st
 		usage(stderr)
 		return domain.ExitIncomplete
 	}
-	if err := prepare(c, fs, &inv, readEnvironment(getenv)); err != nil {
+	if c.adapter && ad == nil {
+		// Antes do prepare: nem o HOME nem a pasta do projeto contam.
+		c.run, c.ports = unsupported(c.name), false
+	}
+	if err := prepare(c, fs, ad, &inv, readEnvironment(getenv)); err != nil {
 		_, _ = fmt.Fprintf(stderr, "devstack: %s\n", escape(err.Error()))
 		return domain.ExitIncomplete
 	}

@@ -56,6 +56,8 @@ type SiteFiles struct{ Conf, CertPEM, KeyPEM []byte }
 
 `linux.New(p host.Ports) host.Platform`, `linux.NewRead(p host.ReadPorts) host.ReadPlatform`, `linux.Observations() []domain.Observation` e `linux.Probe(ro host.ReadFS, goos string) bool`. O `cmd` monta o `ReadExec` do adaptador com a declaração dele, separado do de cada provider: quem observa por meio da plataforma não ganha os comandos dela.
 
+**Implementado (M1-LIGA):** o `cmd` escolhe o adaptador pelo `linux.Probe`, com `runtime.GOOS` (`TestPlatformAdapter`), e `check` e `install` rodam sobre ele (`TestBinarioPlataforma`, com programas de mentira). Enquanto o adaptador `wsl` não existe, o `linux` atende também o WSL. O devstack que os testes abrem tem um `PATH` de uma pasta só, e dos programas da máquina alcança só o que o teste liga ali por nome: `git` sempre, `mv` e `sleep` onde o teste precisa (`TestBinarioIsoladoDaMaquina`). O teste que esquece o sandbox para em armadilhas, que vêm na frente do `PATH` do processo de teste, e a suíte falha (`TestSuiteAtrasDasArmadilhas`, `TestSuiteComArmadilhaTocada`).
+
 | Área | Como observa | Como aplica |
 |---|---|---|
 | Pacote | `dpkg-query -W -f=${db:Status-Status} ${Version}\n -- <nome>`, com o `\n` que separa as arquiteturas do mesmo pacote; código 1 é "não instalado", e o que ficou pela metade também não conta | `apt-get update --error-on=any` uma vez por execução, em que a falha de rede passageira também é erro e não gasta a vez; `apt-cache policy -- <nome>`, que tem de mostrar uma candidata no nome exato, porque o `install` lê `nginx+` como o nginx e `libc6.dev` como expressão regular; e `apt-get install -y --no-install-recommends -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold -- <nome>`, como root, com `DEBIAN_FRONTEND=noninteractive` por `env` no argv de root; limite de 10 min |
@@ -89,11 +91,12 @@ type SiteFiles struct{ Conf, CertPEM, KeyPEM []byte }
 | Provider | ID | `Spec` observado | Aplica | Remoção |
 |---|---|---|---|---|
 | `package` | nome apt | vazio | `create` instala | não remove (`RemovalNever`): pacote pode ser de outro (ADR 0008) |
-| `service` | `redis`, `nginx` | `min`, `below` ou `version`; `run` | `create` recusa a candidata fora da faixa, sem instalar; senão instala e sobe; `start` habilita e sobe; `rewrite` é erro "a versão instalada (X) está fora da faixa; o devstack não migra versão" | testada: para e desabilita |
+| `service` | `redis`, `nginx` | `min`, `below` ou `version`; `run` | `create` atualiza as listas, recusa a candidata que falta ou está fora da faixa, sem instalar, e senão instala e sobe; `start` habilita e sobe; `rewrite` é erro "a versão instalada (X) está fora da faixa; o devstack não migra versão" | testada: para e desabilita |
 | `ca` | `local` | vazio | `create` gera e confia | testada: tira a confiança e apaga |
 | `site` | domínio | os atributos do pedido | `create` e `rewrite` gravam | testada: tira o `.conf`, o certificado e o nome do hosts |
 | `tool` | `node` | `min`, `below` ou `version` | mise | não remove |
 
+- **Candidata do `service`:** sem o serviço instalado, o `create` sempre chama `RefreshPackages` e lê a candidata de novo: a vazia pode ser só lista por baixar, e a velha não é a que o apt instalaria. Vazia outra vez é erro, "o repositório do sistema não tem o pacote deste serviço". O `Observe` não atualiza nada, e candidata vazia nele não é erro (`TestServicoListasNovas`, `TestServicoListasVazias`).
 - **CA:** ECDSA P-256, 10 anos, `CN=devstack local CA`, `MaxPathLen` 0, só `keyCertSign` e `cRLSign`, e **restrição de nome a `.test`** (`PermittedDNSDomains`, crítica): se a chave vazar, ela não assina um domínio real. Fica em `Data/ca/`: `ca.crt` 0644 e `ca.key` 0600, a pasta 0700. Existe só se os dois arquivos existem, são um par e o host confia; vencimento em menos de 90 dias é "não existe". A restrição foi medida: o OpenSSL aceita `a.test` e recusa `exemplo.com` assinado pela mesma CA.
 - **Certificado do site:** ECDSA P-256, 397 dias, `serverAuth`, com o domínio e os aliases em SAN. Renova (o `Observe` devolve `cert = "vencendo"`, que leva a `rewrite`) com menos de 30 dias, SAN diferente ou assinado por outra CA.
 - **`site` compara o `.conf` inteiro** com o que ele geraria. Igual: devolve os atributos do pedido. Diferente: devolve `conf = "diferente"` e não os atributos, o que leva a `rewrite`.
@@ -112,7 +115,7 @@ Primeiro commit da `m1/d13`: este ADR, a linha no índice, e as regras `provider
 
 **O que fica para o M3, sem consumidor no M1:** o lock do host com a versão de cada serviço (só há uma versão por serviço no repositório da distro) e a espera e o token da trava (`ensure`).
 
-**Plataforma não suportada:** `ErrUnsupportedPlatform` vira item `unverified`, "plataforma não suportada", e o comando sai 2 antes de qualquer efeito (D05-87).
+**Plataforma não suportada:** `ErrUnsupportedPlatform` vira item `unverified`, "plataforma não suportada", e o comando sai 2 antes de qualquer efeito (D05-87). Vale para `check` e `install`, com um item só, que leva o nome do comando, antes da trava, do `HOME`, da pasta dos dados e de ler o projeto, também quando nenhum tipo pedido usa a plataforma; só o erro de uso da linha de comando vem antes. `validate` e `project` não precisam do adaptador (`TestSemPlataforma`, `TestSemPlataformaVemAntes`).
 
 ## Como é verificado
 

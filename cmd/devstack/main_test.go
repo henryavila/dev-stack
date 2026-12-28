@@ -131,11 +131,11 @@ func TestRunPanico(t *testing.T) {
 	}
 }
 
-// Os providers do registro, e quais precisam do adaptador de plataforma.
+// Os providers do registro.
 func TestProvidersRegistrados(t *testing.T) {
 	got := map[domain.ResourceKind]bool{}
 	for _, f := range providers() {
-		got[f.describe().Kind] = f.platform
+		got[f.describe().Kind] = true
 	}
 	want := map[domain.ResourceKind]bool{domain.KindPackage: true, domain.KindService: true}
 	if !maps.Equal(got, want) {
