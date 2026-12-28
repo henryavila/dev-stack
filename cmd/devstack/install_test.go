@@ -148,6 +148,7 @@ func TestInstallSinal(t *testing.T) {
 	s := newSandbox(t)
 	s.register(t, "p", needsTOML)
 	pidFile := filepath.Join(s.root, "apply.pid")
+	s.link(t, "mv", "sleep")
 	dir := s.machine(t, "trap '' TERM\n: > \"$1\"\necho $$ > "+pidFile+".tmp\nmv "+pidFile+".tmp "+pidFile+"\nexec sleep 60\n")
 	cmd, out, errb := s.helper(dir, "install", "--json")
 	if err := cmd.Start(); err != nil {

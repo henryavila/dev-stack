@@ -50,10 +50,12 @@ var binary = func() func(*built) built {
 	}
 }()
 
-// sandbox é um HOME de mentira: o binário não vê nada do host além do PATH.
+// sandbox é um HOME de mentira com um PATH de uma pasta só, a bin: o devstack
+// que o teste abre não alcança nenhum programa da máquina, salvo os ligados
+// ali por nome.
 type sandbox struct {
-	root, home, state string
-	env               []string
+	root, home, state, bin string
+	env                    []string
 }
 
 func newSandbox(t *testing.T) sandbox {
@@ -62,12 +64,15 @@ func newSandbox(t *testing.T) sandbox {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := sandbox{root: root, home: filepath.Join(root, "home"), state: filepath.Join(root, "state")}
-	if err := os.Mkdir(s.home, 0o755); err != nil {
-		t.Fatal(err)
+	s := sandbox{root: root, home: filepath.Join(root, "home"), state: filepath.Join(root, "state"), bin: filepath.Join(root, "bin")}
+	for _, dir := range []string{s.home, s.bin} {
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
+	s.link(t, "git")
 	s.env = []string{
-		"PATH=" + os.Getenv("PATH"), "HOME=" + s.home, "XDG_STATE_HOME=" + s.state,
+		"PATH=" + s.bin, "HOME=" + s.home, "XDG_STATE_HOME=" + s.state,
 		"XDG_DATA_HOME=" + filepath.Join(root, "data"), "XDG_CACHE_HOME=" + filepath.Join(root, "cache"),
 	}
 	return s
@@ -132,4 +137,31 @@ func testEnv(t *testing.T) func(string) string {
 	root := t.TempDir()
 	env := map[string]string{"HOME": root, "XDG_STATE_HOME": filepath.Join(root, "state")}
 	return func(name string) string { return env[name] }
+}
+
+// link liga programas inofensivos da máquina na bin do sandbox.
+func (s sandbox) link(t *testing.T, names ...string) {
+	t.Helper()
+	for _, name := range names {
+		path, err := exec.LookPath(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(path, filepath.Join(s.bin, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// program põe um script na bin do sandbox, no lugar do que houver com o nome.
+func (s sandbox) program(t *testing.T, name, script string) {
+	t.Helper()
+	path := filepath.Join(s.bin, name)
+	// Sem o Remove, a escrita seguiria a ligação até o programa da máquina.
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+script), 0o755); err != nil {
+		t.Fatal(err)
+	}
 }

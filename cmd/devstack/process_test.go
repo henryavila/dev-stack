@@ -139,19 +139,12 @@ func TestAmbienteDosProcessos(t *testing.T) {
 }
 
 // sleepingGit põe no PATH um git que grava o próprio pid e dorme.
-func sleepingGit(t *testing.T, s *sandbox, prelude string) (pidFile string) {
+func sleepingGit(t *testing.T, s sandbox, prelude string) (pidFile string) {
 	t.Helper()
-	bin := filepath.Join(s.root, "bin")
-	if err := os.Mkdir(bin, 0o755); err != nil {
-		t.Fatal(err)
-	}
 	pidFile = filepath.Join(s.root, "git.pid")
-	script := "#!/bin/sh\n" + prelude + "echo $$ > " + pidFile + ".tmp\n" +
-		"mv " + pidFile + ".tmp " + pidFile + "\nexec sleep 60\n"
-	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	s.env = append(s.env, "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	s.link(t, "mv", "sleep")
+	s.program(t, "git", prelude+"echo $$ > "+pidFile+".tmp\n"+
+		"mv "+pidFile+".tmp "+pidFile+"\nexec sleep 60\n")
 	return pidFile
 }
 
@@ -229,7 +222,7 @@ func wait(t *testing.T, cmd *exec.Cmd) {
 func TestBinarioSinal(t *testing.T) {
 	for _, sig := range []os.Signal{os.Interrupt, syscall.SIGTERM} {
 		s := newSandbox(t)
-		pidFile := sleepingGit(t, &s, "")
+		pidFile := sleepingGit(t, s, "")
 		cmd, out := startAdd(t, s)
 		git := readPID(t, pidFile)
 		if err := cmd.Process.Signal(sig); err != nil {
@@ -252,7 +245,7 @@ func TestBinarioSinal(t *testing.T) {
 // O segundo sinal não espera o git que ignora o SIGTERM.
 func TestBinarioSegundoSinal(t *testing.T) {
 	s := newSandbox(t)
-	pidFile := sleepingGit(t, &s, "trap '' TERM\n")
+	pidFile := sleepingGit(t, s, "trap '' TERM\n")
 	cmd, _ := startAdd(t, s)
 	readPID(t, pidFile)
 	done := make(chan struct{})
@@ -323,7 +316,7 @@ func TestInterrompidoNaEscrita(t *testing.T) {
 // ignorado.
 func TestBinarioSIGINTIgnorado(t *testing.T) {
 	s := newSandbox(t)
-	pidFile := sleepingGit(t, &s, "")
+	pidFile := sleepingGit(t, s, "")
 	s.project(t, "p", goodTOML)
 	cmd := exec.Command("sh", "-c", `trap '' INT; exec "$0" project add p`, binary(nil).bin)
 	cmd.Env, cmd.Dir = s.env, s.root
