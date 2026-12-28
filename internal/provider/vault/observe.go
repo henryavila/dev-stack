@@ -112,13 +112,16 @@ func (o observer) see(a ask) (view, error) {
 	} else if src.why != "" {
 		v.note("%s", src.why)
 	}
-	if err != nil || v.blocked || len(v.present) == 0 {
+	if err != nil || len(v.present) == 0 {
 		return v, err
 	}
-	left, err := leftovers(o.fs, path.Join(a.base, path.Dir(a.rel)))
+	left, err := leftovers(o.fs, a.base, path.Dir(a.rel))
+	if v.blocked {
+		err = nil // a recusa da pasta já está na nota
+	}
 	v.stale = v.stale || len(left) != 0 && v.clean
 	for _, name := range left {
-		if !v.clean {
+		if !v.clean || v.blocked {
 			v.note("sobrou o temporário %s, que tem segredo: apague-o", name)
 		}
 	}

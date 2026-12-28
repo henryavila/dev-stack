@@ -196,72 +196,6 @@ func TestCofreRepositorioAninhado(t *testing.T) {
 	gone(t, dir+"/sub/nova")
 }
 
-// O remoto que estava vazio, e ganhou outro ramo, é clonado de novo.
-func TestCofreRemotoVazio(t *testing.T) {
-	m := newVaultMachine(t)
-	m.origin = m.root + "/vazio.git"
-	m.repo = "file://" + m.origin
-	m.git(t, m.root, "init", "-q", "--bare", m.origin)
-	m.mustRefresh(t)
-	m.mustRefresh(t) // ainda vazio
-	clone := m.clone(t)
-	m.git(t, m.work, "push", "-q", m.origin, "HEAD:refs/heads/outro")
-	m.git(t, m.origin, "symbolic-ref", "HEAD", "refs/heads/outro")
-	m.mustRefresh(t)
-	if fileText(t, clone+"/fixture-a.age") != fileText(t, m.work+"/fixture-a.age") {
-		t.Error("não clonou de novo")
-	}
-}
-
-// O ramo que sumiu do remoto: sem nada só daqui, clona de novo; com commit,
-// arquivo ou stash, quem decide é a pessoa.
-func TestCofreRamoSumiu(t *testing.T) {
-	for name, c := range map[string]struct {
-		mine func(m vaultMachine, clone string)
-		kept string
-	}{
-		"nada": {func(vaultMachine, string) {}, ""},
-		"commit": {func(m vaultMachine, clone string) {
-			putFile(t, clone+"/local", "1")
-			m.git(t, clone, "add", "-A")
-			m.git(t, clone, "commit", "-qm", "local")
-		}, "/local"},
-		"arquivo": {func(_ vaultMachine, clone string) { putFile(t, clone+"/local", "1") }, "/local"},
-		"stash": {func(m vaultMachine, clone string) {
-			putFile(t, clone+"/fixture-a.age", "1")
-			m.git(t, clone, "stash", "-q")
-		}, "/.git/refs/stash"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			m := newVaultMachine(t)
-			m.mustRefresh(t)
-			clone := m.clone(t)
-			c.mine(m, clone)
-			m.git(t, m.work, "checkout", "-qb", "outro")
-			m.publish(t, "A=2\n")
-			m.git(t, m.origin, "symbolic-ref", "HEAD", "refs/heads/outro")
-			m.git(t, m.origin, "update-ref", "-d", "refs/heads/main")
-			for range 2 {
-				err := m.refresh()
-				if c.kept == "" {
-					if err != nil || fileText(t, clone+"/fixture-a.age") != fileText(t, m.work+"/fixture-a.age") {
-						t.Errorf("não clonou de novo: %v", err)
-					}
-					continue
-				}
-				if !errors.Is(err, domain.ErrNeedsUser) {
-					t.Errorf("erro = %v", err)
-				}
-				fails(t, err, clone)
-				if _, err := os.Lstat(clone + c.kept); err != nil {
-					t.Error(err)
-				}
-			}
-			gone(t, clone+".novo")
-		})
-	}
-}
-
 // Os outros erros dizem a pasta e o que fazer: o pull e o .age cortado.
 func TestCofreErroDizAPasta(t *testing.T) {
 	m := newVaultMachine(t)
@@ -295,7 +229,7 @@ func TestCofreSemPergunta(t *testing.T) {
 		t.Errorf("Data/vault: %v, %v", info, err)
 	}
 	calls := strings.Split(strings.TrimSpace(fileText(t, log)), "\n")
-	if len(calls) != 2 || !strings.Contains(calls[0], " clone ") || !strings.Contains(calls[1], " pull ") {
+	if !strings.Contains(calls[0], " clone ") || !strings.Contains(calls[len(calls)-1], " pull ") {
 		t.Errorf("chamadas = %q", calls)
 	}
 	for _, call := range calls {

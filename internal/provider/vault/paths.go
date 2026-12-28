@@ -139,11 +139,12 @@ func (r reader) exposed(ctx context.Context, a ask, rel string) (why string, den
 
 // leftovers são os temporários que um processo morto deixou em dir: têm segredo, e
 // o .gitignore do projeto não os conhece. Só o devstack cria esse nome, com 0600.
-func leftovers(fsys host.ReadFS, dir string) ([]string, error) {
-	entries, err := fsys.ReadDir(dir)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
+func leftovers(fsys host.ReadFS, base, folder string) ([]string, error) {
+	if ok, err := walk(fsys, base, folder, true); !ok {
+		return nil, err
 	}
+	dir := path.Join(base, folder)
+	entries, err := fsys.ReadDir(dir)
 	var out []string
 	for _, e := range entries {
 		number, ours := strings.CutPrefix(e.Name(), ".devstack-")

@@ -110,8 +110,20 @@ func TestGlobComLink(t *testing.T) {
 	b.ok(b.Remove(certs + "a.pem"))
 	b.Symlink(home+"/.bashrc", certs+"a.pem")
 	b.vault("item", kindGlob, "certs/a.pem", "a2", "certs/b.pem", "b2")
-	b.want(r, "ok, nada foi gravado: …")
+	b.put(certs+".devstack-77", sentinel)
+	b.want(r, "ok, nada foi gravado: \""+certs+"a.pem\" é um link, e o cofre não grava através dele; sobrou o temporário "+
+		certs+".devstack-77, que tem segredo: apague-o")
 	refused(t, b.apply(r), "é um link")
+	b.wantText(certs+".devstack-77", "<.devstack-77 ausente>")
+	b.put(certs+".devstack-77", sentinel)
+	b.ok(errors.Join(b.Remove(certs+"b.pem"), b.Remove(certs+"a.pem"), b.Remove(certs+".devstack-77")))
+	b.ok(b.Remove(project + "/certs"))
+	b.put(home+"/.devstack-77", "de outro")
+	b.Symlink(home, project+"/certs") // a pasta de trás do link não é listada
+	b.want(r, "ok, nada foi gravado: \""+project+"/certs\" é um link, e o cofre não grava através dele")
+	b.ok(b.Remove(project + "/certs"))
+	b.ok(b.MkdirAll(certs, 0o700))
+	b.put(certs+"b.pem", "b1")
 	b.wantText(certs+"b.pem", "b1")
 }
 
@@ -136,6 +148,10 @@ func TestSobra(t *testing.T) {
 	b.wantText(left, "<.devstack-77 ausente>")
 	b.wantText(project+"/sub/.devstack-meu", "da pessoa")
 	b.wantText(project+"/sub/.devstack-88", "da pessoa")
+	b.ok(b.Remove(env))
+	b.put(left, sentinel)
+	b.Symlink(home+"/.bashrc", env)
+	b.want(r, "ok, nada foi gravado: \""+env+"\" é um link, e o cofre não grava através dele; sobrou o temporário "+left+", que tem segredo: apague-o")
 	// Atrás de um link, nada é varrido.
 	b = newBox(t)
 	b.vault("item", kindEnv, "sub/.env", "A=1\n")

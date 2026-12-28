@@ -46,12 +46,7 @@ type job struct {
 // write confere todos os destinos antes de gravar o primeiro.
 func (p applier) write(ctx context.Context, a ask) error {
 	// Antes de qualquer recusa: o temporário de um processo morto tem segredo.
-	folder := path.Dir(a.rel)
-	exists, err := walk(p.fs, a.base, folder, true)
-	if err == nil && exists {
-		err = sweep(p.rw, path.Join(a.base, folder))
-	}
-	if err != nil {
+	if err := sweep(p.rw, a.base, path.Dir(a.rel)); err != nil {
 		return err
 	}
 	src, err := p.source(a)
@@ -66,7 +61,7 @@ func (p applier) write(ctx context.Context, a ask) error {
 	if err != nil {
 		return err
 	}
-	if err := sweep(p.rw, b.dir); err != nil {
+	if err := sweep(p.rw, b.dir, "."); err != nil {
 		return err
 	}
 	if err := b.ensureKey(p.rw); err != nil {
@@ -205,7 +200,11 @@ func (p applier) replace(ctx context.Context, a ask, j job) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := p.folder(a.base, path.Dir(j.rel)); err != nil {
+	_, err := walk(p.fs, a.base, path.Dir(j.rel), true)
+	if err == nil {
+		err = p.rw.MkdirAll(path.Dir(path.Join(a.base, j.rel)), 0o700)
+	}
+	if err != nil {
 		return err
 	}
 	now, err := p.read(a, j.rel)
@@ -218,20 +217,8 @@ func (p applier) replace(ctx context.Context, a ask, j job) error {
 	return p.rw.WriteFile(path.Join(a.base, j.rel), j.next.Reveal(), 0o600)
 }
 
-// folder cria o que falta até rel, um componente por vez: o MkdirAll do caminho
-// inteiro seguiria um link posto no meio.
-func (p applier) folder(base, rel string) error {
-	if ok, err := walk(p.fs, base, rel, true); ok || err != nil {
-		return err
-	}
-	if err := p.folder(base, path.Dir(rel)); err != nil {
-		return err
-	}
-	return p.rw.MkdirAll(path.Join(base, rel), 0o700)
-}
-
-func sweep(fsys host.FS, dir string) error {
-	names, err := leftovers(fsys, dir)
+func sweep(fsys host.FS, base, folder string) error {
+	names, err := leftovers(fsys, base, folder)
 	for i := 0; err == nil && i < len(names); i++ {
 		err = fsys.Remove(names[i])
 	}
