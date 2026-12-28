@@ -47,8 +47,7 @@ func pick(t *tar.Reader, limit int64) (data []byte, err error) {
 			err = checkEntry(h, limit)
 		}
 		if err == nil && h.Name == member {
-			data = make([]byte, h.Size)
-			_, err = io.ReadFull(t, data)
+			data, err = io.ReadAll(t)
 		}
 		if err != nil {
 			return nil, fmt.Errorf("procurar %s: %w", member, err)

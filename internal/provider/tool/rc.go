@@ -143,10 +143,8 @@ func (a applier) rcToWrite() ([]rcFile, error) {
 // activate grava o bloco onde ele falta.
 func (a applier) activate(ctx context.Context) error {
 	files, err := a.rcToWrite()
-	for _, f := range files {
-		if err == nil {
-			err = a.save(ctx, f)
-		}
+	for i := 0; err == nil && i < len(files); i++ {
+		err = a.save(ctx, files[i])
 	}
 	return err
 }

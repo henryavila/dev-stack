@@ -137,8 +137,6 @@ func TestAptFalha(t *testing.T) {
 		{"ocupado_so_a_trava", nil, "E: Could not get lock /var/cache/apt/archives/lock.\n", []string{"espere ele terminar"}},
 		{"ocupado_so_a_pasta", nil, "E: Unable to lock directory /var/lib/apt/lists/\n", []string{"espere ele terminar"}},
 		{"ocupado_so_o_dpkg", nil, "E: Unable to acquire the dpkg frontend lock (x), are you root?\n", []string{"espere ele terminar"}},
-		{"interrompido", nil, "E: dpkg was interrupted, you must manually run 'sudo dpkg --configure -a' to correct the problem. \n",
-			[]string{"rode sudo dpkg --configure -a e repita"}},
 		{"dependencia", nil, "E: Unmet dependencies. Try 'apt --fix-broken install' with no packages.\n",
 			[]string{"rode sudo apt --fix-broken install"}},
 		{"sem_sudo", host.ErrNoRoot, "", []string{"sudo -v"}},
@@ -154,6 +152,75 @@ func TestAptFalha(t *testing.T) {
 			checkErr(t, err, c.want...)
 			if c.err != nil && !errors.Is(err, c.err) {
 				t.Errorf("erro = %v, quer que seja %v", err, c.err)
+			}
+		})
+	}
+}
+
+// refusal é o que o apt diz, com código 100, enquanto o dpkg não for consertado.
+const refusal = "E: dpkg was interrupted, you must manually run 'sudo dpkg --configure -a' to correct the problem. \n"
+
+// afterExec chama after depois de cada comando.
+type afterExec struct {
+	host.Exec
+	after func()
+}
+
+func (e afterExec) Run(ctx context.Context, c host.Call) (host.Result, error) {
+	defer e.after()
+	return e.Exec.Run(ctx, c)
+}
+
+// TestAptConsertaDpkg: só a recusa exata dispara o conserto, uma vez, e o mesmo
+// apt-get se repete, uma vez. Comando a mais ou a menos que o roteiro é falha.
+func TestAptConsertaDpkg(t *testing.T) {
+	const pkg = "redis-server"
+	install := func(code int, err error, stderr string) testkit.Step {
+		s := failing(aptInstall(pkg), err, stderr)
+		s.Result.Code = code
+		return s
+	}
+	fix := func(code int, err error, stderr string) testkit.Step {
+		return failing(rooted("DEBIAN_FRONTEND=noninteractive dpkg --force-confdef --force-confold --configure -a", code, ""), err, stderr)
+	}
+	refused, done := install(100, nil, refusal), install(0, nil, "")
+	cases := []struct {
+		name  string
+		steps []testkit.Step
+		stop  int // cancela logo depois do passo de número stop
+		want  []string
+	}{
+		{"conserta", []testkit.Step{refused, fix(0, nil, ""), done}, 0, nil},
+		{"com_aviso_antes", []testkit.Step{install(100, nil, "W: aviso\n"+refusal), fix(0, nil, ""), done}, 0, nil},
+		{"conserto_falha", []testkit.Step{refused, fix(1, nil, "dpkg: error processing package outro\n")}, 0,
+			[]string{"instalar o pacote redis-server", "consertar o dpkg", "package outro", "rode sudo dpkg --configure -a e repita"}},
+		{"conserto_no_limite", []testkit.Step{refused, fix(0, host.ErrLimit, "")}, 0, []string{"consertar o dpkg", "rode sudo dpkg --configure -a e repita"}},
+		{"recusa_de_novo", []testkit.Step{refused, fix(0, nil, ""), refused}, 0,
+			[]string{"o dpkg foi consertado", "instalar o pacote redis-server", "código 100", "rode sudo dpkg --configure -a e repita"}},
+		{"repeticao_sem_sudo", []testkit.Step{refused, fix(0, nil, ""), install(0, host.ErrNoRoot, "")}, 0, []string{"o dpkg foi consertado", "sudo -v"}},
+		{"trava_ocupada", []testkit.Step{install(100, nil, "E: Could not get lock /var/lib/dpkg/lock-frontend.\n")}, 0, []string{"espere ele terminar"}},
+		{"dito_por_um_pacote", []testkit.Step{install(100, nil, "postinst: dpkg was interrupted, you must manually run 'sudo dpkg --configure -a'\n")}, 0, []string{"código 100"}},
+		{"outro_codigo", []testkit.Step{install(1, nil, refusal)}, 0, []string{"código 1"}},
+		{"nao_rodou", []testkit.Step{install(100, host.ErrNoRoot, refusal)}, 0, []string{"sudo -v"}},
+		{"cancelado_na_recusa", []testkit.Step{refused}, 1, []string{"consertar o dpkg", context.Canceled.Error()}},
+		{"cancelado_no_conserto", []testkit.Step{refused, fix(0, nil, "")}, 2, []string{"o dpkg foi consertado", context.Canceled.Error()}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			before := []testkit.Step{dpkg(pkg, 1, ""), update(), policy(pkg, output(t, "policy-redis"))}
+			p, s, _ := newTest(t, append(before, c.steps...)...)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			p.exec = afterExec{s, func() {
+				if c.stop != 0 && len(s.calls) == len(before)+c.stop {
+					cancel()
+				}
+			}}
+			err := p.InstallPackage(ctx, pkg)
+			checkErr(t, err, c.want...)
+			// Depois do conserto, o host mudou: ErrNoRoot diria que não (ADR 0010).
+			if changed := len(c.steps) == 3; changed && errors.Is(err, host.ErrNoRoot) {
+				t.Errorf("erro = %v, e o dpkg já foi consertado", err)
 			}
 		})
 	}

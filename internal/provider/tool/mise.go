@@ -19,7 +19,8 @@ import (
 const (
 	program      = "mise"
 	lookLimit    = time.Minute
-	fetchLimit   = 10 * time.Minute
+	fetchLimit   = 10 * time.Minute // de todas as tentativas juntas
+	fetches      = 3                // o --retry do curl juntaria no stdout o pedaço e o pacote inteiro
 	installLimit = 15 * time.Minute
 	maxPackage   = 150_000_000 // teto do pacote baixado, que hoje tem 70 MB
 )
@@ -43,8 +44,7 @@ func (r release) supported() error {
 	return nil
 }
 
-// driver fala com o mise do devstack. Entre o Observe e o Apply só muda a porta
-// que roda os comandos.
+// driver fala com o mise; entre o Observe e o Apply só muda a porta que roda os comandos.
 type driver struct {
 	fs   host.ReadFS
 	run  func(ctx context.Context, c host.Call) (host.Result, error)
@@ -56,8 +56,7 @@ type driver struct {
 func binFolder(data string) string { return path.Join(data, "bin") }
 func misePath(data string) string  { return path.Join(binFolder(data), program) }
 
-// output roda c e devolve o stdout. Código diferente de 0 é erro, com o fim do
-// stderr, onde os programas dizem o que houve.
+// output roda c e devolve o stdout; código diferente de 0 é erro, com o fim do stderr.
 func (d driver) output(ctx context.Context, c host.Call) (string, error) {
 	res, err := d.run(ctx, c)
 	if err == nil && res.Code != 0 {
@@ -175,9 +174,12 @@ func (d driver) download(ctx context.Context) ([]byte, error) {
 	if err := d.rel.supported(); err != nil {
 		return nil, err
 	}
-	pkg, err := d.output(ctx, host.Call{Limit: fetchLimit, Argv: []string{
-		"curl", "-fsSL", "--proto", "=https", "--max-filesize", fmt.Sprint(maxPackage), d.rel.url,
-	}})
+	end := time.Now().Add(fetchLimit)
+	argv := []string{"curl", "-fsSL", "--proto", "=https", "--max-filesize", fmt.Sprint(maxPackage), d.rel.url}
+	pkg, err := d.output(ctx, host.Call{Limit: fetchLimit, Argv: argv})
+	for n := 1; n < fetches && err != nil && ctx.Err() == nil; n++ {
+		pkg, err = d.output(ctx, host.Call{Limit: max(time.Until(end), 1), Argv: argv})
+	}
 	if err != nil {
 		return nil, err
 	}

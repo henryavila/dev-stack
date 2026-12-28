@@ -155,10 +155,23 @@ func (p *platform) install(ctx context.Context, name string) error {
 	}
 	// O pacote removido pode ter deixado uma configuração que a pessoa editou, e o
 	// dpkg pararia para perguntar, sem terminal: fica a dela.
-	_, err = p.run(ctx, "instalar o pacote "+name, root(aptLimit, "DEBIAN_FRONTEND=noninteractive",
+	what, call := "instalar o pacote "+name, root(aptLimit, "DEBIAN_FRONTEND=noninteractive",
 		"apt-get", "install", "-y", "--no-install-recommends",
-		"-o", "Dpkg::Options::=--force-confdef", "-o", "Dpkg::Options::=--force-confold", "--", name))
-	return err
+		"-o", "Dpkg::Options::=--force-confdef", "-o", "Dpkg::Options::=--force-confold", "--", name)
+	res, err := p.exec.Run(ctx, call)
+	if err != nil || res.Code != 100 || !strings.Contains("\n"+string(res.Stderr), "\nE: dpkg was interrupted") {
+		return failure(what, call, res, err)
+	}
+	// O apt recusa tudo até o dpkg acabar o que parou no meio: uma vez só, com as
+	// opções de cima, porque o pacote pode ser da pessoa (ADR 0028, item 2).
+	if _, err := p.run(ctx, what+": o dpkg parou no meio de outra instalação: consertar o dpkg",
+		root(aptLimit, "DEBIAN_FRONTEND=noninteractive", "dpkg", "--force-confdef", "--force-confold", "--configure", "-a")); err != nil {
+		return fmt.Errorf("%w; rode sudo dpkg --configure -a e repita", err)
+	}
+	if _, err := p.run(ctx, what, call); err != nil {
+		return partial("o dpkg foi consertado, e o pacote não entrou", err)
+	}
+	return nil
 }
 
 func (p *platform) RefreshPackages(ctx context.Context) error {
