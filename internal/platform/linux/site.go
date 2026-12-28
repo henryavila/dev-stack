@@ -22,9 +22,11 @@ const (
 // o nginx está servindo.
 type sitePaths struct{ conf, cert, key, pending string }
 
+// pathsOf é o único lugar que dá os nomes. O zz- faz o nginx ler o .conf por
+// último: o primeiro lido vira o padrão da porta que não tem default_server.
 func pathsOf(id string) sitePaths {
 	base := sitesDir + "/" + id
-	return sitePaths{conf: enabledDir + "/devstack-" + id + ".conf", cert: base + ".crt", key: base + ".key",
+	return sitePaths{conf: enabledDir + "/zz-devstack-" + id + ".conf", cert: base + ".crt", key: base + ".key",
 		pending: base + ".pendente"}
 }
 
@@ -343,16 +345,4 @@ func (p *platform) nginx(ctx context.Context) (nginxState, error) {
 	}
 	_, up, err := p.unit(ctx, s.unit)
 	return nginxState{service: s, up: up}, err
-}
-
-// testNginx confere tudo o que está no disco, de todos os sites.
-func (p *platform) testNginx(ctx context.Context) error {
-	_, err := p.run(ctx, "conferir a configuração do nginx", root(fileLimit, "nginx", "-t"))
-	return err
-}
-
-// reload só roda depois do testNginx.
-func (p *platform) reload(ctx context.Context) error {
-	_, err := p.run(ctx, "recarregar o nginx", root(serviceLimit, "systemctl", "reload", "nginx"))
-	return err
 }

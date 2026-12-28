@@ -186,23 +186,41 @@ func (p *capture) WriteSite(_ context.Context, _ string, f host.SiteFiles) error
 
 func (p *capture) CanTraverse(context.Context, string) (bool, error) { return true, nil }
 
-// Quem está na mesma rede não vê o site: toda escuta é na própria máquina.
-func TestSiteEscutaLocal(t *testing.T) {
-	for https, want := range map[string][]string{
-		"redirect": {"127.0.0.1:80", "127.0.0.1:443"}, "both": {"127.0.0.1:80", "127.0.0.1:443"}, "off": {"127.0.0.1:80"},
-	} {
+// A escuta é em todos os endereços, para não tirar da porta os sites da pessoa. Por
+// isso o servidor que entrega arquivo só atende a própria máquina: a regra dele
+// vale nos location, que a trocariam inteira se liberassem alguém.
+func TestSiteAcesso(t *testing.T) {
+	for https, want := range map[string][]string{"redirect": {"80", "443"}, "both": {"80", "443"}, "off": {"80"}} {
 		b := newBox(t)
 		b.ok(b.apply(domain.EffectCreate, ask("https", https)))
 		words, _, err := directives(string(b.site().Conf))
 		b.ok(err)
-		var got []string
+		var listen []string
+		rules, depth := map[int]string{}, 0 // as regras de acesso de cada nível, na ordem
 		for i, w := range words {
-			if w == "listen" {
-				got = append(got, words[i+1])
+			switch w {
+			case "{":
+				depth++
+			case "}":
+				if depth--; depth == 0 {
+					if rules[1] != "allow 127.0.0.1;deny all;" && rules[1] != "return 301;" {
+						t.Errorf("%s: o servidor tem as regras %q", https, rules[1])
+					}
+					clear(rules)
+				}
+			case "listen":
+				listen = append(listen, words[i+1])
+			case "return":
+				rules[depth] += "return " + words[i+1] + ";"
+			case "allow", "deny":
+				rules[depth] += w + " " + words[i+1] + ";"
 			}
 		}
-		if !slices.Equal(got, want) {
-			t.Errorf("%s: escuta em %q, quer %q", https, got, want)
+		if !slices.Equal(listen, want) {
+			t.Errorf("%s: escuta em %q, quer %q", https, listen, want)
+		}
+		if strings.Count(string(b.site().Conf), "allow ") != 1 {
+			t.Errorf("%s: um location libera alguém", https)
 		}
 	}
 }
