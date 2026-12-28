@@ -19,6 +19,12 @@ type ReadDeps struct {
 	Version   string // versão do devstack; "" quando o build não a traz
 }
 
+// Deps são as dependências do install, o único caso de uso que aplica.
+type Deps struct {
+	ReadDeps
+	Appliers map[domain.ResourceKind]provider.Applier
+}
+
 // gitLimit: a pasta é de outra pessoa e pode estar num disco que não responde.
 const gitLimit = 10 * time.Second
 

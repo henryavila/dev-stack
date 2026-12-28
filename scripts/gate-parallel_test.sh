@@ -168,7 +168,7 @@ EOF
 case_sobra() {
   new_repo
   fake_test a <<'EOF'
-echo conteudo-sentinela > "$TMPDIR/.oculto"
+echo conteudo-sentinela > "$TMPDIR/.oculto"; : > "$TMPDIR/"$'z\nw'
 EOF
   fake_test b <<'EOF'
 for i in 1 2 3 4 5 6 7; do : > "$TMPDIR/f$i"; done; exit 2
@@ -182,7 +182,7 @@ EOF
   run_gate
   [[ "$STATUS" -eq 2 ]] && step_is "teste scripts/a_test.sh" 1 && step_is "teste scripts/b_test.sh" 2 &&
     step_is "teste scripts/c_test.sh" 3 && step_is "teste scripts/d_test.sh" 0 &&
-    [[ "$ERR" == *"scripts/a_test.sh deixou no TMPDIR: .oculto"* && "$OUT$ERR" != *conteudo-sentinela* ]] &&
+    [[ "$ERR" == *"scripts/a_test.sh deixou no TMPDIR: .oculto \$'z\nw'"$'\n'* && "$OUT$ERR" != *conteudo-sentinela* ]] &&
     [[ "$ERR" == *"scripts/b_test.sh deixou no TMPDIR: f1 f2 f3 f4 f5 (e mais 2)"$'\n'* ]] &&
     [[ "$ERR" != *"d_test.sh deixou"* ]] || show
 }

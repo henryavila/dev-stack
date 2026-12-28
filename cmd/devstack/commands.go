@@ -11,6 +11,7 @@ import (
 
 	"github.com/henryavila/dev-stack/internal/app"
 	"github.com/henryavila/dev-stack/internal/domain"
+	"github.com/henryavila/dev-stack/internal/provider"
 )
 
 // command descreve um comando: dele saem o parse, o usage e o docs/cli.md.
@@ -18,16 +19,20 @@ type command struct {
 	name    domain.Command
 	arg     string // nome do argumento obrigatório; "" quando não há
 	project bool   // aceita --project, que vale a pasta atual
+	profile bool   // aceita --profile; sem ele, vale a base
 	ports   bool   // usa as portas do host e o estado
+	applies bool   // muda o host: monta os Applier e não morre no segundo sinal
 	help    string
 	run     func(context.Context, invocation, func(domain.Event))
 }
 
 // invocation é um comando pronto para rodar.
 type invocation struct {
-	dir    string // o argumento ou o --project; prepare a torna absoluta
-	asJSON bool
-	deps   app.ReadDeps
+	dir      string // o argumento ou o --project; prepare a torna absoluta
+	profile  string
+	asJSON   bool
+	deps     app.ReadDeps
+	appliers map[domain.ResourceKind]provider.Applier // nil no comando que só lê
 }
 
 // commands é a tabela única de comandos.
@@ -59,6 +64,20 @@ func commands() []command {
 				app.ProjectList(inv.deps, emit)
 			},
 		},
+		{
+			name: domain.CommandCheck, project: true, profile: true, ports: true,
+			help: "compara o host com o que um projeto pede, sem mudar nada",
+			run: func(ctx context.Context, inv invocation, emit func(domain.Event)) {
+				app.Check(ctx, inv.deps, app.CheckInput{Dir: inv.dir, Profile: inv.profile}, emit)
+			},
+		},
+		{
+			name: domain.CommandInstall, ports: true, applies: true,
+			help: "leva o host ao que os projetos registrados pedem; mostra o plano antes",
+			run: func(ctx context.Context, inv invocation, emit func(domain.Event)) {
+				app.Install(ctx, app.Deps{ReadDeps: inv.deps, Appliers: inv.appliers}, emit)
+			},
+		},
 	}
 }
 
@@ -70,6 +89,9 @@ func (c command) synopsis() string {
 	}
 	if c.project {
 		parts = append(parts, "[--project <pasta>]")
+	}
+	if c.profile {
+		parts = append(parts, "[--profile <nome>]")
 	}
 	return strings.Join(append(parts, "[--json]"), " ")
 }
@@ -94,6 +116,16 @@ func parse(c command, args []string) (invocation, error) {
 	flags.BoolVar(&inv.asJSON, "json", false, "saída em schema 1")
 	if c.project {
 		flags.StringVar(&inv.dir, "project", ".", "pasta do projeto")
+	}
+	if c.profile {
+		// Func, e não StringVar: a flag vazia não pode virar a base em silêncio.
+		flags.Func("profile", "perfil do projeto", func(name string) error {
+			if name == "" || strings.HasPrefix(name, "-") {
+				return errors.New("falta o nome do perfil")
+			}
+			inv.profile = name
+			return nil
+		})
 	}
 	positional, err := interleaved(flags, args)
 	if err != nil {
@@ -159,7 +191,8 @@ func docMarkdown() string {
 	for _, c := range commands() {
 		fmt.Fprintf(&b, "| `devstack %s` | %s |\n", c.synopsis(), c.help)
 	}
-	b.WriteString("\n`--project` vale a pasta atual quando falta. `--json` escreve o " +
+	b.WriteString("\n`--project` vale a pasta atual quando falta. `--profile` escolhe um perfil do projeto; " +
+		"sem ele, vale a base. `--json` escreve o " +
 		"[schema 1](schema/output-1.schema.json).\n\n")
 	b.WriteString("Códigos de saída: 0, verificado e como o desejado; 1, achou falha; " +
 		"2, incompleto (também o erro de uso, com a mensagem só no stderr).\n")
