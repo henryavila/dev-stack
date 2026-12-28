@@ -29,6 +29,10 @@ type diskWindows struct{ fs host.ReadFS }
 
 const windowsState = "/mnt/c/estado"
 
+// foreignCA termina o nome da CA que não é do devstack: sem o SHA-1, ela não
+// está na lista das que ele pôs.
+const foreignCA = "-"
+
 func (d diskWindows) Observe(context.Context, host.Call) (host.Result, error) { return d.answer("") }
 
 func (d diskWindows) answer(id string) (host.Result, error) {
@@ -71,6 +75,9 @@ func (d diskWindowsWriter) Run(_ context.Context, c host.Call) (host.Result, err
 	clean := func(dir string) error {
 		entries, err := d.rw.ReadDir(windowsState + "/" + dir)
 		for _, e := range entries {
+			if strings.HasSuffix(e.Name(), foreignCA) {
+				continue
+			}
 			err = errors.Join(err, d.rw.Remove(windowsState+"/"+dir+"/"+e.Name()))
 		}
 		return err

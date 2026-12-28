@@ -8,6 +8,7 @@ package ca
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"maps"
@@ -43,8 +44,8 @@ type observer struct{ ro host.ReadPorts }
 func NewObserver(ro host.ReadPorts) provider.Observer { return observer{ro} }
 
 // Observe diz que a CA existe quando o par do disco serve, está guardado como
-// deve e o host confia nele. O resto é "não existe", e o create decide se
-// aproveita a chave.
+// deve, nenhuma troca parou no meio e o host confia nele. O resto é "não
+// existe", e o create decide se aproveita a chave.
 func (o observer) Observe(ctx context.Context, r domain.Resource) (domain.State, error) {
 	if err := plain(r); err != nil {
 		return domain.State{}, err
@@ -57,7 +58,7 @@ func (o observer) Observe(ctx context.Context, r domain.Resource) (domain.State,
 	if err := s.early(now); err != nil {
 		return domain.State{}, err
 	}
-	if !s.usable(now) || !s.tidy {
+	if !s.usable(now) || !s.tidy || s.past != nil {
 		return domain.State{}, nil
 	}
 	trusted, err := o.ro.Platform.CATrusted(ctx, encode(pemCert, s.cert.Raw))
@@ -87,8 +88,13 @@ func (a applier) Apply(ctx context.Context, act domain.Action) error {
 }
 
 // create só gera outra CA quando a do disco não serve: a que só perdeu a
-// confiança, ou está com o modo errado, fica com a mesma chave. A que vai ser
-// trocada perde a confiança antes: depois da troca, ninguém saberia tirá-la.
+// confiança, ou está com o modo errado, fica com a mesma chave. O TrustCA tira a
+// anterior do devstack no mesmo pedido de administrador; até ele acabar, o
+// ca.previous guarda qual era.
+//
+// A troca que parou no meio recomeça sem a CA nova em lugar nenhum: a elevação do
+// Windows pode ter morrido entre pôr a nova e tirar a velha, e ali o TrustCA
+// acharia a nova e não faria nada. O UntrustCA de lá tira todas as do devstack.
 func (a applier) create(ctx context.Context) error {
 	s, err := load(a.rw.FS, a.rw.Data)
 	if err != nil {
@@ -107,12 +113,11 @@ func (a applier) create(ctx context.Context) error {
 		if err != nil {
 			return fmt.Errorf("gerar a CA local: %w", err)
 		}
-		if s.cert != nil {
-			if err := a.rw.Platform.UntrustCA(ctx, encode(pemCert, s.cert.Raw)); err != nil {
-				return err
-			}
+		s = store{pair: fresh, past: s.outgoing()}
+	} else if s.past != nil {
+		if err := a.rw.Platform.UntrustCA(ctx, encode(pemCert, s.cert.Raw)); err != nil {
+			return err
 		}
-		s = store{pair: fresh}
 	}
 	if err := sweep(a.rw.FS, a.rw.Data); err != nil {
 		return err
@@ -122,23 +127,37 @@ func (a applier) create(ctx context.Context) error {
 			return err
 		}
 	}
-	return a.rw.Platform.TrustCA(ctx, encode(pemCert, s.cert.Raw))
+	if err := a.rw.Platform.TrustCA(ctx, encode(pemCert, s.cert.Raw)); err != nil {
+		return err
+	}
+	return removeMaybe(a.rw.FS, pastPath(a.rw.Data))
 }
 
 // remove tira a confiança antes de apagar, e o certificado sai por último: ele
-// é quem diz, a uma remoção que parou no meio, em que CA o host confia.
+// é quem diz, a uma remoção que parou no meio, em que CA o host confia. Depois de
+// uma troca que parou no meio, pode ser na anterior.
 func (a applier) remove(ctx context.Context) error {
 	s, err := load(a.rw.FS, a.rw.Data)
 	if err != nil {
 		return err
 	}
+	const redo = "rode devstack install, que a refaz, e repita a remoção"
+	var trusted []*x509.Certificate
+	switch {
+	case s.cert == nil && (s.hasCert || s.hasKey || s.past != nil):
+		return errors.New("o certificado da CA local falta ou não se lê, e sem ele não dá para tirar a confiança do sistema: " + redo)
+	case s.past != nil && s.past.unknown:
+		return errors.New("a criação da CA local parou no meio, e o sistema pode ainda confiar numa anterior, que não está mais no disco: " + redo)
+	case s.past != nil:
+		trusted = s.past.certs
+	}
 	if s.cert != nil {
-		if err := a.rw.Platform.UntrustCA(ctx, encode(pemCert, s.cert.Raw)); err != nil {
+		trusted = append(trusted, s.cert)
+	}
+	for _, cert := range trusted {
+		if err := a.rw.Platform.UntrustCA(ctx, encode(pemCert, cert.Raw)); err != nil {
 			return err
 		}
-	} else if s.hasCert || s.hasKey {
-		return errors.New("o certificado da CA local falta ou não se lê, e sem ele não dá para tirar a confiança do sistema: " +
-			"rode devstack install, que o refaz, e repita a remoção")
 	}
 	return erase(a.rw.FS, a.rw.Data)
 }
