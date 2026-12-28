@@ -30,7 +30,16 @@ const newDir = "/etc/devstack/.novo"
 // é conferido, e só então ela vai ao lugar, já com o dono e o modo finais.
 //
 // data pode ser uma chave: não vai a argv nem a erro (ADR 0004).
-func (p *platform) writeRoot(ctx context.Context, dest string, data []byte, mode fs.FileMode) (err error) {
+func (p *platform) writeRoot(ctx context.Context, dest string, data []byte, mode fs.FileMode) error {
+	return p.writeRootBy(ctx, dest, data, mode, func(ctx context.Context, staged string) error {
+		return p.move(ctx, "gravar "+dest, staged, dest)
+	})
+}
+
+// writeRootBy é a writeRoot com o último passo de quem chama: put leva a cópia
+// já conferida ao destino, e numa falha a cópia é apagada.
+func (p *platform) writeRootBy(ctx context.Context, dest string, data []byte, mode fs.FileMode,
+	put func(ctx context.Context, staged string) error) (err error) {
 	if !path.IsAbs(dest) || path.Clean(dest) != dest || dest == "/" {
 		return fmt.Errorf("gravar como root: destino inválido: %q", dest)
 	}
@@ -56,7 +65,12 @@ func (p *platform) writeRoot(ctx context.Context, dest string, data []byte, mode
 	if err := p.fs.WriteFile(tmp, data, 0o600); err != nil {
 		return fmt.Errorf("%s: %w", what, err)
 	}
-	return p.placeRoot(ctx, what, tmp, dest, sha256.Sum256(data), mode)
+	return p.placeRoot(ctx, what, tmp, mode, func(staged string) error {
+		if err := p.checkStaged(ctx, what, staged, sha256.Sum256(data)); err != nil {
+			return err
+		}
+		return put(ctx, staged)
+	})
 }
 
 // stageName dá o nome da cópia de dest: único por destino e de tamanho fixo,
@@ -65,6 +79,9 @@ func stageName(dest string) string {
 	sum := sha256.Sum256([]byte(dest))
 	return "root-" + hex.EncodeToString(sum[:16])
 }
+
+// backupName é onde o conteúdo anterior de dest espera, também só para root.
+func backupName(dest string) string { return path.Join(newDir, stageName(dest)+".antes") }
 
 // rootDirs deixa prontas a newDir, já conferida, e a pasta do destino.
 func (p *platform) rootDirs(ctx context.Context, what, dir string) error {
@@ -146,8 +163,29 @@ func (p *platform) makeDirs(ctx context.Context, what, dir string, mode fs.FileM
 
 func octal(mode fs.FileMode) string { return fmt.Sprintf("%04o", mode) }
 
-// placeRoot leva tmp a dest pela cópia em newDir.
-func (p *platform) placeRoot(ctx context.Context, what, tmp, dest string, want [sha256.Size]byte, mode fs.FileMode) error {
+// move troca dest por from, por rename.
+func (p *platform) move(ctx context.Context, what, from, dest string) error {
+	_, err := p.run(ctx, what, root(fileLimit, "mv", "-fT", "--", from, dest))
+	return err
+}
+
+// removeRoot apaga os arquivos na ordem dada; o que não existe não é erro.
+func (p *platform) removeRoot(ctx context.Context, what string, files ...string) error {
+	_, err := p.run(ctx, what, root(fileLimit, append([]string{"rm", "-f", "--"}, files...)...))
+	return err
+}
+
+// partial é o erro de quem já mudou alguma coisa. ErrNoRoot diz ao state que
+// nada mudou (ADR 0010): dele, só o texto passa.
+func partial(done string, err error) error {
+	if errors.Is(err, host.ErrNoRoot) {
+		return fmt.Errorf("%s: %s", done, err.Error())
+	}
+	return fmt.Errorf("%s: %w", done, err)
+}
+
+// placeRoot copia tmp para newDir e chama put com a cópia.
+func (p *platform) placeRoot(ctx context.Context, what, tmp string, mode fs.FileMode, put func(staged string) error) error {
 	staged := path.Join(newDir, path.Base(tmp))
 	_, err := p.run(ctx, what, root(fileLimit,
 		"install", "-m", octal(mode), "-o", "root", "-g", "root", "--", tmp, staged))
@@ -155,18 +193,21 @@ func (p *platform) placeRoot(ctx context.Context, what, tmp, dest string, want [
 		return err // nada rodou: não há cópia para apagar
 	}
 	if err == nil {
-		err = p.replaceRoot(ctx, what, staged, dest, want)
+		err = put(staged)
 	}
 	if err == nil {
 		return nil
 	}
-	// A limpeza roda também quando a falha é o cancelamento.
-	_, rmErr := p.run(context.WithoutCancel(ctx), "apagar "+staged, root(fileLimit, "rm", "-f", "--", staged))
-	return errors.Join(err, rmErr)
+	// A limpeza roda também quando a falha é o cancelamento. O ErrNoRoot dela não
+	// diz nada do destino, que o put pode ter mudado.
+	if rmErr := p.removeRoot(context.WithoutCancel(ctx), "apagar "+staged, staged); rmErr != nil {
+		return errors.Join(err, partial("sobrou uma cópia", rmErr))
+	}
+	return err
 }
 
-// replaceRoot confere a cópia de root e a põe no lugar de dest, por rename.
-func (p *platform) replaceRoot(ctx context.Context, what, staged, dest string, want [sha256.Size]byte) error {
+// checkStaged confere o conteúdo da cópia de root.
+func (p *platform) checkStaged(ctx context.Context, what, staged string, want [sha256.Size]byte) error {
 	out, err := p.run(ctx, what, root(fileLimit, "sha256sum", "--", staged))
 	if err != nil {
 		return err
@@ -174,6 +215,5 @@ func (p *platform) replaceRoot(ctx context.Context, what, staged, dest string, w
 	if got, _, _ := strings.Cut(strings.TrimSpace(out), " "); got != hex.EncodeToString(want[:]) {
 		return fmt.Errorf("%s: o temporário mudou antes de ser instalado; o destino ficou como estava", what)
 	}
-	_, err = p.run(ctx, what, root(fileLimit, "mv", "-fT", "--", staged, dest))
-	return err
+	return nil
 }
