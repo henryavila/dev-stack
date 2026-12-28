@@ -274,6 +274,105 @@ case_config() {
   want 0
 }
 
+# Vale a data do committer, nunca a do autor, nos dois sentidos.
+case_committer() {
+  local base
+  new_repo
+  GIT_AUTHOR_DATE="$OLD" message "$NEW" 'feat: sem'
+  want 1 || return 1
+  GIT_AUTHOR_DATE="$NEW" message "$OLD" 'feat: sem'
+  want 0 || return 1
+  base="$(head_sha)"
+  split_dates "$NEW" "$OLD"
+  run --range "$base..HEAD"
+  want 0 || return 1
+  split_dates "$OLD" "$NEW"
+  run --range "$base..HEAD"
+  want 1 "$(git -C "$REPO" rev-parse --short=12 HEAD): falta"
+}
+
+split_dates() { # <data do autor> <data do committer>
+  GIT_AUTHOR_DATE="$1" GIT_COMMITTER_DATE="$2" "${GIT[@]}" -C "$REPO" \
+    -c core.hooksPath=/dev/null commit -q --allow-empty -m 'feat: sem'
+}
+
+# Numa worktree ligada o MERGE_HEAD não fica em .git/.
+case_hook_merge_worktree() {
+  local wt
+  hook_repo
+  git -C "$REPO" add scripts
+  dated "$NEW" 'chore: hooks'
+  git -C "$REPO" checkout -q -b t
+  echo t > "$REPO/f"
+  git -C "$REPO" add f
+  dated "$NEW" 'feat: t'
+  git -C "$REPO" checkout -q main
+  wt="$(mktemp -d)"
+  TMPDIRS+=("$wt")
+  git -C "$REPO" worktree add -q "$wt/w" -b ligada 2> /dev/null || return 1
+  REPO="$wt/w"
+  echo ligada > "$REPO/f"
+  git -C "$REPO" add f
+  dated "$NEW" 'feat: ligada'
+  hooked merge -q t
+  [[ "$STATUS" -ne 0 ]] || return 1
+  echo resolvido > "$REPO/f"
+  git -C "$REPO" add f
+  hooked commit -q -m 'Merge t'
+  want 0
+}
+
+# Branch ou tag chamada MERGE_HEAD não é um merge em curso.
+case_hook_ref_merge_head() {
+  local ref h
+  for ref in branch tag; do
+    hook_repo
+    git -C "$REPO" "$ref" MERGE_HEAD
+    h="$(head_sha)"
+    hooked commit -q --allow-empty -m 'feat: sem'
+    want 1 'falta o trailer' && [[ "$(head_sha)" == "$h" ]] || return 1
+  done
+}
+
+# A linha --- não encerra a mensagem: o que vem depois é o último parágrafo.
+case_divisor() {
+  local base body=$'feat: a\n\nEntrega: D16\n\n---\n\ntexto depois'
+  new_repo
+  message "$NEW" "$body"
+  want 1 'falta o trailer' || return 1
+  base="$(head_sha)"
+  dated "$NEW" "$body"
+  run --range "$base..HEAD"
+  want 1 'falta o trailer'
+}
+
+# Entre commentChar e commentString vale a última definida, também entre
+# arquivos: quem escreve os comentários é o próprio git.
+case_hook_comentario_ultimo() {
+  local pair
+  hook_repo
+  for pair in 'commentString commentChar' 'commentChar commentString'; do
+    printf '[core]\n\t%s = "%%"\n' "${pair% *}" > "$REPO/.git/global"
+    git -C "$REPO" config --unset-all core.commentChar
+    git -C "$REPO" config --unset-all core.commentString
+    git -C "$REPO" config "core.${pair#* }" ';'
+    echo "$pair" >> "$REPO/g"
+    git -C "$REPO" add g
+    GIT_CONFIG_GLOBAL="$REPO/.git/global" GIT_EDITOR="sed -i '1i titulo\n\nEntrega: D16'" hooked commit -q
+    want 0 || { echo "  ordem $pair"; return 1; }
+  done
+}
+
+# Com auto e uma linha com # na mensagem, o git comenta com outro caractere: o
+# hook não o sabe, e a recusa diz a causa.
+case_hook_comentario_auto() {
+  hook_repo
+  hooked -c core.commentChar=auto commit -q --allow-empty -m 'feat: sem'
+  want 1 'fixe um caractere' || return 1
+  hooked commit -q --allow-empty -m 'feat: sem'
+  [[ "$OUT" != *'fixe um caractere'* ]]
+}
+
 case_com; report "os três formatos de id passam" $?
 case_sem_dois_errado; report "sem, dois ou errado sai 1" $?
 case_data; report "commit antes da data passa; na data, não" $?
@@ -285,6 +384,13 @@ case_hook; report "o hook recusa o commit sem trailer e sem o script" $?
 case_hook_merge; report "o hook deixa o merge passar" $?
 case_hook_editor; report "o hook lê a mensagem do editor" $?
 case_config; report "configuração de trailer não muda o veredito" $?
+
+case_committer; report "vale a data do committer, não a do autor" $?
+case_hook_merge_worktree; report "o hook deixa o merge passar numa worktree ligada" $?
+case_hook_ref_merge_head; report "branch ou tag MERGE_HEAD não dispensa o trailer" $?
+case_divisor; report "a linha --- não esconde o que vem depois" $?
+case_hook_comentario_ultimo; report "vale o último caractere de comentário definido" $?
+case_hook_comentario_auto; report "com commentChar=auto a recusa diz a causa" $?
 
 [[ "$FAILED" -eq 0 ]] || exit 1
 exit 0

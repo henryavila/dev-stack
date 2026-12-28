@@ -187,18 +187,20 @@ trailer_since() {
   return 1
 }
 
-# O id do trailer Entrega da mensagem do stdin, só na forma que o
-# check-trailer.sh aceita. Sem a configuração de ninguém: trailer.* mudaria o
+# O id do trailer Entrega da mensagem do stdin, como o check-trailer.sh o
+# aceita: um só, na forma certa; senão nada. Sem a configuração de ninguém: trailer.* mudaria o
 # que é lido.
 delivery_of() {
-  local line
+  local line value="" count=0
   while IFS= read -r line; do
-    [[ "$line" =~ ^Entrega:\ (D[0-9]{2}|M[0-9]-[0-9]{2}|avulso)$ ]] || continue
-    printf '%s\n' "${BASH_REMATCH[1]}"
-    return 0
+    [[ "${line,,}" == entrega:* ]] || continue
+    count=$((count + 1))
+    value=$line
   done < <(env -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS GIT_CONFIG_NOSYSTEM=1 \
     GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null \
     git -C / interpret-trailers --parse --no-divider)
+  [[ "$count" -eq 1 && "$value" =~ ^Entrega:\ (D[0-9]{2}|M[0-9]-[0-9]{2}|avulso)$ ]] || return 0
+  printf '%s\n' "${BASH_REMATCH[1]}"
 }
 
 signal_cost() {

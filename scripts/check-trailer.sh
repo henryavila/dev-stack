@@ -58,23 +58,38 @@ hint() {
   printf 'check-trailer: ponha no último parágrafo, um só: Entrega: <id> (D16, M1-45 ou avulso)\n' >&2
 }
 
+# O caractere de comentário em vigor. commentChar e commentString são a mesma
+# variável do git, e vale a última definida, na ordem em que o git lê os
+# arquivos, que é a ordem desta lista.
+comment_char() {
+  local list
+  list="$(git config --get-regexp '^core\.comment(char|string)$')" || return 0
+  list=${list##*$'\n'}
+  printf '%s' "${list#* }"
+}
+
 check_message() { # <arquivo>
-  local ident comment parsed why
+  local ident comment merge_head parsed why
   local -a opts=()
   [[ -f "$1" && -r "$1" ]] || die "arquivo de mensagem ilegível"
   git rev-parse --git-dir > /dev/null 2>&1 || die "não é um repositório git"
-  ! git rev-parse -q --verify MERGE_HEAD > /dev/null || return 0
+  # O arquivo, e não o nome: uma branch MERGE_HEAD também resolveria.
+  merge_head="$(git rev-parse --git-path MERGE_HEAD)" || die "git rev-parse falhou"
+  [[ ! -f "$merge_head" ]] || return 0
   ident="$(git var GIT_COMMITTER_IDENT)" || die "sem identidade de committer"
   [[ "$ident" =~ \>\ ([0-9]+)\ [+-][0-9]+$ ]] || die "data do committer ilegível"
   [[ "${BASH_REMATCH[1]}" -ge "$since" ]] || return 0
   # Só o caractere de comentário vem da configuração: é o que separa, no
   # arquivo do editor, a mensagem do que o git vai tirar.
-  comment="$(git config --get core.commentString || git config --get core.commentChar || true)"
+  comment="$(comment_char)"
   [[ -z "$comment" || "$comment" == auto ]] || opts=(-c "core.commentChar=$comment")
   parsed="$(parse_trailers "${opts[@]}" < "$1")" || die "git interpret-trailers falhou"
   why="$(verdict <<< "$parsed")" && return 0
   printf 'check-trailer: %s\n' "$why" >&2
   hint
+  # Com auto, o git escolhe o caractere pela mensagem e não o diz ao hook.
+  [[ "$comment" != auto ]] ||
+    printf 'check-trailer: com core.commentChar=auto o trailer pode ficar escondido; fixe um caractere\n' >&2
   return 1
 }
 
