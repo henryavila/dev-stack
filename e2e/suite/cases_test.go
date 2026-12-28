@@ -3,11 +3,13 @@
 package suite
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
 	"regexp"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -95,7 +97,11 @@ func runCases(t *testing.T, r caseRunner, environment string, cases []e2eCase) {
 // pânico. O pulado também sai com 0, e aparece na saída, mesmo num subteste.
 func (r caseRunner) run(t *testing.T, name string) bool {
 	t.Helper()
-	cmd := exec.Command(os.Args[0], "-test.v", "-test.paniconexit0", "-test.timeout=5m", "-test.run=^"+r.child+"$")
+	ctx, cancel := context.WithTimeout(context.Background(), caseLimit)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.v", "-test.paniconexit0", "-test.run=^"+r.child+"$")
+	// O SIGQUIT faz o filho mostrar onde estava parado.
+	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGQUIT) }
 	cmd.Env = append(os.Environ(), caseEnv+"="+name)
 	cmd.WaitDelay = r.wait
 	raw, err := cmd.CombinedOutput()

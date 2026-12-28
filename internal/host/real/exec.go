@@ -18,15 +18,15 @@ import (
 
 // Exec é a implementação real de host.Exec (ADR 0026, item 3). Cada processo
 // roda em grupo próprio. Sem root, o limite ou o cancelamento encerra o grupo
-// inteiro; com root, quem encerra é o timeout, e um neto que ignora o SIGTERM
-// pode sobreviver (ADR 0010).
+// inteiro; com root, nenhum sinal sai daqui: quem encerra é o timeout, e um neto
+// que ignora o SIGTERM pode sobreviver (ADR 0010).
 type Exec struct {
 	env []string
 	run runner // runProc; os testes deste pacote o trocam
 }
 
-// runner roda cmd e devolve o código de saída. Com hold, só volta quando o
-// processo terminou, ou quando o limite passou e ele não morreu.
+// runner roda cmd e devolve o código de saída. Com hold, não manda sinal: só volta
+// quando o processo terminou, ou quando o limite passou e ele continua vivo.
 type runner func(ctx context.Context, cmd *exec.Cmd, limit time.Duration, hold bool) (int, error)
 
 var _ host.Exec = (*Exec)(nil)
@@ -39,8 +39,8 @@ func NewExec(env []string) *Exec {
 
 // Run roda c e devolve o código de saída em Result.Code; código diferente de
 // zero não é erro. Numa falha, o Result volta vazio, menos no comando de root
-// que o timeout não conseguiu rodar. Com root, o cancelamento só volta quando o
-// comando acabar, ou no limite de fora.
+// que o timeout não conseguiu rodar. Com root, o cancelamento não interrompe o
+// comando: o Run só volta quando ele acabar, ou no limite de fora.
 func (e *Exec) Run(ctx context.Context, c host.Call) (host.Result, error) {
 	if c.Limit <= 0 {
 		return host.Result{}, host.ErrNoLimit
@@ -133,8 +133,9 @@ const (
 	codeNotRunMin, codeNotRunMax = 125, 127
 )
 
-// runRoot roda c por sudo. Quem encerra o comando no limite é o timeout, que
-// roda como root: o processo comum não pode mandar sinal a ele.
+// runRoot roda c por sudo. Quem encerra o comando no limite é o timeout, que roda
+// como root: um sinal daqui mataria só o sudo. A conferência também não recebe
+// sinal; ela não muda o host, e a que ficar presa não segura nada.
 func (e *Exec) runRoot(ctx context.Context, c host.Call) (host.Result, error) {
 	if len(c.Env) > 0 {
 		return host.Result{}, errors.New("chamada de root com Env: o sudo descartaria as variáveis")

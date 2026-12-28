@@ -1,0 +1,185 @@
+#!/usr/bin/env bash
+# Testes de comportamento de e2e/linux/run.sh com o podman falso no PATH:
+# as duas rodadas, o código final, o ambiente de cada usuário e a cópia da
+# fixture. Nenhum container real é criado.
+set -uo pipefail
+unset CDPATH
+
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+ROOT="$(cd -- "$SCRIPT_DIR/.." && pwd -P)"
+WORK="$(mktemp -d)" || exit 2
+trap 'rm -rf -- "$WORK"' EXIT
+REPO="$WORK/repo"
+FAKEBIN="$WORK/bin"
+LOG="$WORK/podman.log"
+STATUS=0
+FAILED=0
+SUITE='/opt/e2e/suite.test -test.v'
+
+setup() {
+  mkdir -p "$REPO/e2e/linux" "$REPO/e2e/suite/testdata" "$REPO/.tools/bin" "$FAKEBIN"
+  cp "$ROOT/e2e/lib.sh" "$REPO/e2e/lib.sh"
+  cp "$ROOT/e2e/linux/run.sh" "$ROOT/e2e/linux/Containerfile" "$REPO/e2e/linux/"
+  cp -R "$ROOT/e2e/suite/testdata/fixture" "$REPO/e2e/suite/testdata/fixture"
+  cat > "$REPO/.tools/bin/go" <<'EOF'
+#!/bin/sh
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = "-o" ]; then
+    printf 'fake-bin\n' > "$2"
+    exit 0
+  fi
+  shift
+done
+exit 1
+EOF
+  cat > "$FAKEBIN/podman" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$FAKE_LOG"
+sub=$1
+shift
+case "$sub" in
+  inspect) echo true ;;
+  cp)
+    [[ -e "$1" ]] || exit 1
+    [[ -z "${FAKE_FIXTURE_FAIL:-}" || "$2" != *:/home/dono/fixture ]] || exit 1 ;;
+  exec)
+    user=root
+    while [[ "$1" == -* ]]; do
+      [[ "$1" != -u ]] || user=$2
+      case "$1" in -u | -w | --env) shift 2 ;; *) shift ;; esac
+    done
+    shift
+    case "$*" in
+      "id -u devstack") echo 1000 ;;
+      "id -u dono") echo 1001 ;;
+      "loginctl enable-linger "*) [[ "${*: -1}" != "${FAKE_LINGER_FAIL:-}" ]] || exit 1 ;;
+      "systemctl is-active "*) echo active ;;
+      *is-system-running) echo running ;;
+      "/opt/e2e/suite.test -test.v")
+        [[ "$user" != dono ]] || exit "${FAKE_RC_DONO:-0}"
+        exit "${FAKE_RC_DEVSTACK:-0}" ;;
+    esac ;;
+esac
+exit 0
+EOF
+  chmod +x "$REPO/.tools/bin/go" "$FAKEBIN/podman"
+}
+
+run_run() { # <atribuições de ambiente do env...>
+  : > "$LOG"
+  STATUS=0
+  env PATH="$FAKEBIN:/usr/bin:/bin" FAKE_LOG="$LOG" "$@" \
+    bash "$REPO/e2e/linux/run.sh" > "$WORK/out" 2> "$WORK/err" || STATUS=$?
+}
+
+log_has() {
+  local text
+  text="$(<"$LOG")"
+  [[ "$text" == *"$1"* ]]
+}
+
+# Os usuários das rodadas da suíte, na ordem.
+rounds() {
+  local line users=""
+  while IFS= read -r line; do
+    [[ "$line" == *"$SUITE" ]] || continue
+    line=${line#exec -u }
+    users+="${line%% *} "
+  done < "$LOG"
+  printf '%s' "${users% }"
+}
+
+report() {
+  if [[ "$2" -eq 0 ]]; then
+    echo "ok $1"
+  else
+    echo "FAIL $1"
+    FAILED=$((FAILED + 1))
+  fi
+}
+
+case_codigos() {
+  local first second want bad=0
+  for first in 0 1 2; do
+    for second in 0 1 2; do
+      want=$((first > second ? first : second))
+      run_run FAKE_RC_DEVSTACK="$first" FAKE_RC_DONO="$second"
+      if [[ "$STATUS" -ne "$want" || "$(rounds)" != "devstack dono" ]]; then
+        echo "  devstack=$first dono=$second: código $STATUS, rodadas '$(rounds)'"
+        bad=1
+      fi
+    done
+  done
+  return "$bad"
+}
+
+# Confere a linha da suíte de um usuário: <usuário> <uid> <ambiente>.
+round_env() {
+  local line want
+  while IFS= read -r line; do
+    [[ "$line" == "exec -u $1 "*"$SUITE" ]] || continue
+    for want in "-w /home/$1 " "HOME=/home/$1 " "XDG_RUNTIME_DIR=/run/user/$2 " \
+      "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$2/bus " "DEVSTACK_E2E_ENV=$3 " \
+      "DEVSTACK_BINARY=/opt/e2e/devstack " "DEVSTACK_E2E_DISK_FULL=/mnt/e2e-disk-full "; do
+      [[ "$line" == *"$want"* ]] || return 1
+    done
+    return 0
+  done < "$LOG"
+  return 1
+}
+
+case_ambientes() {
+  run_run
+  [[ "$STATUS" -eq 0 ]] || return 1
+  round_env devstack 1000 container || return 1
+  round_env dono 1001 container-dono
+}
+
+case_gestores() {
+  local user uid
+  run_run
+  while read -r user uid; do
+    log_has "loginctl enable-linger $user" || return 1
+    log_has "systemctl is-active user@$uid.service" || return 1
+    log_has "exec -u $user --env XDG_RUNTIME_DIR=/run/user/$uid " || return 1
+  done <<< $'devstack 1000\ndono 1001'
+}
+
+case_fixture() {
+  local text before
+  run_run
+  text="$(<"$LOG")"
+  before="${text%%"exec -u dono -w "*}"
+  [[ "$before" == *"/suite/testdata/fixture devstack-e2e-"*":/home/dono/fixture"* ]] || return 1
+  [[ "$before" == *"chown -R dono:dono /home/dono/fixture"* ]] || return 1
+  [[ "$before" == *"chmod -R u+rwX,go+rX /home/dono/fixture"* ]]
+}
+
+case_fixture_falha() {
+  run_run FAKE_FIXTURE_FAIL=1
+  [[ "$STATUS" -eq 2 && -z "$(rounds)" ]]
+}
+
+# A rodada cujo usuário não fica pronto vale 2, e a outra roda mesmo assim.
+case_usuario_nao_pronto() {
+  run_run FAKE_LINGER_FAIL=devstack FAKE_RC_DONO=1
+  [[ "$STATUS" -eq 2 && "$(rounds)" == dono ]] || return 1
+  run_run FAKE_LINGER_FAIL=dono FAKE_RC_DEVSTACK=1
+  [[ "$STATUS" -eq 2 && "$(rounds)" == devstack ]]
+}
+
+setup
+case_codigos
+report "duas rodadas: o pior código é o final" $?
+case_ambientes
+report "cada rodada com o usuário, o HOME e o ambiente dele" $?
+case_gestores
+report "cada usuário com o seu gestor" $?
+case_fixture
+report "fixture copiada para o dono antes da rodada dele" $?
+case_fixture_falha
+report "cópia da fixture falha: sai 2 sem rodar a suíte" $?
+case_usuario_nao_pronto
+report "usuário que não fica pronto: sai 2 e a outra rodada roda" $?
+
+[[ "$FAILED" -eq 0 ]] || exit 1

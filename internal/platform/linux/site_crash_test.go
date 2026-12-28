@@ -37,7 +37,7 @@ func TestWriteSiteReprovado(t *testing.T) {
 			b := startSite(t, old)
 			before := b.tree()
 			err := b.platform().WriteSite(context.Background(), site, tlsSite(t, "ruim"))
-			checkErr(t, err, "não mudou", "diretiva ruim em devstack-a.test.conf")
+			checkErr(t, err, "não mudou", "diretiva ruim em zz-devstack-a.test.conf")
 			if after := b.tree(); !sameTree(before, after) {
 				t.Errorf("o disco mudou:\n%q\n%q", before, after)
 			}
@@ -188,7 +188,7 @@ func checkGone(t *testing.T, b *box) {
 			t.Errorf("sobrou %s", name)
 		}
 	}
-	if _, ok := b.serving["devstack-"+site+".conf"]; ok {
+	if _, ok := b.serving["zz-devstack-"+site+".conf"]; ok {
 		t.Error("o nginx ainda serve o site")
 	}
 	checkClean(t, b)

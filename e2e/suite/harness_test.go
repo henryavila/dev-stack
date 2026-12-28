@@ -10,12 +10,20 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"flag"
 	"fmt"
 	"os"
 	"os/exec"
 	"strings"
 	"testing"
 	"time"
+)
+
+const (
+	// O job e2e-linux tem 20 min (.github/workflows/e2e.yml): sobram 8 para as
+	// ferramentas, a imagem, a compilação e a rodada sem sudo, que leva segundos.
+	suiteLimit = 12 * time.Minute
+	caseLimit  = 10 * time.Minute
 )
 
 type suiteEnv struct {
@@ -33,6 +41,13 @@ func TestMain(m *testing.M) {
 	}
 	if len(casesFor(env.environment)) == 0 {
 		fmt.Fprintf(os.Stderr, "e2e/suite: ambiente %q sem casos; nada rodou\n", env.environment)
+		os.Exit(2)
+	}
+	// O padrão do go test são 10 min para a suíte inteira, e a dona baixa pacotes
+	// em vários casos. O prazo de cada caso é o do caseRunner.
+	flag.Parse()
+	if err := flag.Set("test.timeout", suiteLimit.String()); err != nil {
+		fmt.Fprintf(os.Stderr, "e2e/suite: %v\n", err)
 		os.Exit(2)
 	}
 	os.Exit(m.Run())
@@ -54,7 +69,7 @@ func checkEnv() (suiteEnv, error) {
 	if env.environment == "" {
 		return suiteEnv{}, errors.New("variável obrigatória vazia: DEVSTACK_E2E_ENV")
 	}
-	validEnv := map[string]bool{"container": true, "wsl": true}
+	validEnv := map[string]bool{"container": true, "container-dono": true, "wsl": true}
 	if !validEnv[env.environment] {
 		return suiteEnv{}, fmt.Errorf("DEVSTACK_E2E_ENV inválido: %q", env.environment)
 	}
@@ -82,8 +97,9 @@ func fileSHA256(path string) (string, error) {
 
 func casesFor(environment string) []e2eCase {
 	byEnv := map[string]func() []e2eCase{
-		"container": containerCases,
-		"wsl":       wslCases,
+		"container":      containerCases,
+		"container-dono": containerDonoCases,
+		"wsl":            wslCases,
 	}
 	if cases, ok := byEnv[environment]; ok {
 		return cases()
