@@ -19,8 +19,8 @@ const (
 func wslCases() []e2eCase {
 	cases := containerCases()
 	return append(cases,
-		e2eCase{"exe_bwrap", caseExeBwrap},
-		e2eCase{"polkit_fixture", casePolkitFixture},
+		e2eCase{name: "exe_bwrap", run: caseExeBwrap},
+		e2eCase{name: "polkit_fixture", run: casePolkitFixture},
 	)
 }
 

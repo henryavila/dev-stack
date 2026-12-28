@@ -28,6 +28,17 @@ case_suite_falha() {
   log_has "WSL_INTEROP=/run/WSL/1_interop"
 }
 
+# O job consumidor lê o stdout do run.sh (ADR 0027): a linha do caso chega
+# inteira, sem CR, e o que a suíte manda ao stderr não se mistura a ela.
+case_saida_da_suite() {
+  local line='caso wsl/c consumidores=app-a-redis' forged='caso wsl/x consumidores=app-a-redis'
+  new_case saida_da_suite
+  run_run FAKE_SUITE_OUT="$line"$'\r\n' FAKE_SUITE_ERR="$forged"$'\r\n'
+  [[ "$STATUS" -eq 0 ]] || return 1
+  [[ $'\n'"$OUT"$'\n' == *$'\n'"$line"$'\n'* && "$OUT" != *"$forged"* ]] || return 1
+  [[ "$ERR" == *"$forged"* ]]
+}
+
 case_interrupcao() {
   local ready="$WORK/interrupcao.ready" pid status=0 i
   new_case interrupcao
@@ -162,6 +173,8 @@ case_existente
 report "existente: sai 2 sem instalar nem desregistrar" $?
 case_suite_falha
 report "suíte falha: sai 1 e destrói a distro" $?
+case_saida_da_suite
+report "saída da suíte: stdout inteiro no stdout, stderr só no stderr" $?
 case_interrupcao
 report "interrupção TERM: destrói a distro e sai 2" $?
 case_criacao_falha

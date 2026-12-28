@@ -1,19 +1,25 @@
 #!/usr/bin/env bash
 # Teste estrutural do job e2e-wsl do .github/workflows/e2e.yml (ADR 0025, item
-# 9): ele roda o e2e/windows/run.sh e o código de cada wsl.exe é o do passo.
+# 9): ele roda o e2e/windows/run.sh, o código de cada wsl.exe é o do passo e a
+# saída é publicada para o job consumidor (ADR 0027, item 5).
 #
 # Leitura textual, sem parser YAML (o gate não tem um), que falha fechado: no
 # job só vale o que está aqui, e linha que o leitor não entende o recusa.
 #   - chaves do workflow, na coluna 0: name, on, permissions e jobs;
 #   - chaves do job: name, runs-on, timeout-minutes, env (só WSL_UTF8) e
 #     steps; "if", "continue-on-error" e "defaults" não;
-#   - chaves do passo: name, uses, with e run; o with é um bloco que só tem
-#     persist-credentials: false (um ref: faria o checkout de outro commit);
+#   - chaves do passo: name, uses, with e run; o uses vem antes do with e é o
+#     actions/checkout ou o actions/upload-artifact, por SHA completo com a
+#     versão no comentário;
+#   - o with do checkout só tem persist-credentials: false (um ref: faria o
+#     checkout de outro commit); o do upload tem as quatro linhas de "want",
+#     nem mais nem menos;
 #   - "run:" de uma linha só o do core.autocrlf false; nenhuma outra linha do
 #     job fala em autocrlf;
 #   - "run: |" só tem pares: um comando wsl, sem separador fora de aspas
 #     simples, e a conferência do $LASTEXITCODE na linha seguinte;
-#   - um dos comandos é o que roda o e2e/windows/run.sh.
+#   - o último comando é o que roda o e2e/windows/run.sh, com pipefail e tee,
+#     e depois dele vem um passo de upload.
 set -uo pipefail
 unset CDPATH
 
@@ -44,6 +50,7 @@ read -r -d '' READER << 'AWK'
         return
       }
       if (pending) refuse("comando wsl sem a conferência do código")
+      if (ran) refuse("comando depois do e2e")
       rest = line
       gsub(q "[^" q "]*" q, "", rest)
       if (line !~ /^wsl / || rest ~ /[;|&<>"`$#(){}]/ || index(rest, q))
@@ -55,14 +62,41 @@ read -r -d '' READER << 'AWK'
       if (block && pending) refuse("comando wsl sem a conferência do código")
       block = 0
     }
+    function end_step() {
+      if (action == "upload-artifact") {
+        if (nwith != nwant) refuse("with do upload incompleto")
+        if (!ran) refuse("upload antes do e2e")
+        published++
+      }
+      action = ""; nwith = 0; split("", seen)
+    }
+    function read_uses(line,   sha) {
+      if (action != "") refuse("uses repetido")
+      if (!match(line, /^uses: actions\/(checkout|upload-artifact)@/)) refuse("uses do passo")
+      sha = substr(line, RLENGTH + 1, 40)
+      if (length(sha) != 40 || sha ~ /[^0-9a-f]/ || substr(line, RLENGTH + 41) !~ /^ # v[0-9.]+$/)
+        refuse("uses do passo")
+      action = line
+      sub(/^uses: actions\//, "", action); sub(/@.*/, "", action)
+    }
+    function read_with(line) {
+      if (action == "checkout" && line == "persist-credentials: false") return
+      if (action != "upload-artifact" || !(line in want) || seen[line]++) refuse("with do passo")
+      nwith++
+    }
     BEGIN {
       check = "if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }"
-      e2e = "wsl -d devstack-builder -u root -- bash -c " q "cd /root/repo && bash e2e/windows/run.sh" q
+      e2e = "wsl -d devstack-builder -u root -- bash -c " q "set -o pipefail && bash /root/repo/e2e/windows/run.sh | tee casos-wsl.txt" q
+      want["name: casos-wsl-${{ github.run_id }}"]
+      want["path: casos-wsl.txt"]
+      want["if-no-files-found: error"]
+      want["overwrite: true"]
+      nwant = 4
     }
     /^[ \t]*(#.*)?$/ { next }
     /^[^ ]/ && !/^(name: .+|on:|permissions:|jobs:)$/ { refuse("chave do workflow") }
     /^  e2e-wsl:[ \t]*$/ { if (++jobs > 1) refuse("job repetido"); injob = 1; next }
-    injob && !/^    / { end_block(); injob = 0 }
+    injob && !/^    / { end_block(); end_step(); injob = 0 }
     !injob { next }
     {
       match($0, /^ */); indent = RLENGTH
@@ -81,14 +115,15 @@ read -r -d '' READER << 'AWK'
         next
       }
       if (part != "steps:") refuse("linha fora do lugar")
-      if (indent == 6 && line ~ /^- /) { line = substr(line, 3); key = "" }
+      if (indent == 6 && line ~ /^- /) { end_step(); line = substr(line, 3); key = "" }
       else if (indent == 10 && key == "with") {
-        if (line != "persist-credentials: false") refuse("with do passo")
+        read_with(line)
         next
       }
       else if (indent != 8) refuse("linha fora do lugar")
       if (line !~ /^(name|uses|with|run):( |$)/) refuse("chave do passo")
       if (line ~ /^with:/ && line != "with:") refuse("with do passo")
+      if (line ~ /^uses:/) read_uses(line)
       key = line
       sub(/:.*/, "", key)
       if (key != "run") next
@@ -99,8 +134,11 @@ read -r -d '' READER << 'AWK'
       if (bad) exit 1
       end_block()
       if (bad) exit 1
+      end_step()
+      if (bad) exit 1
       if (!jobs) { print "sem o job e2e-wsl"; exit 1 }
       if (!ran) { print "o job não roda o e2e/windows/run.sh"; exit 1 }
+      if (published != 1) { print "o job não publica a saída do e2e"; exit 1 }
     }
 AWK
 
@@ -125,14 +163,17 @@ case_real() {
 }
 
 case_codigo_engolido() {
-  refused "sem a conferência" '/run\.sh'\''$/{n;s/exit .LASTEXITCODE/exit 0/}' &&
+  refused "sem a conferência" '/tee casos-wsl\.txt'\''$/{n;s/exit .LASTEXITCODE/exit 0/}' &&
     refused "sem a conferência" '/tools\.sh'\''$/{n;d}' &&
-    refused "comando wsl" 's/run\.sh'\''$/run.sh'\''; exit 0/' &&
-    refused "não roda" 's/run\.sh'\''$/run.sh || true'\''/'
+    refused "comando wsl" 's/tee casos-wsl\.txt'\''$/&; exit 0/' &&
+    refused "antes do e2e" 's/tee casos-wsl\.txt'\''$/tee casos-wsl.txt || true'\''/' &&
+    refused "antes do e2e" 's/set -o pipefail && bash/bash/' &&
+    refused "antes do e2e" 's/windows\/run\.sh | tee/windows\/run.sh; true | tee/'
 }
 
 case_sem_e2e() {
-  refused "não roda" '/- name: rodar o e2e$/,+3d' &&
+  refused "antes do e2e" '/- name: rodar o e2e$/,+3d' &&
+    refused "não roda" '/^  e2e-wsl:$/,/^  consumidor:$/{/- name: rodar o e2e$/,/overwrite:/d}' &&
     refused "sem o job" 's/^  e2e-wsl:$/  outro:/'
 }
 
@@ -163,12 +204,45 @@ case_passo_desligado() {
     refused "chave do passo" 's/^      - name: rodar o e2e$/&\n        "if": false/'
 }
 
+# Só dentro do job e2e-wsl: o e2e-linux tem um passo igual.
+case_publicacao() {
+  local job='/^  e2e-wsl:$/,/^  consumidor:$/'
+  refused "não publica" "$job{/- name: publicar a saída\$/,/overwrite:/d}" &&
+    refused "with do upload" "$job{/if-no-files-found: error/d}" &&
+    refused "with do passo" "$job{s/if-no-files-found: error/if-no-files-found: warn/}" &&
+    refused "with do passo" "$job{s/path: casos-wsl/path: outros/}" &&
+    refused "with do passo" "$job{s/\(name: casos-wsl\)-.*/\1/}" &&
+    refused "with do passo" "$job{s/^\( *\)overwrite: true/&\n\1retention-days: 1/}" &&
+    refused "uses do passo" "$job{s/upload-artifact@[0-9a-f]*/upload-artifact@v7/}" &&
+    refused "uses do passo" "$job{s/actions\/upload-artifact@/outro\/upload-artifact@/}" &&
+    refused "chave do passo" "$job{s/^      - name: publicar a saída\$/&\n        continue-on-error: true/}" &&
+    refused "depois do e2e" "$job{s/^      - name: publicar a saída\$/      - run: |\n          wsl -d x -- true\n&/}"
+}
+
+# O comando do passo, com a cópia do checkout trocada por uma pasta de teste:
+# o código é o do run.sh, e o stdout dele fica no arquivo.
+case_comando_do_passo() {
+  local body rc code repo="$TMP/repo"
+  body="$(awk -F "'" '/^ *wsl .*bash \/root\/repo\/e2e\/windows\/run\.sh/ { print $2 }' "$E2E_YML")"
+  [[ "$body" == *"/root/repo/"* ]] || return 1
+  mkdir -p "$repo/e2e/windows" "$TMP/checkout"
+  for code in 0 1 2; do
+    printf 'echo caso; echo ruido >&2; exit %s\n' "$code" > "$repo/e2e/windows/run.sh"
+    rc=0
+    (cd "$TMP/checkout" && bash -c "${body//\/root\/repo/$repo}") > "$TMP/out" 2> /dev/null || rc=$?
+    [[ "$rc" -eq "$code" && "$(<"$TMP/checkout/casos-wsl.txt")" == caso && "$(<"$TMP/out")" == caso ]] ||
+      { echo "  run.sh saiu $code, o passo saiu $rc"; return 1; }
+  done
+}
+
 case_real; report "e2e.yml: o job e2e-wsl roda o run.sh e confere cada wsl" $?
 case_codigo_engolido; report "mutação: código do wsl engolido é recusado" $?
 case_sem_e2e; report "mutação: sem o passo do e2e ou sem o job é recusado" $?
 case_autocrlf; report "mutação: autocrlf true é recusado" $?
 case_job_desligado; report "mutação: job com if:, continue-on-error: ou defaults é recusado" $?
 case_passo_desligado; report "mutação: passo com if: ou continue-on-error: é recusado" $?
+case_publicacao; report "mutação: saída não publicada, ou por outro upload, é recusada" $?
+case_comando_do_passo; report "o comando do passo sai com o código do run.sh e guarda a saída" $?
 case_disfarce; report "mutação: defaults disfarçado e ref: no checkout são recusados" $?
 
 [[ "$FAILED" -eq 0 ]] || exit 1

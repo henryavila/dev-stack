@@ -3,6 +3,11 @@
 # na imagem do runner ubuntu-26.04, e o bwrap dentro dele não depende do
 # ci-userns (ADR 0012, D05-80). O e2e-wsl roda numa distro WSL descartável, no
 # runner windows-2025 (ADR 0025, item 9).
+#
+# Os dois guardam o stdout do run.sh e o publicam; o job consumidor lê os dois
+# e confere o par Consumidor/Prova do PR (ADR 0027). O número da execução no
+# nome do artefato recusa a saída de outra. O overwrite é para o job rodado de
+# novo na mesma execução.
 name: e2e
 
 on:
@@ -27,7 +32,19 @@ jobs:
           path: .tools/cache
           key: tools-${{ runner.os }}-${{ hashFiles('scripts/tools.versions') }}
       - run: bash scripts/tools.sh
-      - run: bash e2e/linux/run.sh
+      # Sem "shell:", o GitHub roda o passo sem pipefail: sem ele, o código do
+      # tee esconderia o do e2e.
+      - name: rodar o e2e
+        run: |
+          set -o pipefail
+          bash e2e/linux/run.sh | tee "$RUNNER_TEMP/casos-linux.txt"
+      - name: publicar a saída
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: casos-linux-${{ github.run_id }}
+          path: ${{ runner.temp }}/casos-linux.txt
+          if-no-files-found: error
+          overwrite: true
 
   # Os passos usam o pwsh, o shell padrão do runner Windows. O wsl.exe entrega
   # o comando ao shell da distro antes do "bash -c": o corpo entre aspas
@@ -66,7 +83,44 @@ jobs:
         run: |
           wsl -d devstack-builder -u root -- bash -c 'cd /root/repo && bash scripts/tools.sh'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      # O tee grava na pasta atual, que é a do checkout no Windows, de onde o
+      # upload lê. O pipefail faz o código ser o do run.sh.
       - name: rodar o e2e
         run: |
-          wsl -d devstack-builder -u root -- bash -c 'cd /root/repo && bash e2e/windows/run.sh'
+          wsl -d devstack-builder -u root -- bash -c 'set -o pipefail && bash /root/repo/e2e/windows/run.sh | tee casos-wsl.txt'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: publicar a saída
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: casos-wsl-${{ github.run_id }}
+          path: casos-wsl.txt
+          if-no-files-found: error
+          overwrite: true
+
+  # O always() faz o job falhar, em vez de ser pulado, quando o e2e falha. O
+  # que decide mora no scripts/consumer-job.sh. O download sem token só vê os
+  # artefatos desta execução, e o checkout padrão é o merge do PR.
+  consumidor:
+    name: consumidor
+    needs: [e2e-linux, e2e-wsl]
+    if: always()
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: casos-*
+          path: ${{ runner.temp }}/casos
+      - name: conferir o consumidor
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESULT_LINUX: ${{ needs.e2e-linux.result }}
+          RESULT_WSL: ${{ needs.e2e-wsl.result }}
+        run: bash scripts/consumer-job.sh --artifacts "$RUNNER_TEMP/casos"
