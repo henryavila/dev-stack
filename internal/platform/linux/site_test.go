@@ -35,7 +35,7 @@ func checkSite(t *testing.T, b *box, f host.SiteFiles) {
 	if !st.Exists || !bytes.Equal(st.Conf, f.Conf) || !bytes.Equal(st.CertPEM, f.CertPEM) || b.read(s.key) != string(f.KeyPEM) {
 		t.Errorf("no disco: %+v; quer o .conf %q", st, f.Conf)
 	}
-	if got := b.serving["devstack-"+site+".conf"]; got != string(f.Conf) {
+	if got := b.serving["zz-devstack-"+site+".conf"]; got != string(f.Conf) {
 		t.Errorf("o nginx serve %q, quer %q", got, f.Conf)
 	}
 	checkClean(t, b)
@@ -247,6 +247,21 @@ func TestSiteSemVer(t *testing.T) {
 		err := errors.Join(p.WriteSite(context.Background(), site, plainSite("um")))
 		checkErr(t, err, "permission denied")
 		checkErr(t, p.RemoveSite(context.Background(), site), "permission denied")
+	}
+}
+
+// TestSiteLidoPorUltimo: sem default_server, o nginx dá esse papel ao primeiro
+// arquivo que lê, em ordem de nome. O do devstack não o tira do site da pessoa.
+func TestSiteLidoPorUltimo(t *testing.T) {
+	b := startSite(t, nil)
+	for _, name := range []string{"exemplo.conf", "meu-site", "www.conf"} {
+		checkErr(t, b.disk.WriteFile(enabledDir+"/"+name, []byte("server { listen 80; }\n"), 0o644))
+	}
+	checkErr(t, b.platform().WriteSite(context.Background(), site, tlsSite(t, "um")))
+	entries, err := b.disk.ReadDir(enabledDir)
+	checkErr(t, err)
+	if last := entries[len(entries)-1].Name(); len(entries) != 5 || last != "zz-devstack-a.test.conf" {
+		t.Errorf("o último de %d arquivos é %s", len(entries), last)
 	}
 }
 

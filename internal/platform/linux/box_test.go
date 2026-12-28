@@ -246,7 +246,7 @@ func (b *box) broken() string {
 		if strings.Contains(conf, "ruim") {
 			return "diretiva ruim em " + name
 		}
-		id := strings.TrimSuffix(strings.TrimPrefix(name, "devstack-"), ".conf")
+		id := strings.TrimSuffix(strings.TrimPrefix(name, "zz-devstack-"), ".conf")
 		cert, key := b.platform().SitePaths(id)
 		if strings.Contains(conf, "ssl") && !pairs(b.read(cert), b.read(key)) {
 			return "o par não casa em " + name

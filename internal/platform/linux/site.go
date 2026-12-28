@@ -22,9 +22,11 @@ const (
 // o nginx está servindo.
 type sitePaths struct{ conf, cert, key, pending string }
 
+// pathsOf é o único lugar que dá os nomes. O zz- faz o nginx ler o .conf por
+// último: o primeiro lido vira o padrão da porta que não tem default_server.
 func pathsOf(id string) sitePaths {
 	base := sitesDir + "/" + id
-	return sitePaths{conf: enabledDir + "/devstack-" + id + ".conf", cert: base + ".crt", key: base + ".key",
+	return sitePaths{conf: enabledDir + "/zz-devstack-" + id + ".conf", cert: base + ".crt", key: base + ".key",
 		pending: base + ".pendente"}
 }
 
