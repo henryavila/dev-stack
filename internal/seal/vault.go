@@ -2,10 +2,16 @@
 // rotações, o conteúdo cifrado e a identidade de cada pessoa. É puro: recebe
 // e devolve bytes. Nenhum erro daqui mostra valor: o da biblioteca que leu
 // texto puro, ou um arquivo que pode ser texto puro, não é embrulhado.
+//
+// O age não diz quem cifrou. Quem tem a lista pública e grava no repositório do
+// cofre pode pôr nele um conteúdo próprio ou uma versão antiga; a defesa é o
+// acesso ao repositório e o histórico do git. O seal só garante o formato e o
+// escopo.
 package seal
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -27,7 +33,8 @@ import (
 const (
 	schemaVersion = 1
 	maxSealed     = 8 << 20 // escolha do executor: bytes de um arquivo cifrado
-	maxLabel      = 1024    // escolha do executor: bytes de um nome, id ou path
+	maxName       = 128     // escolha do executor: bytes de um nome, id ou escopo
+	maxPath       = 1024    // escolha do executor: bytes de um path
 	badLabel      = " vazio, longo, com espaço na ponta ou com caractere invisível"
 )
 
@@ -49,6 +56,7 @@ type Item struct {
 type (
 	vaultDoc struct {
 		Schema int                `json:"schema"`
+		Scope  string             `json:"scope"`
 		Items  map[string]itemDoc `json:"items"`
 	}
 	itemDoc struct {
@@ -62,17 +70,20 @@ type (
 	}
 )
 
-// Encrypt cifra os itens para as pessoas da lista; o JSON sai em ordem de id.
-// O que o Decrypt recusa é recusado aqui, antes de gravar.
-func Encrypt(items []Item, to []Recipient) ([]byte, error) {
+// Encrypt cifra os itens do escopo para as pessoas da lista; o JSON sai em
+// ordem de id. O que o Decrypt recusa é recusado aqui, antes de gravar.
+func Encrypt(scope string, items []Item, to []Recipient) ([]byte, error) {
 	keys, err := ageRecipients(to)
 	if err != nil {
 		return nil, err
 	}
+	if !segment(scope) {
+		return nil, errors.New("cofre: scope com barra ou" + badLabel)
+	}
 	if err := checkItems(items); err != nil {
 		return nil, err
 	}
-	doc := vaultDoc{Schema: schemaVersion, Items: map[string]itemDoc{}}
+	doc := vaultDoc{Schema: schemaVersion, Scope: scope, Items: map[string]itemDoc{}}
 	for _, it := range items {
 		row := itemDoc{Kind: it.Kind}
 		for _, f := range it.Files {
@@ -88,8 +99,9 @@ func Encrypt(items []Item, to []Recipient) ([]byte, error) {
 	return sealAge("cofre", plain, keys...)
 }
 
-// Decrypt abre o cofre com a identidade e devolve os itens em ordem de id.
-func Decrypt(sealed []byte, identity domain.Secret) ([]Item, error) {
+// Decrypt abre o cofre do escopo com a identidade e devolve os itens em ordem
+// de id. O escopo vai cifrado: o arquivo de um projeto não passa pelo de outro.
+func Decrypt(sealed []byte, scope string, identity domain.Secret) ([]Item, error) {
 	id, err := parseIdentity(identity.Reveal())
 	if err != nil {
 		return nil, err
@@ -98,28 +110,24 @@ func Decrypt(sealed []byte, identity domain.Secret) ([]Item, error) {
 	if err != nil {
 		return nil, err
 	}
-	var head struct {
-		Schema int `json:"schema"`
+	doc, err := readVault(plain)
+	if err != nil {
+		return nil, err
 	}
-	var doc vaultDoc
-	// O encoding/json/v2 recusa chave repetida, chave em outra caixa e texto
-	// depois do fim; o erro dele cita o texto puro e fica aqui.
-	err = json.Unmarshal(plain, &head)
-	if err == nil && head.Schema != schemaVersion {
-		return nil, fmt.Errorf("cofre: schema %d; esta versão do devstack lê só o %d", head.Schema, schemaVersion)
+	if !segment(scope) || !segment(doc.Scope) {
+		return nil, errors.New("cofre: scope com barra ou" + badLabel)
 	}
-	if err == nil {
-		err = json.Unmarshal(plain, &doc, json.RejectUnknownMembers(true))
-	}
-	if err != nil || doc.Items == nil {
-		return nil, errors.New("cofre: o conteúdo não é o JSON do formato (sintaxe, tipo, campo ausente, desconhecido ou repetido)")
+	if doc.Scope != scope {
+		return nil, fmt.Errorf("cofre: o arquivo é do escopo %q, e foi aberto como %q", doc.Scope, scope)
 	}
 	var items []Item
+	var missing error // sai depois do checkItems, que confere o id citado
 	for _, id := range slices.Sorted(maps.Keys(doc.Items)) {
 		it := Item{ID: id, Kind: doc.Items[id].Kind}
 		for i, f := range doc.Items[id].Files {
 			if f.Data == nil {
-				return nil, fmt.Errorf("cofre: item %q, arquivo %d: data ausente", id, i+1)
+				missing = fmt.Errorf("cofre: item %q, arquivo %d: data ausente", id, i+1)
+				f.Data = new([]byte)
 			}
 			mode, err := strconv.ParseUint(f.Mode, 8, 32)
 			if err != nil || len(f.Mode) != 4 {
@@ -129,10 +137,38 @@ func Decrypt(sealed []byte, identity domain.Secret) ([]Item, error) {
 		}
 		items = append(items, it)
 	}
-	if err := checkItems(items); err != nil {
+	if err := cmp.Or(checkItems(items), missing); err != nil {
 		return nil, err
 	}
 	return items, nil
+}
+
+// readVault lê o JSON, o schema primeiro. O encoding/json/v2 recusa chave
+// repetida, chave em outra caixa e texto depois do fim; o erro dele cita o
+// texto puro e fica aqui.
+func readVault(plain []byte) (doc vaultDoc, err error) {
+	var head struct {
+		Schema int `json:"schema"`
+	}
+	err = json.Unmarshal(plain, &head)
+	if err == nil && head.Schema != schemaVersion {
+		return doc, badSchema("cofre", head.Schema > schemaVersion)
+	}
+	if err == nil {
+		err = json.Unmarshal(plain, &doc, json.RejectUnknownMembers(true))
+	}
+	if err != nil || doc.Items == nil {
+		return doc, errors.New("cofre: o conteúdo não é o JSON do formato (sintaxe, tipo, campo ausente, desconhecido ou repetido)")
+	}
+	return doc, nil
+}
+
+// badSchema: só o arquivo de uma versão mais nova se resolve atualizando.
+func badSchema(what string, newer bool) error {
+	if newer {
+		return fmt.Errorf("%s: schema de uma versão mais nova: atualize o devstack", what)
+	}
+	return fmt.Errorf("%s: schema ausente ou desconhecido: esta versão do devstack lê o %d", what, schemaVersion)
 }
 
 // checkItems confere os itens, venham de quem captura ou de um arquivo que
@@ -140,7 +176,7 @@ func Decrypt(sealed []byte, identity domain.Secret) ([]Item, error) {
 func checkItems(items []Item) error {
 	ids, owner := map[string]bool{}, map[string]string{}
 	for i, it := range items {
-		if !label(it.ID) || strings.Contains(it.ID, "/") {
+		if !segment(it.ID) {
 			return fmt.Errorf("cofre: item %d: id com barra ou%s", i+1, badLabel)
 		}
 		where := fmt.Sprintf("cofre: item %q", it.ID)
@@ -177,17 +213,23 @@ func checkItems(items []Item) error {
 // validPath: relativo, sem .., sem barra invertida e sem caractere invisível.
 // Só o json pode começar por ~/.
 func validPath(p, kind string) bool {
+	if !label(p, maxPath) {
+		return false
+	}
 	if kind == "json" {
 		p = strings.TrimPrefix(p, "~/")
 	}
-	return label(p) && fs.ValidPath(p) && p != "." && p[0] != '~' && !strings.Contains(p, `\`)
+	return fs.ValidPath(p) && p != "." && !strings.HasPrefix(p, "~") && !strings.Contains(p, `\`)
 }
 
-// label diz se s pode ir para o terminal como nome: sem caractere de
-// controle nem o que inverte o texto.
-func label(s string) bool {
+// segment: um nome que cabe entre as barras do id de rotação.
+func segment(s string) bool { return label(s, maxName) && !strings.Contains(s, "/") }
+
+// label diz se s, de até limit bytes, pode ir para o terminal como nome: sem
+// caractere de controle nem o que inverte o texto.
+func label(s string, limit int) bool {
 	hidden := func(r rune) bool { return !unicode.IsPrint(r) }
-	return s != "" && len(s) <= maxLabel && utf8.ValidString(s) &&
+	return s != "" && len(s) <= limit && utf8.ValidString(s) &&
 		strings.TrimSpace(s) == s && !strings.ContainsFunc(s, hidden)
 }
 
@@ -206,7 +248,7 @@ func sealAge(what string, plain []byte, to ...age.Recipient) ([]byte, error) {
 		err = errors.Join(err, w.Close(), arm.Close())
 	}
 	if err != nil {
-		return nil, fmt.Errorf("%s: não consegui cifrar: %w", what, err)
+		return nil, fmt.Errorf("%s: não consegui cifrar", what)
 	}
 	if out.Len() > maxSealed {
 		return nil, tooBig(what, maxSealed)

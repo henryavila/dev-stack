@@ -16,7 +16,11 @@ import (
 // sentinel é o valor que nenhum erro pode mostrar.
 const sentinel = "valor-sentinela-7f3a"
 
-// wantErr confere que o erro existe, cita sub e não traz o sentinela.
+// scope é o escopo dos cofres de teste.
+const scope = "fixture-a"
+
+// wantErr confere que o erro existe, cita sub, não traz o sentinela e
+// cabe em 1 KiB.
 func wantErr(t *testing.T, err error, sub string) {
 	t.Helper()
 	if err == nil {
@@ -24,6 +28,9 @@ func wantErr(t *testing.T, err error, sub string) {
 	}
 	if strings.Contains(err.Error(), sentinel) {
 		t.Fatal("o erro mostra o valor")
+	}
+	if n := len(err.Error()); n > 1024 {
+		t.Fatalf("o erro tem %d bytes", n)
 	}
 	if !strings.Contains(err.Error(), sub) {
 		t.Fatalf("erro %q não cita %q", err, sub)

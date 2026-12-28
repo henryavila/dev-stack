@@ -12,10 +12,10 @@ O escopo diz o que o cofre faz. Faltavam o formato em disco, onde a identidade f
 
 ### 1. Pacotes
 
-- **`internal/seal`** (novo, puro, importa só `domain`; teto 500 linhas, da reserva do núcleo): age, formato do conteúdo, leitor de `.env`, merge de JSON e impressões digitais. Entra em `scripts/gate-packages.txt`, `scripts/limits/ceilings.tsv` e numa regra `seal` do `depguard`, que só `internal/provider/vault` importa.
+- **`internal/seal`** (novo, puro, importa só `domain`; teto 800 linhas, pelo [ADR 0041](0041-tetos-redistribuidos.md)): age, formato do conteúdo, leitor de `.env`, merge de JSON e impressões digitais. Entra em `scripts/gate-packages.txt`, `scripts/limits/ceilings.tsv` e numa regra `seal` do `depguard`, que só `internal/provider/vault` importa.
 - **`internal/provider/vault`:** o provider de `vault-item` e as operações dos verbos. O `app` as recebe pela interface do item 7; não importa `seal`.
 - **Biblioteca:** `filippo.io/age` v1.4.0. Medido em 2026-12-28, com a chave híbrida: três recipients abrem o mesmo arquivo; tirado um, a identidade dele não abre o novo; a cifra por senha leva cerca de 1 s, e a senha errada é erro (`TestVaultRecipients` e `TestLockIdentity`, em `internal/seal`).
-- **Chave:** só a híbrida pós-quântica do age (ML-KEM-768 com X25519), `age1pq1…`. O histórico do git guarda o texto cifrado para sempre, e quem o copiar hoje abriria a chave X25519 com um computador quântico no futuro. O age v1.4.0 já marca a X25519 como obsoleta, e trocar de tipo depois obrigaria a recifrar tudo. A clássica (`age1…`) é recusada na lista e na identidade, com a instrução de criar outra. A chave pública tem 1.959 caracteres: com 50 pessoas, o `recipients.toml` mede 100 KB e cada `<escopo>.age` começa em 106 KB, dentro dos limites do pacote (512 KiB e 8 MiB; `TestFiftyRecipients`).
+- **Chave:** só a híbrida pós-quântica do age (ML-KEM-768 com X25519), `age1pq1…`. O histórico do git guarda o texto cifrado para sempre, e quem o copiar hoje abriria a chave X25519 com um computador quântico no futuro. O age v1.4.0 já marca a X25519 como obsoleta, e trocar de tipo depois obrigaria a recifrar tudo. A clássica (`age1…`) é recusada na lista e na identidade, com a instrução de criar outra. A chave pública tem 1.959 caracteres: com 50 pessoas, o `recipients.toml` mede 100 KB e cada `<escopo>.age` começa em 106 KB, dentro dos limites do pacote (512 KiB e 8 MiB; `TestFiftyRecipients`). O `rotation.toml` tem limite próprio, 8 MiB: 20 projetos, 50 chaves e 30 saídas são 30.000 linhas e 4 MB, lidos em cerca de 0,1 s (`TestRotationLarge`).
 - **`Reveal()`** passa a ser aceito em `internal/seal` e `internal/provider/vault` (lista do L-SEC).
 
 ### 2. Repositório do cofre
@@ -23,10 +23,14 @@ O escopo diz o que o cofre faz. Faltavam o formato em disco, onde a identidade f
 | Arquivo | Conteúdo |
 |---|---|
 | `recipients.toml` | `schema = 1` e uma tabela `[[recipient]]` por pessoa: `name`, `key` (`age1pq1…`) e `recovery = true` em exatamente uma |
-| `<escopo>.age` | age com armadura; o texto puro é JSON `{"schema":1,"items":{"<id>":{"kind":"…","files":[{"path":"…","mode":"0600","data":"<base64>"}]}}}` |
+| `<escopo>.age` | age com armadura; o texto puro é JSON `{"schema":1,"scope":"<escopo>","items":{"<id>":{"kind":"…","files":[{"path":"…","mode":"0600","data":"<base64>"}]}}}` |
 | `rotation.toml` | `schema = 1` e uma tabela `[[pending]]`: `id` (`<escopo>/<item>/<chave>`), `member`, `since`, `rotated` (data ou ausente) |
 
 - Sem nenhuma `recovery`, ou com mais de uma, nada é cifrado: erro.
+- `scope` é obrigatório e fica dentro do texto cifrado, porque o nome do arquivo não é autenticado: sem ele, quem troca dois `.age` de lugar no repositório grava os segredos de um projeto no outro. Abrir com outro escopo é erro que diz os dois nomes; escopo não é segredo.
+- Escopo, id de item e nome de pessoa têm até 128 bytes, e `path` até 1.024; escopo e id não têm `/`. O id de rotação aceita a soma das partes, para todo `path` cifrado caber nele.
+- Nos dois TOML, cada linha tem até 4 KiB e cada tabela até 20 linhas com conteúdo: o tempo do leitor cresce ao quadrado do número de chaves.
+- `schema` maior que o conhecido é erro que manda atualizar o devstack.
 - `rotation.toml` mostra nome de chave, nunca valor. O repositório do cofre é privado.
 - **Clone** em `Ports.Data/vault/<sha256 da url, 12 hex>`. `repo` é `dono/nome` (vira `https://github.com/dono/nome.git`), uma URL `https://` ou `file://`. Qualquer outra forma é erro. O devstack usa o `git` da máquina e as credenciais dela.
 - Leitura faz `git pull --ff-only`, com limite de 60 s. Sem rede, usa o clone que há e avisa no item. Clone com commit local não enviado e remoto diferente é erro com a instrução; o devstack não faz merge.
@@ -150,8 +154,8 @@ func ParseRecipients(b []byte) ([]Recipient, error)
 func FormatRecipients(r []Recipient) ([]byte, error)
 func ParseRotation(b []byte) ([]Pending, error)
 func FormatRotation(p []Pending) ([]byte, error)
-func Encrypt(items []Item, to []Recipient) ([]byte, error) // recusa zero ou duas recovery
-func Decrypt(age []byte, identity domain.Secret) ([]Item, error)
+func Encrypt(scope string, items []Item, to []Recipient) ([]byte, error) // recusa zero ou duas recovery
+func Decrypt(age []byte, scope string, identity domain.Secret) ([]Item, error) // recusa outro escopo
 func NewIdentity() (identity domain.Secret, public string, err error)
 func PublicKey(identity domain.Secret) (string, error)
 func LockIdentity(identity, pass domain.Secret) ([]byte, error)
@@ -204,6 +208,7 @@ Primeiro commit da `m2/d20`: este ADR, a linha do índice, as regras e a regra n
 ## Consequências
 
 - Quem tem a conta do usuário lê a identidade e o `.env`. É o mesmo alcance de hoje.
+- O age não diz quem cifrou. Quem tem a lista pública e grava no repositório do cofre pode pôr nele um conteúdo próprio ou uma versão antiga; a defesa é o acesso ao repositório e o histórico do git. O `seal` só garante o formato e o escopo.
 - O histórico do git guarda o texto cifrado antigo; só a rotação revoga.
 - `rotated` é a palavra do admin: o devstack não confere que a credencial mudou no provedor.
 

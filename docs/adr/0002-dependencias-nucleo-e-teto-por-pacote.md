@@ -63,7 +63,7 @@ O motor antigo cresceu como arquivos-deus (AP-3: `site/sync.sh` com 1.600 linhas
   | `config` | 1.400 | TOML, fontes (`composer.json`, `package.json`, `.nvmrc`, `mise.toml`), precedência, perfis, locks |
   | `resolve` | 900 | união, interseção de faixas, conflitos |
   | `plan` | 700 | diferença desejado × observado |
-  | `seal` | 500 | formato do cofre; da reserva, pelo [ADR 0031](0031-cofre.md). Com ele e o [ADR 0040](0040-tetos-por-pacote-medidos.md), são 14.900 linhas distribuídas e 100 de reserva |
+  | `seal` | 800 | formato do cofre ([ADR 0031](0031-cofre.md)), pelo [ADR 0041](0041-tetos-redistribuidos.md). Com ele e o [ADR 0040](0040-tetos-por-pacote-medidos.md), são 14.900 linhas distribuídas e 100 de reserva |
   | `state` | 900 | registry, journal, origem, trava, escrita atômica |
   | `host` | 250 | só interfaces |
   | `host/real` | 800 | `Exec` com timeout e árvore de processos, `FS`, `Lock` |

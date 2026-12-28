@@ -1,10 +1,11 @@
 package seal
 
 import (
+	"bytes"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"slices"
+	"maps"
 	"strings"
 	"time"
 
@@ -12,9 +13,14 @@ import (
 	"github.com/pelletier/go-toml/v2"
 )
 
-// escolha do executor: bytes de cada arquivo TOML. O go-toml leva tempo ao
-// quadrado do número de chaves; no limite, um arquivo hostil custa segundos.
-const maxTOML = 512 << 10
+// escolha do executor: bytes de cada arquivo TOML e de cada linha, e linhas com
+// conteúdo por tabela. Trinta mil rotações (20 projetos, 50 chaves, 30 saídas) medem 4 MiB.
+const (
+	maxRecipients = 512 << 10
+	maxRotation   = 8 << 20
+	maxLine       = 4 << 10
+	maxTableLines = 20
+)
 
 // Recipient é uma pessoa da lista: a chave pública dela abre o cofre.
 type Recipient struct {
@@ -47,7 +53,7 @@ type (
 // ParseRecipients lê o recipients.toml e recusa a lista que o Encrypt recusa.
 func ParseRecipients(b []byte) ([]Recipient, error) {
 	var doc recipientsDoc
-	if err := readTOML("recipients.toml", b, &doc); err != nil {
+	if err := readTOML("recipients.toml", "recipient", b, maxRecipients, &doc); err != nil {
 		return nil, err
 	}
 	if _, err := ageRecipients(doc.Recipient); err != nil {
@@ -61,13 +67,13 @@ func FormatRecipients(r []Recipient) ([]byte, error) {
 	if _, err := ageRecipients(r); err != nil {
 		return nil, err
 	}
-	return writeTOML("recipients.toml", recipientsDoc{schemaVersion, r})
+	return writeTOML("recipients.toml", maxRecipients, recipientsDoc{schemaVersion, r})
 }
 
 // ParseRotation lê o rotation.toml.
 func ParseRotation(b []byte) ([]Pending, error) {
 	var doc rotationDoc
-	if err := readTOML("rotation.toml", b, &doc); err != nil {
+	if err := readTOML("rotation.toml", "pending", b, maxRotation, &doc); err != nil {
 		return nil, err
 	}
 	if err := checkPending(doc.Pending); err != nil {
@@ -81,7 +87,7 @@ func FormatRotation(p []Pending) ([]byte, error) {
 	if err := checkPending(p); err != nil {
 		return nil, err
 	}
-	return writeTOML("rotation.toml", rotationDoc{schemaVersion, p})
+	return writeTOML("rotation.toml", maxRotation, rotationDoc{schemaVersion, p})
 }
 
 // ageRecipients confere a lista e devolve as chaves. O erro não mostra a
@@ -93,11 +99,11 @@ func ageRecipients(list []Recipient) ([]age.Recipient, error) {
 		key, err := age.ParseHybridRecipient(r.Key)
 		bad := ""
 		switch {
-		case !label(r.Name):
+		case !label(r.Name, maxName):
 			bad = "name" + badLabel
 		case names[r.Name]:
 			bad = "name repetido"
-		case strings.HasPrefix(r.Key, "age1") && strings.Count(r.Key, "1") == 1: // o bech32 não usa o 1 nos dados
+		case classic(r.Key):
 			bad = "key: " + oldKey
 		case err != nil || key.String() != r.Key:
 			bad = "key não é uma chave pública age1pq1…"
@@ -119,6 +125,13 @@ func ageRecipients(list []Recipient) ([]age.Recipient, error) {
 	return out, nil
 }
 
+// classic diz se a chave tem a forma da X25519: age1 e 58 letras do bech32. A
+// soma dela não é conferida: errada ou não, a pessoa precisa de outra chave.
+func classic(key string) bool {
+	data, ok := strings.CutPrefix(key, "age1")
+	return ok && len(data) == 58 && strings.Trim(data, "qpzry9x8gf2tvdw0s3jn54khce6mua7l") == ""
+}
+
 func checkPending(list []Pending) error {
 	for i, p := range list {
 		// A chave pode ter barra: num glob, ela é o caminho do arquivo.
@@ -127,9 +140,9 @@ func checkPending(list []Pending) error {
 		_, rotated := time.Parse(time.DateOnly, p.Rotated)
 		bad := ""
 		switch {
-		case !label(p.ID) || len(parts) != 3 || slices.Contains(parts, ""):
+		case len(parts) != 3 || !segment(parts[0]) || !segment(parts[1]) || !label(parts[2], maxPath):
 			bad = "id não é <escopo>/<item>/<chave>"
-		case !label(p.Member):
+		case !label(p.Member, maxName):
 			bad = "member" + badLabel
 		case since != nil:
 			bad = "since não é uma data AAAA-MM-DD"
@@ -143,30 +156,28 @@ func checkPending(list []Pending) error {
 	return nil
 }
 
-// readTOML lê b em doc. O schema vem primeiro, para um arquivo de outra versão
-// não sair como chave desconhecida. Os erros dizem o lugar, nunca o texto dele.
+// readTOML lê b, que só tem schema e a lista table, em doc. O schema vem
+// primeiro, para um arquivo de outra versão não sair como chave desconhecida.
+// Os erros dizem o lugar, nunca o texto dele.
 //
 // Quem recusa a chave desconhecida é o encoding/json/v2: o go-toml a aceita em
 // outra caixa e copia o arquivo para cada uma, minutos num arquivo hostil.
-func readTOML(file string, b []byte, doc any) error {
-	if len(b) > maxTOML {
-		return tooBig(file, maxTOML)
+func readTOML(file, table string, b []byte, limit int, doc any) error {
+	if len(b) > limit {
+		return tooBig(file, limit)
 	}
-	var raw map[string]any
-	if err := toml.Unmarshal(b, &raw); err != nil {
-		at := &toml.DecodeError{}
-		errors.As(err, &at)
-		line, _ := at.Position()
-		return fmt.Errorf("%s: linha %d: TOML inválido", file, line)
+	raw, err := parseTables(file, table, b)
+	if err != nil {
+		return err
 	}
-	if raw["schema"] != any(int64(schemaVersion)) {
-		return fmt.Errorf("%s: schema: esta versão do devstack lê só o %d", file, schemaVersion)
+	if v, ok := raw["schema"].(int64); !ok || v != schemaVersion {
+		return badSchema(file, v > schemaVersion)
 	}
 	text, err := json.Marshal(raw)
-	if err == nil {
-		err = json.Unmarshal(text, doc, json.RejectUnknownMembers(true))
+	if err != nil { // nan ou inf; o lugar deste erro pode trazer uma chave qualquer
+		return fmt.Errorf("%s: TOML com número ou aninhamento que o formato não usa", file)
 	}
-	if err != nil {
+	if err := json.Unmarshal(text, doc, json.RejectUnknownMembers(true)); err != nil {
 		at := &json.SemanticError{}
 		errors.As(err, &at)
 		return fmt.Errorf("%s: chave desconhecida ou valor de tipo errado em %q, contando do 0", file, at.JSONPointer.Parent()+"/")
@@ -174,10 +185,55 @@ func readTOML(file string, b []byte, doc any) error {
 	return nil
 }
 
-func writeTOML(file string, doc any) ([]byte, error) {
-	b, err := toml.Marshal(doc)
-	if err == nil && len(b) > maxTOML {
-		return nil, tooBig(file, maxTOML)
+// parseTables lê uma tabela da lista por vez: o go-toml leva tempo ao quadrado
+// do número de chaves do texto que recebe, e o rotation.toml inteiro deixaria
+// um arquivo hostil prendê-lo.
+func parseTables(file, table string, b []byte) (map[string]any, error) {
+	raw := map[string]any{}
+	var rows []any
+	start, end, first, n, used := 0, 0, 1, 0, 0
+	parse := func() error {
+		part := map[string]any{}
+		if err := toml.Unmarshal(b[start:end], &part); err != nil {
+			at := &toml.DecodeError{}
+			errors.As(err, &at)
+			line, _ := at.Position()
+			return fmt.Errorf("%s: linha %d: TOML inválido", file, first+max(line, 1)-1)
+		}
+		if list, ok := part[table].([]any); ok {
+			rows = append(rows, list...)
+			part[table] = rows
+		}
+		maps.Copy(raw, part)
+		return nil
 	}
-	return b, err
+	for line := range bytes.Lines(b) {
+		text := bytes.TrimSpace(line)
+		if bytes.HasPrefix(text, []byte("[["+table+"]]")) {
+			if err := parse(); err != nil {
+				return nil, err
+			}
+			start, first, used = end, n+1, 0
+		}
+		n++
+		end += len(line)
+		if len(text) > 0 && text[0] != '#' {
+			used++
+		}
+		if len(line) > maxLine || used > maxTableLines {
+			return nil, fmt.Errorf("%s: linha %d: linha longa ou tabela com linhas demais", file, n)
+		}
+	}
+	return raw, parse()
+}
+
+func writeTOML(file string, limit int, doc any) ([]byte, error) {
+	b, err := toml.Marshal(doc)
+	if err != nil {
+		return nil, fmt.Errorf("%s: não consegui montar o TOML", file)
+	}
+	if len(b) > limit {
+		return nil, tooBig(file, limit)
+	}
+	return b, nil
 }

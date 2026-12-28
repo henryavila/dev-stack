@@ -36,7 +36,7 @@ func sameItem(a, b seal.Item) bool {
 
 func encrypt(t *testing.T, items []seal.Item, ps ...person) []byte {
 	t.Helper()
-	b, err := seal.Encrypt(items, rows(ps...))
+	b, err := seal.Encrypt(scope, items, rows(ps...))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +52,7 @@ func TestVaultRecipients(t *testing.T) {
 	want := content()
 	slices.SortFunc(want, func(a, b seal.Item) int { return strings.Compare(a.ID, b.ID) })
 	for _, p := range ps {
-		got, err := seal.Decrypt(b, p.id)
+		got, err := seal.Decrypt(b, scope, p.id)
 		if err != nil {
 			t.Fatalf("%s: %v", p.row.Name, err)
 		}
@@ -61,11 +61,23 @@ func TestVaultRecipients(t *testing.T) {
 		}
 	}
 	without := encrypt(t, content(), ps[0], ps[1])
-	if _, err := seal.Decrypt(without, ps[1].id); err != nil {
+	if _, err := seal.Decrypt(without, scope, ps[1].id); err != nil {
 		t.Fatal(err)
 	}
-	_, err := seal.Decrypt(without, ps[2].id)
+	_, err := seal.Decrypt(without, scope, ps[2].id)
 	wantErr(t, err, "não está entre os recipients")
+}
+
+// O cofre de um projeto não abre no lugar do de outro, mesmo com o nome do
+// arquivo trocado no repositório.
+func TestVaultScope(t *testing.T) {
+	p := people(t, "ana")[0]
+	b := encrypt(t, content(), p)
+	items, err := seal.Decrypt(b, "fixture-b", p.id)
+	wantErr(t, err, `o arquivo é do escopo "fixture-a", e foi aberto como "fixture-b"`)
+	if items != nil {
+		t.Fatal("devolveu itens junto do erro")
+	}
 }
 
 // O JSON é o do ADR 0031, item 2, com os itens em ordem de id qualquer que
@@ -81,7 +93,7 @@ func TestVaultPlaintext(t *testing.T) {
 		{ID: "b", Kind: "glob"},
 		{ID: "a", Kind: "env-file", Files: []seal.File{file(".env", 0o600, "A=1\n")}},
 	}
-	const want = `{"schema":1,"items":{"a":{"kind":"env-file","files":[{"path":".env","mode":"0600","data":"QT0xCg=="}]},` +
+	const want = `{"schema":1,"scope":"fixture-a","items":{"a":{"kind":"env-file","files":[{"path":".env","mode":"0600","data":"QT0xCg=="}]},` +
 		`"b":{"kind":"glob","files":[]},"z":{"kind":"file","files":[{"path":"z","mode":"0640","data":"eno="}]}}}`
 	for range 2 {
 		r, err := age.Decrypt(bytes.NewReader(unarmored(t, encrypt(t, items, p))), id)
@@ -101,19 +113,19 @@ func TestVaultTampered(t *testing.T) {
 	b := encrypt(t, content(), p)
 	// Sem só a última quebra de linha, o arquivo está inteiro.
 	for n := range len(b) - 1 {
-		_, err := seal.Decrypt(b[:n], p.id)
+		_, err := seal.Decrypt(b[:n], scope, p.id)
 		wantErr(t, err, "cofre: ")
 	}
 	for i := range b {
 		c := bytes.Clone(b)
 		c[i] ^= 1
-		_, err := seal.Decrypt(c, p.id)
+		_, err := seal.Decrypt(c, scope, p.id)
 		wantErr(t, err, "cofre: ")
 	}
-	_, err := seal.Decrypt(append(bytes.Clone(b), "x"...), p.id)
+	_, err := seal.Decrypt(append(bytes.Clone(b), "x"...), scope, p.id)
 	wantErr(t, err, "cortado, alterado")
 	// Um .env gravado em texto puro no lugar do cofre não vaza pelo erro.
-	_, err = seal.Decrypt([]byte("APP_KEY="+sentinel+"\n"), p.id)
+	_, err = seal.Decrypt([]byte("APP_KEY="+sentinel+"\n"), scope, p.id)
 	wantErr(t, err, "cortado, alterado")
 }
 
@@ -131,7 +143,7 @@ func TestVaultCutAtChunk(t *testing.T) {
 		t.Fatal("o conteúdo não passa de três blocos")
 	}
 	for n := range 4 {
-		_, err := seal.Decrypt(armored(t, raw[:start+n*chunk]), p.id)
+		_, err := seal.Decrypt(armored(t, raw[:start+n*chunk]), scope, p.id)
 		wantErr(t, err, "cortado, alterado")
 	}
 }
@@ -141,8 +153,8 @@ func TestVaultTooBig(t *testing.T) {
 	big := []seal.Item{{ID: "a", Kind: "file", Files: []seal.File{
 		{Path: "a", Mode: 0o600, Data: domain.NewSecret(make([]byte, 5<<20))},
 	}}}
-	_, err := seal.Encrypt(big, rows(p))
+	_, err := seal.Encrypt(scope, big, rows(p))
 	wantErr(t, err, "bytes")
-	_, err = seal.Decrypt(make([]byte, 8<<20+1), p.id)
+	_, err = seal.Decrypt(make([]byte, 8<<20+1), scope, p.id)
 	wantErr(t, err, "bytes")
 }

@@ -36,7 +36,7 @@ func TestPublicKey(t *testing.T) {
 			wantErr(t, err, tc.want)
 			_, err = seal.LockIdentity(secret(s), secret("x"))
 			wantErr(t, err, tc.want)
-			_, err = seal.Decrypt(nil, secret(s))
+			_, err = seal.Decrypt(nil, scope, secret(s))
 			wantErr(t, err, tc.want)
 		})
 	}
