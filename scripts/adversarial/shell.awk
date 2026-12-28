@@ -11,8 +11,9 @@
 # $"..." é lido como "...".
 # Com -v names=<regex>, escreve só `linha<TAB>nome<TAB>valor` das atribuições
 # às variáveis cujo nome casa (AR-4). Em ((...)) e em argumento de let, o
-# valor vai até o fim da expressão, e o ((...)) quebrado em linhas é um só.
-# Fora deles, o $((...)) do valor entra inteiro.
+# valor vai até o fim da expressão, o ((...)) quebrado em linhas é um só, e ++
+# e -- também contam. Fora deles, o valor leva inteiro o $(...), o trecho
+# entre aspas e o entre crases, também quando continuam na linha seguinte.
 #
 # O workflow e o corpo de heredoc são lidos linha a linha (só o `\` no fim
 # junta), porque lá um apóstrofo solto é texto. O shell com aspa que não fecha
@@ -53,7 +54,7 @@ function strict(   d, text) {
     scan(lines[n])
     if (joined) join_line()
     else if (stack[depth] ~ /[SADB]/) { put("\n", 1); join_line() }
-    else if (names != "" && stack[depth] == "P" && arith[depth]) { put("\n", 0); join_line() }
+    else if (names != "" && value_open()) { put("\n", 0); join_line() }
     else {
       finish()
       if (ndoc) body = 1
@@ -62,6 +63,15 @@ function strict(   d, text) {
   finish()
   for (d = depth; d > 0; d--) if (stack[d] ~ /[SADB]/) return 0
   return 1
+}
+
+# Para o AR-4: o fim da linha está dentro de ((...)), de crase ou de um $(...)
+# entre aspas. Com heredoc à espera, o corpo vem antes.
+function value_open(   d) {
+  if (stack[depth] == "P" && arith[depth]) return 1
+  if (ndoc) return 0
+  for (d = depth; d > 0; d--) if (stack[d] ~ /[SADB]/) return 1
+  return tick
 }
 
 # Uma linha com estado próprio, sem heredoc.
@@ -78,14 +88,16 @@ function loose(text, trim,   d) {
 }
 
 # T é o texto sem aspas; V, do mesmo tamanho, traz \001 no lugar do
-# caractere especial que estava entre aspas ou escapado. t e v são a linha.
+# caractere especial que estava entre aspas ou escapado, e Q traz 1 em todo
+# caractere que estava. t, v e q são a linha.
 function put(c, quoted) {
   t = t c
+  q = q (quoted ? "1" : substr("000", 1, length(c)))
   v = v (quoted && c !~ /[A-Za-z0-9_.\/=:~+,@%-]/ ? "\001" : c)
 }
 function join_line() {
   if (first == 0) first = n
-  T = T t; V = V v; t = v = ""
+  T = T t; V = V v; Q = Q q; t = v = q = ""
   brk[++nbrk] = length(T)
 }
 function line_of(p,   k, l) {
@@ -95,14 +107,14 @@ function line_of(p,   k, l) {
 }
 function finish() {
   if (first == 0) first = n
-  T = T t; V = V v
-  if (names != "") values()
+  T = T t; V = V v; Q = Q q
+  if (names != "") { values(); steps() }
   else {
     find_flag()
     if (!yaml) find_source(T, V, 0, 0)
   }
-  T = V = t = v = ""
-  nbrk = first = joined = 0
+  T = V = Q = t = v = q = ""
+  nbrk = first = joined = tick = 0
 }
 function push(kind, arithmetic) {
   stack[++depth] = kind
@@ -154,6 +166,7 @@ function scan(line,   i, len, c, nx, k) {
       put("<<", 0); i++
       continue
     }
+    if (c == "`") tick = !tick
     put(c, 0)
   }
 }
@@ -216,7 +229,8 @@ function hook_path(tx, vw, i,   e, a) {
     # Em {fd}>caminho, o caminho ainda conta.
     if (a ~ /^[{].*(catalog|packs|steps|hooks)\//) return e
     if (a ~ redirection && a !~ /^<\(/) {
-      if (a ~ /[<>]$/) {
+      # O alvo pode acabar noutro operador (1>, f>), com o alvo dele.
+      while (substr(vw, e, 1) ~ /[<>]/) {
         if (substr(vw, e + 1, 1) ~ /[&|]/) e++
         while (substr(vw, ++e, 1) ~ /[ \t]/);
         e = arg_end(vw, e)
@@ -260,9 +274,7 @@ function find_source(tx, vw, off, nested,   i, c, w, e, cmd, tick, np, saved, at
     # O alvo de redireção separado por espaço não muda a posição de comando.
     if (redir) { redir = 0; if (w == "{") cmd = 1 }
     else if (w ~ (redirection "[<>]*-?$")) {
-      # Em {fd}>, só o & que duplica um descritor é parte da redireção.
-      if (substr(vw, e, 1) ~ /[&|]/ && (w !~ /^[{]/ || substr(vw, e, 2) ~ /&[0-9]/)) { e++; redir = 1 }
-      else redir = substr(vw, e, 1) ~ /[ \t]/
+      # O operador sozinho não muda cmd.
     } else if (cmd && (w == "source" || w == ".")) {
       c = hook_path(tx, vw, e)
       if (c) hit(off + i, off + c, "AR-6", "source de hook: rode como processo separado (AP-1)")
@@ -271,6 +283,12 @@ function find_source(tx, vw, off, nested,   i, c, w, e, cmd, tick, np, saved, at
       if (!till) { till = arg_end(vw, i); keep = cmd }
     } else if (w == "{" || (cmd && w ~ /^(!|then|do|else|elif|if|while|until|time|command|builtin|coproc|eval)$/)) cmd = 1
     else if (w !~ /^([A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?\+?=|-)/) cmd = 0
+    # O operador no fim da palavra, sozinho ou colado (1>, >f>), leva o & ou o
+    # | dele e faz da próxima o alvo. Em {fd}>, só o & que duplica um descritor.
+    if (substr(vw, i, e - i) ~ /[<>]-?$/) {
+      if (substr(vw, e, 1) ~ /[&|]/ && (w !~ /^[{]/ || substr(vw, e, 2) ~ /&[0-9]/)) { e++; redir = 1 }
+      else redir = substr(vw, e, 1) ~ /[ \t]/
+    }
     i = e
   }
 }
@@ -310,14 +328,19 @@ function expression(i, kind,   from, c, p, d, val) {
 }
 
 # O valor de atribuição fora de expressão: a palavra em i, até o primeiro
-# branco, ;, ) ou }, com o $((...)) dela inteiro.
-function word(i, spaced,   from, c, d, val) {
+# branco, ;, ) ou }, com o $(...) dela inteiro. Se o = não está entre aspas, o
+# que aspas ou crases abertas depois dele guardam é parte do valor.
+function word(i, spaced,   from, c, d, val, quoted, outer, open) {
+  quoted = substr(Q, i - 1, 1) == "1"
+  val = substr(V, 1, i - 1)
+  outer = gsub(/`/, "", val) % 2
   if (spaced) while (substr(T, i, 1) ~ /[ \t]/) i++
   for (from = i; i <= length(T); i++) {
     c = substr(V, i, 1)
-    if (c == "(" && (d || substr(V, i - 1, 3) == "$((")) d++
+    if (c == "`" && !outer) open = !open
+    else if (c == "(" && (d || substr(V, i - 1, 2) == "$(")) d++
     else if (c == ")" && d) d--
-    else if (!d && substr(T, i, 1) ~ /[ \t\n;)}]/) break
+    else if (!d && !open && (quoted || substr(Q, i, 1) != "1") && substr(T, i, 1) ~ /[ \t\n;)}]/) break
   }
   val = substr(T, from, i - from)
   gsub(/[ \t\n]+/, " ", val)
@@ -326,7 +349,7 @@ function word(i, spaced,   from, c, d, val) {
 
 function values(   s, off, w, val, kind) {
   s = T
-  while (match(s, "(^|[^A-Za-z0-9_$])(" names ")(\\[[^]]*\\])?[ \t]*[-+*/%:]?=")) {
+  while (match(s, "(^|[^A-Za-z0-9_$])(" names ")(\\[[^]]*\\])?[ \t]*(<<|>>|[-+*/%:&^|])?=")) {
     w = substr(s, RSTART, RLENGTH)
     kind = context(off + RSTART)
     off += RSTART + RLENGTH - 1
@@ -338,5 +361,20 @@ function values(   s, off, w, val, kind) {
     sub(/[^A-Za-z0-9_].*/, "", c)
     sub(/^[A-Za-z0-9_]+[ \t]*/, "", w)
     out[++nout] = line_of(off) "\t" c "\t" (w == "=" ? "" : w) val
+  }
+}
+
+# ++ e -- mudam o valor sem =: só em ((...)) e em argumento de let.
+function steps(   s, off, w, at, name) {
+  s = T
+  while (match(s, "(^|[^A-Za-z0-9_$])((" names ")(\\[[^]]*\\])?[ \t]*([+][+]|--)|([+][+]|--)[ \t]*(" names "))")) {
+    w = substr(s, RSTART, RLENGTH)
+    at = off + RSTART
+    off += RSTART + RLENGTH - 1
+    s = substr(s, RSTART + RLENGTH)
+    if (context(at) == "" || (w !~ /([+][+]|--)$/ && s ~ /^[A-Za-z0-9_]/)) continue
+    match(w, "(" names ")")
+    name = substr(w, RSTART, RLENGTH)
+    out[++nout] = line_of(off) "\t" name "\t" (index(w, "++") ? "++" : "--")
   }
 }

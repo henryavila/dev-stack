@@ -201,6 +201,63 @@ FIXTURE
   expect_pair a.sh AR-6 2 <<< $'v=`echo\n` cat < `. hooks/a.sh`'
 }
 
+# AR-6: um operador colado no fim da palavra (o alvo de outra redireção)
+# também leva o & ou | dele, antes do source e entre ele e o caminho.
+case_coladas() {
+  expect_pair a.sh AR-6 "1 2 3 4 5 6 7 8 9" << 'FIXTURE' || return 1
+{fd}>&1>&2 . hooks/a.sh
+2>&1>&2 . hooks/a.sh
+>&1>|f source hooks/a.sh
+> f>&2 . hooks/a.sh
+>f>&2 source hooks/a.sh
+x=1>&2 . hooks/a.sh
+. 2>&1>&2 hooks/a.sh
+source {fd}>&1>&2 hooks/a.sh
+. >f>&2 hooks/a.sh
+FIXTURE
+  expect_clean a.sh << 'FIXTURE'
+echo>&2 . hooks/a.sh
+echo {fd}>&1>&2 source hooks/a.sh
+echo x>&1> f . hooks/a.sh
+. 2>&1>&2 lib/a.sh
+FIXTURE
+}
+
+# AR-4: a mudança por ++, -- e atribuição composta, também a segunda de um let.
+case_passos() {
+  local change
+  for change in 'MAX_FILE++' 'MAX_FILE--' '++MAX_FILE' '--MAX_FILE' 'MAX_FILE <<= 1' \
+    'MAX_FILE >>= 1' 'MAX_FILE &= 1' 'MAX_FILE ^= 1' 'MAX_FILE |= 1'; do
+    limit_change 'let "MAX_FILE = 400, x = 1"' "let \"MAX_FILE = 400, $change\"" 1 || return 1
+  done
+  limit_change 'let MAX_FILE=400' 'let MAX_FILE=400,MAX_FILE++' 1 || return 1
+  limit_change '((MAX_FILE = 400, x++))' '((MAX_FILE = 400, MAX_FILE++))' 1 || return 1
+  limit_change 'let "MAX_FILE <<= 1"' 'let "MAX_FILE <<= 2"' 1 || return 1
+  # Mesmo passo, outro nome e fora de expressão aritmética.
+  limit_change 'let MAX_FILE++ x=1' 'let MAX_FILE++ x=2' 0 || return 1
+  limit_change '((MAX_FILE = 400, x++))' '((MAX_FILE = 400, x--))' 0 || return 1
+  limit_change 'MAX_FILE=400; echo' 'MAX_FILE=400; echo MAX_FILE++ --MAX_FILE' 0 || return 1
+  limit_change '((MAX_FILE = 400 <= x))' '((MAX_FILE = 400 <= x))  ' 0
+}
+
+# AR-4: o valor entre aspas ou crase é lido inteiro, também na linha seguinte.
+case_valor_quebrado() {
+  limit_change $'MAX_FILE="400 +\n  500"' $'MAX_FILE="400 +\n  600"' 1 || return 1
+  limit_change $'MAX_FILE=\'400\n500\'' $'MAX_FILE=\'400\n600\'' 1 || return 1
+  limit_change 'MAX_FILE="400 500"' 'MAX_FILE="400 600"' 1 || return 1
+  limit_change $'MAX_FILE=`echo\n  400`' $'MAX_FILE=`echo\n  900`' 1 || return 1
+  limit_change $'MAX_FILE=`echo 400`' $'MAX_FILE=`echo 900`' 1 || return 1
+  limit_change $'MAX_FILE="$(echo\n  400)"' $'MAX_FILE="$(echo\n  900)"' 1 || return 1
+  limit_change $'MAX_FILE="`echo\n  400`"' $'MAX_FILE="`echo\n  900`"' 1 || return 1
+  # O que vem depois das aspas, da crase ou do $(...) não é o valor.
+  limit_change $'MAX_FILE="400\n500" x=1' $'MAX_FILE="400\n500" x=2' 0 || return 1
+  limit_change $'MAX_FILE=`echo\n  400` x=1' $'MAX_FILE=`echo\n  400` x=2' 0 || return 1
+  limit_change $'MAX_FILE="$(echo 400)" x=1' $'MAX_FILE="$(echo 400)" x=2' 0 || return 1
+  limit_change $'v=`MAX_FILE=400` x=1' $'v=`MAX_FILE=400` x=2' 0 || return 1
+  # Atribuição inteira dentro de aspas continua a parar no branco.
+  limit_change 'echo "MAX_FILE=400 passou"' 'echo "MAX_FILE=400 estourou"' 0
+}
+
 # O leitor termina em qualquer texto cortado no meio de aspa, escape, heredoc,
 # $( ou ${: uma forma de cada e todos os cortes de um script real.
 reader_ends() { # <arquivo>
@@ -251,6 +308,9 @@ case_fim_do_valor; report "AR-4 aspas e crase não mudam o fim do valor" $?
 case_crase; report "AR-6 crase e redireção não escondem o source" $?
 case_tortas; report "AR-6 forma torta continua acusada" $?
 case_heredoc_recuado; report "heredoc <<- fecha no delimitador recuado" $?
+case_coladas; report "AR-6 operadores colados" $?
+case_passos; report "AR-4 ++, -- e atribuição composta" $?
+case_valor_quebrado; report "AR-4 valor entre aspas ou crase, inteiro" $?
 case_cortes; report "o leitor termina em todo texto cortado" $?
 
 [[ "$FAILED" -eq 0 ]] || exit 1
