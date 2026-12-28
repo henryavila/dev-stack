@@ -13,7 +13,7 @@ Uma operação que morre no meio precisa deixar rastro suficiente para a próxim
 ## Decisão
 
 **Lugar.** Todo o estado do host fica em `~/.local/state/devstack`. Nada de estado dentro do projeto.
-- **Raiz por `XDG_STATE_HOME`** (decidido pelo operador em 2026-12-15, D05-61): o `cmd` lê `XDG_STATE_HOME` (padrão `~/.local/state`) e passa ao `state`, pelo construtor, a raiz `devstack` dentro dessa pasta; a leitura de ambiente fica no `cmd` (AP-2). Onde este ADR diz `~/.local/state/devstack`, vale a raiz resolvida assim. **Ainda não implementado (D12):** o `state` só ganha código no D12 (D05-103).
+- **Raiz por `XDG_STATE_HOME`** (decidido pelo operador em 2026-12-15, D05-61): o `cmd` lê `XDG_STATE_HOME` (padrão `~/.local/state`) e passa ao `state`, pelo construtor, a raiz `devstack` dentro dessa pasta; a leitura de ambiente fica no `cmd` (AP-2). Onde este ADR diz `~/.local/state/devstack`, vale a raiz resolvida assim. O `state` recebe a raiz por `state.New` (M1-09); **ainda não implementado:** a leitura da variável no `cmd`, que chega com os comandos do M1.
 
 **Dono único.** Só o pacote `internal/state` escreve nesse diretório, com escrita atômica. Os outros pacotes leem e pedem mudanças pela API dele. `state` importa só `domain` e as interfaces de `host`.
 - **O que o D06 entrega do `state`** (decidido pelo operador em 2026-12-15, D05-103, `state` no D06): só a interface, declarada no ADR 0023 com as outras assinaturas do D06. Nenhuma implementação até o D12, que traz registry, journal, origem e trava global (escopo). O cartão condicional do `state` sai da leva do D06.
@@ -54,15 +54,16 @@ A trava global e a retomada pelo journal são do ADR 0010.
 
 **Decisões de 2026-12-22**
 
-- **Formato** (decidido pelo operador em 2026-12-22, D05-60): JSON, um arquivo por item da tabela, com um campo `schema`. Só o pacote `state` migra de uma versão para outra. **Ainda não implementado (D12).**
-- **`project.id` repetido** (decidido pelo operador em 2026-12-22, D05-62): o `project add` recusa o segundo registro com o mesmo id em outra pasta que não seja worktree do mesmo repositório. **Ainda não implementado (D12).**
-- **Retenção do journal** (decidido pelo operador em 2026-12-22, D05-63): ficam as entradas da última operação completa e de todas as incompletas. **Ainda não implementado (D12).**
+- **Formato** (decidido pelo operador em 2026-12-22, D05-60): JSON, um arquivo por item da tabela, com um campo `schema`. Só o pacote `state` migra de uma versão para outra. **Implementado (M1-09)** para `projects.json`, `journal.json` e `origins.json`, com `schema` 1: arquivo cortado, com chave repetida ou de outra caixa, com campo ou valor desconhecido ou de outro schema é erro e fica como estava (`TestArquivoRuim`). O arquivo do lock do host ainda não existe.
+- **`project.id` repetido** (decidido pelo operador em 2026-12-22, D05-62): o `project add` recusa o segundo registro com o mesmo id em outra pasta que não seja worktree do mesmo repositório. **Implementado (M1-09)** em `Session.AddProject`, pela pasta git comum (`TestAddProject`); o comando `project add` ainda não existe.
+- **Uma pasta, um registro** (decidido pelo orquestrador em 2026-12-27, M1-09): registrar a mesma pasta com `project.id` novo troca o id e a pasta git comum do registro dela, no mesmo lugar, salvo se o id novo já é de outra pasta que não é worktree do mesmo repositório. Dois registros da mesma pasta fariam o projeto conflitar consigo mesmo na união; um `projects.json` que já os traga é erro. **Implementado (M1-09)** (`TestAddProjectTrocaID`, `TestArquivoRuim`).
+- **Retenção do journal** (decidido pelo operador em 2026-12-22, D05-63): ficam as entradas da última operação completa e de todas as incompletas. **Implementado (M1-09)** em `Session.Finish`, na forma do [ADR 0026](0026-nucleo-do-m1.md), item 6: ficam as entradas da operação atual e as que não terminaram bem, de qualquer operação (`TestFinishPoda`).
 
 ## Como é verificado
 
 - **Imports do `state`:** o `depguard` (regras `state` e `state-test` do `.golangci.yml`) já existe.
 - **Dono único (AP-14):** o L-AP14 do `gatelint`, nos passos "gatelint" do gate. Existe (cartão de lints do D06). Os testes provam o literal recusado num pacote qualquer e aceito em `internal/state`, em `cmd/devstack`, no `gatelint` e em teste, e desligar a regra ou uma exceção derruba o teste.
-- **Origem e retomada:** testes de unidade sobre um journal de fixture, no D12; a prova A18 (M1) mata o processo entre aplicar e gravar.
+- **Origem e retomada:** **implementado (M1-09)** em `internal/state`: `TestResolveOpen` tem a tabela da retomada, `TestDone` a origem por efeito, e `TestQuedaEmCadaEscrita` interrompe um `install` em cada escrita, e a retomada em cada escrita dela, e confere que o que já existia nunca fica "criado" e que a `Session` recusa gravar depois de uma escrita que falhou; a prova A18 (M1) mata o processo entre aplicar e gravar.
 - **Remoção:** o harness de contrato do `testkit` (D06) recusa provider sem remoção testada nem declaração; as provas A8 (M4), A8b (M5) e A14 (M4, adoção).
 - **Lock do host:** a prova A13, itens 4 e 5 (M3).
 
