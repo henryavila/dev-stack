@@ -36,7 +36,11 @@ O uninstall do mesh não funciona e dá muito erro. A revisão do escopo achou q
 | recurso já igual ao desejado, sem entrada no journal | adotado |
 
 **Timeout.** Toda chamada da porta `Exec` tem limite. Estourar o limite ou cancelar encerra o processo e toda a árvore de filhos.
-- **Sem padrão implícito** (decidido pelo operador em 2026-12-15, D05-68): cada chamada declara o seu limite, e o provider o declara junto com os comandos de observação ([ADR 0003](0003-efeitos-executor-so-leitura-e-sandbox.md), D05-36). **Implementado no D06:** `host.Call.Limit`, sem valor padrão, e `host.ErrNoLimit`, que toda implementação devolve com `Limit <= 0` antes de rodar; o fake do `testkit` prova a recusa, e o `host/real` (D12), o encerramento no limite.
+- **Sem padrão implícito** (decidido pelo operador em 2026-12-15, D05-68): cada chamada declara o seu limite, e o provider o declara junto com os comandos de observação ([ADR 0003](0003-efeitos-executor-so-leitura-e-sandbox.md), D05-36). **Implementado no D06:** `host.Call.Limit`, sem valor padrão, e `host.ErrNoLimit`, que toda implementação devolve com `Limit <= 0` antes de rodar; o fake do `testkit` e o `host/real` provam a recusa com a mesma tabela (`TestExecContrato`), e o `host/real`, o encerramento no limite sem root (`TestExecEncerraArvore`).
+- **Chamada de root** (decisão do orquestrador em 2026-12-27, no M1-03, a confirmar no aceite deste ADR). A árvore inteira só tem encerramento garantido sem root. Com root, o processo comum não pode mandar sinal, e quem age é o `timeout` do [ADR 0026](0026-nucleo-do-m1.md), item 3:
+  - **Limite aceito:** o SIGTERM vai ao grupo, mas o SIGKILL do `--kill-after` pode não alcançar um neto que ignora o SIGTERM, e ele sobrevive ao limite. Com o `timeout` do GNU, acontece quando o comando morre no SIGTERM e o neto não; com o do uutils, sempre.
+  - **Cancelamento:** o `Run` só volta quando o comando tiver terminado, porque quem chamou soltaria a trava com ele ainda mudando o host. O teto é o limite da chamada mais 10 segundos, contados do começo, e nunca menos que os 11 segundos dos sinais; se ele passar e o processo estiver vivo, o erro diz isso com o pid (`TestSinalRecusado`).
+  - **Comando que não rodou:** o `timeout` diz isso com 125, 126 ou 127, e os três voltam como erro, com o código e o stderr no `Result`. Um comando de root que saia por conta própria com um deles também é lido como erro (`TestExecRootNaoRodou`).
 
 **Remoção** (o comando `remove` chega no M4; `project remove` também):
 1. Só remove o que a devstack criou, registrado no estado do host com a origem e o hash do que foi escrito.
@@ -51,7 +55,7 @@ A diferença é intencional: o `install` para na primeira falha, porque a ação
 
 **Decisões de 2026-12-22**
 
-- **Fim da árvore de processos** (decidido pelo operador em 2026-12-22, D05-69): cada processo roda em grupo próprio. No limite, o devstack manda SIGTERM ao grupo, espera 5 segundos e manda SIGKILL. **Ainda não implementado (D12).**
+- **Fim da árvore de processos** (decidido pelo operador em 2026-12-22, D05-69): cada processo roda em grupo próprio. No limite, o devstack manda SIGTERM ao grupo, espera 5 segundos e manda SIGKILL. **Implementado no M1-03,** em `internal/host/real`: `TestExecEncerraArvore` prova que o neto morre, também o que ignora o SIGTERM, e `TestExecTermAntesDoKill`, que ele tem tempo de terminar. Os 5 segundos correm inteiros, mesmo quando o líder do grupo já morreu. O processo que sai do grupo por conta própria (`setsid`) não é alcançado. Isso vale sem root; os limites da chamada de root estão em "Timeout", acima.
 - **Flags de remoção** (decidido pelo operador em 2026-12-22, D05-88): `--include-packages`, `--include-data` e `--include-adopted`, mais a confirmação por item no TTY; sem TTY, recusa. Valem também para o `destructive` na retomada. Um ADR do M4 as acrescenta à CLI pública do 0011, quando o `remove` for desenhado.
 
 ## Como é verificado
@@ -59,7 +63,7 @@ A diferença é intencional: o `install` para na primeira falha, porque a ação
 | O quê | Prova | Marco |
 |---|---|---|
 | Retomada, origem e `destructive` | A18: processo morto entre aplicar e gravar; o `install` seguinte converge, `create` interrompido fica "criado", `rewrite` sobre adotado fica "adotado", nada `destructive` roda | M1 |
-| Timeout da árvore de processos | caso de borda: processo que trava e cria filhos é encerrado inteiro | D12 (executor com timeouts) |
+| Timeout da árvore de processos | caso de borda: processo sem root que trava e cria filhos é encerrado inteiro (`TestExecEncerraArvore`, em `internal/host/real`) | existe desde o M1-03 |
 | Trava com `ensure` concorrente | A13 (3): dois `ensure` ao mesmo tempo não duplicam | M3 |
 | Trava ocupada (`ensure` espera, `install` e `remove` falham) e `ensure` aninhado com token de posse | testes do `state` | D12 |
 | Remoção por referência, apt e dados, idempotência | A8 | M4 |
@@ -67,7 +71,7 @@ A diferença é intencional: o `install` para na primeira falha, porque a ação
 | `file` editado à mão fica | A8b | M5 |
 | Provider sem remoção nem declaração | harness de contrato do `testkit` | existe desde o D06 (`testkit.Contract`, passo 2; `TestRemocao`) |
 
-Só o último existe (D06); os outros nascem com o código que provam.
+Só o último (D06) e o do timeout (M1-03) existem; os outros nascem com o código que provam.
 
 ## Consequências
 
