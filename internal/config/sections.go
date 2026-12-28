@@ -20,6 +20,13 @@ const (
 	rootRefused   = ";{}$\"'\\#`" // têm sentido na configuração do nginx
 )
 
+// As listas fechadas do ADR 0026: quem valida e o schema leem daqui.
+func runtimeNames() []string { return []string{"node"} }
+func serviceNames() []string { return []string{"redis"} }
+func startModes() []string   { return []string{"boot"} }
+func templates() []string    { return []string{"static"} }
+func httpsModes() []string   { return []string{httpsDefault, "both", "off"} }
+
 // project valida o documento inteiro e monta o projeto. O resultado só vale se
 // nada foi registrado em c.problems.
 func (c *checker) project(doc document, in Input) Project {
@@ -72,7 +79,7 @@ func (c *checker) runtimes(table map[string]string, files map[string][]byte) []d
 	for _, name := range slices.Sorted(maps.Keys(table)) {
 		key := []string{"runtimes", name}
 		// escolha do executor: o M1 só tem fonte e pedido para o node.
-		if name != "node" {
+		if !slices.Contains(runtimeNames(), name) {
 			c.add(key, "a seção runtimes só aceita node nesta versão")
 			continue
 		}
@@ -98,7 +105,7 @@ func (c *checker) services(table map[string]serviceTable) []domain.Requirement {
 	var out []domain.Requirement
 	for _, name := range slices.Sorted(maps.Keys(table)) {
 		key := []string{"services", name}
-		if name != "redis" {
+		if !slices.Contains(serviceNames(), name) {
 			c.add(key, "a seção services só aceita redis nesta versão")
 			continue
 		}
@@ -149,9 +156,9 @@ func (c *checker) start(start *string, key []string) {
 	if start == nil {
 		return
 	}
-	switch *start {
-	case "boot":
-	case "demand", "manual":
+	switch {
+	case slices.Contains(startModes(), *start):
+	case *start == "demand" || *start == "manual":
 		c.add(key, "%q ainda não suportado nesta versão; só aceita boot", *start)
 	default:
 		c.add(key, "%q não vale: só aceita boot", *start)
@@ -179,14 +186,14 @@ func (c *checker) sites(table map[string]siteTable, dir string) []domain.Require
 			c.root(root, sub(key, "root"))
 		}
 		template, ok := c.need(s.Template, sub(key, "template"))
-		if ok && template != "static" {
+		if ok && !slices.Contains(templates(), template) {
 			c.add(sub(key, "template"), "%q não vale: só aceita static", template)
 		}
 		https := httpsDefault // escopo v2: o padrão é redirect
 		if s.HTTPS != nil {
 			https = *s.HTTPS
 		}
-		if !slices.Contains([]string{httpsDefault, "both", "off"}, https) {
+		if !slices.Contains(httpsModes(), https) {
 			c.add(sub(key, "https"), "%q não vale: só aceita redirect, both ou off", https)
 		}
 		at := c.where(key)

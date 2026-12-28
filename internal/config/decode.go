@@ -131,7 +131,7 @@ func (c *checker) manyUnknown() ([]place, bool) {
 func (c *checker) decodeError(err error, typed bool) {
 	var de *toml.DecodeError
 	if !errors.As(err, &de) {
-		c.addAt(0, nil, "TOML inválido: %v", err)
+		c.addAt(0, nil, "TOML inválido: %s", shown(err))
 		return
 	}
 	at := c.place(de)
@@ -140,7 +140,7 @@ func (c *checker) decodeError(err error, typed bool) {
 		if dup, ok := c.idx.dups[position{line, col}]; ok {
 			at = dup
 		}
-		c.addAt(at.line, at.path, "TOML inválido: %s", strings.TrimPrefix(de.Error(), "toml: "))
+		c.addAt(at.line, at.path, "TOML inválido: %s", shown(strings.TrimPrefix(de.Error(), "toml: ")))
 		return
 	}
 	for _, v := range c.idx.values {
