@@ -45,6 +45,7 @@ Vale ao mexer no gate, num verificador `check-*`, num hook, na CI, na configura�
 | Ponha hook e script de entrada em 100755 e `*_testlib.sh` em 100644 | [0021](../../docs/adr/0021-modos-de-script-e-auxiliares-do-gate.md) |
 | Nas subpastas de `scripts/`, só as entradas da lista do `modes_test.sh` ficam em 100755; entrada nova muda a lista no mesmo commit | [0021](../../docs/adr/0021-modos-de-script-e-auxiliares-do-gate.md) |
 | Ponha auxiliar de verificador na subpasta dele, como dado ou biblioteca, e teste na raiz de `scripts/`; `*_test.sh` em subpasta é achado do gate | [0021](../../docs/adr/0021-modos-de-script-e-auxiliares-do-gate.md) |
+| PR de provider, plataforma, `catalog/` ou `packs/` traz `Consumidor:` e `Prova:` no corpo; `scripts/check-consumer.sh` confere | [0027](../../docs/adr/0027-verificador-de-consumidor.md) |
 
 ## Antes de mudar
 

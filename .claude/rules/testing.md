@@ -28,6 +28,7 @@ Vale ao escrever teste, fake, harness de contrato ou e2e.
 | Sem `t.Skip` sem issue (HARD GATE) | [CLAUDE.md](../../CLAUDE.md) |
 | Provider novo entra em `providers()` do `cmd`, ganha exemplo em `samples()` e sai da `pending()` no mesmo commit | [0012](../../docs/adr/0012-estrategia-de-testes.md), [0023](../../docs/adr/0023-esqueleto-do-d06-assinaturas-go.md) |
 | `Exec`, `Lock`, `FS` e `Clock`: a mesma tabela de casos contra o `testkit` e o `host/real` | [0026](../../docs/adr/0026-nucleo-do-m1.md) |
+| Caso do e2e que prova funcionalidade cita o id de `docs/consumers.md` em `consumers` | [0027](../../docs/adr/0027-verificador-de-consumidor.md) |
 
 ## Antes de mudar
 
