@@ -73,7 +73,7 @@ path = "certs/*.pem"
 
 `vault-item/<project.id>/<item>`; num `json` fora do projeto, o ID é `vault-item/<caminho>#<chave>`: dois projetos com fontes diferentes para a mesma chave viram conflito do `resolve`.
 
-O provider guarda o que aplicou em `Ports.Data/vault/applied.json` (0600, dono único o `provider/vault`): por destino, o SHA-256 do `<escopo>.age` e o HMAC-SHA-256 do conteúdo, com a chave aleatória de `Ports.Data/vault/hmac.key`. Em `env-file` há um HMAC por chave; em `json`, só da subárvore `key`.
+O provider guarda o que aplicou em `Ports.Data/vault/applied.json` (0600, dono único o `provider/vault`): por destino, o SHA-256 do `<escopo>.age` e o HMAC-SHA-256 do conteúdo, com a chave aleatória de `Ports.Data/vault/hmac.key`. Em `env-file` há um HMAC por chave; em `json`, só da subárvore `key`, sem os brancos. A impressão não leva o nome da chave: quem guarda é por nome, e recusa `hmac.key` vazia.
 
 | Destino | `Observe` devolve | Efeito |
 |---|---|---|
@@ -92,11 +92,26 @@ O provider guarda o que aplicou em `Ports.Data/vault/applied.json` (0600, dono �
 1. Caminho resolvido sem seguir link: qualquer componente dentro do projeto que seja link para fora é erro.
 2. Dentro do projeto, `git check-ignore -q` tem de sair 0. Fora do git, o item leva `note`.
 3. Temporário na mesma pasta, 0600, e renomeação. Pasta nova é 0700.
-4. **`env-file`:** destino ausente recebe os bytes exatos do cofre. Destino existente: troca o valor das chaves do cofre na linha em que estão, acrescenta as que faltam no fim e não toca nas de `except` nem nas que o cofre não tem.
-5. **`json`:** lê o objeto, troca só `key` e grava com dois espaços. Destino que não é objeto JSON é erro.
+4. **`env-file`:** destino ausente recebe os bytes exatos do cofre. Destino existente: troca o valor das chaves do cofre na linha em que estão, acrescenta as que faltam no fim e não toca nas de `except` nem nas que o cofre não tem. O valor vai como está escrito no cofre: `"${APP_NAME}"`, que a aplicação expande, não vira texto fixo. Valor simples que já é igual não muda a linha. Chave nova termina a linha, com a quebra que o arquivo usa.
+5. **`json`:** lê o objeto, troca só `key` e reindenta o documento com dois espaços; a ordem, os números e os escapes ficam, e o mesmo valor não muda nenhum byte. Destino que não é objeto JSON, ou com chave repetida em qualquer nível, é erro.
 6. Atualiza o `applied.json` só depois da renomeação.
 
 **Leitor de `.env`:** `CHAVE=valor`, `export` opcional, aspas simples e duplas, comentário e linha em branco preservados. Valor de várias linhas só entre aspas duplas. Linha que não se encaixa é erro com o número dela e **sem** o texto. Chave repetida é erro.
+
+- Sem aspas, o valor vai até o branco e é literal: `A=a#b` é `a#b`, como no bash; o phpdotenv e o dotenv do Node leem `a`. Entre aspas duplas valem `\n`, `\"`, `\\` e `\$`; outra barra fica como está. `${NOME}` não é trocado. CR sozinho termina a linha.
+- **Também é erro** o que o phpdotenv aceita e o bash lê de outro jeito ou recusa: branco em volta do `=`, `#` colado nas aspas que fecham, ponto no nome da chave.
+
+**Forma que o `Set` grava:** a que o bash, o phpdotenv e o dotenv do Node leem igual; sem uma, a do bash e do phpdotenv.
+
+| Valor | Forma | Leem igual |
+|---|---|---|
+| só `[A-Za-z0-9_./:@%+,=-]`, ou vazio | sem aspas | os três |
+| sem `"`, `$`, crase nem `\` | aspas duplas, com a quebra de linha real | os três |
+| com um deles, sem `'` nem quebra de linha | aspas simples | os três |
+| com `"`, `$` ou `\` e também `'` ou quebra de linha; ou com `="` e aspas sem par | aspas duplas, com `\"`, `\$` e `\\` | bash e phpdotenv; o do Node deixa as barras |
+| crase num desses casos, que o bash executaria; CR; NUL | erro | nenhuma forma comum |
+
+O `TestSetReadByConsumers` confere a tabela com o bash real e com as regras dos outros dois.
 
 ### 7. Verbos
 
