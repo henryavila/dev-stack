@@ -164,7 +164,10 @@ func (c *checker) decodeError(err error, typed bool) {
 
 // escaped tira o controle e a inversão de texto crus do motivo do erro.
 func escaped(s string) string {
-	return regexp.MustCompile(`[\p{Cc}\x{061C}\x{200E}\x{200F}\x{202A}-\x{202E}\x{2066}-\x{2069}]`).ReplaceAllStringFunc(s, func(m string) string { return strings.Trim(strconv.QuoteRune([]rune(m)[0]), "'") })
+	raw := regexp.MustCompile(`[\p{Cc}\x{061C}\x{200E}\x{200F}\x{202A}-\x{202E}\x{2066}-\x{2069}]`)
+	return raw.ReplaceAllStringFunc(s, func(m string) string {
+		return strings.Trim(strconv.QuoteRune([]rune(m)[0]), "'")
+	})
 }
 
 // mismatch devolve a chave que v põe no tipo errado: a dele, ou a tabela que

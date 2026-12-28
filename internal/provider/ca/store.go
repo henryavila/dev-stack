@@ -26,6 +26,7 @@ const (
 func folder(data string) string   { return path.Join(data, "ca") }
 func certPath(data string) string { return path.Join(folder(data), "ca.crt") }
 func keyPath(data string) string  { return path.Join(folder(data), "ca.key") }
+func pastPath(data string) string { return path.Join(folder(data), "ca.previous") }
 
 // store é a CA como está no disco.
 type store struct {
@@ -33,6 +34,7 @@ type store struct {
 	hasCert bool // há um ca.crt, legível ou não
 	hasKey  bool // há um ca.key, legível ou não
 	tidy    bool // os dois arquivos são os que save gravaria, com os modos dele
+	past    *past
 }
 
 // load lê o par. Arquivo que falta não é erro, e o que não se lê fica nulo.
@@ -45,7 +47,11 @@ func load(fsys host.ReadFS, data string) (store, error) {
 	if err != nil {
 		return store{}, err
 	}
-	s := store{hasCert: certText != nil, hasKey: keyText != nil}
+	pastText, err := readMaybe(fsys, pastPath(data))
+	if err != nil {
+		return store{}, err
+	}
+	s := store{hasCert: certText != nil, hasKey: keyText != nil, past: parsePast(pastText)}
 	if der := decode(certText, pemCert); der != nil {
 		if cert, err := x509.ParseCertificate(der); err == nil {
 			s.cert = cert
@@ -130,7 +136,8 @@ func private(fsys host.ReadFS, names ...string) (bool, error) {
 }
 
 // save grava a chave antes do certificado: a que parou entre os dois deixa um
-// par que não casa, ou uma chave só, e nenhum dos dois é uma CA.
+// par que não casa, ou uma chave só, e nenhum dos dois é uma CA. As que saem vêm
+// antes de tudo: depois da chave nova, só o ca.previous sabe quais são.
 func (s store) save(fsys host.FS, data string) error {
 	dir := folder(data)
 	if err := fsys.MkdirAll(dir, 0o700); err != nil {
@@ -146,6 +153,11 @@ func (s store) save(fsys host.FS, data string) error {
 	key, err := s.keyText()
 	if err != nil {
 		return err
+	}
+	if s.past != nil {
+		if err := fsys.WriteFile(pastPath(data), s.past.text(), certMode); err != nil {
+			return err
+		}
 	}
 	if err := fsys.WriteFile(keyPath(data), key, 0o600); err != nil {
 		return err
@@ -184,7 +196,7 @@ func erase(fsys host.FS, data string) error {
 	if err := sweep(fsys, data); err != nil {
 		return err
 	}
-	for _, name := range []string{keyPath(data), certPath(data)} {
+	for _, name := range []string{pastPath(data), keyPath(data), certPath(data)} {
 		if err := removeMaybe(fsys, name); err != nil {
 			return err
 		}

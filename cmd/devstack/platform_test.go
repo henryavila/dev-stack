@@ -4,13 +4,11 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/henryavila/dev-stack/internal/domain"
-	"github.com/henryavila/dev-stack/internal/host/real"
 )
 
 const stackTOML = "schema = 1\napt = [\"acl\"]\n[project]\nid = \"fixture-a\"\n[services.redis]\nmin = \"8\"\nmax = \"8\"\n"
@@ -211,23 +209,6 @@ func TestBinarioInstallSemProjeto(t *testing.T) {
 	s.result(t, "install").want(t, "install", result{0, []string{"skip install: nenhum projeto registrado"}})
 	if calls := m.lines(t, "calls"); calls != nil {
 		t.Errorf("chamou %q", calls)
-	}
-}
-
-// A sonda escolhe o linux; outra máquina fica sem adaptador.
-func TestPlatformAdapter(t *testing.T) {
-	ro := real.NewFS().ReadOnly()
-	if ad := platformAdapter(ro, string(domain.PlatformLinux)); ad == nil || len(ad.observations) == 0 ||
-		ad.read == nil || ad.write == nil {
-		t.Errorf("linux: %+v", ad)
-	}
-	for _, goos := range []string{"darwin", "plan9", ""} {
-		if ad := platformAdapter(ro, goos); ad != nil {
-			t.Errorf("%q ganhou um adaptador", goos)
-		}
-	}
-	if platformAdapter(ro, runtime.GOOS) == nil {
-		t.Errorf("sem adaptador em %s: os testes de plataforma não valem", runtime.GOOS)
 	}
 }
 

@@ -507,3 +507,151 @@ const setupScript = "" +
 // elevateScript é scripts/elevate.ps1, byte a byte.
 const elevateScript = "" +
 	"& { param($u, $h, $m, $i, $y, $c); $env:PSModulePath = [Environment]::SystemDirectory + '\\WindowsPowerShell\\v1.0\\Modules'; $ErrorActionPreference = 'Stop'; Set-StrictMode -Version 3.0; try { if ($u -cnotmatch '\\AS-1-[0-9-]+\\z') { throw 'SID invalido' }; $k = [Microsoft.Win32.Registry]::Users.OpenSubKey($u + '\\Software\\devstack'); if ($null -eq $k) { throw 'chave ausente' }; $b = $k.GetValue('setup'); if ($b -isnot [byte[]] -or $b.Length -gt 65536) { throw 'valor invalido' }; $d = [Security.Cryptography.SHA256CryptoServiceProvider]::new().ComputeHash($b); if ([BitConverter]::ToString($d).Replace('-', '') -ne $h) { throw 'SHA-256 nao confere' }; $s = [ScriptBlock]::Create([Text.Encoding]::ASCII.GetString($b)) } catch { [Console]::WriteLine('devstack: ' + $_); [Threading.Thread]::Sleep(20000); exit 1 }; & $s $u $m $i $y $c }"
+
+// lookScript é scripts/read.ps1, byte a byte.
+const lookScript = "" +
+	"# Leitura do Windows, na conta da pessoa (ADR 0029, itens 6, 8 e 9). So le.\n" +
+	"# Vai inteiro na linha de comando. O que nao se conseguiu ler sai nulo; o que\n" +
+	"# nao existe sai vazio. Nada do registro da pessoa e lido. So ASCII.\n" +
+	"$ProgressPreference = 'SilentlyContinue'\n" +
+	"$ErrorActionPreference = 'Stop'\n" +
+	"$env:PSModulePath = [Environment]::SystemDirectory + '\\WindowsPowerShell\\v1.0\\Modules'\n" +
+	"Set-StrictMode -Version 3.0\n" +
+	"$latin = [Text.Encoding]::GetEncoding(28591)\n" +
+	"\n" +
+	"function Get-Part([scriptblock]$Do) {\n" +
+	"    try { return & $Do } catch { return $null }\n" +
+	"}\n" +
+	"\n" +
+	"function Get-Text([string]$Name) {\n" +
+	"    $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('Software\\devstack')\n" +
+	"    if ($null -eq $key) { return '' }\n" +
+	"    try { $value = $key.GetValue($Name) } finally { $key.Close() }\n" +
+	"    if ($null -eq $value) { return '' }\n" +
+	"    if ($value -isnot [string] -or $value.Length -gt 65536) { throw 'valor invalido' }\n" +
+	"    return $value\n" +
+	"}\n" +
+	"\n" +
+	"function Get-Roots {\n" +
+	"    $sha = [Security.Cryptography.SHA256CryptoServiceProvider]::new()\n" +
+	"    $store = [Security.Cryptography.X509Certificates.X509Store]::new('Root', 'LocalMachine')\n" +
+	"    $store.Open('ReadOnly')\n" +
+	"    try {\n" +
+	"        $all = foreach ($c in $store.Certificates) { [BitConverter]::ToString($sha.ComputeHash($c.RawData)).Replace('-', '') }\n" +
+	"    } finally { $store.Close() }\n" +
+	"    return [string]::Join(' ', @($all))\n" +
+	"}\n" +
+	"\n" +
+	"# Do primeiro marcador ao ultimo, em linhas inteiras. O arquivo abre tambem\n" +
+	"# enquanto a tarefa grava.\n" +
+	"function Get-Block {\n" +
+	"    try { $file = [IO.FileStream]::new([Environment]::SystemDirectory + '\\drivers\\etc\\hosts', 'Open', 'Read', 'ReadWrite, Delete') }\n" +
+	"    catch [IO.FileNotFoundException] { return '' }\n" +
+	"    try {\n" +
+	"        if ($file.Length -gt 33554432) { throw 'arquivo grande demais' }\n" +
+	"        $text = [IO.StreamReader]::new($file, $latin, $false).ReadToEnd()\n" +
+	"    } finally { $file.Dispose() }\n" +
+	"    $block = [regex]::Match($text, '(?m)^[^\\n]*# devstack:(?s:.*# devstack:)?[^\\n]*').Value\n" +
+	"    if ($block.Length -gt 131072) { throw 'bloco grande demais' }\n" +
+	"    return [Convert]::ToBase64String($latin.GetBytes($block))\n" +
+	"}\n" +
+	"\n" +
+	"$doc = [ordered]@{\n" +
+	"    now = [DateTime]::UtcNow.ToString(\"yyyy-MM-dd'T'HH:mm:ss'Z'\", [Globalization.CultureInfo]::InvariantCulture)\n" +
+	"    sid = Get-Part { [Security.Principal.WindowsIdentity]::GetCurrent().User.Value }\n" +
+	"    sync = Get-Part { Get-Text 'sync' }\n" +
+	"    status = Get-Part { Get-Text 'status' }\n" +
+	"    setup = Get-Part { Get-Text 'setup' }\n" +
+	"    ca = Get-Part { Get-Text 'ca' }\n" +
+	"    roots = Get-Part { Get-Roots }\n" +
+	"    hosts = Get-Part { Get-Block }\n" +
+	"}\n" +
+	"# Os bytes vao direto: trocar a codificacao do console mudaria o da pessoa.\n" +
+	"$bytes = [Text.Encoding]::UTF8.GetBytes(\"`n#devstack-leitura-1#\" + (ConvertTo-Json -InputObject $doc -Compress) + \"`r`n\")\n" +
+	"$out = [Console]::OpenStandardOutput()\n" +
+	"$out.Write($bytes, 0, $bytes.Length)\n" +
+	"$out.Flush()\n"
+
+// writeScript é scripts/write.ps1, byte a byte.
+const writeScript = "" +
+	"# Escrita na conta da pessoa (ADR 0029, itens 4 e 5). Vai na linha de comando,\n" +
+	"# com o read.ps1 colado depois: a resposta e o Windows como ficou. So ASCII.\n" +
+	"# Os dados vem pela entrada padrao, um \"nome base64\" por linha:\n" +
+	"#   sid               conta da pessoa: HKEY_USERS\\<SID>\\Software\\devstack\n" +
+	"#   setup, sync, ca   o que a elevacao le; saem do registro no fim\n" +
+	"#   line              argumentos do PowerShell elevado; sem ele, nada eleva\n" +
+	"#   request, want     o pedido de nomes, e como o status mostra o id dele\n" +
+	"# Sai 3 se o pedido de administrador foi recusado, 4 se nao acabou em 5 min e\n" +
+	"# 5 em outro erro, com o numero dele na saida: o codigo de saida so tem 8 bits.\n" +
+	"$ErrorActionPreference = 'Stop'\n" +
+	"Set-StrictMode -Version 3.0\n" +
+	"$ascii = [Text.Encoding]::ASCII\n" +
+	"$data = @{}\n" +
+	"foreach ($row in $input) {\n" +
+	"    $name, $text = $row.Split(' ')\n" +
+	"    $data[$name] = [Convert]::FromBase64String($text)\n" +
+	"}\n" +
+	"\n" +
+	"# Bloqueia ate a pessoa responder ao Windows, e depois ate o setup.ps1 acabar.\n" +
+	"function Start-Elevated([string]$Line) {\n" +
+	"    $until = [DateTime]::UtcNow.AddMinutes(5)\n" +
+	"    $info = [Diagnostics.ProcessStartInfo]::new([Environment]::SystemDirectory + '\\WindowsPowerShell\\v1.0\\powershell.exe', $Line)\n" +
+	"    $info.UseShellExecute = $true\n" +
+	"    $info.Verb = 'runas'\n" +
+	"    $info.WorkingDirectory = [Environment]::SystemDirectory\n" +
+	"    $process = [Diagnostics.Process]::Start($info)\n" +
+	"    $left = [Math]::Max(0, ($until - [DateTime]::UtcNow).TotalMilliseconds)\n" +
+	"    if ($process.WaitForExit([int]$left)) { return 0 }\n" +
+	"    return 4\n" +
+	"}\n" +
+	"\n" +
+	"function Get-Status {\n" +
+	"    return [string][Microsoft.Win32.Registry]::GetValue('HKEY_LOCAL_MACHINE\\Software\\devstack', 'status', '')\n" +
+	"}\n" +
+	"\n" +
+	"# Ate 30 s para o status deixar de ser o de antes: a tarefa nova deu sinal.\n" +
+	"function Wait-Beat([string]$Before) {\n" +
+	"    for ($i = 0; $i -lt 60 -and (Get-Status) -ceq $Before; $i++) { [Threading.Thread]::Sleep(500) }\n" +
+	"}\n" +
+	"\n" +
+	"# Ate 30 s pelo status deste pedido. O codigo 2 ainda pode mudar: a tarefa\n" +
+	"# tenta de novo a cada volta.\n" +
+	"function Wait-Status([string]$Want) {\n" +
+	"    for ($i = 0; $i -lt 60; $i++) {\n" +
+	"        [Threading.Thread]::Sleep(500)\n" +
+	"        $status = Get-Status\n" +
+	"        if ($status.Contains($Want) -and -not $status.Contains($Want + '2')) { return }\n" +
+	"    }\n" +
+	"}\n" +
+	"\n" +
+	"$binary = [Microsoft.Win32.RegistryValueKind]::Binary\n" +
+	"$code = 0\n" +
+	"[int]$number = 0\n" +
+	"$key = $null\n" +
+	"try {\n" +
+	"    $key = [Microsoft.Win32.Registry]::Users.CreateSubKey($ascii.GetString($data['sid']) + '\\Software\\devstack')\n" +
+	"    foreach ($name in 'setup', 'sync', 'ca', 'request') {\n" +
+	"        if ($data.ContainsKey($name)) { $key.SetValue($name, [byte[]]$data[$name], $binary) }\n" +
+	"    }\n" +
+	"    if ($data.ContainsKey('line')) {\n" +
+	"        $before = Get-Status\n" +
+	"        $code = Start-Elevated $ascii.GetString($data['line'])\n" +
+	"        if ($code -eq 0 -and $data.ContainsKey('sync')) { Wait-Beat $before }\n" +
+	"    }\n" +
+	"    if ($data.ContainsKey('request')) { Wait-Status $ascii.GetString($data['want']) }\n" +
+	"} catch {\n" +
+	"    $code = 5\n" +
+	"    $why = $_.Exception.GetBaseException()\n" +
+	"    $number = $why.HResult\n" +
+	"    if ($why -is [ComponentModel.Win32Exception]) { $number = $why.NativeErrorCode }\n" +
+	"    if ($number -eq 1223) { $code = 3 }\n" +
+	"} finally {\n" +
+	"    if ($null -ne $key) {\n" +
+	"        foreach ($name in 'setup', 'sync', 'ca') { $key.DeleteValue($name, $false) }\n" +
+	"        $key.Close()\n" +
+	"    }\n" +
+	"}\n" +
+	"if ($code -ne 0) {\n" +
+	"    $number\n" +
+	"    exit $code\n" +
+	"}\n"

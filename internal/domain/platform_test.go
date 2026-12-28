@@ -23,6 +23,17 @@ func TestPlatformID(t *testing.T) {
 	checkInvalid(t, domain.PlatformID.Valid, "darwin")
 }
 
+// O ErrNeedsUser é reconhecido no embrulho e não se confunde com o vizinho.
+func TestErrNeedsUser(t *testing.T) {
+	err := fmt.Errorf("%w: aceite o pedido", domain.ErrNeedsUser)
+	if !errors.Is(err, domain.ErrNeedsUser) || errors.Is(err, domain.ErrUnsupportedPlatform) {
+		t.Errorf("%v não é reconhecido", err)
+	}
+	if got := err.Error(); got != "falta uma ação da pessoa: aceite o pedido" {
+		t.Errorf("texto %q", got)
+	}
+}
+
 func TestErrUnsupportedPlatform(t *testing.T) {
 	if err := fmt.Errorf("x: %w", domain.ErrUnsupportedPlatform); !errors.Is(err, domain.ErrUnsupportedPlatform) {
 		t.Error("ErrUnsupportedPlatform não é reconhecido no embrulho")

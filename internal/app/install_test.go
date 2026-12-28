@@ -192,6 +192,9 @@ func TestInstallParaNoMeio(t *testing.T) {
 		{"erro", applyFails(errors.New("apt quebrou")), failed(zip, "create falhou: apt quebrou"), "", domain.ExitFail, "created"},
 		{"sem_root", applyFails(fmt.Errorf("apt: %w", host.ErrNoRoot)),
 			wanted{zip, domain.ItemAction, []string{"sudo pede senha"}}, "rode sudo -v e repita", domain.ExitFail, ""},
+		{"espera_a_pessoa", applyFails(fmt.Errorf("falta o Windows: %w", domain.ErrNeedsUser)),
+			wanted{zip, domain.ItemAction, []string{"falta o Windows", "falta uma ação da pessoa"}},
+			"faça o que falta e rode devstack install de novo", domain.ExitFail, "created"},
 		{"nao_ficou_como_o_pedido", func(m *machine) {
 			m.applied = func(r domain.Ref) {
 				if r.ID == "zip" {
