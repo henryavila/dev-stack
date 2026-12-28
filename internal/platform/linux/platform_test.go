@@ -92,7 +92,8 @@ func show(unit, out string) testkit.Step {
 func update() testkit.Step { return rooted("DEBIAN_FRONTEND=noninteractive apt-get update", 0, "") }
 
 func aptInstall(name string) testkit.Step {
-	return rooted("DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends -- "+name, 0, "")
+	return rooted("DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "+
+		"-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold -- "+name, 0, "")
 }
 
 func port443(out string) testkit.Step { return rooted("ss -Hltnp sport = :443", 0, out) }

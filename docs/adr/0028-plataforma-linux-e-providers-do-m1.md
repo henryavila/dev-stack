@@ -55,7 +55,7 @@ type SiteFiles struct{ Conf, CertPEM, KeyPEM []byte }
 
 | Área | Como observa | Como aplica |
 |---|---|---|
-| Pacote | `dpkg-query -W -f=${db:Status-Status} ${Version}`; código 1 é "não instalado" | `apt-get update` uma vez por execução e `apt-get install -y --no-install-recommends`, como root, com `DEBIAN_FRONTEND=noninteractive` por `env` no argv de root; limite de 10 min |
+| Pacote | `dpkg-query -W -f=${db:Status-Status} ${Version}\n -- <nome>`, com o `\n` que separa as arquiteturas do mesmo pacote; código 1 é "não instalado", e o que ficou pela metade também não conta | `apt-get update` uma vez por execução; `apt-cache policy -- <nome>`, que tem de mostrar uma candidata no nome exato, porque o `install` lê `nginx+` como o nginx e `libc6.dev` como expressão regular; e `apt-get install -y --no-install-recommends -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold -- <nome>`, como root, com `DEBIAN_FRONTEND=noninteractive` por `env` no argv de root; limite de 10 min |
 | Serviço | `systemctl show <unit> --property=LoadState,UnitFileState,ActiveState` a versão do pacote e, se não está instalado, a candidata de `apt-cache policy` | instala o pacote; `systemctl enable --now` |
 | Site | lê os três arquivos por `ReadFS`, menos a chave | grava e recarrega o nginx |
 | CA do sistema | compara `/usr/local/share/ca-certificates/devstack-local.crt` e procura o certificado em `/etc/ssl/certs/ca-certificates.crt` | grava e `update-ca-certificates` |
@@ -64,11 +64,19 @@ type SiteFiles struct{ Conf, CertPEM, KeyPEM []byte }
 
 - **Serviços conhecidos**, numa função com tabela fechada: `redis` → pacote `redis-server`, unit `redis-server.service`; `nginx` → `nginx`, `nginx.service`. Outro id é erro. O `catalog/` em TOML nasce no M3, com o terceiro consumidor.
 - **Versão:** tira a época (`5:`) e o que vem depois do primeiro `-` ou `+`; o resto vai ao `ParseVersion`.
-- **Gravar como root:** o conteúdo vai para um temporário 0600 em `Ports.Data`, e `install -D -m <modo> -o root -g root <tmp> <destino>`, como root, põe no lugar. O temporário sai sempre, também no erro. A chave do site é 0600 de root: só o mestre do nginx a lê.
+- **Configuração editada:** o pacote removido pode ter deixado em `/etc` um arquivo que a pessoa mudou. Sem as duas opções `--force-conf*`, o dpkg pararia para perguntar, sem terminal; com elas, fica o arquivo da pessoa.
+- **Gravar como root:** o conteúdo vai para um temporário 0600 em `<Data>/tmp`. Outro processo da pessoa pode trocá-lo, também por um link para um arquivo que só root lê; por isso ele não vai direto ao destino. Como root, na ordem:
+  1. `install -d -m 0755 -o root -g root` em cada pasta do sistema que falta, uma por vez, para a umask não mudar o modo; a que existe não muda de modo nem de dono;
+  2. `/etc/devstack/.novo` nasce do mesmo jeito, com 0700, e a cada gravação o `stat` confere que é uma pasta de verdade, 0700 e de root; se não for, erro. Ali só root vê a cópia antes da conferência: o `install -D` do uutils, por exemplo, cria o arquivo 0644 e só depois aplica o modo;
+  3. `install -m <modo> -o root -g root <tmp> /etc/devstack/.novo/<nome>`;
+  4. `sha256sum` dessa cópia, comparado com o conteúdo pedido: diferente é erro, e o destino fica como estava;
+  5. `mv -fT` da cópia para o destino, por rename.
+
+  O temporário e a cópia saem sempre, também no erro e no cancelamento. A chave do site é 0600 de root: só o mestre do nginx a lê.
 - **Caminhos do site:** `/etc/nginx/sites-enabled/devstack-<id>.conf`, `/etc/devstack/sites/<id>.crt` e `.key`.
 - **Nginx:** depois de gravar, `nginx -t` como root. Se reprova, o adaptador repõe o `.conf` anterior (ou o apaga), e devolve o erro com o texto do `nginx -t`. Só depois, `systemctl reload nginx`.
 - **Unit parada por fora:** `systemctl is-system-running` pode dizer `degraded` com tudo o que é nosso de pé; nunca exigir `running`.
-- **Porta 443 com outro dono:** antes de subir o nginx pela primeira vez, `ss -Hltnp sport = :443` como root. Ocupada por processo que não é o nginx: erro com o nome dele.
+- **Porta 443 com outro dono:** `ss -Hltnp sport = :443` como root, em todo caminho que sobe o nginx: antes de instalar o pacote, por `InstallPackage` ou `InstallService`, porque instalar já o sobe, e antes de cada `systemctl enable --now` do que já está instalado. Ocupada por processo que não é o nginx: erro com o nome dele. Sem processo visível, o erro diz que é de fora deste sistema.
 - **Privilégio:** toda aplicação usa `Call.Root`. O produto não instala regra de sudoers no M1; no M3, o `ensure` sem terminal vai precisar de uma, com ADR.
 
 ### 3. Providers

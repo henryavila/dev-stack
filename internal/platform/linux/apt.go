@@ -153,8 +153,11 @@ func (p *platform) install(ctx context.Context, name string) error {
 	if version == "" {
 		return fmt.Errorf("o apt não tem para instalar um pacote com o nome exato %q: confira o nome e os repositórios", name)
 	}
+	// O pacote removido pode ter deixado uma configuração que a pessoa editou, e o
+	// dpkg pararia para perguntar, sem terminal: fica a dela.
 	_, err = p.run(ctx, "instalar o pacote "+name, root(aptLimit, "DEBIAN_FRONTEND=noninteractive",
-		"apt-get", "install", "-y", "--no-install-recommends", "--", name))
+		"apt-get", "install", "-y", "--no-install-recommends",
+		"-o", "Dpkg::Options::=--force-confdef", "-o", "Dpkg::Options::=--force-confold", "--", name))
 	return err
 }
 

@@ -31,6 +31,8 @@ func TestService(t *testing.T) {
 		{"de_pe", []testkit.Step{show(unit, output(t, "unit-up")), redisInstalled()}, up, nil},
 		{"recarregando", []testkit.Step{show(unit, "LoadState=loaded\nActiveState=reloading\nUnitFileState=enabled\n"),
 			redisInstalled()}, up, nil},
+		{"recarregando_no_systemd_novo", []testkit.Step{show(unit, "LoadState=loaded\nActiveState=refreshing\nUnitFileState=enabled\n"),
+			redisInstalled()}, up, nil},
 		{"parado", []testkit.Step{show(unit, "LoadState=loaded\nActiveState=inactive\nUnitFileState=disabled\n"),
 			redisInstalled()}, stopped, nil},
 		{"caido_e_so_ate_o_boot", []testkit.Step{show(unit, "LoadState=loaded\nActiveState=failed\nUnitFileState=enabled-runtime\n"),

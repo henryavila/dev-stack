@@ -71,6 +71,8 @@ func hintFor(c host.Call, said string, err error) string {
 		return "o comando não rodou: com o sudo instalado, rode sudo -v e repita"
 	case !slices.Contains(c.Argv, "apt-get"):
 		return ""
+	case errors.Is(err, host.ErrLimit) && !slices.Contains(c.Argv, "install"):
+		return "o update não terminou: confira a rede e os repositórios do apt e repita"
 	case errors.Is(err, host.ErrLimit):
 		return "o dpkg pode ter parado no meio: " + configure
 	case has("dpkg was interrupted"):

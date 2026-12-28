@@ -3,7 +3,12 @@ package linux
 import (
 	"context"
 	"errors"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/henryavila/dev-stack/internal/host"
 	"github.com/henryavila/dev-stack/internal/testkit"
@@ -33,6 +38,8 @@ func TestPackage(t *testing.T) {
 		{"ausente", 1, "", host.PackageState{}, nil},
 		{"citado_por_outro", 0, "not-installed \n", host.PackageState{}, nil},
 		{"pela_metade", 0, "half-configured 1.2-1\n", host.PackageState{}, nil},
+		{"pela_metade_nos_arquivos", 0, "half-installed 1.2-1\n", host.PackageState{}, nil},
+		{"espera_o_gatilho_de_outro", 0, "triggers-awaited 1.2-1\n", host.PackageState{Installed: true, Version: "1.2"}, nil},
 		{"espera_gatilho", 0, "triggers-pending 1.2-1\n", host.PackageState{Installed: true, Version: "1.2"}, nil},
 		{"duas_arquiteturas", 0, "not-installed \ninstalled 2.39-1\n", host.PackageState{Installed: true, Version: "2.39"}, nil},
 		{"outro_codigo", 2, "", host.PackageState{}, []string{"código 2"}},
@@ -127,6 +134,9 @@ func TestAptFalha(t *testing.T) {
 		{"ocupado", nil, "E: Could not get lock /var/lib/dpkg/lock-frontend. It is held by process 41 (apt-get)\n" +
 			"E: Unable to acquire the dpkg frontend lock (/var/lib/dpkg/lock-frontend), is another process using it?\n",
 			[]string{"process 41 (apt-get)", "espere ele terminar"}},
+		{"ocupado_so_a_trava", nil, "E: Could not get lock /var/cache/apt/archives/lock.\n", []string{"espere ele terminar"}},
+		{"ocupado_so_a_pasta", nil, "E: Unable to lock directory /var/lib/apt/lists/\n", []string{"espere ele terminar"}},
+		{"ocupado_so_o_dpkg", nil, "E: Unable to acquire the dpkg frontend lock (x), are you root?\n", []string{"espere ele terminar"}},
 		{"interrompido", nil, "E: dpkg was interrupted, you must manually run 'sudo dpkg --configure -a' to correct the problem. \n",
 			[]string{"rode sudo dpkg --configure -a e repita"}},
 		{"dependencia", nil, "E: Unmet dependencies. Try 'apt --fix-broken install' with no packages.\n",
@@ -146,5 +156,56 @@ func TestAptFalha(t *testing.T) {
 				t.Errorf("erro = %v, quer que seja %v", err, c.err)
 			}
 		})
+	}
+}
+
+// TestUpdateLimite: o update não mexe no dpkg; a dica é a rede.
+func TestUpdateLimite(t *testing.T) {
+	p, _, _ := newTest(t, dpkg("redis-server", 1, ""), failing(update(), host.ErrLimit, ""))
+	err := p.InstallPackage(context.Background(), "redis-server")
+	checkErr(t, err, "atualizar as listas", "rede", "repositório")
+	if !errors.Is(err, host.ErrLimit) || strings.Contains(err.Error(), "dpkg") {
+		t.Errorf("erro = %v", err)
+	}
+}
+
+// aptWatch responde a duas instalações ao mesmo tempo e conta os apt-get.
+type aptWatch struct {
+	active, overlap, updates, installs atomic.Int64
+}
+
+func (w *aptWatch) Run(_ context.Context, c host.Call) (host.Result, error) {
+	switch {
+	case c.Argv[0] == "dpkg-query":
+		return host.Result{Code: 1}, nil
+	case c.Argv[0] == "apt-cache":
+		return host.Result{Stdout: []byte(c.Argv[3] + ":\n  Candidate: 1.0\n")}, nil
+	case slices.Contains(c.Argv, "update"):
+		w.updates.Add(1)
+	default:
+		w.installs.Add(1)
+	}
+	if w.active.Add(1) > 1 {
+		w.overlap.Add(1)
+	}
+	time.Sleep(5 * time.Millisecond)
+	w.active.Add(-1)
+	return host.Result{}, nil
+}
+
+func TestInstalaAoMesmoTempo(t *testing.T) {
+	w := &aptWatch{}
+	p := newPlatform(host.Ports{FS: testkit.NewFS(), Exec: w, Data: testData})
+	var wg sync.WaitGroup
+	for _, name := range []string{"acl", "curl", "redis-server"} {
+		wg.Go(func() {
+			if err := p.InstallPackage(context.Background(), name); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	if w.overlap.Load() != 0 || w.updates.Load() != 1 || w.installs.Load() != 3 {
+		t.Errorf("%d apt sobrepostos, %d update, %d install", w.overlap.Load(), w.updates.Load(), w.installs.Load())
 	}
 }
