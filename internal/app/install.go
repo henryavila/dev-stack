@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -64,10 +65,10 @@ func (in *installer) desired() ([]domain.Resource, bool) {
 	}
 	var reqs []domain.Requirement
 	seen, ok := map[string]bool{}, true
-	for _, p := range projects {
+	for i, p := range projects {
 		// Só o primeiro registro de cada ID conta (ADR 0026, item 6).
 		// escolha do executor: o primeiro cuja pasta ainda existe.
-		if seen[p.ID] || in.gone(p) {
+		if seen[p.ID] || in.gone(p, projects[i+1:]) {
 			continue
 		}
 		seen[p.ID] = true
@@ -88,18 +89,29 @@ func (in *installer) desired() ([]domain.Resource, bool) {
 	return plan.Order(want), len(conflicts) == 0
 }
 
-// gone avisa que a pasta do projeto não existe mais; ele é pulado, e os outros
-// seguem. Qualquer outro erro da pasta é do load, que bloqueia.
-func (in *installer) gone(p state.Project) bool {
-	if _, err := in.d.FS.Stat(p.Dir); !errors.Is(err, fs.ErrNotExist) {
+// gone avisa que a pasta do projeto não existe mais; ele é pulado, ou vale a
+// primeira das seguintes do mesmo id que existe. Qualquer outro erro da pasta é
+// do load, que bloqueia.
+func (in *installer) gone(p state.Project, later []state.Project) bool {
+	if !in.missing(p.Dir) {
 		return false
 	}
-	emitItem(in.emit, domain.Item{
+	it := domain.Item{
 		ID: "project/" + p.ID, State: domain.ItemWarn, Label: p.ID + " em " + p.Dir,
 		Detail: "a pasta " + p.Dir + " não existe mais; o projeto foi pulado",
-		Hint:   "se o disco não está montado ou a pasta mudou de lugar, devolva-a a esse caminho",
-	})
+		Hint:   "se o disco não está montado, devolva a pasta a esse caminho; se o projeto mudou de pasta, rode devstack project add na pasta nova",
+	}
+	next := slices.IndexFunc(later, func(o state.Project) bool { return o.ID == p.ID && !in.missing(o.Dir) })
+	if next >= 0 {
+		it.Detail = "a pasta " + p.Dir + " não existe mais; vale a pasta " + later[next].Dir
+	}
+	emitItem(in.emit, it)
 	return true
+}
+
+func (in *installer) missing(dir string) bool {
+	_, err := in.d.FS.Stat(dir)
+	return errors.Is(err, fs.ErrNotExist)
 }
 
 // load lê um projeto registrado. Os itens dizem de qual projeto são.

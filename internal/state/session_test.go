@@ -210,6 +210,7 @@ func TestAddProject(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			e := newEnv()
+			e.mkdir(t, "/src/app", "/src/copy")
 			s := e.open(t)
 			must(t, s.AddProject(c.had))
 			if err := s.AddProject(c.add); !errors.Is(err, c.err) {
@@ -245,6 +246,7 @@ func TestAddProjectTrocaID(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			e := newEnv()
+			e.mkdir(t, "/src/app", "/src/other")
 			s := e.open(t)
 			must(t, s.AddProject(app))
 			must(t, s.AddProject(other))
@@ -284,6 +286,7 @@ func TestAddProjectPastaGit(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			e := newEnv()
+			e.mkdir(t, "/src/app", "/src/wt")
 			s := e.open(t)
 			for _, p := range c.had {
 				must(t, s.AddProject(p))
