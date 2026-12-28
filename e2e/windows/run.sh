@@ -30,6 +30,11 @@ wsl_exe=""
 work=""
 wsl_cwd=""
 child_pid=""
+reader_pids=()
+out_write=""
+err_write=""
+wsl_out=""
+wsl_err=""
 uid=""
 interop=""
 caller_interop="${WSL_INTEROP:-}"
@@ -59,20 +64,58 @@ on_signal() {
     wait "$child_pid" 2> /dev/null || true
     child_pid=""
   fi
+  finish_readers
   exit 2
 }
 
+# O texto do wsl.exe sem NUL nem CR, e sem esperar encher um bloco.
+clean_stream() {
+  LC_ALL=C sed -u 's/[\x00\r]//g'
+}
+
+# Dois pipes com um leitor cada. Os descritores são abertos aqui, e não por quem
+# lê e por quem escreve: assim um wsl.exe morto cedo não deixa leitor esperando.
+start_readers() {
+  local out_read err_read both
+  mkfifo "$work/out.pipe" "$work/err.pipe" || return 1
+  # Aberto para ler e escrever, o pipe não espera pela outra ponta.
+  exec {both}<> "$work/out.pipe"
+  exec {out_read}< "$work/out.pipe"
+  exec {out_write}> "$work/out.pipe" {both}>&-
+  exec {both}<> "$work/err.pipe"
+  exec {err_read}< "$work/err.pipe"
+  exec {err_write}> "$work/err.pipe" {both}>&-
+  clean_stream <&"$out_read" {out_write}>&- {err_write}>&- &
+  reader_pids=("$!")
+  clean_stream <&"$err_read" >&2 {out_write}>&- {err_write}>&- &
+  reader_pids+=("$!")
+  exec {out_read}<&- {err_read}<&-
+  wsl_out="/dev/fd/$out_write"
+  wsl_err="/dev/fd/$err_write"
+}
+
+# Fecha o lado que escreve e espera os leitores mostrarem o resto.
+finish_readers() {
+  [[ "${#reader_pids[@]}" -gt 0 ]] || return 0
+  wsl_out="$work/out"
+  wsl_err="$work/err"
+  exec {out_write}>&- {err_write}>&-
+  wait "${reader_pids[@]}" || true
+  reader_pids=()
+}
+
 # Roda o wsl.exe com prazo, de /mnt/c quando existe; stdin é arquivo ou "-".
-# Guarda stdout em $work/out e stderr em $work/err.
+# O stdout vai para $wsl_out e o stderr para $wsl_err: $work/out e $work/err,
+# menos no suite_call.
 wsl_call() {
   local input="$1" status=0
   shift
   if [[ "$input" == "-" ]]; then
     (cd "$wsl_cwd" && exec timeout --kill-after=10 "$call_limit" "$wsl_exe" "$@") \
-      < /dev/null > "$work/out" 2> "$work/err" &
+      < /dev/null > "$wsl_out" 2> "$wsl_err" &
   else
     (cd "$wsl_cwd" && exec timeout --kill-after=10 "$call_limit" "$wsl_exe" "$@") \
-      < "$input" > "$work/out" 2> "$work/err" &
+      < "$input" > "$wsl_out" 2> "$wsl_err" &
   fi
   child_pid=$!
   wait "$child_pid" || status=$?
@@ -188,7 +231,9 @@ run_suite() {
   suite_call devstack "$bin_dir/suite.test" "${envs[@]}"
 }
 
-# Roda a suíte na distro, com o ambiente dado e mais nada, e mostra a saída.
+# Roda a suíte na distro, com o ambiente dado e mais nada, e mostra a saída
+# enquanto ela roda: o job cortado no meio deixa no log o que já saiu. O código é
+# o do wsl.exe, que não passa pelos leitores.
 suite_call() { # <usuário> <teste compilado> <atribuições...>
   local status=0 as="$1" binary="$2"
   shift 2
@@ -196,11 +241,9 @@ suite_call() { # <usuário> <teste compilado> <atribuições...>
   if [[ -n "$interop" ]]; then
     envs+=("WSL_INTEROP=$interop")
   fi
+  start_readers || e2e_die "não criou os pipes da saída da suíte"
   wsl_call - -d "$name" -u "$as" --exec /usr/bin/env -i "${envs[@]}" "$binary" -test.v || status=$?
-  tr -d '\000\r' < "$work/out" || true
-  if [[ -s "$work/err" ]]; then
-    tr -d '\000\r' < "$work/err" >&2 || true
-  fi
+  finish_readers
   if [[ "$status" -le 1 ]]; then
     return "$status"
   fi
@@ -321,6 +364,8 @@ main() {
   trap on_signal INT TERM HUP
   e2e_new_work
   work="$E2E_WORK"
+  wsl_out="$work/out"
+  wsl_err="$work/err"
   if [[ -d /mnt/c ]]; then
     wsl_cwd=/mnt/c
   else

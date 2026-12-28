@@ -265,6 +265,27 @@ case_parte_do_windows() {
     refused "env do job" 's/^      WSLENV: .*/&:PATH/'
 }
 
+# O prazo do job cobre os da suíte (900 s da primeira, no run.sh, e os das duas
+# metades) e mais 30 min, metade para o preparo e metade de folga.
+time_ok() { # <e2e.yml>
+  local minutes halves
+  minutes="$(awk '/^  [^ ]/ { injob = /^  e2e-wsl:$/ } injob && $1 == "timeout-minutes:" { print $2 }' "$1")"
+  halves="$(
+    export E2E_ROOT=/nada
+    # shellcheck source=/dev/null # só define funções e variáveis
+    source "$ROOT/e2e/windows/hosted.sh"
+    echo "$((${hosted_limit_antes:?} + ${hosted_limit_depois:?}))"
+  )"
+  [[ "$minutes" =~ ^[0-9]+$ && "$halves" -gt 0 && $((minutes * 60)) -ge $((900 + halves + 1800)) ]]
+}
+
+case_prazo() {
+  local m="$TMP/prazo.yml"
+  time_ok "$E2E_YML" || return 1
+  sed '/^  e2e-wsl:$/,/^    steps:$/s/timeout-minutes: .*/timeout-minutes: 45/' "$E2E_YML" > "$m"
+  ! time_ok "$m"
+}
+
 # O comando do passo, com a cópia do checkout trocada por uma pasta de teste:
 # o código é o do run.sh, e o stdout dele fica no arquivo.
 case_comando_do_passo() {
@@ -289,6 +310,7 @@ case_job_desligado; report "mutação: job com if:, continue-on-error: ou defaul
 case_passo_desligado; report "mutação: passo com if: ou continue-on-error: é recusado" $?
 case_publicacao; report "mutação: saída não publicada, ou por outro upload, é recusada" $?
 case_parte_do_windows; report "mutação: parte do Windows fora de ordem, sem código ou com outro shutdown é recusada" $?
+case_prazo; report "o prazo do job cobre as três suítes, o preparo e a folga; 45 min não" $?
 case_comando_do_passo; report "o comando do passo sai com o código do run.sh e guarda a saída" $?
 case_disfarce; report "mutação: defaults disfarçado e ref: no checkout são recusados" $?
 

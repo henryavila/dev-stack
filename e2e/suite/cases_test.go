@@ -3,8 +3,10 @@
 package suite
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"regexp"
@@ -72,7 +74,7 @@ func runNamed(t *testing.T, env suiteEnv, cases []e2eCase, name string) {
 
 // runCases roda cada caso num processo filho, pelo caseRunner, e escreve no
 // stdout a linha de cada um que passou (ADR 0027). O que o caso imprime volta
-// pelo t.Log, sempre recuado: não há como imitar a linha, que começa na
+// pelo t.Output, sempre recuado: não há como imitar a linha, que começa na
 // primeira coluna.
 func runCases(t *testing.T, r caseRunner, environment string, cases []e2eCase) {
 	t.Helper()
@@ -104,9 +106,13 @@ func (r caseRunner) run(t *testing.T, name string) bool {
 	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGQUIT) }
 	cmd.Env = append(os.Environ(), caseEnv+"="+name)
 	cmd.WaitDelay = r.wait
-	raw, err := cmd.CombinedOutput()
-	out := string(raw)
-	t.Log("\n" + out)
+	// A saída volta enquanto o caso roda: o job cortado no meio dele a deixa no
+	// log. O t.Output recua cada linha, como o t.Log.
+	var raw bytes.Buffer
+	both := io.MultiWriter(&raw, t.Output())
+	cmd.Stdout, cmd.Stderr = both, both
+	err := cmd.Run()
+	out := raw.String()
 	if err != nil {
 		t.Fatalf("o caso falhou: %v", err)
 	}

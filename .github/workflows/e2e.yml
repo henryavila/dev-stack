@@ -53,7 +53,9 @@ jobs:
   e2e-wsl:
     name: e2e-wsl
     runs-on: windows-2025
-    timeout-minutes: 45
+    # As três suítes têm 45 min de prazo somados; o resto é o preparo, medido em
+    # uns 12 min, e folga. O e2e-wsl-job_test.sh confere a soma.
+    timeout-minutes: 75
     env:
       WSL_UTF8: "1"
       # As duas variáveis da trava dos casos que mudam o Windows, para o run.sh.

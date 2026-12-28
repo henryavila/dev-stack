@@ -100,6 +100,9 @@ make_fake_wsl() {
   *" --unregister "*)
     exit "${FAKE_UNREGISTER_RC:-0}" ;;
   *" -u root -- bash -s"*)
+    cat > "$FAKE_WSL_STATE/prepare"
+    share="${!#}"
+    [ ! -d "$share" ] || cp -a "$share" "$FAKE_WSL_STATE/share"
     printf '%s' "${FAKE_MARKER:-$distro}" > "$FAKE_WSL_STATE/marker"
     exit "${FAKE_PREP_RC:-0}" ;;
   *" -u root -- cat /etc/devstack-e2e"*)
@@ -117,8 +120,19 @@ make_fake_wsl() {
   *" -u root -- id -u dono"*)
     printf '1001\r\n'
     exit 0 ;;
+EOF
+  make_fake_wsl_suite
+}
+
+make_fake_wsl_suite() {
+  cat >> "$FAKEBIN/wsl.exe" <<'EOF'
   *" DEVSTACK_E2E_ENV=windows "*)
     printf 'caso windows/c consumidores=app-a-site\r\n'
+    if [ -n "${FAKE_SUITE_BLOCK:-}" ]; then
+      printf 'erro antes do corte\r\n' >&2
+      printf '%s\n' "$$" > "$FAKE_SUITE_BLOCK"
+      exec sleep 30
+    fi
     case "$*" in
       *" DEVSTACK_E2E_HALF=antes "*) exit "${FAKE_RC_ANTES:-0}" ;;
       *" DEVSTACK_E2E_HALF=depois "*) exit "${FAKE_RC_DEPOIS:-0}" ;;
@@ -148,6 +162,16 @@ fi
 printf '%s\n' "$out"
 EOF
   chmod +x "$FAKEBIN/mktemp"
+}
+
+# Registra o prazo de cada chamada, e roda o timeout de verdade.
+make_fake_timeout() {
+  cat > "$FAKEBIN/timeout" <<'EOF'
+#!/bin/sh
+printf 'timeout %s\n' "$*" >> "$FAKE_WSL_STATE/timeout"
+exec /usr/bin/timeout "$@"
+EOF
+  chmod +x "$FAKEBIN/timeout"
 }
 
 make_without_helper() {
@@ -183,6 +207,8 @@ if [[ "$have" == *marcador* || "$have" == *alheio* ]]; then
   mount -t tmpfs tmpfs /etc || exit 99
   text=devstack-e2e-01020304
   [[ "$have" != *alheio* ]] || text=outra-distro
+  [[ "$have" != *prefixo* ]] || text="x$text"
+  [[ "$have" != *sufixo* ]] || text="${text}0"
   printf '%s\n' "$text" > /etc/devstack-e2e || exit 99
 fi
 exec "$@"
@@ -218,6 +244,7 @@ setup_e2e() {
   make_fake_go
   make_fake_wsl
   make_fake_mktemp
+  make_fake_timeout
   make_without_helper
   make_box
   cat > "$FAKEBIN/od" <<'EOF'

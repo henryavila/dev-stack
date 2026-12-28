@@ -214,10 +214,7 @@ func caseSwapped(t *testing.T, env suiteEnv) {
 		t.Errorf("a conta comum fez %d tentativas, quer 12, e lê o HKLM: %v", len(got.Tries), got.Reads)
 	}
 	for name, result := range got.Tries {
-		// Acesso negado, do Windows ou do .NET. Na tarefa vale também "não
-		// encontrada": o Agendador esconde a que a conta não pode ler.
-		denied := strings.HasPrefix(result, "0x80070005") || strings.HasPrefix(result, "0x8013150A")
-		if result == "passou" || !denied && !strings.HasPrefix(name, "tarefa") {
+		if !deniedTry(name, result) {
 			t.Errorf("a conta comum em %q: %s, quer acesso negado", name, result)
 		}
 	}
@@ -265,7 +262,7 @@ func caseOtherUser(t *testing.T, env suiteEnv) {
 	asks("comum.e2e.test")
 
 	if !p.close(t) {
-		unproved(t, "a tarefa com a sessão da pessoa fechada", "o Windows não descarregou o registro dela em 60 s")
+		p.blameHive(t)
 	}
 	shut := windowsNow(t)
 	time.Sleep(12 * time.Second) // duas voltas da tarefa
@@ -299,7 +296,8 @@ func caseDefender(t *testing.T, _ suiteEnv) {
 }
 `, nil, &got)
 	if !got.On {
-		unproved(t, "o Defender ligado até o fim", "a proteção em tempo real desligou no meio")
+		unproved(t, "os scripts com o Microsoft Defender ligado até o fim",
+			"a proteção em tempo real estava ligada na partida e desligou no meio; a falta de detecções só vale até ali")
 	}
 	if len(got.Seen) > s.Threats {
 		t.Errorf("o Defender acusou %d coisas durante a suíte: %q", len(got.Seen)-s.Threats, got.Seen)

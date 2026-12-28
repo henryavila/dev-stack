@@ -8,14 +8,16 @@
 
 hosted_state="$E2E_ROOT/.tools/e2e-windows.state"
 hosted_files=/opt/e2e
-# A soma dos prazos cabe nos 45 min do job; os da suíte (windows_test.go) são menores.
+# Segundos. Os da suíte (windowsLimit, em windows_test.go) são menores. A soma
+# destes com os 900 s da suíte do wsl dá 45 min, sem o preparo; o job tem 75.
 hosted_limit_antes=1380
 hosted_limit_depois=420
 # Do run.sh, que as lê depois.
 export call_limit created install_called
 
-# escolha do executor: além das duas variáveis do cartão, duas pastas. Quem as exporta à mão, para repetir
-# um log da CI, ainda para nas pastas, que só existem na máquina do runner.
+# escolha do executor: além das duas variáveis do cartão, duas pastas. Quem as
+# exporta à mão, para repetir um log da CI, ainda para nas pastas, que só existem
+# na máquina do runner.
 hosted_only() {
   [[ "${GITHUB_ACTIONS:-}" == true ]] ||
     e2e_die "--windows muda o Windows e só roda no runner do GitHub: GITHUB_ACTIONS não é true; nada foi feito"
