@@ -1,0 +1,34 @@
+# Sinais de alerta (ADR 0030, item 8): toda segunda, e à mão. O job sai
+# vermelho com alerta (1) ou com sinal não medido (2); as issues dos alertas
+# são abertas nos dois casos.
+name: sinais
+
+on:
+  schedule:
+    - cron: '0 12 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sinais:
+    name: sinais
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+      pull-requests: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # Os sinais contam a história; clone raso não é medido.
+          fetch-depth: 0
+      - name: calcular e abrir as issues
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/sinais.sh --abrir

@@ -57,6 +57,13 @@
 6. **`windows/install-wsl.ps1 [-Reboot]`:** exige administrador; liga o WSL (`wsl --install --no-distribution`), instala o Windows Terminal pelo `winget` se falta e o `Ubuntu-26.04`. Pode rodar de novo sem mudar nada. No runner, a prova é a segunda execução sair 0 sem mudança; a máquina zerada fica com a A7.
 7. **Trailer `Entrega: <id>`** (D16) em todo commit que não é merge: `D12`, `D13` … ou `avulso`. O hook `commit-msg` confere na hora, e o passo `trailer` do job `gate` confere `base..head` do PR. Vale para commits feitos depois da data gravada no script.
 8. **Sinais** (D16): `scripts/sinais.sh` calcula os da tabela do escopo com `git log` e `gh api`, e `sinais.yml` roda toda segunda, com `issues: write`. Cada sinal tem no máximo uma issue aberta, com a etiqueta `sinal`. O que não dá para calcular é escrito como "não medido", nunca como verde.
+   - **Implementado (M1-46).** `scripts/sinais.sh [--json] [--abrir] [--hoje AAAA-MM-DD]`, com os sinais em `scripts/sinais/`, escreve dez linhas `nome<TAB>valor<TAB>limite<TAB>estado` (`ok`, `alerta`, `não medido`); o `--help` diz o que cada uma conta. Sai 0 (tudo ok), 1 (algum alerta) ou 2 (algum sinal não medido, issue que não abriu ou uso errado; o 2 vence o 1). O `--json` é o schema 1 (ADR [0006](0006-saida-schema-1-e-codigos.md)), com `ok`, `fail` e `unverified`.
+     - Commits: os alcançáveis do `HEAD`, pela data do committer em UTC; o merge não conta, e sim os que ele traz. Clone raso é "não medido".
+     - `--abrir`: título `sinal: <nome>`, etiqueta `sinal`, o dono do repositório como responsável, e no corpo só o nome, o valor e o limite. Não cria se há aberta com o mesmo título ou se a lista falha; nunca fecha nem edita. A saída e a issue não levam título de commit, nome de arquivo, e-mail nem texto da API.
+     - Onde o escopo não dá número: a janela de 30 dias para commits só de docs, estrutura sem ADR e custo por entrega; 7 dias para commits num dia; e2e verde é o `e2e.yml` de um push na `main`; PR espera enquanto o head não tem o check `e2e-wsl` verde, contado da abertura do PR.
+     - "Estrutura sem ADR" roda o `check-governance.sh` em cada entrada na `main` (first-parent) contra o pai dela. "Testes estáticos" conta os arquivos com `L-TXT` do `check-shell-lints.sh`, que não lê Go: com teste em Go e o piso dentro do limite, sai "não medido".
+     - O `.github/workflows/sinais.yml` roda toda segunda às 12h UTC e por `workflow_dispatch`; além de `issues: write`, só permissões de leitura. O job fica vermelho com código 1 ou 2.
+     - Prova: `scripts/sinais_git_test.sh`, `scripts/sinais_checks_test.sh` e `scripts/sinais_api_test.sh`, com datas fixas e `gh` falso. Nenhuma issue foi aberta na API de verdade.
 
 ## Como entra
 
