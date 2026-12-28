@@ -13,20 +13,23 @@ import (
 )
 
 const (
-	rootDest   = "/etc/devstack/sites/a.test.key"
-	rootNew    = "/etc/devstack/.novo"
-	rootStaged = rootNew + "/root_etc_devstack_sites_a.test.key"
-	rootTmp    = testData + "/tmp/root_etc_devstack_sites_a.test.key"
+	rootDest = "/etc/devstack/sites/a.test.key"
+	rootNew  = "/etc/devstack/.novo"
+	// o começo do sha256 de rootDest
+	rootName   = "root-ec9a4eddf0601033c7fb72aa2b4c6c9b"
+	rootStaged = rootNew + "/" + rootName
+	rootTmp    = testData + "/tmp/" + rootName
 	rootBody   = "chave-sentinela"
 	// sha256 de rootBody
 	rootSum = "6d26dee4843bbf089a00d9b75c60480a6f08c5a9f03bd64564da97393ff1429a"
 
-	checkCmd   = "stat -c %F:%a:%u -- " + rootNew
+	checkCmd   = "stat -c %F:%a:%u -- /etc/devstack " + rootNew
 	stageCmd   = "install -m 0640 -o root -g root -- " + rootTmp + " " + rootStaged
 	sumCmd     = "sha256sum -- " + rootStaged
 	moveCmd    = "mv -fT -- " + rootStaged + " " + rootDest
 	unstageCmd = "rm -f -- " + rootStaged
-	private    = "directory:700:0\n"
+	parentOK   = "directory:755:0\n"
+	private    = parentOK + "directory:700:0\n"
 )
 
 func write(p *platform, ctx context.Context) error {
@@ -153,6 +156,14 @@ func TestWriteRootCancelado(t *testing.T) {
 type brokenFS struct {
 	*testkit.FS
 	write, remove error
+	blind         string // a pasta que o Stat não consegue ver
+}
+
+func (f brokenFS) Stat(name string) (fs.FileInfo, error) {
+	if name == f.blind {
+		return nil, fs.ErrPermission
+	}
+	return f.FS.Stat(name)
 }
 
 func (f brokenFS) WriteFile(name string, data []byte, perm fs.FileMode) error {
@@ -213,15 +224,31 @@ func TestWriteRootPastas(t *testing.T) {
 // TestWriteRootPastaErrada: sem uma pasta só de root, a chave não sai da pasta
 // da pessoa.
 func TestWriteRootPastaErrada(t *testing.T) {
-	for name, said := range map[string]string{
-		"link": "symbolic link:777:0\n", "aberta": "directory:755:0\n", "de_outro": "directory:700:1000\n",
-		"arquivo": "regular file:700:0\n", "calada": "",
+	own := strings.TrimPrefix(private, parentOK)
+	for name, c := range map[string]struct{ said, want string }{
+		"link":                {parentOK + "symbolic link:777:0\n", rootNew + " tem de ser"},
+		"aberta":              {parentOK + "directory:755:0\n", "sudo rm -rf " + rootNew},
+		"so_o_grupo_le":       {parentOK + "directory:2740:0\n", rootNew + " tem de ser"},
+		"de_outro":            {parentOK + "directory:700:1000\n", rootNew + " tem de ser"},
+		"arquivo":             {parentOK + "regular file:700:0\n", rootNew + " tem de ser"},
+		"modo_estranho":       {parentOK + "directory:rwx:0\n", rootNew + " tem de ser"},
+		"calada":              {"", "stat"},
+		"so_a_mae":            {parentOK, "stat"},
+		"mae_do_grupo":        {"directory:775:0\n" + own, "sudo chmod go-w /etc/devstack"},
+		"mae_de_todos":        {"directory:757:0\n" + own, "/etc/devstack tem de ser"},
+		"mae_de_outro":        {"directory:755:1000\n" + own, "sudo chown root:root /etc/devstack"},
+		"mae_modo_estranho":   {"directory:rwx:0\n" + own, "/etc/devstack tem de ser"},
+		"mae_link":            {"symbolic link:777:0\n" + own, "/etc/devstack tem de ser"},
+		"mae_arquivo_fechado": {"regular file:755:0\n" + own, "/etc/devstack tem de ser"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			p, _, files := newTest(t, rooted(checkCmd, 0, said))
+			p, s, files := newTest(t, rooted(checkCmd, 0, c.said))
 			withDirs(t, files, rootNew, "/etc/devstack/sites")
-			checkErr(t, write(p, context.Background()), rootNew, "0700")
+			checkErr(t, write(p, context.Background()), rootDest, c.want)
 			checkNoTemp(t, files)
+			if len(s.calls) != 1 {
+				t.Errorf("rodou %+v, quer só o stat", s.calls)
+			}
 		})
 	}
 	t.Run("sem_ver", func(t *testing.T) {
@@ -235,4 +262,52 @@ func TestWriteRootPastaErrada(t *testing.T) {
 		checkErr(t, files.WriteFile("/etc/devstack/sites", nil, 0o644))
 		checkErr(t, write(p, context.Background()), "/etc/devstack/sites não é uma pasta")
 	})
+}
+
+// TestWriteRootSetgid: a pasta criada dentro de uma com setgid herda o bit, que
+// não abre nada a ninguém.
+func TestWriteRootSetgid(t *testing.T) {
+	p, _, files := newTest(t, rooted(checkCmd, 0, "directory:2755:0\ndirectory:2700:0\n"), rooted(stageCmd, 0, ""),
+		rooted(sumCmd, 0, rootSum), rooted(moveCmd, 0, ""))
+	withDirs(t, files, rootNew, "/etc/devstack/sites")
+	checkErr(t, write(p, context.Background()))
+}
+
+// TestWriteRootSemVer: a pasta que não se consegue ver não é a que falta.
+func TestWriteRootSemVer(t *testing.T) {
+	for dir, steps := range map[string][]testkit.Step{
+		rootNew: nil, "/etc/devstack": nil, "/etc/devstack/sites": {rooted(checkCmd, 0, private)},
+	} {
+		t.Run(dir, func(t *testing.T) {
+			p, s, files := newTest(t, steps...)
+			withDirs(t, files, "/etc")
+			if dir == "/etc/devstack/sites" {
+				withDirs(t, files, rootNew)
+			}
+			p.fs = brokenFS{FS: files, blind: dir}
+			if err := write(p, context.Background()); !errors.Is(err, fs.ErrPermission) {
+				t.Errorf("erro = %v, quer fs.ErrPermission", err)
+			}
+			if len(s.calls) != len(steps) {
+				t.Errorf("rodou %+v", s.calls)
+			}
+			checkNoTemp(t, files)
+		})
+	}
+}
+
+// TestStageName: os destinos que o "_" no lugar da barra confundiria têm nomes
+// diferentes, e o tamanho não cresce com o caminho.
+func TestStageName(t *testing.T) {
+	seen := map[string]string{}
+	for _, dest := range []string{rootDest, "/etc/a/b", "/etc/a_b", "/etc_a/b", "/etc/" + strings.Repeat("x", 250)} {
+		name := stageName(dest)
+		if other, ok := seen[name]; ok || len(name) != len(rootName) || strings.Contains(name, "/") {
+			t.Errorf("%q = %q, igual a %q", dest, name, other)
+		}
+		seen[name] = dest
+	}
+	if got := stageName(rootDest); got != rootName {
+		t.Errorf("= %q, quer %q", got, rootName)
+	}
 }

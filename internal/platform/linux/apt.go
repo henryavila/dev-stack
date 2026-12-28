@@ -173,8 +173,9 @@ func (p *platform) update(ctx context.Context) error {
 	if p.updated {
 		return nil
 	}
+	// Sem --error-on=any, o apt sai 0 com a rede fora do ar e as listas velhas.
 	_, err := p.run(ctx, "atualizar as listas do apt",
-		root(aptLimit, "DEBIAN_FRONTEND=noninteractive", "apt-get", "update"))
+		root(aptLimit, "DEBIAN_FRONTEND=noninteractive", "apt-get", "update", "--error-on=any"))
 	p.updated = err == nil
 	return err
 }

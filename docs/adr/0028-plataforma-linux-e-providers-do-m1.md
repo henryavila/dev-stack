@@ -58,7 +58,7 @@ type SiteFiles struct{ Conf, CertPEM, KeyPEM []byte }
 
 | Área | Como observa | Como aplica |
 |---|---|---|
-| Pacote | `dpkg-query -W -f=${db:Status-Status} ${Version}\n -- <nome>`, com o `\n` que separa as arquiteturas do mesmo pacote; código 1 é "não instalado", e o que ficou pela metade também não conta | `apt-get update` uma vez por execução; `apt-cache policy -- <nome>`, que tem de mostrar uma candidata no nome exato, porque o `install` lê `nginx+` como o nginx e `libc6.dev` como expressão regular; e `apt-get install -y --no-install-recommends -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold -- <nome>`, como root, com `DEBIAN_FRONTEND=noninteractive` por `env` no argv de root; limite de 10 min |
+| Pacote | `dpkg-query -W -f=${db:Status-Status} ${Version}\n -- <nome>`, com o `\n` que separa as arquiteturas do mesmo pacote; código 1 é "não instalado", e o que ficou pela metade também não conta | `apt-get update --error-on=any` uma vez por execução, em que a falha de rede passageira também é erro e não gasta a vez; `apt-cache policy -- <nome>`, que tem de mostrar uma candidata no nome exato, porque o `install` lê `nginx+` como o nginx e `libc6.dev` como expressão regular; e `apt-get install -y --no-install-recommends -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold -- <nome>`, como root, com `DEBIAN_FRONTEND=noninteractive` por `env` no argv de root; limite de 10 min |
 | Serviço | `systemctl show <unit> --property=LoadState,UnitFileState,ActiveState` a versão do pacote e, se não está instalado, a candidata de `apt-cache policy` | instala o pacote; `systemctl enable --now` |
 | Site | lê os três arquivos por `ReadFS`, menos a chave | grava e recarrega o nginx |
 | CA do sistema | compara `/usr/local/share/ca-certificates/devstack-local.crt` e procura o certificado em `/etc/ssl/certs/ca-certificates.crt` | grava e `update-ca-certificates` |
@@ -68,12 +68,14 @@ type SiteFiles struct{ Conf, CertPEM, KeyPEM []byte }
 - **Serviços conhecidos**, numa função com tabela fechada: `redis` → pacote `redis-server`, unit `redis-server.service`; `nginx` → `nginx`, `nginx.service`. Outro id é erro. O `catalog/` em TOML nasce no M3, com o terceiro consumidor.
 - **Versão:** tira a época (`5:`) e o que vem depois do primeiro `-` ou `+`; o resto vai ao `ParseVersion`.
 - **Configuração editada:** o pacote removido pode ter deixado em `/etc` um arquivo que a pessoa mudou. Sem as duas opções `--force-conf*`, o dpkg pararia para perguntar, sem terminal; com elas, fica o arquivo da pessoa.
-- **Gravar como root:** o conteúdo vai para um temporário 0600 em `<Data>/tmp`. Outro processo da pessoa pode trocá-lo, também por um link para um arquivo que só root lê; por isso ele não vai direto ao destino. Como root, na ordem:
-  1. `install -d -m 0755 -o root -g root` em cada pasta do sistema que falta, uma por vez, para a umask não mudar o modo; a que existe não muda de modo nem de dono;
-  2. `/etc/devstack/.novo` nasce do mesmo jeito, com 0700, e a cada gravação o `stat` confere que é uma pasta de verdade, 0700 e de root; se não for, erro. Ali só root vê a cópia antes da conferência: o `install -D` do uutils, por exemplo, cria o arquivo 0644 e só depois aplica o modo;
-  3. `install -m <modo> -o root -g root <tmp> /etc/devstack/.novo/<nome>`;
-  4. `sha256sum` dessa cópia, comparado com o conteúdo pedido: diferente é erro, e o destino fica como estava;
-  5. `mv -fT` da cópia para o destino, por rename.
+- **Gravar como root:** o conteúdo passa por um temporário na pasta da pessoa. Outro processo dela pode trocá-lo, também por um link para um arquivo que só root lê; por isso ele não vai direto ao destino. Na ordem, tudo como root menos o passo 4:
+  1. `/etc/devstack` (0755) e `/etc/devstack/.novo` (0700) nascem, se faltam, por `install -d -m <modo> -o root -g root`, uma por vez, para a umask não mudar o modo; a que existe não muda de modo nem de dono;
+  2. `stat -c %F:%a:%u -- /etc/devstack /etc/devstack/.novo`, a cada gravação: as duas têm de ser pasta de verdade e de root, a primeira sem escrita para grupo ou outros, a segunda com os nove bits em 0700 (o setgid herdado vale). Se não, erro que diz o que consertar, antes de qualquer cópia;
+  3. cada pasta que falta até o destino nasce 0755, como no passo 1;
+  4. o conteúdo vai para `<Data>/tmp/<nome>`, 0600, sem root. O `<nome>` é `root-` e os primeiros 32 dígitos do SHA-256 do caminho do destino: único por destino e de tamanho fixo;
+  5. `install -m <modo> -o root -g root -- <Data>/tmp/<nome> /etc/devstack/.novo/<nome>`. Ali só root vê a cópia antes da conferência: o `install -D` do uutils, por exemplo, cria o arquivo 0644 e só depois aplica o modo;
+  6. `sha256sum` dessa cópia, comparado com o conteúdo pedido: diferente é erro, e o destino fica como estava;
+  7. `mv -fT` da cópia para o destino, por rename.
 
   O temporário e a cópia saem sempre, também no erro e no cancelamento. A chave do site é 0600 de root: só o mestre do nginx a lê.
 - **Caminhos do site:** `/etc/nginx/sites-enabled/devstack-<id>.conf`, `/etc/devstack/sites/<id>.crt` e `.key`.

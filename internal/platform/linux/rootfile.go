@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/henryavila/dev-stack/internal/host"
@@ -46,7 +47,7 @@ func (p *platform) writeRoot(ctx context.Context, dest string, data []byte, mode
 	}
 	// O nome é fixo por destino: a sobra de um processo morto é regravada e
 	// apagada na próxima vez.
-	tmp := path.Join(dir, "root"+strings.ReplaceAll(dest, "/", "_"))
+	tmp := path.Join(dir, stageName(dest))
 	defer func() {
 		if rmErr := p.fs.Remove(tmp); rmErr != nil && !errors.Is(rmErr, fs.ErrNotExist) {
 			err = errors.Join(err, fmt.Errorf("apagar o temporário: %w", rmErr))
@@ -58,21 +59,58 @@ func (p *platform) writeRoot(ctx context.Context, dest string, data []byte, mode
 	return p.placeRoot(ctx, what, tmp, dest, sha256.Sum256(data), mode)
 }
 
-// rootDirs deixa prontas a newDir, que tem de ser uma pasta de verdade, de root
-// e 0700, e a pasta do destino.
+// stageName dá o nome da cópia de dest: único por destino e de tamanho fixo,
+// porque o caminho inteiro num nome só pode passar do limite de 255 bytes.
+func stageName(dest string) string {
+	sum := sha256.Sum256([]byte(dest))
+	return "root-" + hex.EncodeToString(sum[:16])
+}
+
+// rootDirs deixa prontas a newDir, já conferida, e a pasta do destino.
 func (p *platform) rootDirs(ctx context.Context, what, dir string) error {
 	if err := p.makeDirs(ctx, what, newDir, 0o700); err != nil {
 		return err
 	}
+	if err := p.checkDirs(ctx, what); err != nil {
+		return err
+	}
+	return p.makeDirs(ctx, what, dir, 0o755)
+}
+
+// checkDirs confere a newDir e a pasta acima dela: quem escreve na de cima
+// troca a de baixo por outra.
+func (p *platform) checkDirs(ctx context.Context, what string) error {
+	parent := path.Dir(newDir)
 	// O stat não segue link.
-	out, err := p.run(ctx, what, root(fileLimit, "stat", "-c", "%F:%a:%u", "--", newDir))
+	out, err := p.run(ctx, what, root(fileLimit, "stat", "-c", "%F:%a:%u", "--", parent, newDir))
 	if err != nil {
 		return err
 	}
-	if got := strings.TrimSpace(out); got != "directory:700:0" {
-		return fmt.Errorf("%s: %s tem de ser uma pasta de root com modo 0700, e é %q: apague-a e repita", what, newDir, clean(got))
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if len(lines) != 2 {
+		return fmt.Errorf("%s: saída inesperada do stat: %q", what, clean(out))
 	}
-	return p.makeDirs(ctx, what, dir, 0o755)
+	if perm, ok := rootDir(lines[0]); !ok || perm&0o022 != 0 {
+		return fmt.Errorf("%s: %s tem de ser uma pasta de root, sem escrita para grupo ou outros, e é %q: "+
+			"rode sudo chown root:root %s e sudo chmod go-w %s, ou apague-a se não for uma pasta, e repita",
+			what, parent, clean(lines[0]), parent, parent)
+	}
+	if perm, ok := rootDir(lines[1]); !ok || perm != 0o700 {
+		return fmt.Errorf("%s: %s tem de ser uma pasta de root com modo 0700, e é %q: rode sudo rm -rf %s e repita",
+			what, newDir, clean(lines[1]), newDir)
+	}
+	return nil
+}
+
+// rootDir lê uma linha tipo:modo:uid do stat. ok é ser pasta de verdade e de
+// root. O setgid, que a pasta herda da de cima, não entra em perm.
+func rootDir(line string) (perm fs.FileMode, ok bool) {
+	parts := strings.Split(line, ":")
+	if len(parts) != 3 || parts[0] != "directory" || parts[2] != "0" {
+		return 0, false
+	}
+	mode, err := strconv.ParseUint(parts[1], 8, 32)
+	return fs.FileMode(mode) & fs.ModePerm, err == nil
 }
 
 // makeDirs cria dir e as pastas que faltam acima dela, uma por vez: o install

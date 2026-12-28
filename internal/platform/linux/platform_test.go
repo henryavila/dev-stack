@@ -89,7 +89,9 @@ func show(unit, out string) testkit.Step {
 	return step("systemctl show "+unit+" --property=LoadState,UnitFileState,ActiveState", 0, out)
 }
 
-func update() testkit.Step { return rooted("DEBIAN_FRONTEND=noninteractive apt-get update", 0, "") }
+func update() testkit.Step {
+	return rooted("DEBIAN_FRONTEND=noninteractive apt-get update --error-on=any", 0, "")
+}
 
 func aptInstall(name string) testkit.Step {
 	return rooted("DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "+
@@ -153,7 +155,7 @@ func TestLeitura(t *testing.T) {
 	for _, argv := range []string{
 		"dpkg-query -W nginx", "dpkg-query -l", "apt-cache show nginx", "apt-cache policy nginx",
 		"systemctl show ssh.service --property=LoadState,UnitFileState,ActiveState",
-		"systemctl stop nginx.service", "ss -Hltnp", "apt-get update",
+		"systemctl stop nginx.service", "ss -Hltnp", "apt-get update --error-on=any",
 	} {
 		if _, ok := domain.Match(Observations(), strings.Split(argv, " ")); ok {
 			t.Errorf("a declaração aceita %q", argv)
