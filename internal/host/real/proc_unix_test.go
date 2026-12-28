@@ -101,24 +101,52 @@ func TestSinalRecusado(t *testing.T) {
 	}
 }
 
-// TestConferenciaPresa prova que o erro da conferência do sudo cancelada chega
-// com o pid do processo que não encerrou.
+// TestConferenciaPresa prova que o cancelamento durante a conferência do sudo
+// chega junto com o pid do processo que não encerrou, também quando a
+// conferência já tinha estourado o limite dela. Se ela terminou bem, só o
+// cancelamento volta, e o comando não roda.
 func TestConferenciaPresa(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "sudo"), nil, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	stuck := fmt.Errorf("%w: preso", context.Canceled)
-	e := NewExec([]string{"PATH=" + dir})
-	e.run = func(context.Context, *exec.Cmd, time.Duration, bool) (int, error) {
-		cancel()
-		return 0, stuck
+	cases := []struct {
+		name  string
+		stuck error
+	}{
+		{"cancelada", fmt.Errorf("%w: preso", context.Canceled)},
+		{"no_limite", fmt.Errorf("%w: preso", host.ErrLimit)},
+		{"terminou", nil},
 	}
-	call := host.Call{Argv: []string{"prog"}, Limit: time.Second, Root: true}
-	if _, err := e.Run(ctx, call); !errors.Is(err, stuck) || errors.Is(err, host.ErrNoRoot) {
-		t.Errorf("erro = %v, quer %v", err, stuck)
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			runs := 0
+			e := NewExec([]string{"PATH=" + dir})
+			e.run = func(context.Context, *exec.Cmd, time.Duration, bool) (int, error) {
+				runs++
+				cancel()
+				return 0, c.stuck
+			}
+			call := host.Call{Argv: []string{"prog"}, Limit: time.Second, Root: true}
+			_, err := e.Run(ctx, call)
+			if !errors.Is(err, context.Canceled) || errors.Is(err, host.ErrNoRoot) || runs != 1 {
+				t.Errorf("erro = %v em %d processos, quer context.Canceled em 1", err, runs)
+			}
+			if c.stuck == nil && err != context.Canceled || c.stuck != nil && !errors.Is(err, c.stuck) {
+				t.Errorf("erro = %v, quer também %v", err, c.stuck)
+			}
+		})
+	}
+}
+
+// TestPrazosDeProducao fixa os prazos sem esperar por eles: 5 segundos entre os
+// sinais (D05-69) e 6 até desistir (ADR 0010).
+func TestPrazosDeProducao(t *testing.T) {
+	plan := defaultPlan()
+	if plan.grace != 5*time.Second || plan.wait != 6*time.Second {
+		t.Errorf("grace = %v, wait = %v; quer 5s e 6s", plan.grace, plan.wait)
 	}
 }
 
