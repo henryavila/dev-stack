@@ -245,9 +245,11 @@ func MergeEnv(dst, src Env, except []string) (Env, error) {
 
 // Inert devolve o arquivo com cada valor que o bash executaria regravado como
 // texto. O BOM sai e o CR sozinho vira LF: com eles o bash não vê o começo de
-// um comentário, e executaria o que há nele.
+// um comentário, e executaria o que há nele. As chaves de numbers têm de ser
+// número: o bash faz a conta do valor delas, e a conta executa o $( ) de um índice.
 func (e Env) Inert() (Env, error) {
 	var lines, change []envLine
+	numbers := []string{"RANDOM", "SRANDOM", "HISTCMD", "OPTIND", "SECONDS", "MAILCHECK"}
 	for _, l := range e.lines() {
 		if l.head == bom {
 			continue
@@ -256,6 +258,9 @@ func (e Env) Inert() (Env, error) {
 			l.eol = "\n"
 		}
 		lines = append(lines, l)
+		if slices.Contains(numbers, l.key) && (l.value == "" || strings.Trim(l.value, "0123456789") != "") {
+			return Env{}, fmt.Errorf(".env: %s: o bash faz a conta deste valor, que tem de ser só dígitos", l.key)
+		}
 		if active, fixed := classify(l.raw); active && !fixed {
 			return Env{}, fmt.Errorf(".env: %s: o bash executaria o valor, e como texto a aplicação leria outro", l.key)
 		} else if active {
@@ -276,6 +281,8 @@ func classify(raw string) (active, fixed bool) {
 	if strings.HasPrefix(raw, `"`) {
 		raw = strings.NewReplacer(`\n`, " ", `\"`, " ", `\\`, " ", `\$`, " ").Replace(raw)
 		fixed = !strings.Contains(raw, `\`)
+		// O bash apaga a barra e a quebra antes de ler, e "$\⏎(" vira "$(".
+		active = strings.Contains(unixBreaks(raw), "\\\n")
 	} else {
 		// A aspa solta e a barra no fim fariam o bash juntar a linha seguinte.
 		active = strings.ContainsAny(raw, `;&|<>()'"`) || strings.HasSuffix(raw, `\`)

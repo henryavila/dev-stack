@@ -115,12 +115,12 @@ O phpdotenv até a 5.7.0 não conta a aspa que abre uma linha, a não ser sozinh
 
 O `TestSetReadByConsumers` confere a tabela com o bash real e com as regras do phpdotenv 5.6.2, 5.7.0 e 5.8.1 e do dotenv 16.
 
-**`Inert`:** quem grava no repositório do cofre não executa comando pelo valor de uma variável na máquina de quem faz `source .env`. O valor que o bash executaria é regravado como texto, com o mesmo valor lido.
+**`Inert`:** quem grava no repositório do cofre não executa comando pelo valor de uma variável na máquina de quem faz `source .env`. O valor que o bash executaria é regravado como texto, e o bash e o phpdotenv leem o mesmo valor. O dotenv do Node lê igual nas formas em que lê igual o que o `Set` grava: um valor ativo com `'` junto de `$`, `"` ou `\` ganha barras nele.
 
-- **Ativo**, fora de aspas simples: crase, `$(`, `$[`, NUL, `${` que não seja `${NOME}`; e, sem aspas, `;&|<>()`, uma aspa solta ou `\` no fim, que fariam o bash juntar a linha seguinte. O BOM sai e o CR sozinho vira LF, porque com eles o bash não vê o começo de um comentário.
-- **É erro, com a chave,** o valor ativo que tem também `${NOME}`, que não tem forma comum ou que o phpdotenv lê de outro jeito que o devstack (`\t`, `#` sem aspas).
+- **Ativo**, fora de aspas simples: crase, `$(`, `$[`, NUL, `${` que não seja `${NOME}`, `\` seguido de quebra de linha (o bash apaga os dois antes de ler); e, sem aspas, `;&|<>()`, uma aspa solta ou `\` no fim, que fariam o bash juntar a linha seguinte. O BOM sai e o CR sozinho vira LF, porque com eles o bash não vê o começo de um comentário.
+- **É erro, com a chave,** o valor ativo que tem também `${NOME}`, que não tem forma comum ou que o phpdotenv lê de outro jeito que o devstack (`\t`, `\` antes de quebra de linha, `#` sem aspas). Também é erro `RANDOM`, `SRANDOM`, `HISTCMD`, `OPTIND`, `SECONDS` e `MAILCHECK` com valor que não é só dígitos, até entre aspas simples: o bash faz a conta do valor, e `a[$(…)]` executa. No bash 5.3, testadas todas as variáveis que ele conhece, as quatro primeiras executam na atribuição e a `MAILCHECK` no prompt seguinte; a `SECONDS` entra por ter o atributo de inteiro.
 - O `MergeEnv` o aplica ao que vem do cofre. O destino da pessoa nunca é regravado: uma aspa solta que já esteja nele ainda desalinha as aspas do resto do arquivo no bash.
-- **O que não faz:** não julga o nome da variável. `BASH_ENV` ou `PATH` continuam possíveis: quem lê o cofre confia em quem grava nele.
+- **O que não faz:** fora dessas, não julga o nome da variável. `BASH_ENV` e `PATH` continuam possíveis, e também `PROMPT_COMMAND`, `PS0` e `PS1`, que o bash interativo executa no prompt seguinte ao `source`: quem lê o cofre confia em quem grava nele.
 
 O `TestInertRunsNothing` prova com o bash real.
 

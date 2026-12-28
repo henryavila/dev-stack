@@ -13,13 +13,13 @@ O adaptador `linux` mede 1.952 linhas, e a tabela dá 2.000 para `linux`, `wsl` 
 | Pacote | Medido | Teto antes | Teto novo |
 |---|---|---|---|
 | `platform/*` | 1.952, só o `linux` | 2.000 | 2.900 |
-| `seal` | 1.005 | 500 (ADR 0031) | 1.050 |
+| `seal` | 1.012 | 500 (ADR 0031) | 1.050 |
 | `provider/*` | 1.393 em quatro | 4.500, cada um até 700 | 4.000, cada um até 700 |
 | `plan` | 72 | 700 | 200 |
 | `resolve` | 173 | 500 | 350 |
 | `ui/*` | 137 | 600 | 300 |
 
-Em 2026-12-28, com o leitor de `.env`, o JSON e as impressões digitais prontos (cartão M2-02), o `seal` mediu 885 linhas e não coube nos 800 da primeira versão deste ADR. O teto dele foi a 950, com as 150 linhas tiradas do `plan` (de 300 para 200) e do `resolve` (de 400 para 350), que usam menos da metade do que têm. No mesmo dia, a correção pedida pela revisão (o phpdotenv até a 5.7.0, o valor que o bash executaria e o limite de tamanho) levou o pacote a 1.005 linhas. O teto foi a 1.050, com 100 linhas tiradas da `ui/*` (de 400 para 300, medidas 137). O `seal` não cresce mais: o que faltar vai para outro cartão.
+Em 2026-12-28, com o leitor de `.env`, o JSON e as impressões digitais prontos (cartão M2-02), o `seal` mediu 885 linhas e não coube nos 800 da primeira versão deste ADR. O teto dele foi a 950, com as 150 linhas tiradas do `plan` (de 300 para 200) e do `resolve` (de 400 para 350), que usam menos da metade do que têm. No mesmo dia, a correção pedida pela revisão (o phpdotenv até a 5.7.0, o valor que o bash executaria e o limite de tamanho) levou o pacote a 1.012 linhas. O teto foi a 1.050, com 100 linhas tiradas da `ui/*` (de 400 para 300, medidas 137). O `seal` não cresce mais: o que faltar vai para outro cartão.
 
 As outras linhas não mudam. A soma fica em 14.900, com 100 de reserva. **O teto total segue em 15.000 linhas** (decisão 19).
 

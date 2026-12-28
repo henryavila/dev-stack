@@ -1,6 +1,8 @@
 package seal_test
 
 import (
+	"maps"
+	"math/rand/v2"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -20,6 +22,11 @@ func TestEnvInert(t *testing.T) {
 		{"conta", `A="$[1+1]"`, `A='$[1+1]'`},
 		{"troca com padrão", `A="${B:-x}"`, `A='${B:-x}'`},
 		{"operador sem aspas", "A=a;b\n", "A=\"a;b\"\n"},
+		{"entrada de arquivo sem aspas", "A=a<b\n", "A=\"a<b\"\n"},
+		{"barra e quebra, que o bash apaga antes de ler", "A=\"$\\\n(id)\"", "erro"},
+		{"barra e quebra em CRLF", "A=\"$\\\r\n(id)\"", "erro"},
+		{"barra e CR", "A=\"$\\\r(id)\"", "erro"},
+		{"barra dobrada e quebra", "A=\"$\\\\\n(id)\"\n", ""},
 		{"aspa solta, que o bash fecharia noutra linha", "A=it's\nB='$(id)'\n", "A=\"it's\"\nB='$(id)'\n"},
 		{"barra no fim, que juntaria a linha seguinte", "A=x\\\n# $(id)\n", "A='x\\'\n# $(id)\n"},
 		{"CR solto, que o bash não vê", "A=1\r# $(id)\rB=2", "A=1\n# $(id)\nB=2"},
@@ -50,6 +57,28 @@ func TestEnvInert(t *testing.T) {
 				t.Fatal("bytes errados")
 			}
 		})
+	}
+}
+
+// O bash faz a conta do valor destas ao receber a atribuição, ou no prompt
+// seguinte, e a conta executa o $( ) de um índice, até entre aspas simples.
+func TestInertNumbers(t *testing.T) {
+	for _, key := range []string{"RANDOM", "SRANDOM", "HISTCMD", "OPTIND", "SECONDS", "MAILCHECK"} {
+		text := "export " + key + "='07' # c\n"
+		if got, err := parseEnv(t, text).Inert(); err != nil || !holds(got.Bytes(), text) {
+			t.Errorf("%s: recusou ou mudou um número", key)
+		}
+		for _, value := range []string{"'a[$(id)]'", "A", "", "-1", "\"1 \""} {
+			_, err := parseEnv(t, key+"="+value+"\n").Inert()
+			wantErr(t, err, ".env: "+key+": ")
+		}
+		src := parseEnv(t, key+"=A\n")
+		_, err := seal.MergeEnv(seal.Env{}, src, nil)
+		wantErr(t, err, ".env: "+key+": ")
+	}
+	text := "RANDOM='a[$(>pwn)]'\n"
+	if !runs(t, []string{text}) {
+		t.Error("o bash desta máquina não executa o caso que o Inert recusa")
 	}
 }
 
@@ -102,7 +131,7 @@ func runs(t *testing.T, texts []string) bool {
 		if err := os.WriteFile(name, []byte(text), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		script.WriteString("(. " + name + ")\n")
+		script.WriteString(". " + name + "\n")
 	}
 	cmd := exec.Command(bash, "--norc", "--noprofile")
 	cmd.Dir, cmd.Env, cmd.Stdin = empty, []string{"PATH=/nada"}, strings.NewReader(script.String()+"echo fim\n")
@@ -133,11 +162,29 @@ func hostileEnvs() (out []string) {
 	return out
 }
 
+// randomEnvs monta arquivos inteiros com pedaços soltos, sempre os mesmos.
+func randomEnvs() (out []string) {
+	parts := []string{"$", "$", `\`, `\`, "\n", "\n", "(>pwn)", "(>pwn)", "(", ")", "[", "]", "{", "}", "\"", "'", "`", "#", "<", ">", ";", ">pwn", " ", "a", "\r"}
+	rnd := rand.New(rand.NewPCG(1, 2))
+	for range 60000 {
+		text := ""
+		for _, open := range []string{"KEY=\"", "B=\"", "C="} {
+			text += open
+			for range 1 + rnd.IntN(6) {
+				text += parts[rnd.IntN(len(parts))]
+			}
+			text += open[len(open)-1:] + "\n"
+		}
+		out = append(out, strings.ReplaceAll(text, "=\n", "\n"))
+	}
+	return out
+}
+
 // Um bash de verdade lê o que o Inert devolve: nenhum comando roda, e o
 // phpdotenv lê o mesmo de antes.
 func TestInertRunsNothing(t *testing.T) {
 	var raw, inert []string
-	for _, text := range hostileEnvs() {
+	for _, text := range append(hostileEnvs(), randomEnvs()...) {
 		e, err := seal.ParseEnv(secret(text))
 		if err != nil {
 			continue
@@ -151,7 +198,8 @@ func TestInertRunsNothing(t *testing.T) {
 		for version, read := range phpReaders() {
 			before, ok := read(strings.TrimPrefix(text, "\ufeff"))
 			after, _ := read(inert[len(inert)-1])
-			if ok && (before["KEY"] != after["KEY"] || before["B"] != after["B"]) {
+			// Sem todas as chaves, ele já juntava linhas do arquivo original.
+			if ok && len(before) == len(e.Keys()) && !maps.Equal(before, after) {
 				t.Errorf("o phpdotenv %s passou a ler outro valor", version)
 			}
 		}
@@ -162,7 +210,7 @@ func TestInertRunsNothing(t *testing.T) {
 	if runs(t, inert) {
 		t.Error("o bash executou um comando do cofre")
 	}
-	if !runs(t, raw) {
+	if !runs(t, raw[:1]) {
 		t.Error("o teste não prova nada: nem os arquivos originais executam")
 	}
 }
