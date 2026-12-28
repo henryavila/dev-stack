@@ -19,10 +19,13 @@ type ReadDeps struct {
 	Version   string // versão do devstack; "" quando o build não a traz
 }
 
-// Deps são as dependências do install, o único caso de uso que aplica.
+// Deps são as dependências dos casos de uso que mudam o host e do identity.
 type Deps struct {
 	ReadDeps
 	Appliers map[domain.ResourceKind]provider.Applier
+	Vault    provider.Vault    // só o install com vault-item o usa
+	Identity provider.Identity // só os comandos identity o usam
+	Prompt   host.Prompt
 }
 
 // gitLimit: a pasta é de outra pessoa e pode estar num disco que não responde.

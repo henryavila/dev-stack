@@ -9,6 +9,7 @@ import (
 	"github.com/henryavila/dev-stack/internal/app"
 	"github.com/henryavila/dev-stack/internal/host"
 	"github.com/henryavila/dev-stack/internal/host/real"
+	"github.com/henryavila/dev-stack/internal/provider/vault"
 	"github.com/henryavila/dev-stack/internal/state"
 )
 
@@ -97,10 +98,16 @@ func prepare(c command, fs []factory, ad *adapter, inv *invocation, env environm
 		Observers: observers(fs, host.ReadPorts{FS: fsys.ReadOnly(), Clock: clock, Data: data, Home: env.home}, run, ad),
 		Version:   buildInfo().Version,
 	}
+	rw := host.Ports{FS: fsys, Exec: run, Clock: clock, Data: data, Home: env.home}
 	if c.applies {
-		inv.appliers = appliers(fs, host.Ports{FS: fsys, Exec: run, Clock: clock, Data: data, Home: env.home}, ad)
+		inv.appliers = appliers(fs, rw, ad)
+		inv.vault = vault.NewVault(rw, nil) // o editor é do capture e do edit
 	}
-	if inv.dir != "" {
+	if c.identity {
+		inv.identity, inv.prompt = vault.NewIdentity(rw), real.NewPrompt()
+	}
+	// O arquivo do identity fica como foi digitado: resolvê-lo seguiria o link.
+	if inv.dir != "" && !c.identity {
 		inv.dir, err = resolveDir(inv.dir)
 	}
 	return err

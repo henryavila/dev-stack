@@ -11,20 +11,24 @@ import (
 
 	"github.com/henryavila/dev-stack/internal/app"
 	"github.com/henryavila/dev-stack/internal/domain"
+	"github.com/henryavila/dev-stack/internal/host"
 	"github.com/henryavila/dev-stack/internal/provider"
 )
 
 // command descreve um comando: dele saem o parse, o usage e o docs/cli.md.
 type command struct {
-	name    domain.Command
-	arg     string // nome do argumento obrigatório; "" quando não há
-	project bool   // aceita --project, que vale a pasta atual
-	profile bool   // aceita --profile; sem ele, vale a base
-	ports   bool   // usa as portas do host e o estado
-	adapter bool   // precisa do adaptador de plataforma
-	applies bool   // muda o host: monta os Applier e não morre no segundo sinal
-	help    string
-	run     func(context.Context, invocation, func(domain.Event))
+	name     domain.Command
+	arg      string // nome do argumento obrigatório; "" quando não há
+	project  bool   // aceita --project, que vale a pasta atual
+	profile  bool   // aceita --profile; sem ele, vale a base
+	ports    bool   // usa as portas do host e o estado
+	identity bool   // mexe na identidade do cofre; o arg, se há, é um arquivo
+	out      bool   // exige --out
+	secret   bool   // aceita --passphrase-file
+	adapter  bool   // precisa do adaptador de plataforma
+	applies  bool   // muda o host: monta os Applier e não morre no segundo sinal
+	help     string
+	run      func(context.Context, invocation, func(domain.Event))
 }
 
 // invocation é um comando pronto para rodar.
@@ -32,13 +36,18 @@ type invocation struct {
 	dir      string // o argumento ou o --project; prepare a torna absoluta
 	profile  string
 	asJSON   bool
+	out      string // o --out, como foi digitado
+	passFile string // o --passphrase-file
 	deps     app.ReadDeps
+	vault    provider.Vault    // nil no comando que não aplica
+	identity provider.Identity // nil fora dos comandos identity
+	prompt   host.Prompt
 	appliers map[domain.ResourceKind]provider.Applier // nil no comando que só lê
 }
 
 // commands é a tabela única de comandos.
 func commands() []command {
-	return []command{
+	return append([]command{
 		{
 			name: domain.CommandVersion, help: "mostra a versão do devstack",
 			run: func(_ context.Context, _ invocation, emit func(domain.Event)) {
@@ -76,9 +85,46 @@ func commands() []command {
 			name: domain.CommandInstall, ports: true, adapter: true, applies: true,
 			help: "leva o host ao que os projetos registrados pedem; mostra o plano antes",
 			run: func(ctx context.Context, inv invocation, emit func(domain.Event)) {
-				app.Install(ctx, app.Deps{ReadDeps: inv.deps, Appliers: inv.appliers}, emit)
+				app.Install(ctx, inv.full(), emit)
 			},
 		},
+	}, identityCommands()...)
+}
+
+// identityCommands são os da identidade do cofre, na tabela única.
+func identityCommands() []command {
+	return []command{
+		{
+			name: domain.CommandIdentityNew, ports: true, identity: true, out: true, secret: true,
+			help: "cria a identidade do cofre e grava em --out a cópia cifrada; pede a senha duas vezes, sem eco" + byFile,
+			run: func(ctx context.Context, inv invocation, emit func(domain.Event)) {
+				app.IdentityNew(ctx, inv.full(), inv.out, inv.passFile, emit)
+			},
+		},
+		{
+			name: domain.CommandIdentityImport, arg: "arquivo", ports: true, identity: true, secret: true,
+			help: "instala nesta máquina a identidade de um arquivo 0600 do identity new; pede a senha uma vez" + byFile,
+			run: func(ctx context.Context, inv invocation, emit func(domain.Event)) {
+				app.IdentityImport(ctx, inv.full(), inv.dir, inv.passFile, emit)
+			},
+		},
+		{
+			name: domain.CommandIdentityShow, ports: true, identity: true,
+			help: "mostra a chave pública da identidade desta máquina",
+			run: func(ctx context.Context, inv invocation, emit func(domain.Event)) {
+				app.IdentityShow(ctx, inv.full(), emit)
+			},
+		},
+	}
+}
+
+// byFile é o aviso da ajuda: o terminal recusa o que só um arquivo leva.
+const byFile = " (senha com várias linhas ou caractere de controle só por --passphrase-file, um arquivo 0600)"
+
+// full são as dependências do caso de uso que muda o host.
+func (inv invocation) full() app.Deps {
+	return app.Deps{
+		ReadDeps: inv.deps, Appliers: inv.appliers, Vault: inv.vault, Identity: inv.identity, Prompt: inv.prompt,
 	}
 }
 
@@ -87,6 +133,12 @@ func (c command) synopsis() string {
 	parts := []string{string(c.name)}
 	if c.arg != "" {
 		parts = append(parts, "<"+c.arg+">")
+	}
+	if c.out {
+		parts = append(parts, "--out <arquivo>")
+	}
+	if c.secret {
+		parts = append(parts, "[--passphrase-file <arquivo>]")
 	}
 	if c.project {
 		parts = append(parts, "[--project <pasta>]")
@@ -120,13 +172,13 @@ func parse(c command, args []string) (invocation, error) {
 	}
 	if c.profile {
 		// Func, e não StringVar: a flag vazia não pode virar a base em silêncio.
-		flags.Func("profile", "perfil do projeto", func(name string) error {
-			if name == "" || strings.HasPrefix(name, "-") {
-				return errors.New("falta o nome do perfil")
-			}
-			inv.profile = name
-			return nil
-		})
+		flags.Func("profile", "perfil do projeto", named(&inv.profile, "o nome do perfil"))
+	}
+	if c.out {
+		flags.Func("out", "cópia cifrada", named(&inv.out, "o arquivo do --out"))
+	}
+	if c.secret {
+		flags.Func("passphrase-file", "arquivo da senha", named(&inv.passFile, "o arquivo da senha"))
 	}
 	positional, err := interleaved(flags, args)
 	if err != nil {
@@ -144,15 +196,29 @@ func parse(c command, args []string) (invocation, error) {
 	case want == 1:
 		inv.dir = positional[0]
 	}
+	if c.out && inv.out == "" {
+		return inv, errors.New("falta --out <arquivo>")
+	}
 	// Uma variável de shell vazia não pode virar a pasta atual.
 	if (c.project || c.arg != "") && inv.dir == "" {
-		return inv, errors.New("pasta vazia")
+		return inv, errors.New("caminho vazio")
 	}
 	// Sem valor, o flag engole a flag seguinte: "--project --json".
 	if c.project && strings.HasPrefix(inv.dir, "-") {
 		return inv, fmt.Errorf("--project %q parece uma flag; para uma pasta assim, use ./%s", inv.dir, inv.dir)
 	}
 	return inv, nil
+}
+
+// named guarda o valor da flag e recusa o vazio e o que parece outra flag.
+func named(into *string, what string) func(string) error {
+	return func(value string) error {
+		if value == "" || strings.HasPrefix(value, "-") {
+			return errors.New("falta " + what)
+		}
+		*into = value
+		return nil
+	}
 }
 
 // interleaved aceita flags depois do argumento, que o flag não lê sozinho.
@@ -193,7 +259,8 @@ func docMarkdown() string {
 		fmt.Fprintf(&b, "| `devstack %s` | %s |\n", c.synopsis(), c.help)
 	}
 	b.WriteString("\n`--project` vale a pasta atual quando falta. `--profile` escolhe um perfil do projeto; " +
-		"sem ele, vale a base. `--json` escreve o " +
+		"sem ele, vale a base. A senha da identidade vem do terminal ou de `--passphrase-file`, um arquivo 0600, " +
+		"e nunca de argumento nem do ambiente. `--json` escreve o " +
 		"[schema 1](schema/output-1.schema.json).\n\n")
 	b.WriteString("Códigos de saída: 0, verificado e como o desejado; 1, achou falha; " +
 		"2, incompleto (também o erro de uso, com a mensagem só no stderr).\n")

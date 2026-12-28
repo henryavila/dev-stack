@@ -124,13 +124,18 @@ const (
 	CommandProjectList Command = "project list"
 	CommandCheck       Command = "check"
 	CommandInstall     Command = "install"
+
+	CommandIdentityNew    Command = "identity new"
+	CommandIdentityImport Command = "identity import"
+	CommandIdentityShow   Command = "identity show"
 )
 
 // Valid é verdadeiro só para os comandos declarados.
 func (c Command) Valid() bool {
 	switch c {
 	case CommandVersion, CommandValidate, CommandProjectAdd,
-		CommandProjectList, CommandCheck, CommandInstall:
+		CommandProjectList, CommandCheck, CommandInstall,
+		CommandIdentityNew, CommandIdentityImport, CommandIdentityShow:
 		return true
 	}
 	return false

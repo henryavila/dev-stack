@@ -63,13 +63,13 @@ func cloneDir(data, repo string) (string, error) {
 func (v vault) Refresh(ctx context.Context, repo string) error {
 	dir, err := cloneDir(v.data, repo)
 	if err != nil {
-		return err
+		return errors.Join(err, fs.ErrNotExist) // todo erro sem clone o leva: o app decide por ele
 	}
 	if _, err = v.fs.Lstat(dir); errors.Is(err, fs.ErrNotExist) {
 		return v.clone(ctx, repo, dir)
 	}
 	if _, err := v.fs.Lstat(dir + "/.git"); err != nil {
-		return fmt.Errorf("a pasta %q não é um clone do cofre; apague-a e repita: %w", dir, err)
+		return fmt.Errorf("a pasta %q não é um clone do cofre; apague-a e repita: %w", dir, errors.Join(err, fs.ErrNotExist))
 	}
 	pull, err := v.git(ctx, dir, "pull", "--ff-only", "--quiet")
 	if err != nil || pull.Code == 0 {
@@ -113,7 +113,7 @@ func (v vault) clone(ctx context.Context, repo, dir string) error {
 		return err
 	}
 	if err := v.fs.MkdirAll(path.Dir(dir), 0o700); err != nil {
-		return err
+		return fmt.Errorf("clonar o cofre em %q: %w", dir, errors.Join(err, fs.ErrNotExist))
 	}
 	fresh := dir + ".novo"
 	for _, argv := range [][]string{

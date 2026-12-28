@@ -55,7 +55,9 @@ func TestBinarioCofreLink(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := m.result(t, "install")
-	if text := strings.Join(r.items, "\n"); !strings.Contains(text, "vault-item/pb/env: aplicado: create") {
+	text := strings.Join(r.items, "\n")
+	if r.code != 0 || !strings.Contains(text, "ok vault-item/pb/env: aplicado: create") ||
+		!strings.Contains(text, "warn vault-item/pa/env: ") || !strings.Contains(text, "é um link") {
 		t.Errorf("código %d\n%s", r.code, text)
 	}
 	if got := fileText(t, m.root+"/pb/.env") + fileText(t, m.root+"/alheio"); got != "A=1\nA=alheio\n" {
@@ -237,4 +239,79 @@ func TestCofreSemPergunta(t *testing.T) {
 			t.Errorf("sem GIT_TERMINAL_PROMPT=0: %q", call)
 		}
 	}
+}
+
+// Dois projetos com o mesmo cofre e um sem cofre: o remoto diverge, o install
+// avisa e segue com o clone que há; o check não usa rede nem cria clone.
+func TestBinarioCofreDivergente(t *testing.T) {
+	traps := trapParent(t)
+	m := newVaultMachine(t)
+	putFile(t, m.data+"/identity.txt", m.id.String())
+	m.register(t, "pa", "schema = 1\n[project]\nid = \"pa\"\n[vault]\nrepo = \""+m.repo+
+		"\"\nscope = \"fixture-a\"\n[vault.items.env]\nkind = \"env-file\"\npath = \".env\"\n")
+	m.register(t, "pb", "schema = 1\n[project]\nid = \"pb\"\n")
+	m.ignoredProject(t, "pa", ".env\n")
+
+	code, out, _ := m.run(t, "", "check", "--project", m.root+"/pa", "--json")
+	if env := envelope(t, out); code != 1 || env.Items[0].State != domain.ItemFail {
+		t.Fatalf("check antes: %d %s", code, out)
+	}
+	gone(t, m.data+"/vault")
+	m.mustRefresh(t)
+	clone := m.clone(t)
+
+	if r := m.result(t, "install"); r.code != 0 {
+		t.Fatalf("install: %d", r.code)
+	}
+	putFile(t, clone+"/local", "1")
+	m.git(t, clone, "add", "-A")
+	m.git(t, clone, "commit", "-qm", "local")
+	m.publish(t, "A=2\n")
+	r := m.result(t, "install")
+	text := strings.Join(r.items, "\n")
+	if r.code != 1 || !strings.Contains(text, "action vault/"+m.repo+": ") || !strings.Contains(text, "ok vault-item/pa/env") {
+		t.Errorf("código %d\n%s", r.code, text)
+	}
+	m.git(t, clone, "reset", "-q", "--hard", "@{upstream}")
+	if err := os.Rename(m.origin, m.origin+".fora"); err != nil {
+		t.Fatal(err)
+	}
+	if r := m.result(t, "install"); r.code != 0 || !strings.Contains(strings.Join(r.items, "\n"), "warn vault/") {
+		t.Errorf("sem remoto: %d %q", r.code, r.items)
+	}
+	putFile(t, m.root+"/pa/.env", "A=meu\n")
+	code, out, _ = m.run(t, "", "check", "--project", m.root+"/pa", "--json")
+	env := envelope(t, out)
+	if code != 0 || env.Items[0].State != domain.ItemWarn || !strings.Contains(env.Items[0].Detail, "editado à mão") ||
+		strings.Contains(out, "meu") {
+		t.Errorf("check do editado: %d %s", code, out)
+	}
+	if err := os.RemoveAll(m.data + "/vault"); err != nil {
+		t.Fatal(err)
+	}
+	r = m.result(t, "install")
+	if r.code != 1 || len(r.items) != 1 || !strings.HasPrefix(r.items[0], "fail vault/") {
+		t.Errorf("sem clone: %d %q", r.code, r.items)
+	}
+	if got := fileText(t, m.root+"/pa/.env"); got != "A=meu\n" {
+		t.Errorf(".env = %q", got)
+	}
+	untouched(t, traps)
+}
+
+// Sem poder criar a pasta do clone não há clone nenhum: fail, e nada é aplicado.
+func TestBinarioCofreSemPasta(t *testing.T) {
+	traps := trapParent(t)
+	m := newVaultMachine(t)
+	m.register(t, "pa", "schema = 1\n[project]\nid = \"pa\"\n[vault]\nrepo = \""+m.repo+
+		"\"\nscope = \"fixture-a\"\n[vault.items.env]\nkind = \"env-file\"\npath = \".env\"\n")
+	if err := errors.Join(os.MkdirAll(m.data, 0o700), os.Chmod(m.data, 0o500)); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(m.data, 0o700) })
+	r := m.result(t, "install")
+	if r.code != 1 || len(r.items) != 1 || !strings.HasPrefix(r.items[0], "fail vault/") {
+		t.Errorf("código %d %q", r.code, r.items)
+	}
+	untouched(t, traps)
 }
