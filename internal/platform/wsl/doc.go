@@ -7,6 +7,7 @@
 //
 // O elevate.ps1 é uma linha só, sem comentário nem quebra no fim, porque vai
 // como está na linha de comando elevada. Os valores entram depois dele, por
-// posição e entre aspas simples: SID, SHA-256 do setup.ps1, modo, id, pasta em
-// base64 de UTF-16LE, SHA-256 do sync.ps1 e SHA-256 da CA (ou vazio).
+// posição e entre aspas simples: SID, SHA-256 do setup.ps1, modo, id, SHA-256 do
+// sync.ps1 e SHA-256 da CA (ou vazio). Os bytes dos três ficam no registro da
+// pessoa; nenhum script abre arquivo dela.
 package wsl

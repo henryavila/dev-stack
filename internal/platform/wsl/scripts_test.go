@@ -3,7 +3,6 @@ package wsl
 import (
 	"bytes"
 	"embed"
-	"encoding/base64"
 	"flag"
 	"fmt"
 	"go/format"
@@ -11,7 +10,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"unicode/utf16"
 )
 
 // update escreve o novo scripts_gen.go na saída em vez de comparar. O teste de
@@ -74,18 +72,9 @@ func TestScriptsForma(t *testing.T) {
 	}
 }
 
-func encodeUTF16(text string) string {
-	var raw []byte
-	for _, unit := range utf16.Encode([]rune(text)) {
-		raw = append(raw, byte(unit), byte(unit>>8))
-	}
-	return base64.StdEncoding.EncodeToString(raw)
-}
-
 func TestComandoElevadoCabe(t *testing.T) {
 	hash := strings.Repeat("a", 64)
-	folder := encodeUTF16(`C:\` + strings.Repeat("á", 257))
-	values := []string{"S-1-5-21" + strings.Repeat("-4294967295", 4), hash, "install", hash, folder, hash, hash}
+	values := []string{"S-1-5-21" + strings.Repeat("-4294967295", 4), hash, "install", hash, hash, hash}
 	line := `"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive` +
 		` -ExecutionPolicy Bypass -Command "` + elevateScript + " '" + strings.Join(values, "' '") + `'"`
 	t.Logf("a linha elevada tem %d caracteres", len(line))
@@ -97,23 +86,40 @@ func TestComandoElevadoCabe(t *testing.T) {
 	}
 }
 
+// inOrder exige cada passo depois do anterior.
+func inOrder(t *testing.T, text string, steps ...string) {
+	t.Helper()
+	at := 0
+	for _, step := range steps {
+		i := strings.Index(text[at:], step)
+		if i < 0 {
+			t.Fatalf("falta %q, ou está fora de ordem", step)
+		}
+		at += i + len(step)
+	}
+}
+
+// function devolve o texto de uma função do script.
+func function(t *testing.T, script, name string) string {
+	t.Helper()
+	_, rest, begin := strings.Cut(script, "\nfunction "+name)
+	body, _, end := strings.Cut(rest, "\n}\n")
+	if !begin || !end {
+		t.Fatalf("sem a função %s", name)
+	}
+	return body
+}
+
 // O elevate.ps1 vai entre aspas duplas na linha de comando: nada nele pode
 // fechá-las, e o hash é conferido antes de o texto virar código.
 func TestElevateConfereAntesDeRodar(t *testing.T) {
 	if i := strings.IndexAny(elevateScript, "\"%^|<>`\r\n"); i >= 0 {
 		t.Errorf("caractere %q na linha de comando", elevateScript[i])
 	}
-	at := 0
-	for _, step := range []string{
-		"$env:PSModulePath = ", `-cnotmatch '\AS-1-[0-9-]+\z'`, "::Users.OpenSubKey(", ".GetValue('setup')",
-		"-isnot [byte[]]", "$b.Length -gt 65536", ".ComputeHash($b)", "-ne $h) { throw", "::Create([Text.Encoding]::ASCII.GetString($b))", "exit 1 }; & $s ",
-	} {
-		i := strings.Index(elevateScript[at:], step)
-		if i < 0 {
-			t.Fatalf("falta %q, ou está fora de ordem", step)
-		}
-		at += i + len(step)
-	}
+	inOrder(t, elevateScript,
+		"$env:PSModulePath = ", `-cnotmatch '\AS-1-[0-9-]+\z') { throw`, "::Users.OpenSubKey(", ".GetValue('setup')",
+		"-isnot [byte[]]", "$b.Length -gt 65536) { throw", ".ComputeHash($b)", "-ne $h) { throw",
+		"::Create([Text.Encoding]::ASCII.GetString($b))", "exit 1 }; & $s $u $m $i $y $c }")
 	if strings.Count(elevateScript, "GetValue") != 1 || strings.Contains(elevateScript, "[IO.") {
 		t.Error("o elevate.ps1 lê o registro uma vez só e nenhum arquivo")
 	}
@@ -124,9 +130,7 @@ func TestTextoExigido(t *testing.T) {
 	cases := []struct{ name, script, want string }{
 		{"modulos do sistema", syncScript, `$env:PSModulePath = [Environment]::SystemDirectory + `},
 		{"id", syncScript, `-cnotmatch '\Adevstack-1 [a-z0-9-]{1,64}\z'`},
-		{"endereco fixo", syncScript, `127.0.0.1 `},
-		{"pedido de 64 KiB", syncScript, `Read-All $file 65536`},
-		{"log de 1 MiB", syncScript, `1048576`},
+		{"endereco fixo", syncScript, "\"# devstack:begin`r`n127.0.0.1 \" + [string]::Join(\"`r`n127.0.0.1 \", $Names)"},
 		{"dns", syncScript, `/flushdns`},
 		{"volta de 5 s", syncScript, `Sleep(5000)`},
 		{"modulos do sistema no elevado", setupScript, `$env:PSModulePath = [Environment]::SystemDirectory + `},
@@ -135,10 +139,10 @@ func TestTextoExigido(t *testing.T) {
 		{"continua na bateria", setupScript, `-DontStopIfGoingOnBatteries`},
 		{"inicio perdido", setupScript, `-StartWhenAvailable`},
 		{"sem limite de tempo", setupScript, `-ExecutionTimeLimit ([TimeSpan]::Zero)`},
-		{"reinicio", setupScript, `-RestartCount 3 -RestartInterval ([TimeSpan]::FromMinutes(1))`},
+		{"reinicio", setupScript, `-RestartCount 999 -RestartInterval ([TimeSpan]::FromMinutes(1))`},
 		{"uma por vez", setupScript, `-MultipleInstances IgnoreNew`},
 		{"conta SYSTEM", setupScript, `-UserId 'S-1-5-18'`},
-		{"pasta fechada", setupScript, `D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)`},
+		{"SID da tarefa", setupScript, "sync.ps1`\" -Sid $Sid\""},
 		{"resultado", setupScript, `"EXIT=$code $Id"`},
 	}
 	for _, c := range cases {
@@ -146,16 +150,76 @@ func TestTextoExigido(t *testing.T) {
 			t.Errorf("%s: falta %q", c.name, c.want)
 		}
 	}
+}
+
+// Cada recusa de segurança é um passo: sem ela, ou depois do uso, isto cai.
+func TestRecusas(t *testing.T) {
+	const sid = `if ($Sid -cnotmatch '\AS-1-[0-9-]+\z') { `
+	cases := []struct {
+		name, text string
+		steps      []string
+	}{
+		{"SID no elevado", setupScript, []string{"$key = $null\n", sid + "throw", "$key = Open-Key", "Initialize-Folder\n", "switch"}},
+		{"SID na tarefa", syncScript, []string{sid + "exit 2 }", "while ($true)"}},
+		{"valor aprovado", function(t, setupScript, "Read-Approved"), []string{
+			`-cnotmatch '\A[0-9a-f]{64}\z') { throw`, "$from.GetValue($Name)", "-isnot [byte[]] -or $bytes.Length -gt 65536) { throw",
+			".ComputeHash($bytes)", "-cne $Hash) { throw", "return , $bytes"}},
+		{"hash antes de gravar", function(t, setupScript, "Install-All"), []string{
+			"Read-Approved 'sync' $SyncHash", "Read-Approved 'ca' $CaHash", "Write-New", "Set-Ca $cert", "Install-Task"}},
+		{"dono e permissao", function(t, setupScript, "Assert-Owned"), []string{
+			"$ours = 'S-1-5-18', 'S-1-5-32-544'\n", "$bad = $ours -cnotcontains $Acl.GetOwner($type).Value", "$Acl.GetAccessRules($true, $true, $type)",
+			"-band (-bnot $Mask)) -ne 0) { $bad = $true }", "if ($bad) { throw"}},
+		{"link", function(t, setupScript, "Assert-NoLink"), []string{"-band 0x400) -ne 0) { throw"}},
+		{"pasta", function(t, setupScript, "Initialize-Folder"), []string{
+			"'O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)'", "CreateDirectory($dir, $acl)", "Assert-NoLink $dir",
+			"Assert-Owned $dir ([IO.Directory]::GetAccessControl($dir)) 'FileSystemRights' 0", "GetDirectories($dir).Length -ne 0) { throw",
+			"Assert-NoLink $path", "Assert-Owned $path ([IO.File]::GetAccessControl($path)) 'FileSystemRights' 0",
+			"catch { if ([IO.File]::Exists($path)) { throw } }"}},
+		{"chave", function(t, setupScript, "Open-Key"), []string{
+			"'O:BAG:BAD:P(A;CI;KA;;;SY)(A;CI;KA;;;BA)(A;CI;KR;;;BU)'", "CreateSubKey(", "Assert-Owned ", "'RegistryRights' 0x20019", "return $made"}},
+		{"tarefa ausente", function(t, setupScript, "Get-Task"), []string{
+			"Get-ScheduledTask @task }", "-cnotlike 'CmdletizationQuery_NotFound*') { throw }"}},
+		{"pedido", function(t, syncScript, "Read-Request"), []string{
+			"if ($null -eq $key) { return }", "$key.GetValue('request')", "$key.Close()", "if ($null -eq $value) { return }",
+			"-isnot [byte[]]) { throw", "$value.Length -gt 65536) { throw", "return , $value"}},
+		{"teto do nome", function(t, syncScript, "Test-Name"), []string{"if ($Name.Length -gt 253) { return $false }", "-cmatch"}},
+		{"nomes", function(t, syncScript, "Get-RequestNames"), []string{
+			"-ne 0) { throw", "$lines.Length -gt 202) { throw", "if (-not (Test-Name $lines[$i])) { throw", "$names.Add("}},
+		{"nome antes do bloco", function(t, syncScript, "Invoke-Round"), []string{
+			"Read-Request", "Get-RequestId $text", "$names = Get-RequestNames $text", "Update-Hosts $names"}},
+		{"hosts que e link", function(t, syncScript, "Use-Hosts"), []string{"-band 0x400) -ne 0) { throw", "[IO.FileStream]::new($hosts, "}},
+		{"marcadores", function(t, syncScript, "Get-HostsText"), []string{"$marks.Count -ne 2 -or ", "-cne 'begin' -or ", "-cne 'end') {\n        throw"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) { inOrder(t, c.text, c.steps...) })
+	}
+	install := function(t, setupScript, "Install-All")
+	if strings.Index(install, "Write-New") < strings.LastIndex(install, "Read-Approved") {
+		t.Error("o Install-All grava antes de conferir tudo")
+	}
+}
+
+// Nada nativo, nada compilado e nenhum arquivo da pessoa.
+func TestTextoProibido(t *testing.T) {
 	comment := regexp.MustCompile(`(?m)^\s*#.*$`)
-	code := comment.ReplaceAllString(syncScript+setupScript+elevateScript, "")
-	for _, banned := range []string{"Add-Type", "Invoke-Expression", "$env:LOCALAPPDATA", "$env:TEMP", " -match ", " -notmatch "} {
-		if strings.Contains(code, banned) {
+	code := strings.ToLower(comment.ReplaceAllString(syncScript+setupScript+"\n"+elevateScript, ""))
+	for _, banned := range []string{
+		"Add-Type", "DllImport", "DefinePInvokeMethod", "Reflection", "InteropServices", "Invoke-Expression",
+		"AppData", "ApplicationData", "UserProfile", `\Users\`, "GetTemp", "CurrentUser", "HKCU",
+		" -match ", " -notmatch ", "-ErrorAction SilentlyContinue",
+	} {
+		if strings.Contains(code, strings.ToLower(banned)) {
 			t.Errorf("%q não pode aparecer", banned)
+		}
+	}
+	for _, found := range regexp.MustCompile(`\$env:\w+|getfolderpath\([^)]*\)`).FindAllString(code, -1) {
+		if found != "$env:psmodulepath" && found != "getfolderpath('programfiles')" {
+			t.Errorf("%q não pode aparecer", found)
 		}
 	}
 }
 
-// As duas cópias da leitura segura têm de ser a mesma.
+// As duas cópias das funções comuns têm de ser a mesma.
 func TestBlocoComumIgual(t *testing.T) {
 	common := func(name string) string {
 		_, rest, begin := strings.Cut(readScript(t, name), "# comum:inicio")
@@ -176,6 +240,10 @@ func TestNomeDoPedido(t *testing.T) {
 	found := regexp.MustCompile(`\$Name -cmatch '([^']+)'`).FindStringSubmatch(syncScript)
 	if found == nil {
 		t.Fatal("sync.ps1 não confere o nome com -cmatch")
+	}
+	// O $ do .NET aceita quebra final e o do Go não: só \A e \z valem igual.
+	if !strings.HasPrefix(found[1], `\A`) || !strings.HasSuffix(found[1], `\z`) {
+		t.Fatalf("a expressão %q não está presa por \\A e \\z", found[1])
 	}
 	name := regexp.MustCompile(found[1])
 	cases := map[string]bool{
