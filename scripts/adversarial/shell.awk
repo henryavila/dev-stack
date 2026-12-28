@@ -124,7 +124,9 @@ function scan(line,   i, len, c, nx, k) {
     c = substr(line, i, 1); nx = substr(line, i + 1, 1); k = stack[depth]
     if (k == "S") { if (c == "\047") depth--; else put(c, 1); continue }
     if (c == "\\") {
-      if (i == len && k != "A") { joined = 1; return }
+      # No fim da linha não há caractere escapado: put("") deixaria V maior que
+      # T, e o find_source não andaria. Em $'...' a \ fica no texto.
+      if (i == len) { if (k != "A") { joined = 1; return } put(c, 1); continue }
       if (k == "D" && nx !~ /["\\$`]/) put(c, 1)
       else { put(nx, 1); i++ }
       continue

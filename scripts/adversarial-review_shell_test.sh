@@ -201,6 +201,45 @@ FIXTURE
   expect_pair a.sh AR-6 2 <<< $'v=`echo\n` cat < `. hooks/a.sh`'
 }
 
+# O leitor termina em qualquer texto cortado no meio de aspa, escape, heredoc,
+# $( ou ${: uma forma de cada e todos os cortes de um script real.
+reader_ends() { # <arquivo>
+  local shell status=0
+  timeout 10 awk -f "$SCRIPT_DIR/adversarial/shell.awk" < "$1" > /dev/null &
+  shell=$!
+  timeout 10 awk -v names='MAX_[A-Za-z0-9_]*' -f "$SCRIPT_DIR/adversarial/shell.awk" \
+    < "$1" > /dev/null || status=1
+  wait "$shell" || status=1
+  return "$status"
+}
+
+case_cortes() {
+  local dir src n form
+  dir="$(mktemp -d)"
+  TMPDIRS+=("$dir")
+  while IFS= read -r form; do
+    printf '%s\n' "$form" > "$dir/a.sh"
+    reader_ends "$dir/a.sh" || { echo "  não termina: $form"; return 1; }
+  done << 'FORMS'
+$'\
+x=$'a\
+let MAX_X="\
+echo $"\
+echo $(
+echo $((
+echo ${
+cat <<
+cat <<'E
+echo `
+{fd}>&
+FORMS
+  src="$(< "$SCRIPT_DIR/check-terms_leak_test.sh")"
+  for ((n = 1; n <= ${#src}; n++)); do
+    printf '%s\n' "${src:0:n}" > "$dir/a.sh"
+    reader_ends "$dir/a.sh" || { echo "  não termina: corte em $n"; return 1; }
+  done
+}
+
 case_redirecao; report "AR-6 source depois de redireção com espaço" $?
 case_cifrao_aspas; report "AR-1 e AR-6 \$\"...\" vale como \"...\"" $?
 case_aritmetica; report "AR-4 o valor aritmético vai até o fim da expressão" $?
@@ -212,6 +251,7 @@ case_fim_do_valor; report "AR-4 aspas e crase não mudam o fim do valor" $?
 case_crase; report "AR-6 crase e redireção não escondem o source" $?
 case_tortas; report "AR-6 forma torta continua acusada" $?
 case_heredoc_recuado; report "heredoc <<- fecha no delimitador recuado" $?
+case_cortes; report "o leitor termina em todo texto cortado" $?
 
 [[ "$FAILED" -eq 0 ]] || exit 1
 exit 0
