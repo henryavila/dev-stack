@@ -23,7 +23,11 @@ func caseCheckReadOnly(t *testing.T, env suiteEnv) {
 
 	sudoLater(t, "systemctl", "start", redisUnit)
 	sudo(t, "systemctl", "stop", redisUnit)
-	before = portrait(t)
+	stopped := portrait(t)
+	if len(missingFrom(before, stopped)) == 0 {
+		t.Fatal("o retrato não viu o redis parar; não prova nada")
+	}
+	before = stopped
 	devstack(t, env, "check", "--project", fixtureDir()).mustFail(t, "check com o redis parado", redisRef)
 	mustBeSame(t, "check com o redis parado", before, portrait(t))
 	if _, out, _ := runCmd(t, "systemctl", "is-active", redisUnit); strings.TrimSpace(out) != "inactive" {

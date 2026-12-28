@@ -17,7 +17,7 @@ import (
 func caseKeyHidden(t *testing.T, env suiteEnv) {
 	t.Helper()
 	ready(t, env)
-	const writes = 5
+	const writes = 200
 	stop, seen := make(chan struct{}), make(chan string, 1)
 	looks := 0
 	go func() {
@@ -89,6 +89,9 @@ func caseNginxRefuses(t *testing.T, env suiteEnv) {
 		t.Error("o .conf ou o certificado de antes não voltou")
 	}
 	checkSiteUp(t)
+	if out := curl(t, "%{http_code}", "http://127.0.0.1/"); !strings.HasSuffix(out, "\n200") {
+		t.Errorf("o outro site do nginx saiu do ar:\n%s", out)
+	}
 
 	sudo(t, "rm", "-f", broken)
 	mustInstall(t, env, "nginx consertado")

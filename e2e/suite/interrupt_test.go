@@ -154,16 +154,25 @@ func caseCutApt(t *testing.T, env suiteEnv) {
 	t.Helper()
 	unpacking := func() bool { return running("--unpack") }
 	working := func() bool { return running("apt-get") || running("--unpack") || running("--configure") }
+	// O redis é pequeno: com esta pausa em cada chamada, o dpkg dura mais do que
+	// os 5 s entre os dois sinais de um cancelamento, como num pacote grande.
+	const slow = "/etc/dpkg/dpkg.cfg.d/e2e-lento"
+	sudoLater(t, "rm", "-f", slow)
 	prepare := func() {
+		sudo(t, "rm", "-f", slow)
 		purgeRedis(t)
 		forget(t, env)
+		appendRoot(t, slow, "post-invoke=sleep 12")
 	}
 	for _, sig := range []syscall.Signal{syscall.SIGTERM, syscall.SIGKILL} {
 		t.Run(sig.String(), func(t *testing.T) {
 			// A partida conserta o que a parte anterior deixou pela metade.
+			sudo(t, "rm", "-f", slow)
 			sudo(t, "env", "DEBIAN_FRONTEND=noninteractive", "dpkg", "--configure", "-a")
 			ready(t, env)
 			signalDuring(t, env, sig, redisRef, prepare, unpacking)
+			t.Logf("dpkg vivo na saída do install: --unpack %v, --configure %v; apt-get %v",
+				running("--unpack"), running("--configure"), running("apt-get"))
 			if sig == syscall.SIGTERM && working() {
 				t.Error("o install soltou a trava e saiu com o apt ainda trabalhando")
 			}
@@ -173,6 +182,7 @@ func caseCutApt(t *testing.T, env suiteEnv) {
 				}
 				time.Sleep(100 * time.Millisecond)
 			}
+			sudo(t, "rm", "-f", slow)
 			_, half, _ := runCmd(t, "dpkg", "--audit")
 			t.Logf("depois do apt, dpkg --audit:\n%s", half)
 			mustInstall(t, env, "apt cortado")

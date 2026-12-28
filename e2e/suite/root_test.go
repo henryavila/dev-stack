@@ -24,10 +24,13 @@ func caseRootCancel(t *testing.T, _ suiteEnv) {
 	t.Run("comando_que_acaba", func(t *testing.T) {
 		checkCancelledRoot(t, "8.64217", "exec sleep 8.64217")
 	})
-	// Dura mais do que os 5 s que o Run dá ao grupo antes do SIGKILL. É o filho
-	// direto do timeout: o neto que ignora o SIGTERM é limite aceito (ADR 0010).
-	t.Run("comando_que_ignora_o_sigterm", func(t *testing.T) {
+	// Os dois duram mais do que os 5 s que o Run dá ao grupo antes do SIGKILL. O
+	// neto é o papel do dpkg debaixo do apt-get.
+	t.Run("filho_que_ignora_o_sigterm", func(t *testing.T) {
 		checkCancelledRoot(t, "12.64218", `trap "" TERM; exec sleep 12.64218`)
+	})
+	t.Run("neto_que_ignora_o_sigterm", func(t *testing.T) {
+		checkCancelledRoot(t, "14.64219", `trap "" TERM; sleep 14.64219; exit 0`)
 	})
 }
 
@@ -46,6 +49,8 @@ func checkSudoRelays(t *testing.T) {
 		close(ended)
 	}()
 	waitSleep(t, marker, true)
+	_, version, _ := runCmd(t, "sudo", "--version")
+	t.Logf("%s", version)
 	t.Logf("o usuário comum manda sinal ao sudo: erro = %v", cmd.Process.Signal(syscall.Signal(0)))
 	sudo(t, "kill", "-TERM", strconv.Itoa(cmd.Process.Pid))
 	select {
