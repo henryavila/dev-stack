@@ -1,0 +1,178 @@
+//go:build unix
+
+package real_test
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/henryavila/dev-stack/internal/host"
+	"github.com/henryavila/dev-stack/internal/host/real"
+)
+
+// fakeSudo devolve um Exec cujo PATH só tem um sudo falso e os programas
+// pedidos, e o arquivo em que o falso grava a pasta e o argv de cada chamada.
+// O sudo de verdade não está ao alcance de nenhum teste.
+func fakeSudo(t *testing.T, body string, tools ...string) (*real.Exec, string) {
+	t.Helper()
+	dir, log := toolDir(t, tools...), filepath.Join(t.TempDir(), "log")
+	writeProgram(t, filepath.Join(dir, "sudo"),
+		`{ pwd -P; printf '%s\n' "$@" .; } >> "$LOG"`+"\n"+body)
+	return real.NewExec([]string{"PATH=" + dir, "LOG=" + log}), log
+}
+
+// calls devolve as chamadas gravadas: a pasta e o argv de cada uma.
+func calls(t *testing.T, log string) [][]string {
+	t.Helper()
+	data, err := os.ReadFile(log)
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	var out [][]string
+	for _, c := range strings.SplitAfter(string(data), "\n.\n") {
+		if c != "" {
+			out = append(out, strings.Split(strings.TrimSuffix(c, "\n.\n"), "\n"))
+		}
+	}
+	return out
+}
+
+func rootCall(limit time.Duration, argv ...string) host.Call {
+	return host.Call{Argv: argv, Limit: limit, Root: true}
+}
+
+// TestExecRootArgv confere o argv exato: ele é o contrato do ADR 0026, item 3.
+func TestExecRootArgv(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name  string
+		limit time.Duration
+		secs  string
+	}{
+		{"exato", 3 * time.Second, "3s"},
+		{"para_cima", 3*time.Second + 1, "4s"},
+		{"menos_de_um", time.Millisecond * 900, "1s"},
+		{"maior_possivel", 1<<63 - 1, "9223372037s"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			e, log := fakeSudo(t, `[ "$2" = true ] || echo saida`)
+			call := rootCall(c.limit, "prog", "-n", "a b")
+			call.Dir = dir
+			res, err := e.Run(context.Background(), call)
+			if err != nil || res.Code != 0 || string(res.Stdout) != "saida\n" {
+				t.Fatalf("= %+v, %v", res, err)
+			}
+			got := calls(t, log)
+			want := []string{dir, "-n", "--", "timeout", "--signal=TERM", "--kill-after=5s", c.secs, "prog", "-n", "a b"}
+			if len(got) != 2 || !slices.Equal(got[0][1:], []string{"-n", "true"}) || !slices.Equal(got[1], want) {
+				t.Errorf("chamadas = %q, quer a conferência e %q", got, want)
+			}
+		})
+	}
+}
+
+func TestExecRootFim(t *testing.T) {
+	withEnv := rootCall(20*time.Second, "prog")
+	withEnv.Env = []string{"A=1"}
+	call := rootCall(20*time.Second, "prog")
+	generic := errors.New("qualquer erro")
+	cases := []struct {
+		name  string
+		body  string
+		call  host.Call
+		code  int
+		err   error
+		calls int
+	}{
+		{"codigo_do_comando", `[ "$2" = true ] || exit 7`, call, 7, nil, 2},
+		{"124_e_limite", `[ "$2" = true ] || exit 124`, call, 0, host.ErrLimit, 2},
+		{"137_antes_do_limite", `[ "$2" = true ] || exit 137`, call, 137, nil, 2},
+		{"sudo_pede_senha", `exit 1`, call, 0, host.ErrNoRoot, 1},
+		{"env_recusado", ``, withEnv, 0, generic, 0},
+		{"caminho_relativo", ``, rootCall(time.Second, "./prog"), 0, generic, 0},
+		{"sem_programa", ``, rootCall(time.Second), 0, generic, 0},
+		{"programa_vazio", ``, rootCall(time.Second, ""), 0, generic, 0},
+		{"folga_sobre_o_timeout", `[ "$2" = true ] || { sleep 0.6; exit 7; }`,
+			rootCall(300*time.Millisecond, "prog"), 7, nil, 2},
+		{"sem_limite", ``, rootCall(0, "prog"), 0, host.ErrNoLimit, 0},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			e, log := fakeSudo(t, c.body, "sleep")
+			res, err := e.Run(context.Background(), c.call)
+			if c.err == generic {
+				if err == nil {
+					t.Error("erro = nil, quer recusa")
+				}
+			} else if !errors.Is(err, c.err) {
+				t.Errorf("erro = %v, quer %v", err, c.err)
+			}
+			if got := calls(t, log); res.Code != c.code || len(got) != c.calls {
+				t.Errorf("código %d e chamadas %q; quer %d e %d", res.Code, got, c.code, c.calls)
+			}
+		})
+	}
+	t.Run("sem_sudo", func(t *testing.T) {
+		e := real.NewExec([]string{"PATH=" + t.TempDir()})
+		if _, err := e.Run(context.Background(), call); !errors.Is(err, host.ErrNoRoot) {
+			t.Errorf("erro = %v, quer ErrNoRoot", err)
+		}
+	})
+}
+
+// TestExecRootCancelado cancela durante a conferência do sudo: o comando não
+// roda.
+func TestExecRootCancelado(t *testing.T) {
+	t.Parallel()
+	e, log := fakeSudo(t, `exec sleep 300`, "sleep")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		waitUntil(10*time.Second, func() bool { return len(calls(t, log)) == 1 })
+		cancel()
+	}()
+	_, err := e.Run(ctx, rootCall(20*time.Second, "prog"))
+	if !errors.Is(err, context.Canceled) || errors.Is(err, host.ErrNoRoot) {
+		t.Errorf("erro = %v, quer só context.Canceled", err)
+	}
+	if got := calls(t, log); len(got) != 1 {
+		t.Errorf("chamadas = %q, quer só a conferência", got)
+	}
+}
+
+// TestExecRootTimeout roda o timeout de verdade, sem root, atrás do sudo falso:
+// também o comando que ignora o SIGTERM, que sai 137, é limite.
+func TestExecRootTimeout(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name   string
+		script string
+		pids   int
+	}{
+		{"morre_no_term", child, 2},
+		{"ignora_term", `trap "" TERM; echo $$ >> "$PIDS"; exec sleep 300`, 1},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			p := newTree(t, c.pids)
+			e, _ := fakeSudo(t, `[ "$2" = true ] && exit 0; shift 2; PIDS="`+p.file+`" exec "$@"`,
+				"sh", "sleep", "timeout")
+			_, err := e.Run(context.Background(), rootCall(2*time.Second, "sh", "-c", c.script))
+			if !errors.Is(err, host.ErrLimit) {
+				t.Errorf("erro = %v, quer ErrLimit", err)
+			}
+			p.checkDead(t)
+		})
+	}
+}
