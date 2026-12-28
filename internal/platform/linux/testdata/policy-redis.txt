@@ -1,0 +1,9 @@
+redis-server:
+  Installed: (none)
+  Candidate: 5:8.0.5-1ubuntu0.1
+  Version table:
+     5:8.0.5-1ubuntu0.1 500
+        500 http://archive.ubuntu.com/ubuntu resolute-updates/universe amd64 Packages
+        500 http://security.ubuntu.com/ubuntu resolute-security/universe amd64 Packages
+     5:8.0.5-1 500
+        500 http://archive.ubuntu.com/ubuntu resolute/universe amd64 Packages

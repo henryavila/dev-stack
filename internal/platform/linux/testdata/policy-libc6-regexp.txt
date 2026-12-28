@@ -1,0 +1,14 @@
+libc6-dev-i386-cross:
+  Installed: (none)
+  Candidate: 2.43-2ubuntu2cross1
+  Version table:
+     2.43-2ubuntu2cross1 500
+        500 http://archive.ubuntu.com/ubuntu resolute/main amd64 Packages
+libc6-dev-sparc:
+  Installed: (none)
+  Candidate: (none)
+  Version table:
+libc6-dev-arc-dcv1:
+  Installed: (none)
+  Candidate: (none)
+  Version table:
