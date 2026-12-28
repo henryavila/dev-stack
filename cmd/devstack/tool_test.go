@@ -243,7 +243,7 @@ func TestBinarioNodeSemMise(t *testing.T) {
 	if r.code != 1 || len(r.items) != 2 || !strings.Contains(r.items[1], "outro SHA-256") {
 		t.Errorf("%+v", r)
 	}
-	want := filepath.Join(s.bin, "curl") + " -fsSL --proto =https --max-filesize 150000000 " +
+	want := filepath.Join(s.bin, "curl") + " -fsSL --retry 2 --proto =https --max-filesize 150000000 " +
 		"https://github.com/jdx/mise/releases/download/v2026.12.14/mise-v2026.12.14-linux-x64.tar.gz\n"
 	if got := read(t, log); got != want {
 		t.Errorf("chamou %q, quer %q", got, want)

@@ -84,7 +84,7 @@ type rcFile struct {
 
 // rcFiles lê os arquivos de início da pessoa: o .bashrc sempre, também quando
 // falta, e o .zshrc só se existe. É a existência, e não o $SHELL, que diz que ela
-// usa o zsh.
+// usa o zsh. Devolve só os que estão sem o bloco certo.
 func (d driver) rcFiles() ([]rcFile, error) {
 	block, err := activation(d.home, d.data)
 	if err != nil {
@@ -108,8 +108,9 @@ func (d driver) rcFiles() ([]rcFile, error) {
 		}
 		if f.next, err = withBlock(f.text, block); err != nil {
 			return nil, fmt.Errorf("%q: %w", f.path, err)
+		} else if f.next != f.text {
+			out = append(out, f)
 		}
-		out = append(out, f)
 	}
 	return out, nil
 }
@@ -131,7 +132,6 @@ func readRC(ro host.ReadFS, name string) (fs.FileMode, string, error) {
 // escrita: a troca por renomeação passaria por cima disso.
 func (a applier) rcToWrite() ([]rcFile, error) {
 	files, err := a.rcFiles()
-	files = slices.DeleteFunc(files, func(f rcFile) bool { return f.next == f.text })
 	for _, f := range files {
 		if f.mode&0o200 == 0 {
 			return nil, fmt.Errorf("%q está só para leitura e falta nele o bloco do mise: rode chmod u+w nele e repita", f.path)
@@ -140,13 +140,10 @@ func (a applier) rcToWrite() ([]rcFile, error) {
 	return files, err
 }
 
-// activate grava o bloco onde ele falta.
 func (a applier) activate(ctx context.Context) error {
 	files, err := a.rcToWrite()
-	for _, f := range files {
-		if err == nil {
-			err = a.save(ctx, f)
-		}
+	for i := 0; err == nil && i < len(files); i++ {
+		err = a.save(ctx, files[i])
 	}
 	return err
 }
