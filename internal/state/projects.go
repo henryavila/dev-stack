@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"path/filepath"
 	"slices"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -96,9 +97,10 @@ func (s *Store) writeProjects(all []Project) error {
 // register devolve a lista com p. Uma pasta tem um registro só: com id novo,
 // ou com outra pasta git comum, ele troca o que havia, no mesmo lugar; sem
 // pasta git comum, não apaga a que havia. Os outros registros do id cuja pasta
-// gone diz que sumiu saem; o que sobra tem de ser worktree de p ou ter uma
-// pasta git comum que também sumiu. Falso sem erro: nada mudou.
-func register(all []Project, p Project, gone func(string) bool) ([]Project, bool, error) {
+// gone diz que sumiu saem; o que sobra tem de ser worktree de p. O que ainda
+// guarda outra pasta git comum, mas que linked diz ser hoje worktree da de p,
+// recebe a nova. Falso sem erro: nada mudou.
+func register(all []Project, p Project, gone func(string) bool, linked func(dir, common string) bool) ([]Project, bool, error) {
 	at := slices.IndexFunc(all, func(old Project) bool { return old.Dir == p.Dir })
 	if at >= 0 && all[at].ID == p.ID && (p.CommonDir == "" || p.CommonDir == all[at].CommonDir) {
 		return all, false, nil
@@ -115,12 +117,13 @@ func register(all []Project, p Project, gone func(string) bool) ([]Project, bool
 				slot = len(out)
 			}
 			continue
-		// A pasta git que não existe mais é a de um principal movido: o
-		// registro fica, e se atualiza quando for registrado de novo.
-		case (p.CommonDir == "" || old.CommonDir != p.CommonDir) && (old.CommonDir == "" || !gone(old.CommonDir)):
-			return nil, false, fmt.Errorf("%w: %s está em %s", ErrProjectID, p.ID, old.Dir)
-		default:
+		case p.CommonDir != "" && old.CommonDir == p.CommonDir:
 			left = true
+		// Principal movido e reparado: o .git da worktree já aponta para p.
+		case linked(old.Dir, p.CommonDir):
+			old.CommonDir, left = p.CommonDir, true
+		default:
+			return nil, false, fmt.Errorf("%w: %s está em %s", ErrProjectID, p.ID, old.Dir)
 		}
 		out = append(out, old)
 	}
@@ -152,4 +155,24 @@ func (s *Store) gone(dir string) bool {
 		entries, err := s.fsys.ReadDir(at)
 		return err == nil && !slices.ContainsFunc(entries, func(e fs.DirEntry) bool { return e.Name() == name })
 	}
+}
+
+// linked diz se a pasta dir é hoje uma worktree do repositório de common: o
+// .git dela é um arquivo comum cuja única linha, "gitdir: <caminho>", aponta
+// para dentro de common/worktrees. Na dúvida, não.
+func (s *Store) linked(dir, common string) bool {
+	at := filepath.Join(dir, ".git")
+	// O Stat vem antes: ler um FIFO travaria.
+	if info, err := s.fsys.Stat(at); err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	data, err := s.fsys.ReadFile(at)
+	to, ok := strings.CutPrefix(strings.TrimRight(string(data), "\r\n"), "gitdir: ")
+	if err != nil || !ok || strings.Contains(to, "\n") {
+		return false
+	}
+	if !filepath.IsAbs(to) {
+		to = filepath.Join(dir, to)
+	}
+	return strings.HasPrefix(filepath.Clean(to), filepath.Join(common, "worktrees")+string(filepath.Separator))
 }

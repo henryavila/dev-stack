@@ -100,7 +100,8 @@ func (s *Session) refuseOpen(r domain.Ref) error {
 // AddProject registra o projeto. Repetir a mesma pasta com o mesmo ID não faz
 // nada, salvo atualizar uma pasta git comum nova; com ID novo, troca o registro
 // dela. O mesmo ID em outra pasta que não existe mais é trocado; na que existe,
-// só passa se for worktree do mesmo repositório.
+// só passa se for worktree do mesmo repositório, ou se o .git dela aponta hoje
+// para ele (principal movido), e então o registro dela recebe a pasta git nova.
 func (s *Session) AddProject(p Project) error {
 	if err := errors.Join(s.check(), p.validate()); err != nil {
 		return err
@@ -109,7 +110,7 @@ func (s *Session) AddProject(p Project) error {
 	if p.CommonDir != "" {
 		p.CommonDir = filepath.Clean(p.CommonDir)
 	}
-	all, changed, err := register(s.projects, p, s.store.gone)
+	all, changed, err := register(s.projects, p, s.store.gone, s.store.linked)
 	if err != nil || !changed {
 		return err
 	}

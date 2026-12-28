@@ -21,16 +21,34 @@ import (
 // pasta de cima, um nome que o Stat não acha: é o link pendente.
 type oddFS struct {
 	host.FS
-	fail   map[string]error
-	listed map[string]string // pasta -> nome a mais
+	unreadable string // o ReadFile dele falha, depois de ler
+	pipe       string // o Stat dele diz que é um FIFO
+	fail       map[string]error
+	listed     map[string]string // pasta -> nome a mais
 }
 
 func (f oddFS) Stat(name string) (fs.FileInfo, error) {
 	if err := f.fail[name]; err != nil {
 		return nil, &fs.PathError{Op: "stat", Path: name, Err: err}
 	}
-	return f.FS.Stat(name)
+	info, err := f.FS.Stat(name)
+	if err == nil && name == f.pipe {
+		info = pipeInfo{info}
+	}
+	return info, err
 }
+
+func (f oddFS) ReadFile(name string) ([]byte, error) {
+	data, err := f.FS.ReadFile(name)
+	if name == f.unreadable {
+		err = &fs.PathError{Op: "read", Path: name, Err: syscall.EIO}
+	}
+	return data, err
+}
+
+type pipeInfo struct{ fs.FileInfo }
+
+func (pipeInfo) Mode() fs.FileMode { return fs.ModeNamedPipe }
 
 type entryName struct {
 	fs.DirEntry
@@ -63,8 +81,7 @@ func repo(dir, main string) state.Project {
 }
 
 // seed registra os projetos com todas as pastas presentes, como foi um dia, e
-// deixa no disco só as de present, cada uma com a pasta git comum que mora
-// nela. As que estão sob /b somem com a de cima.
+// deixa no disco só as de present. As que estão sob /b somem com a de cima.
 func (e env) seed(t *testing.T, had []state.Project, present ...string) {
 	t.Helper()
 	for _, p := range had {
@@ -84,11 +101,6 @@ func (e env) seed(t *testing.T, had []state.Project, present ...string) {
 		}
 	}
 	e.mkdir(t, present...)
-	for _, p := range had {
-		if slices.Contains(present, path.Dir(p.CommonDir)) {
-			e.mkdir(t, p.CommonDir)
-		}
-	}
 }
 
 type goneCase struct {
@@ -152,15 +164,6 @@ func worktreeCases() []goneCase {
 			add: wt2, want: []state.Project{wt, wt2}},
 		{name: "worktree_nova_com_a_segunda_ausente", had: []state.Project{main, wt}, present: []string{"/a/main", "/a/wt2"},
 			add: wt2, want: []state.Project{main, wt2}},
-		// O principal mudou de lugar: a pasta git antiga não existe e não barra.
-		{name: "pasta_git_sumiu", had: []state.Project{main, wt}, present: []string{"/a/wt", "/a/clone"},
-			add: clone, want: []state.Project{wt, clone}},
-		{name: "pasta_git_sem_permissao", had: []state.Project{wt}, present: []string{"/a/wt", "/a/clone"},
-			odd: oddFS{fail: map[string]error{"/a/main/.git": fs.ErrPermission}}, add: clone,
-			err: state.ErrProjectID, want: []state.Project{wt}},
-		{name: "pasta_git_link_pendente", had: []state.Project{wt}, present: []string{"/a/wt", "/a/clone"},
-			odd: oddFS{listed: map[string]string{"/a": "main"}}, add: clone,
-			err: state.ErrProjectID, want: []state.Project{wt}},
 		{name: "repetir_nao_tira", had: []state.Project{main, wt}, present: []string{"/a/wt"},
 			add: wt, want: []state.Project{main, wt}},
 		{name: "id_novo_depois_da_que_saiu",
