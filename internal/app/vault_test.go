@@ -26,12 +26,16 @@ const (
 
 // cofre anota o Refresh na mesma lista das chamadas do host.
 type cofre struct {
-	m   *machine
-	err error
+	m    *machine
+	err  error
+	stop context.CancelFunc // o sinal que chega durante o Refresh
 }
 
 func (c cofre) Refresh(_ context.Context, repo string) error {
 	c.m.calls = append(c.m.calls, "refresh "+repo)
+	if c.stop != nil {
+		c.stop()
+	}
 	return c.err
 }
 
@@ -48,7 +52,7 @@ func vaulted(t *testing.T) (world, *machine) {
 }
 
 func (w world) installVault(m *machine, err error) []domain.Item {
-	d := app.Deps{ReadDeps: w.deps(), Appliers: m.appliers(), Vault: cofre{m, err}}
+	d := app.Deps{ReadDeps: w.deps(), Appliers: m.appliers(), Vault: cofre{m: m, err: err}}
 	d.Store, d.Observers = w.store(w.disk), m.observers()
 	return items(func(emit func(domain.Event)) { app.Install(context.Background(), d, emit) })
 }
@@ -90,6 +94,9 @@ func TestInstallRefresh(t *testing.T) {
 			it := byID(got, vaultID)
 			if it.State != c.state || (c.err != nil && it.Detail != c.err.Error()) || exit(got) != c.code {
 				t.Errorf("item = %+v, código %d\n%+v", it, exit(got), got)
+			}
+			if (it.State == domain.ItemAction) != strings.Contains(it.Hint, "rode devstack install de novo") {
+				t.Errorf("dica = %q", it.Hint)
 			}
 			if len(m.calls) == 0 || m.calls[0] != "refresh "+vaultURL ||
 				slices.Contains(m.calls[1:], "refresh "+vaultURL) {
@@ -142,7 +149,7 @@ func (n noting) Observe(ctx context.Context, r domain.Resource) (domain.State, e
 // estava certo e no que acabou de ser criado.
 func TestInstallNota(t *testing.T) {
 	w, m := vaulted(t)
-	d := app.Deps{ReadDeps: w.deps(), Appliers: m.appliers(), Vault: cofre{m, nil}}
+	d := app.Deps{ReadDeps: w.deps(), Appliers: m.appliers(), Vault: cofre{m: m}}
 	d.Store, d.Observers = w.store(w.disk), m.observers()
 	d.Observers[domain.KindVaultItem] = noting{
 		machineObserver{m}, map[string]string{envA: "editado à mão", envC: "sobrou o temporário"}, map[string]bool{envC: true},
@@ -192,5 +199,18 @@ func TestInstallSemIdentidade(t *testing.T) {
 	}
 	if byID(got, envC).State != domain.ItemSkip {
 		t.Errorf("o laço seguiu: %+v", got)
+	}
+}
+
+// O sinal durante o Refresh: não verificado, e para antes do plano.
+func TestInstallRefreshInterrompido(t *testing.T) {
+	w, m := vaulted(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	d := app.Deps{ReadDeps: w.deps(), Appliers: m.appliers(), Vault: cofre{m: m, err: context.Canceled, stop: cancel}}
+	d.Store, d.Observers = w.store(w.disk), m.observers()
+	got := items(func(emit func(domain.Event)) { app.Install(ctx, d, emit) })
+	if len(got) != 1 || got[0].ID != vaultID || got[0].State != domain.ItemUnverified || len(m.calls) != 1 {
+		t.Errorf("%+v; chamadas %q", got, m.calls)
 	}
 }

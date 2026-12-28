@@ -21,9 +21,11 @@ const maxPassphrase = 4096
 func IdentityNew(ctx context.Context, d Deps, out, passFile string, emit func(domain.Event)) {
 	id := domain.CommandIdentityNew
 	// Antes de pedir a senha à toa; quem garante a recusa é o provider.
-	if _, err := d.Identity.Show(ctx); err == nil {
-		emitItem(emit, domain.Item{ID: string(id), State: domain.ItemFail,
-			Detail: "já há uma identidade nesta máquina, e o devstack não a troca"})
+	if _, err := d.Identity.Show(ctx); !errors.Is(err, fs.ErrNotExist) {
+		if err == nil {
+			err = errors.New("já há uma identidade nesta máquina, e o devstack não a troca")
+		}
+		emitItem(emit, identityItem(id, "", "", err))
 		return
 	}
 	pass, stop := passphrases(ctx, d, id, passFile, "Senha da cópia da identidade", "Repita a senha")
@@ -109,6 +111,9 @@ func passphraseFile(d Deps, path string) (domain.Secret, error) {
 	line, ended := strings.CutSuffix(string(raw), "\n")
 	if ended {
 		line = strings.TrimSuffix(line, "\r")
+	}
+	if line == "" {
+		return domain.Secret{}, fmt.Errorf("o arquivo de senha %q está vazio: escreva a senha nele", path)
 	}
 	return domain.NewSecret([]byte(line)), nil
 }

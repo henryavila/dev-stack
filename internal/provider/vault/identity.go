@@ -17,6 +17,9 @@ import (
 // maxLocked: uma identidade cifrada tem menos de 1 KiB.
 const maxLocked = 64 << 10
 
+// restore é a saída de quem tem um identity.txt estragado, sem perdê-lo.
+const restore = "para repor da cópia, guarde esse arquivo noutro lugar, tirando-o daí, e rode devstack identity import <cópia>"
+
 type identity struct {
 	fs   host.FS
 	file string // a identidade desta máquina, sem senha
@@ -34,7 +37,7 @@ func (i identity) New(ctx context.Context, out string, pass, again domain.Secret
 	if subtle.ConstantTimeCompare(pass.Reveal(), again.Reveal()) != 1 {
 		return "", errors.New("as duas senhas são diferentes, e nada foi gravado")
 	}
-	if err := errors.Join(ctx.Err(), i.vacant(i.file)); err != nil {
+	if err := errors.Join(ctx.Err(), i.free()); err != nil {
 		return "", err
 	}
 	if err := i.vacant(out); err != nil {
@@ -62,7 +65,7 @@ func (i identity) New(ctx context.Context, out string, pass, again domain.Secret
 }
 
 func (i identity) Import(ctx context.Context, file string, pass domain.Secret) (string, error) {
-	if err := errors.Join(ctx.Err(), i.vacant(i.file)); err != nil {
+	if err := errors.Join(ctx.Err(), i.free()); err != nil {
 		return "", err
 	}
 	// Sem seguir link: só o arquivo comum que ninguém mais lê.
@@ -96,7 +99,19 @@ func (i identity) Show(context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return seal.PublicKey(domain.NewSecret(raw))
+	public, err := seal.PublicKey(domain.NewSecret(raw))
+	if err != nil {
+		return "", fmt.Errorf("%q está estragado: %w; %s", i.file, err, restore)
+	}
+	return public, nil
+}
+
+// free é o vacant do identity.txt: o que está lá pode estar estragado.
+func (i identity) free() error {
+	if err := i.vacant(i.file); err != nil {
+		return fmt.Errorf("%w; %s", err, restore)
+	}
+	return nil
 }
 
 // vacant é erro quando já há algo em name, um link inclusive.

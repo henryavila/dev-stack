@@ -128,6 +128,15 @@ func TestBinarioIdentityImport(t *testing.T) {
 	if strings.TrimSpace(fileText(t, other)) != b.secret || mode(t, other) != 0o600 {
 		t.Error("a identidade importada é outra")
 	}
+	// O CRLF conta como uma quebra de linha.
+	crlf := b.pass + ".crlf"
+	putFile(t, crlf, passSentinel+"\r\n")
+	if err := os.Remove(other); err != nil {
+		t.Fatal(err)
+	}
+	if code, out := second.quiet(t, b.private, "identity", "import", b.copied, "--passphrase-file", crlf); code != 0 {
+		t.Errorf("import com CRLF: %d %s", code, out)
+	}
 }
 
 // Erro de uso: nada roda, e a mensagem diz o que falta.

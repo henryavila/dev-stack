@@ -298,3 +298,20 @@ func TestBinarioCofreDivergente(t *testing.T) {
 	}
 	untouched(t, traps)
 }
+
+// Sem poder criar a pasta do clone não há clone nenhum: fail, e nada é aplicado.
+func TestBinarioCofreSemPasta(t *testing.T) {
+	traps := trapParent(t)
+	m := newVaultMachine(t)
+	m.register(t, "pa", "schema = 1\n[project]\nid = \"pa\"\n[vault]\nrepo = \""+m.repo+
+		"\"\nscope = \"fixture-a\"\n[vault.items.env]\nkind = \"env-file\"\npath = \".env\"\n")
+	if err := errors.Join(os.MkdirAll(m.data, 0o700), os.Chmod(m.data, 0o500)); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(m.data, 0o700) })
+	r := m.result(t, "install")
+	if r.code != 1 || len(r.items) != 1 || !strings.HasPrefix(r.items[0], "fail vault/") {
+		t.Errorf("código %d %q", r.code, r.items)
+	}
+	untouched(t, traps)
+}

@@ -166,10 +166,9 @@ func TestIdentitySaida(t *testing.T) {
 			t.Errorf("%+v", it)
 		}
 	}
-	// echo -n <publicID> | sha256sum
-	const print = "impressão %s"
-	if made.Detail != publicID || seen.Detail != publicID || strings.Contains(read.Detail, publicID) ||
-		len(read.Detail) != len(fmt.Sprintf(print, strings.Repeat("0000-", 7)+"0000")) {
+	// printf %s <publicID> | sha256sum, os 32 primeiros dígitos em grupos de 4.
+	const print = "impressão ccea-e8c0-55b1-638b-930a-6991-2d3b-6e9b"
+	if made.Detail != publicID || seen.Detail != publicID || read.Detail != print {
 		t.Errorf("detalhes: %q, %q, %q", made.Detail, read.Detail, seen.Detail)
 	}
 }
@@ -216,5 +215,53 @@ func TestIdentityTrava(t *testing.T) {
 		if err := lease.Release(); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+// A trava é solta no fim: o comando seguinte, no mesmo processo, roda.
+func TestIdentitySoltaATrava(t *testing.T) {
+	for _, v := range verbs() {
+		id := &who{}
+		w, d := identityDeps(t, id, typed, typed, typed, typed)
+		for range 2 {
+			if it := shown(t, items(func(emit func(domain.Event)) { v.do(t.Context(), d, "", emit) })); it.State != domain.ItemOK {
+				t.Errorf("%s: %+v", v.name, it)
+			}
+		}
+		lease, err := w.lock.TryAcquire(t.Context(), domain.CommandInstall)
+		if err != nil {
+			t.Fatalf("%s deixou a trava presa: %v", v.name, err)
+		}
+		if err := lease.Release(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// O arquivo de senha vazio diz qual é e o que fazer.
+func TestIdentityPassphraseVazia(t *testing.T) {
+	for _, text := range []string{"", "\n", "\r\n"} {
+		for _, v := range verbs() {
+			id := &who{}
+			w, d := identityDeps(t, id)
+			if err := w.disk.WriteFile(passFile, []byte(text), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			it := shown(t, items(func(emit func(domain.Event)) { v.do(t.Context(), d, passFile, emit) }))
+			if it.State != domain.ItemFail || !strings.Contains(it.Detail, passFile) ||
+				!strings.Contains(it.Detail, "escreva a senha") || len(id.calls) != 0 {
+				t.Errorf("%q %s: %+v", text, v.name, it)
+			}
+		}
+	}
+}
+
+// Com o identity.txt estragado, o new mostra o erro do show sem pedir senha.
+func TestIdentityNewEstragada(t *testing.T) {
+	id := &who{exists: true, err: errors.New("identity.txt está estragado")}
+	_, d := identityDeps(t, id, typed, typed)
+	it := shown(t, items(func(emit func(domain.Event)) { app.IdentityNew(t.Context(), d, "/p/copia", "", emit) }))
+	if it.State != domain.ItemFail || it.Detail != id.err.Error() || len(id.calls) != 0 {
+		t.Errorf("%+v, %q", it, id.calls)
 	}
 }
