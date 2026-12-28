@@ -98,6 +98,43 @@ func untouched(t *testing.T, dir string) {
 	}
 }
 
+// awayFromHome troca, no processo do teste, o HOME e os XDG_* pelos de dir: o
+// teste que esquece o sandbox não lê nem grava nas pastas da pessoa.
+func awayFromHome(dir string) error {
+	names := []string{"HOME", "XDG_STATE_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_CONFIG_HOME"}
+	for _, kv := range os.Environ() {
+		if name, _, _ := strings.Cut(kv, "="); strings.HasPrefix(name, "XDG_") {
+			names = append(names, name)
+		}
+	}
+	var errs []error
+	for _, name := range names {
+		at := filepath.Join(dir, name)
+		errs = append(errs, os.MkdirAll(at, 0o700), os.Setenv(name, at))
+	}
+	return errors.Join(errs...)
+}
+
+// Todo teste do pacote roda longe do HOME e dos XDG_* da pessoa.
+func TestSuiteLongeDoHome(t *testing.T) {
+	seen := map[string]bool{}
+	for _, kv := range os.Environ() {
+		name, at, _ := strings.Cut(kv, "=")
+		if name != "HOME" && !strings.HasPrefix(name, "XDG_") {
+			continue
+		}
+		seen[name] = true
+		if rel, err := filepath.Rel(binary(nil).dir, at); err != nil || !filepath.IsLocal(rel) {
+			t.Errorf("%s = %q, fora da pasta da suíte (%v)", name, at, err)
+		}
+	}
+	for _, name := range []string{"HOME", "XDG_STATE_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_CONFIG_HOME"} {
+		if !seen[name] {
+			t.Errorf("%s não está no ambiente da suíte", name)
+		}
+	}
+}
+
 // Todo teste do pacote roda atrás das armadilhas da suíte.
 func TestSuiteAtrasDasArmadilhas(t *testing.T) { reachesTraps(t, binary(nil).traps()) }
 
