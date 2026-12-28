@@ -119,6 +119,8 @@ make_fake_wsl() {
       : > "$FAKE_SUITE_BLOCK"
       exec sleep 30
     fi
+    printf '%s' "${FAKE_SUITE_OUT:-}"
+    printf '%s' "${FAKE_SUITE_ERR:-}" >&2
     exit "${FAKE_SUITE_RC:-0}" ;;
 esac
 exit 0

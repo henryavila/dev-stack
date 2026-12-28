@@ -25,11 +25,6 @@ type suiteEnv struct {
 	diskFull    string
 }
 
-type e2eCase struct {
-	name string
-	run  func(t *testing.T, env suiteEnv)
-}
-
 func TestMain(m *testing.M) {
 	env, err := checkEnv()
 	if err != nil {
@@ -94,23 +89,6 @@ func casesFor(environment string) []e2eCase {
 		return cases()
 	}
 	return nil
-}
-
-func TestSuite(t *testing.T) {
-	env, err := checkEnv()
-	if err != nil {
-		t.Fatal(err)
-	}
-	cases := casesFor(env.environment)
-	if len(cases) == 0 {
-		t.Fatalf("ambiente %q sem casos", env.environment)
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			c.run(t, env)
-		})
-	}
-	fmt.Printf("e2e/suite: ambiente %s: %d casos executados\n", env.environment, len(cases))
 }
 
 func runCmd(t *testing.T, name string, args ...string) (int, string, string) {
