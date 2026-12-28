@@ -17,7 +17,7 @@ import (
 // ProjectAdd registra o projeto da pasta dir, absoluta. Valida antes: projeto
 // inválido não é registrado.
 func ProjectAdd(ctx context.Context, d ReadDeps, dir string, emit func(domain.Event)) {
-	p, ok := loadProject(d, dir, emit)
+	p, ok := loadProject(d, CheckInput{Dir: dir}, emit)
 	if !ok {
 		return
 	}
@@ -89,13 +89,24 @@ func registered(store *state.Store, dir string) (state.Project, error) {
 
 // registerFailure separa a recusa, que foi verificada, da falha do estado.
 func registerFailure(id string, err error) domain.Item {
+	it := stateFailure(id, err)
+	if errors.Is(err, state.ErrProjectID) {
+		it.State, it.Hint = domain.ItemFail, "troque o project.id de um dos dois projetos"
+	}
+	return it
+}
+
+// stateFailure é o item de um erro do estado. Trava ocupada é uma recusa; o
+// dono pode não ser conhecido.
+func stateFailure(id string, err error) domain.Item {
 	it := domain.Item{ID: id, State: domain.ItemUnverified, Detail: err.Error()}
 	var busy *host.BusyError
 	if errors.As(err, &busy) {
 		it.State, it.Hint = domain.ItemFail, "espere a outra operação terminar e repita"
-	}
-	if errors.Is(err, state.ErrProjectID) {
-		it.State, it.Hint = domain.ItemFail, "troque o project.id de um dos dois projetos"
+		it.Detail = "outro devstack está rodando"
+		if busy.Holder.Valid() {
+			it.Detail += ": comando " + string(busy.Holder)
+		}
 	}
 	return it
 }
@@ -126,9 +137,11 @@ func commonDir(ctx context.Context, d ReadDeps, dir string) (string, error) {
 }
 
 // outsideGit confirma o "não é repositório": com um .git à vista, na pasta ou
-// acima, o repositório está ilegível ou quebrado.
+// acima, o repositório está ilegível ou quebrado. A busca para onde o git
+// parou: o que há além do ponto de montagem não é deste projeto.
 func outsideGit(fsys host.ReadFS, dir, message string) error {
-	for at := dir; ; at = filepath.Dir(at) {
+	beyond := gitBoundary(message)
+	for at := dir; at != beyond; at = filepath.Dir(at) {
 		_, err := fsys.Stat(filepath.Join(at, ".git"))
 		switch {
 		case err == nil:
@@ -140,4 +153,16 @@ func outsideGit(fsys host.ReadFS, dir, message string) error {
 			return nil
 		}
 	}
+	return nil
+}
+
+// gitBoundary devolve a primeira pasta que o git não olhou, a que fica acima
+// do ponto de montagem; "" quando ele não diz que parou num.
+func gitBoundary(message string) string {
+	_, rest, _ := strings.Cut(message, "(or any parent up to mount point ")
+	boundary, _, found := strings.Cut(rest, ")\nStopping at filesystem boundary")
+	if !found {
+		return ""
+	}
+	return boundary
 }
