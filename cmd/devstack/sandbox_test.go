@@ -39,6 +39,11 @@ func runTests(m *testing.M) int {
 		return 1
 	}
 	binary(&b)
+	// Só depois do go build, que usa o cache da pessoa.
+	if err := awayFromHome(filepath.Join(dir, "casa")); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
 	return guarded(b.traps(), m.Run)
 }
 

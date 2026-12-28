@@ -66,8 +66,8 @@ func (f *FS) enter(key string) error {
 
 // walk resolve name componente a componente, como o kernel, e devolve a chave,
 // que pode não existir. Antes de cada componente, o que veio antes tem de ser
-// pasta; missing decide o que fazer quando não existe.
-func (f *FS) walk(name string, missing func(key string) error) (string, error) {
+// uma pasta que existe.
+func (f *FS) walk(name string) (string, error) {
 	if name == "" {
 		return "", syscall.ENOENT
 	}
@@ -77,11 +77,6 @@ func (f *FS) walk(name string, missing func(key string) error) (string, error) {
 	}
 	for i, part := range strings.Split(name, "/") {
 		if i > 0 {
-			if _, ok := f.node(cur); !ok {
-				if err := missing(cur); err != nil {
-					return "", err
-				}
-			}
 			if err := f.enter(cur); err != nil {
 				return "", err
 			}
@@ -91,11 +86,9 @@ func (f *FS) walk(name string, missing func(key string) error) (string, error) {
 	return cur, nil
 }
 
-func refuseMissing(string) error { return syscall.ENOENT }
-
 // lookup devolve a chave e o que há nela, que tem de existir.
 func (f *FS) lookup(op, name string) (string, file, error) {
-	key, err := f.walk(name, refuseMissing)
+	key, err := f.walk(name)
 	if err != nil {
 		return "", file{}, pathError(op, name, err)
 	}
@@ -167,14 +160,14 @@ func (f *FS) WriteFile(name string, data []byte, perm fs.FileMode) error {
 	if name == "" {
 		return pathError("write", name, fs.ErrInvalid)
 	}
-	dir, err := f.walk(path.Dir(name), refuseMissing)
+	dir, err := f.walk(path.Dir(name))
 	if err == nil {
 		err = f.enter(dir)
 	}
 	if err != nil {
 		return pathError("open", name, err)
 	}
-	key, err := f.walk(name, refuseMissing)
+	key, err := f.walk(name)
 	if err != nil {
 		return pathError("write", name, err)
 	}
@@ -218,50 +211,42 @@ func refusedRemove(name, key string) error {
 	}
 }
 
-// slashedFile diz se o MkdirAll do real pararia num arquivo seguido de barra:
-// ele responde EEXIST a isso, e não ENOTDIR. Para chegar lá, cria antes os
-// pais, cortando cada vez no último separador.
-func (f *FS) slashedFile(name string) bool {
-	for ; name != ""; name = name[:max(strings.LastIndex(strings.TrimRight(name, "/"), "/"), 0)] {
-		if f.fileWithSlash(name) {
-			return true
-		}
-	}
-	return false
-}
-
-func (f *FS) fileWithSlash(name string) bool {
-	trimmed := strings.TrimRight(name, "/")
-	if trimmed == name || trimmed == "" {
-		return false
-	}
-	key, err := f.walk(trimmed, refuseMissing)
-	if err != nil {
-		return false
-	}
-	n, ok := f.node(key)
-	return ok && !n.dir
-}
-
 func (f *FS) MkdirAll(name string, perm fs.FileMode) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	create := func(key string) error {
-		f.files[key] = file{perm: perm & (fs.ModePerm | fs.ModeSticky), dir: true}
+	return f.mkdirAll(name, perm)
+}
+
+// mkdirAll segue o os.MkdirAll passo a passo: ele corta o caminho no último
+// separador, cria antes o que sobra, e o erro que devolve depende disso.
+func (f *FS) mkdirAll(name string, perm fs.FileMode) error {
+	if _, n, err := f.lookup("stat", name); err == nil {
+		if !n.dir {
+			return pathError("mkdir", name, syscall.ENOTDIR)
+		}
 		return nil
 	}
-	if f.slashedFile(name) {
-		return pathError("mkdir", name, syscall.EEXIST)
+	trimmed := strings.TrimRight(name, "/")
+	if parent := trimmed[:max(strings.LastIndex(trimmed, "/"), 0)]; parent != "" {
+		if err := f.mkdirAll(parent, perm); err != nil {
+			return err
+		}
 	}
-	key, err := f.walk(name, create)
+	return f.mkdir(name, perm)
+}
+
+// mkdir é a chamada do kernel, que não olha a barra do fim: sobre um arquivo,
+// "a/" é EEXIST. A pasta que já existe não é erro para o MkdirAll.
+func (f *FS) mkdir(name string, perm fs.FileMode) error {
+	trimmed := strings.TrimRight(name, "/")
+	key, err := f.walk(trimmed)
 	if err != nil {
 		return pathError("mkdir", name, err)
 	}
-	if _, ok := f.node(key); !ok {
-		return create(key)
-	}
-	if err := f.enter(key); err != nil {
-		return pathError("mkdir", name, err)
+	if n, ok := f.node(key); ok && !n.dir {
+		return pathError("mkdir", name, syscall.EEXIST)
+	} else if !ok {
+		f.files[key] = file{perm: perm & (fs.ModePerm | fs.ModeSticky), dir: true}
 	}
 	return nil
 }

@@ -137,6 +137,20 @@ func TestInstallWorktreeQueSumiu(t *testing.T) {
 	}
 }
 
+// A segunda worktree que sumiu não muda nada com a primeira presente: não há
+// aviso.
+func TestInstallSegundaWorktreeQueSumiu(t *testing.T) {
+	w := newWorld(t, map[string]string{mainFile: threeTOML})
+	if err := w.disk.MkdirAll("/sumiu", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	w.registerAt("fixture-a", "/repo/.git", dir, "/sumiu")
+	if err := w.disk.Remove("/sumiu"); err != nil {
+		t.Fatal(err)
+	}
+	check(t, w.install(context.Background(), newMachine(), w.disk), planned(), ok(acl), ok(zip), ok(node))
+}
+
 // A pasta que não existe mais é pulada com aviso; a que existe e não dá para
 // usar continua bloqueando.
 func TestInstallPastaQueSumiu(t *testing.T) {

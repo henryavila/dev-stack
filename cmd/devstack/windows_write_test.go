@@ -30,7 +30,11 @@ if [ -e in.line ]; then
   if [ -e recusa ]; then echo "$did" >> chamadas; exit 3; fi
   [ "$2" = "$(sha256sum < in.setup | cut -d' ' -f1)" ] || exit 9
   printf %s "$5" > sync
-  [ -z "$6" ] || printf %s "$6" | tr a-f A-F > roots
+  if [ "$3" = untrust ]; then rm -f roots ca; fi
+  if [ -n "$6" ]; then
+    printf %s "$6" | tr a-f A-F > roots
+    sha1sum < in.ca | cut -d' ' -f1 | tr a-f A-F | tr -d '\n' > ca
+  fi
   printf 'EXIT=0 %s' "$4" > setup
   printf '{\\"heartbeat\\":\\"2026-12-28T12:00:00Z\\",\\"id\\":\\"\\",\\"code\\":0,\\"error\\":\\"\\"}' > status
 elif [ -e in.request ]; then
@@ -43,8 +47,8 @@ fi
 echo "$did" >> chamadas
 say() { printf ',"%s":"' "$1"; cat "$1" 2>/dev/null; printf '"'; }
 printf '#devstack-leitura-1#{"now":"2026-12-28T12:00:00Z","sid":"S-1-5-21-1-2-3-1001"'
-for f in sync status setup roots hosts; do say "$f"; done
-printf ',"ca":""}\r\n'
+for f in sync status setup roots hosts ca; do say "$f"; done
+printf '}\r\n'
 `
 
 // windowsInstall é o devstack sobre o fakeWindows, com o Linux do testkit: nada

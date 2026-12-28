@@ -107,6 +107,7 @@ type goneCase struct {
 	name    string
 	had     []state.Project
 	present []string
+	git     string // conteúdo do .git de /a/wt; "" não o cria
 	odd     oddFS
 	add     state.Project
 	err     error
@@ -162,6 +163,8 @@ func worktreeCases() []goneCase {
 		// A que sobrou continua a primeira, a que vale no install.
 		{name: "worktree_nova_com_a_primeira_ausente", had: []state.Project{main, wt}, present: []string{"/a/wt", "/a/wt2"},
 			add: wt2, want: []state.Project{wt, wt2}},
+		{name: "religada_com_o_principal_ausente", had: []state.Project{main, wt}, present: []string{"/a/wt", "/a/new"},
+			git: "gitdir: /a/new/.git/worktrees/wt\n", add: moved, want: []state.Project{repo("/a/wt", "/a/new"), moved}},
 		{name: "worktree_nova_com_a_segunda_ausente", had: []state.Project{main, wt}, present: []string{"/a/main", "/a/wt2"},
 			add: wt2, want: []state.Project{main, wt2}},
 		{name: "repetir_nao_tira", had: []state.Project{main, wt}, present: []string{"/a/wt"},
@@ -182,6 +185,9 @@ func TestAddProjectPastaQueSumiu(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			e := newEnv()
 			e.seed(t, c.had, c.present...)
+			if c.git != "" {
+				must(t, e.disk.WriteFile("/a/wt/.git", []byte(c.git), 0o644))
+			}
 			c.odd.FS = e.disk
 			s, err := e.storeOn(c.odd).Lock(context.Background(), domain.CommandProjectAdd)
 			must(t, err)

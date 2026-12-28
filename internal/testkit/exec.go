@@ -2,6 +2,7 @@ package testkit
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -43,9 +44,15 @@ func (e *Exec) Run(ctx context.Context, c host.Call) (host.Result, error) {
 	}
 	step := e.steps[0]
 	e.steps = e.steps[1:]
-	// Em root, 125, 126 e 127 são o timeout dizendo que o comando não rodou.
-	if code := step.Result.Code; step.Err == nil && c.Root && code >= 125 && code <= 127 {
-		return step.Result, fmt.Errorf("testkit: o comando de root não rodou: código %d", code)
+	// Em root, 124 é o timeout encerrando o comando no limite, e 125, 126 e 127
+	// são ele dizendo que o comando não rodou.
+	if code := step.Result.Code; step.Err == nil && c.Root {
+		switch {
+		case code == 124:
+			return host.Result{}, host.ErrLimit
+		case code >= 125 && code <= 127:
+			return step.Result, fmt.Errorf("testkit: o comando de root não rodou: código %d", code)
+		}
 	}
 	return step.Result, step.Err
 }
@@ -61,6 +68,9 @@ func (e *Exec) refusal(ctx context.Context, c host.Call) error {
 	// O nome que o real recusa antes de procurar o programa (ADR 0026, item 3).
 	if len(c.Argv) > 0 && (strings.HasPrefix(c.Argv[0], "-") || c.Root && strings.Contains(c.Argv[0], "=")) {
 		return fmt.Errorf("testkit: programa %q: o nome seria lido como opção ou variável", c.Argv[0])
+	}
+	if c.Root && len(c.Env) > 0 {
+		return errors.New("testkit: chamada de root com Env: o sudo descartaria as variáveis")
 	}
 	if len(e.steps) == 0 || !sameCall(e.steps[0].Call, c) {
 		return fmt.Errorf("testkit: chamada fora do roteiro: %q (dir %q, root %v)",

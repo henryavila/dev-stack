@@ -23,10 +23,11 @@ import (
 	"github.com/henryavila/dev-stack/internal/host"
 )
 
-// testCert gera um certificado autoassinado novo e a chave dele, em PEM.
+// testCert gera uma CA nova e a chave dela, em PEM.
 func testCert(t *testing.T) (cert, key []byte) {
 	t.Helper()
-	cert, key, err := issue(&x509.Certificate{NotAfter: time.Now().Add(time.Hour)}, nil, nil)
+	cert, key, err := issue(&x509.Certificate{NotAfter: time.Now().Add(time.Hour),
+		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}, nil, nil)
 	must(t, err)
 	return cert, key
 }
@@ -176,15 +177,34 @@ func TestPlatformRecusa(t *testing.T) {
 		refused["somar "+id] = func(c context.Context, p *Platform) error { return p.EditHosts(c, []string{"b.test", id}, nil) }
 		refused["tirar "+id] = func(c context.Context, p *Platform) error { return p.EditHosts(c, []string{"b.test"}, []string{id}) }
 	}
+	for _, dir := range []string{"", ".", "casa", "-R"} {
+		refused["travessia "+dir] = func(c context.Context, p *Platform) error { return p.AllowTraverse(c, dir) }
+		refused["ver travessia "+dir] = func(c context.Context, p *Platform) error { _, err := p.CanTraverse(c, dir); return err }
+	}
+	allRefused(t, refused, key)
+}
+
+// TestPlatformRecusaCA prova o que nenhuma das três aceita, e o que só o
+// TrustCA recusa.
+func TestPlatformRecusaCA(t *testing.T) {
+	cert, key := testCert(t)
+	otherCert, _ := testCert(t)
+	refused := map[string]op{}
 	for name, ca := range badCAs(cert, key, otherCert) {
 		refused["confiar "+name] = func(c context.Context, p *Platform) error { return p.TrustCA(c, ca) }
 		refused["desconfiar "+name] = func(c context.Context, p *Platform) error { return p.UntrustCA(c, ca) }
 		refused["ver ca "+name] = func(c context.Context, p *Platform) error { _, err := p.CATrusted(c, ca); return err }
 	}
-	for _, dir := range []string{"", ".", "casa", "-R"} {
-		refused["travessia "+dir] = func(c context.Context, p *Platform) error { return p.AllowTraverse(c, dir) }
-		refused["ver travessia "+dir] = func(c context.Context, p *Platform) error { _, err := p.CanTraverse(c, dir); return err }
+	for name, tpl := range notCAs() {
+		leaf, _, err := issue(tpl, nil, nil)
+		must(t, err)
+		refused["confiar "+name] = func(c context.Context, p *Platform) error { return p.TrustCA(c, leaf) }
 	}
+	allRefused(t, refused, key)
+}
+
+func allRefused(t *testing.T, refused map[string]op, key []byte) {
+	t.Helper()
 	for name, call := range refused {
 		t.Run(name, func(t *testing.T) {
 			p := platformUp(t)
@@ -205,12 +225,25 @@ func TestPlatformRecusa(t *testing.T) {
 // badCAs é o que não é um certificado PEM só.
 func badCAs(cert, key, other []byte) map[string][]byte {
 	return map[string][]byte{
-		"vazia":  nil,
-		"texto":  []byte("x"),
-		"chave":  key,
-		"duas":   slices.Concat(cert, other),
-		"rótulo": bytes.ReplaceAll(cert, []byte("CERTIFICATE"), []byte("OUTRO")),
-		"lixo":   pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: []byte("x")}),
+		"vazia":          nil,
+		"texto":          []byte("x"),
+		"chave":          key,
+		"duas":           slices.Concat(cert, other),
+		"rótulo":         bytes.ReplaceAll(cert, []byte("CERTIFICATE"), []byte("OUTRO")),
+		"antes":          slices.Concat([]byte("nota\n"), cert),
+		"depois":         slices.Concat(cert, []byte("nota\n")),
+		"quebrada antes": slices.Concat([]byte("-----BEGIN PRIVATE KEY-----\n"), cert),
+		"cabeçalho":      bytes.Replace(cert, []byte("-----\n"), []byte("-----\nNota: x\n\n"), 1),
+		"lixo":           pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: []byte("x")}),
+	}
+}
+
+// notCAs são certificados que não são de uma CA que assina.
+func notCAs() map[string]*x509.Certificate {
+	return map[string]*x509.Certificate{
+		"de site":   {BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign},
+		"sem uso":   {BasicConstraintsValid: true, IsCA: true},
+		"outro uso": {BasicConstraintsValid: true, IsCA: true, KeyUsage: x509.KeyUsageCRLSign},
 	}
 }
 
