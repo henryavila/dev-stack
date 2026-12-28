@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Aponta o core.hooksPath do repositório atual para scripts/hooks, onde os
-# hooks só chamam scripts/gate.sh. Idempotente: rodar de novo não muda nada.
+# Aponta o core.hooksPath do repositório atual para scripts/hooks: o pre-commit
+# e o pre-push chamam scripts/gate.sh, e o commit-msg, scripts/check-trailer.sh.
+# Idempotente: rodar de novo não muda nada.
 set -euo pipefail
 unset CDPATH
 

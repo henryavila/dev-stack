@@ -100,8 +100,8 @@ func script(t *testing.T, name string) string {
 	return readText(t, filepath.Join(scriptDir, name))
 }
 
-// caseWindowsSite é o A1-M1: da máquina limpa ao cadeado visto do Windows, num
-// install só. Responde também: o nginx da distro é alcançável pelo encaminhamento
+// caseWindowsSite é o A1-M1: da distro sem nada do devstack ao cadeado visto do
+// Windows, com o bootstrap.sh, o devstack do PATH de um shell novo e um install só. Responde também: o nginx da distro é alcançável pelo encaminhamento
 // do WSL e com que endereço o pedido chega; o runas e o WaitForExit alcançam o
 // processo elevado; setup, sync e ca somem do registro da pessoa no fim; o
 // segundo install não pede nada.
@@ -111,6 +111,8 @@ func caseWindowsSite(t *testing.T, env suiteEnv) {
 	if before.Setup != "" || before.Task != "" || before.Folder {
 		t.Fatalf("o Windows não está limpo: %+v", before)
 	}
+	mustBePerson(t)
+	env = bootstrapNew(t, env)
 	register(t, env)
 	mustInstallAtTerminal(t, env, "máquina nova")
 	after := windowsNow(t)
@@ -132,6 +134,7 @@ func caseWindowsSite(t *testing.T, env suiteEnv) {
 	checkRedirect(t)
 	mustSettled(t, env)
 	mustNotAsk(t, "o segundo install", after, windowsNow(t))
+	mustCheck(t, env)
 	unproved(t, "o terminal do Windows Terminal", "aqui o terminal é o do script(1); com e sem ele é o que os casos provam")
 }
 

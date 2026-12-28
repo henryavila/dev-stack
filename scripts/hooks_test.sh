@@ -8,8 +8,13 @@ unset CDPATH
 # shellcheck source=/dev/null # biblioteca dos testes do gate, ao lado deste arquivo
 source "$(dirname -- "${BASH_SOURCE[0]}")/gate_testlib.sh"
 
-# Repositório com os hooks reais, um check-terms falso que passa e um gate
-# falso que grava os argumentos e as variáveis GIT_DIR e GIT_INDEX_FILE que
+# O commit-msg chama o check-trailer; o trailer tem os próprios testes.
+fake_trailer() {
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$REPO/scripts/check-trailer.sh"
+}
+
+# Repositório com os hooks reais, um check-terms e um check-trailer falsos que
+# passam e um gate falso que grava os argumentos e as variáveis GIT_DIR e GIT_INDEX_FILE que
 # recebeu.
 hooks_repo() {
   new_dir REPO
@@ -21,6 +26,7 @@ hooks_repo() {
   printf "#!/usr/bin/env bash\necho \"args=\$*;dir=\${GIT_DIR-};index=\${GIT_INDEX_FILE-}\" >> '%s/gate'\nexit \"\${GATE_EXIT:-0}\"\n" \
     "$MARKS" > "$REPO/scripts/gate.sh"
   printf '#!/usr/bin/env bash\nexit 0\n' > "$REPO/scripts/check-terms.sh"
+  fake_trailer
 }
 
 # Toda chamada do gate veio sem argumento e sem as variáveis do git.
@@ -91,6 +97,7 @@ worktree_repo() {
   new_repo
   cp -R "$SCRIPT_DIR/hooks" "$REPO/scripts/hooks"
   cp "$SCRIPT_DIR/install-hooks.sh" "$REPO/scripts/"
+  fake_trailer
   cat > "$REPO/scripts/repo_test.sh" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail

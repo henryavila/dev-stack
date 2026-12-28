@@ -176,29 +176,57 @@ signal_busy_day() {
   judge commits-num-dia "maior dia com $most commit(s), $bad dia(s) sem e2e verde" "$limit" $((bad > 0))
 }
 
-# O id do trailer Entrega do commit, só se for D<n> ou avulso.
-delivery_of() { # <sha>
+# A data de início do trailer Entrega, do único lugar que a tem.
+trailer_since() {
   local line
   while IFS= read -r line; do
-    [[ "$line" =~ ^Entrega:\ (D[0-9]+|avulso)$ ]] || continue
+    [[ "$line" =~ ^trailer_since=([0-9TZ:-]+)$ ]] || continue
     printf '%s\n' "${BASH_REMATCH[1]}"
     return 0
-  done < <(git_ro log -1 --format=%B "$1" | git_ro interpret-trailers --parse --no-divider)
+  done 2> /dev/null < "$script_dir/check-trailer.sh"
+  return 1
+}
+
+# O id do trailer Entrega da mensagem do stdin, como o check-trailer.sh o
+# aceita: um só, na forma certa; senão nada. Sem a configuração de ninguém: trailer.* mudaria o
+# que é lido.
+delivery_of() {
+  local line value="" count=0
+  while IFS= read -r line; do
+    [[ "${line,,}" == entrega:* ]] || continue
+    count=$((count + 1))
+    value=$line
+  done < <(env -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS GIT_CONFIG_NOSYSTEM=1 \
+    GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null \
+    git -C / interpret-trailers --parse --no-divider)
+  [[ "$count" -eq 1 && "$value" =~ ^Entrega:\ (D[0-9]{2}|M[0-9]-[0-9]{2}|avulso)$ ]] || return 0
+  printf '%s\n' "${BASH_REMATCH[1]}"
 }
 
 signal_cost() {
-  local limit='>= 1 entrega com mais fix que feat em 30 dias' sha subject id
-  local total=0 without=0 n=0 names=""
+  local limit='>= 1 entrega com mais fix que feat em 30 dias' sha subject id body
+  local since start total=0 without=0 n=0 names=""
   local -A fix=() feat=()
   [[ -z "$history" ]] || { unmeasured custo-por-entrega "$limit" "$history"; return; }
+  if ! since="$(trailer_since)" || ! start="$(date -u -d "$since" +%s 2> /dev/null)"; then
+    unmeasured custo-por-entrega "$limit" 'a data do trailer não foi lida'
+    return
+  fi
   while IFS=$'\t' read -r sha _ _ subject; do
+    body="$(git_ro log -1 --format=%ct%n%B "$sha")" ||
+      { unmeasured custo-por-entrega "$limit" 'o git log falhou'; return; }
+    [[ "${body%%$'\n'*}" -ge "$start" ]] || continue
     total=$((total + 1))
-    id="$(delivery_of "$sha")"
+    id="$(delivery_of <<< "${body#*$'\n'}")"
     [[ -n "$id" ]] || { without=$((without + 1)); continue; }
     [[ "$id" != avulso ]] || continue
     ! is_type fix "$subject" || fix[$id]=$((${fix[$id]:-0} + 1))
     ! is_type feat "$subject" || feat[$id]=$((${feat[$id]:-0} + 1))
   done < <(window 30)
+  if [[ "$total" -eq 0 ]]; then
+    judge custo-por-entrega "nenhum commit depois de ${since%T*}" "$limit" 0
+    return
+  fi
   if [[ $((without * 2)) -gt "$total" ]]; then
     unmeasured custo-por-entrega "$limit" "$without de $total commit(s) sem o trailer Entrega"
     return

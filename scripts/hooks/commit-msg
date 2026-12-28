@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Hook do git (core.hooksPath = scripts/hooks, por scripts/install-hooks.sh).
+# Confere o trailer Entrega da mensagem (ADR 0030, item 7); a CI confere o
+# mesmo no intervalo do PR.
+set -euo pipefail
+unset CDPATH
+
+hooks_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+exec bash "$hooks_dir/../check-trailer.sh" --message "$1"

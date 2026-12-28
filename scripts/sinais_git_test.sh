@@ -6,6 +6,9 @@ set -uo pipefail
 # shellcheck source=/dev/null # repositório de teste dos sinais
 source "$(dirname -- "${BASH_SOURCE[0]}")/sinais_testlib.sh"
 
+# Hoje dos casos do custo: depois da data de início do trailer.
+AFTER=2027-03-31
+
 repeat() { # <quantas vezes> <comando...>
   local i n=$1
   shift
@@ -202,6 +205,7 @@ delivery() { # <n> <tipo> <id>
 }
 
 case_custo() {
+  local TODAY=$AFTER
   new_repo
   delivery 30 fix D15
   delivery 5 feat D15
@@ -215,6 +219,7 @@ case_custo() {
 
 # Sem o trailer na maioria, não se mede; com metade, mede.
 case_custo_sem_trailer() {
+  local TODAY=$AFTER
   new_repo
   delivery 5 feat D15
   bare 4 'fix: sem'
@@ -226,10 +231,55 @@ case_custo_sem_trailer() {
 
 # Id fora de D<n> e avulso é commit sem entrega e não aparece na saída.
 case_custo_hostil() {
+  local TODAY=$AFTER
   new_repo
   delivery 2 fix '@alguem [x](y)'
   check custo-por-entrega 'não medido' || return 1
   [[ "$OUT" != *alguem* ]]
+}
+
+# Commit anterior à data de início não conta; sem nenhum depois dela, o valor
+# diz isso e o estado é ok.
+case_custo_antes() {
+  new_repo
+  bare 2 'fix: sem'
+  check custo-por-entrega ok 'nenhum commit depois de 2026-12-29' || return 1
+  local TODAY=2027-01-05
+  new_repo
+  dated 2026-12-28T23:59:59Z 'fix: sem'
+  dated 2026-12-28T23:59:59Z 'fix: sem'
+  dated 2026-12-29T00:00:00Z $'fix: x\n\nEntrega: M1-45'
+  check custo-por-entrega alerta 'M1-45; 0 de 1 sem trailer'
+}
+
+# Vale a data do committer, não a do autor.
+case_custo_committer() {
+  local TODAY=2027-01-05 old=2026-12-28T12:00:00Z new=2026-12-30T12:00:00Z
+  new_repo
+  GIT_AUTHOR_DATE=$new GIT_COMMITTER_DATE=$old "${GIT[@]}" -C "$REPO" commit -q --allow-empty -m 'fix: sem'
+  check custo-por-entrega ok 'nenhum commit depois' || return 1
+  GIT_AUTHOR_DATE=$old GIT_COMMITTER_DATE=$new "${GIT[@]}" -C "$REPO" commit -q --allow-empty -m 'fix: sem'
+  check custo-por-entrega 'não medido' '1 de 1'
+}
+
+# Dois trailers, como no check-trailer.sh, é commit sem entrega.
+case_custo_dois() {
+  local TODAY=$AFTER
+  new_repo
+  delivery 2 feat D15
+  bare 2 $'fix: x\n\nEntrega: D15\nEntrega: D15'
+  check custo-por-entrega ok '0 entrega(s); 1 de 2 sem trailer'
+}
+
+# A data vem do check-trailer.sh, e de nenhum outro lugar.
+case_custo_data() {
+  new_repo
+  bare 2 'fix: sem'
+  bare 2 'fix: sem'
+  sed -i 's/^trailer_since=.*/trailer_since=2026-01-01T00:00:00Z/' "$REPO/scripts/check-trailer.sh"
+  check custo-por-entrega 'não medido' 'sem o trailer' || return 1
+  rm "$REPO/scripts/check-trailer.sh"
+  check custo-por-entrega 'não medido' 'data do trailer' && expect_code 2
 }
 
 case_raso() {
@@ -258,5 +308,9 @@ run_case case_docs_ilegivel "commits só de docs: commit ilegível não é medid
 run_case case_custo "custo por entrega: fix igual a feat é ok, maior é alerta"
 run_case case_custo_sem_trailer "custo por entrega: maioria sem trailer não é medida"
 run_case case_custo_hostil "custo por entrega: id hostil não entra"
+run_case case_custo_antes "custo por entrega: só conta depois da data de início"
+run_case case_custo_data "custo por entrega: a data é a do check-trailer.sh"
+run_case case_custo_committer "custo por entrega: vale a data do committer"
+run_case case_custo_dois "custo por entrega: dois trailers é commit sem trailer"
 run_case case_raso "clone raso não é medido"
 finish

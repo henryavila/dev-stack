@@ -18,7 +18,7 @@ Duas restrições pesam no desenho:
 2. **O shell cria e destrói o ambiente.** `e2e/linux/run.sh` cuida do container e `e2e/windows/run.sh` cuida da distro WSL descartável. Os dois fazem o mesmo:
    1. constroem o `devstack` e o teste (`go test -c -tags e2e`) com o Go de `.tools`;
    2. criam o ambiente do zero;
-   3. copiam os dois binários e rodam a suíte com um usuário comum;
+   3. copiam os dois binários e, ao lado deles, o `bootstrap.sh` do repositório, e rodam a suíte com um usuário comum;
    4. destroem o ambiente, também quando algo falha.
 3. **Contrato de entrada da suíte**, por variáveis de ambiente:
 
@@ -26,9 +26,10 @@ Duas restrições pesam no desenho:
    |---|---|
    | `DEVSTACK_BINARY` | caminho absoluto do binário sob teste |
    | `DEVSTACK_SHA256` | SHA-256 esperado desse binário |
-   | `DEVSTACK_E2E_ENV` | `container`, `wsl` ou `windows` (item 9) |
-   | `DEVSTACK_E2E_DISK_FULL` | caminho absoluto de um `tmpfs` de 64 KiB; obrigatória no `container` e no `wsl`, onde o `run.sh` de cada ambiente o monta e passa |
+   | `DEVSTACK_E2E_ENV` | `container`, `container-dono` (ADR [0028](0028-plataforma-linux-e-providers-do-m1.md), item 4), `wsl` ou `windows` (item 9) |
+   | `DEVSTACK_E2E_DISK_FULL` | caminho absoluto de um `tmpfs` de 64 KiB; obrigatória no `container`, no `container-dono` e no `wsl`, onde o `run.sh` de cada ambiente o monta e passa |
    | `DEVSTACK_E2E_HALF` | `antes` ou `depois` do `wsl --shutdown`; só no `windows`, onde é obrigatória |
+   | `DEVSTACK_E2E_ROUND` | `casos` ou `bootstrap` (item 10); só no `container-dono`, onde é obrigatória |
 
    Faltou uma, ou o hash não bate: a suíte falha. Nenhum caso é pulado em silêncio. O caso que só existe num ambiente é escolhido pela lista de casos daquele ambiente, e a suíte imprime quantos casos rodou.
 4. **Códigos dos `run.sh`:** 0 passou, 1 um caso falhou, 2 o ambiente não subiu ou nada rodou.
@@ -47,7 +48,13 @@ Duas restrições pesam no desenho:
    - **Partida limpa:** antes da primeira metade, o `start.ps1` recusa um runner com CA, bloco, tarefa, chave ou pasta do devstack, e põe a política de execução em `Restricted`.
    - **O que o runner não mostra** sai no log do caso como `não verificado`, com o motivo. A saída desta parte fica só no log do job: o job `consumidor` não lê os casos do `windows`.
    - **Quando volta à mesa:** três falhas do runner em 30 dias sem causa no nosso código, ou a imagem perder o WSL 2. A saída é a VM própria, por ADR novo.
-   - O job do hello no WSL (`e2e-wsl`) roda no mesmo runner: uma distro construtora (`devstack-builder`) recebe o checkout, instala as ferramentas e chama o `e2e/windows/run.sh`, cujo código é o do job. **Implementado (M0-D07-CI); a prova é o job no PR.** `scripts/e2e-wsl-job_test.sh` lê o `e2e.yml` como texto e falha fechado: o job `e2e-wsl` roda o `run.sh`, cada comando `wsl` é seguido da conferência do código, e não há `if:`, `continue-on-error:` nem `core.autocrlf` diferente de `false`; depois do comando do `run.sh`, um passo de `actions/upload-artifact`, por SHA completo, publica a saída dele, e só então vem a parte que muda o Windows, com os comandos e a ordem fixos (M1-34). O teste também roda esse comando com um `run.sh` falso e confere o código.
+   - O job do hello no WSL (`e2e-wsl`) roda no mesmo runner: uma distro construtora (`devstack-builder`) recebe o checkout, instala as ferramentas e chama o `e2e/windows/run.sh`, cujo código é o do job. **Implementado (M0-D07-CI); a prova é o job no PR.** `scripts/e2e-wsl-job_test.sh` lê o `e2e.yml` como texto e falha fechado: o job `e2e-wsl` roda o `run.sh`, cada comando `wsl` é seguido da conferência do código, e não há `if:`, `continue-on-error:` nem `core.autocrlf` diferente de `false`; no topo do workflow só cabem `name`, `on`, `permissions` e `jobs`, e o `with` do checkout só leva `persist-credentials: false`; depois do comando do `run.sh`, um passo de `actions/upload-artifact`, por SHA completo, publica a saída dele, e só então vem a parte que muda o Windows, com os comandos e a ordem fixos (M1-34). O teste também roda esse comando com um `run.sh` falso e confere o código.
+10. **O caminho de uma pessoa nova (A1-M1, M1-47)**, do `bootstrap.sh` ao cadeado, roda nos dois ambientes: `a1_m1`, no `windows`, e `bootstrap_ate_o_cadeado`, no `container-dono`.
+    - Parte de uma distro sem nada do devstack, como usuário comum com sudo. O `bootstrap.sh` entra pela entrada padrão, com `DEVSTACK_BINARY` e `DEVSTACK_SHA256` do binário do PR. Depois dele, `project add`, `install` e `check` chamam `devstack` pelo `PATH` de um `bash -lic`, sem as variáveis da suíte e da CI. O `bootstrap_sha_trocado` exige código 1, nenhum binário novo e o instalado intacto.
+    - O que o perfil escreve ao abrir o shell vai para o stderr: no WSL, o primeiro shell do dia mostra a mensagem do Ubuntu no stdout, e ela quebraria o JSON.
+    - **No container, uma terceira rodada**, `DEVSTACK_E2E_ROUND=bootstrap`, num container novo só dela. O `bootstrap.sh` instala o `gh`, que falta na imagem, e com isso enche as listas do apt; o `site_com_cadeado` parte delas vazias, e os dois não cabem na mesma máquina.
+    - **Prazos:** o da rodada do bootstrap (20 min) é maior que a soma dos casos dela (14 e 5), e cada caso cabe o que espera (`TestRoundLimits`). A dos casos do `dono` tem 20 min, e a do `devstack`, 12. O job `e2e-linux` tem 65: os 52 das três e 13 de preparo e folga.
+    - **Prova:** `scripts/e2e-bootstrap_test.sh` vai do `run.sh --windows` ao shell novo com o `prepare.sh` e o `bootstrap.sh` de verdade, num namespace sem o Windows e com um devstack de mentira (`TestNewcomer`, `TestNewcomerTerminal`, `TestNewcomerSHA`); `scripts/e2e-linux_test.sh` confere as três rodadas, a rede antes de cada uma do `dono` e o modo do que foi copiado. O cadeado só o e2e prova: o do container, no job `e2e-linux`, e o do Windows, no `e2e-wsl`, que ainda não rodou com este caso.
 
 **Implementado (M0-D07-LINUX):** os itens 1 a 4 e 8 no container Linux: o contrato de entrada e os casos do container estão em `e2e/suite/harness_test.go`, `e2e/suite/container_test.go` e `e2e/suite/bwrap_test.go` (tag `e2e`), criados e rodados por `e2e/linux/run.sh` com a imagem de `e2e/linux/Containerfile` (Podman sem root, `--cgroupns=private`) e pelo job `e2e-linux` em `.github/workflows/e2e.yml`; o caso de disco cheio usa `DEVSTACK_E2E_DISK_FULL`. O item 6 e a exceção do `depguard` no item 7 estão no M0-D07-GATE.
 

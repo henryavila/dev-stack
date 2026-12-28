@@ -72,6 +72,7 @@ O motor antigo cresceu como arquivos-deus (AP-3: `site/sync.sh` com 1.600 linhas
   | `platform/*` | 2.000 no total | `linux` 1.000, `wsl` 900, `macos` 100 |
   | `app` | 1.300 | casos de uso finos |
   | `ui/*` | 600 | só a CLI até o M4 |
+- **Números que valem:** os de `scripts/limits/ceilings.tsv`. A tabela acima é a de 2026-12-15. O [ADR 0040](0040-tetos-por-pacote-medidos.md) e o [ADR 0041](0041-tetos-redistribuidos.md) trocam os de `domain` (900), `config` (1.800), `resolve` (400), `plan` (300), `provider/*` (4.000 no total, ≤ 700 cada), `platform/*` (2.980) e `ui/*` (400). O teto total continua 15.000.
 - **Cabeçalho de gerado forjado** (decidido pelo operador em 2026-12-15, D05-33): limite aceito até existir código gerado, na posição do [ADR 0015](0015-limites-e-cobertura.md). Um `.go` escrito à mão com o cabeçalho de gerado foge do núcleo e dos limites; a recusa fica com o verificador de governança, que recusa linha nova com esse cabeçalho sem ADR no mesmo PR ([ADR 0017](0017-governanca-protegida.md)). A conferência de que todo gerado é reproduzido pelo gerador volta à decisão quando o primeiro gerador entrar. Só texto.
 
 **Regras de código sem ADR próprio:**

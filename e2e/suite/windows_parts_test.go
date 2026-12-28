@@ -30,10 +30,19 @@ func installAtTerminal(t *testing.T, env suiteEnv, when string) report {
 	dir := t.TempDir()
 	out, errb := filepath.Join(dir, "out"), filepath.Join(dir, "err")
 	begin := time.Now()
-	code, talk, _ := runCmdTimeout(t, installWait, "env", "E2E_BIN="+env.binary, "E2E_OUT="+out, "E2E_ERR="+errb,
-		"script", "-qec", `"$E2E_BIN" install --json > "$E2E_OUT" 2> "$E2E_ERR"`, "/dev/null")
+	line := quote(env.command("install", "--json")) + " > " + quote([]string{out}) + " 2> " + quote([]string{errb})
+	code, talk, _ := runCmdTimeout(t, installWait, "script", "-qec", line, "/dev/null")
 	t.Logf("install com terminal (%s): código %d em %s; no terminal: %q", when, code, time.Since(begin).Round(time.Millisecond), talk)
 	return readReport(t, "install com terminal", code, readText(t, out), readText(t, errb))
+}
+
+// quote escreve as palavras para um sh, cada uma entre aspas simples.
+func quote(words []string) string {
+	quoted := make([]string, len(words))
+	for i, word := range words {
+		quoted[i] = "'" + strings.ReplaceAll(word, "'", `'\''`) + "'"
+	}
+	return strings.Join(quoted, " ")
 }
 
 func mustInstallAtTerminal(t *testing.T, env suiteEnv, when string) report {
@@ -50,7 +59,7 @@ func mustInstallAtTerminal(t *testing.T, env suiteEnv, when string) report {
 func installAlone(t *testing.T, env suiteEnv, when string) report {
 	t.Helper()
 	begin := time.Now()
-	code, out, errb := runCmdTimeout(t, installWait, "setsid", "-w", env.binary, "install", "--json")
+	code, out, errb := runCmdTimeout(t, installWait, "setsid", append([]string{"-w"}, env.command("install", "--json")...)...)
 	t.Logf("install sem terminal (%s): código %d em %s", when, code, time.Since(begin).Round(time.Millisecond))
 	return readReport(t, "install sem terminal", code, out, errb)
 }

@@ -164,7 +164,7 @@ prepare_owner() {
   printf 'dono ALL=(ALL:ALL) NOPASSWD: ALL\n' > /etc/sudoers.d/dono
   chmod 0440 /etc/sudoers.d/dono
   install -d -m 0755 /opt/e2e
-  install -m 0755 "$share/devstack" "$share/suite.test" /opt/e2e/
+  install -m 0755 "$share/devstack" "$share/suite.test" "$share/bootstrap.sh" /opt/e2e/
   cp -R "$share/scripts" /opt/e2e/scripts
   cp -R "$share/fixture" /home/dono/fixture
   chown -R dono:dono /home/dono/fixture

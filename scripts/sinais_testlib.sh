@@ -148,10 +148,10 @@ new_repo() {
   REPO="$WORK/repo" GH="$WORK/gh" CI_MODE=true
   "${GIT[@]}" init -q "$REPO"
   mkdir -p "$REPO/scripts"
-  cp -R "$SCRIPT_DIR"/{sinais.sh,sinais,check-governance.sh,governance,shell,limits,check-shell-lints.sh,shell-lints} \
+  cp -R "$SCRIPT_DIR"/{sinais.sh,sinais,check-governance.sh,governance,shell,limits,check-shell-lints.sh,shell-lints,check-trailer.sh} \
     "$REPO/scripts/"
   printf '/scripts/%s\n' sinais.sh sinais/ check-governance.sh governance/ shell/ \
-    check-shell-lints.sh shell-lints/ limits/ >> "$REPO/.git/info/exclude"
+    check-shell-lints.sh shell-lints/ limits/ check-trailer.sh >> "$REPO/.git/info/exclude"
   fake_gh
   commit 60 'chore: base' scripts/base_test.sh
   green "$(head_sha)" 0
