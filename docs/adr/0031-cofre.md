@@ -32,8 +32,10 @@ O escopo diz o que o cofre faz. Faltavam o formato em disco, onde a identidade f
 - Nos dois TOML, cada linha tem até 4 KiB e cada tabela até 20 linhas com conteúdo: o tempo do leitor cresce ao quadrado do número de chaves.
 - `schema` maior que o conhecido é erro que manda atualizar o devstack.
 - `rotation.toml` mostra nome de chave, nunca valor. O repositório do cofre é privado.
-- **Clone** em `Ports.Data/vault/<sha256 da url, 12 hex>`. `repo` é `dono/nome` (vira `https://github.com/dono/nome.git`), uma URL `https://` ou `file://`. Qualquer outra forma é erro. O devstack usa o `git` da máquina e as credenciais dela.
+- **Clone** em `Ports.Data/vault/<sha256 da url, 12 hex>`. `repo` é `dono/nome` (vira `https://github.com/dono/nome.git`), uma URL `https://` ou `file://`. Qualquer outra forma é erro. O devstack usa o `git` da máquina e as credenciais dela. No GitHub, a pasta do clone não diferencia a caixa da URL. O clone nasce em `<pasta>.novo` e só no fim ganha o nome.
 - Leitura faz `git pull --ff-only`, com limite de 60 s. Sem rede, usa o clone que há e avisa no item. Clone com commit local não enviado e remoto diferente é erro com a instrução; o devstack não faz merge.
+- **Erro do `Refresh`**, que o `app` separa sem nome novo: `fs.ErrNotExist` é que não há clone nenhum; `domain.ErrNeedsUser`, que o clone e o remoto divergiram; qualquer outro, que a atualização falhou e vale o clone que já existe (`TestCofreRefresh`, `TestCofreDivergencia`). O git não procura repositório acima da pasta do cofre (`TestCofrePastaQueNaoEClone`), e a saída dele não vai para o erro.
+- **O que o item guarda:** o `json` guarda só o valor da `key`, e não o documento, que pode ter segredo de outro. O `mode` do cofre não é usado ao gravar: o destino é sempre 0600.
 
 ### 3. `devstack.toml`
 
@@ -88,18 +90,24 @@ O provider guarda o que aplicou em `Ports.Data/vault/applied.json` (0600, dono �
 | diferente do aplicado | atributos do pedido e `note` | nada, com aviso |
 | existe e nunca foi aplicado | decifra e compara: igual, atributos; diferente, atributos e `note` | nada |
 
+- **Destino que já era igual ao cofre e nunca foi aplicado** fica fora do `applied.json`: nada o grava. Quando o cofre mudar, ele sai como diferente, com a `note`, e quem decide é a pessoa.
+- **Chave que a pessoa já tinha** no `.env`, e que o cofre passa a ter com outro valor, fica como ela a pôs. O destino sai com a `note`, e conta como editado até os dois valores serem iguais (`TestTabela`).
+- **`glob`:** a linha vale por arquivo. O editado fica, os outros são gravados, e o arquivo que saiu do cofre passa a ser da pessoa (`TestGlob`).
+- **Outros avisos na `note`:** chave do cofre que muda o shell ou o Node (`PATH`, `BASH_ENV`, `NODE_OPTIONS` e afins), valor que o dotenv do Node pode ler com barras a mais, cofre que voltou a uma versão já trocada nesta máquina, destino que o git não ignora e projeto fora do git (`TestAvisos`, `TestVersaoAntiga`).
+
 - **`domain.SpecNote = "note"`:** texto do provider. Chave que só o observado tem já é ignorada pelo `plan`; com ela, o `app` emite o item como `warn` em vez de `ok`. **Destino editado à mão nunca é sobrescrito pelo `install`**, e um `.env` editado não para a instalação dos outros recursos.
 - **Sem identidade na máquina:** destino já aplicado é observado sem ela; destino ausente é `Exists = false`, também sem ela; destino que existe e nunca foi aplicado devolve os atributos e `note` = "não comparado: falta a identidade". Só o `Apply` precisa abrir o cofre: sem identidade ele devolve `domain.ErrNeedsUser`, o item sai `action` com a dica `devstack identity import`, e o laço para ali, como no `ErrNoRoot`. O `Observe` nunca devolve `ErrNeedsUser`: erro de observação na hora de mostrar o plano impede o `install` inteiro (ADR 0026).
 - **Quem atualiza o clone:** o `Observe` só lê e não pode. O `install` chama `Vault.Refresh` uma vez, depois de ler os projetos e antes de observar; falha de rede com clone existente vira um item `warn` `vault/<repo>`, e sem clone nenhum vira `fail` e nada é aplicado. O `check` não atualiza: sem clone, vale a `note` "cofre não clonado".
 
 ### 6. Gravar um destino
 
-1. Caminho resolvido sem seguir link: qualquer componente dentro do projeto que seja link para fora é erro.
+1. Caminho resolvido sem seguir link: qualquer componente que seja link, da pasta do projeto (ou da pessoal, em `~/`) até o destino, é erro, e também o nome que o disco já tem em outra caixa. O HOME que é link, ou passa por um, vale: é o que a pessoa configurou (`TestCofreHomePorLink`). Em `~/`, é recusado o destino com uma `.devstack` numa das pastas acima dele, porque está dentro de um projeto, e o que passa por uma pasta `devstack`, onde ficam o estado e os dados (`TestHostil`).
 2. Dentro do projeto, `git check-ignore -q` tem de sair 0. Fora do git, o item leva `note`.
 3. Temporário na mesma pasta, 0600, e renomeação. Pasta nova é 0700.
 4. **`env-file`:** destino ausente recebe os bytes do cofre depois do `Inert`, que são os exatos quando nada neles é ativo. Destino existente: troca o valor das chaves do cofre na linha em que estão, acrescenta as que faltam no fim e não toca nas de `except` nem nas que o cofre não tem. O valor vai como está escrito no cofre: `"${APP_NAME}"`, que a aplicação expande, não vira texto fixo. Valor simples que já é igual não muda a linha. Chave nova entra com o `export` que tem no cofre e termina a linha, com a quebra que o arquivo usa.
 5. **`json`:** lê o objeto, troca só `key` e reindenta o documento com dois espaços; a ordem, os números e os escapes ficam, e o mesmo valor não muda nenhum byte. Destino que não é objeto JSON, ou com chave repetida em qualquer nível, é erro.
-6. Atualiza o `applied.json` só depois da renomeação.
+6. Antes da renomeação, o `applied.json` recebe a intenção (`next`: o cofre e as impressões do que vai ser gravado), ao lado do que estava aplicado; depois dela, a intenção vira o aplicado. Quem morre entre os dois deixa um destino que é uma das duas versões registradas: não passa por edição da pessoa, e o `install` seguinte termina (`TestQueda`).
+7. Logo antes de gravar, o caminho e o conteúdo são conferidos de novo, e o que mudou não é trocado (`TestCorrida`). **Limite aceito:** a edição que a pessoa salvar entre essa conferência e a renomeação, enquanto o temporário é gravado e sincronizado, se perde.
 
 **Leitor de `.env`:** `CHAVE=valor`, `export` opcional, aspas simples e duplas, comentário e linha em branco preservados. Valor de várias linhas só entre aspas duplas. Linha que não se encaixa é erro com o número dela e **sem** o texto. Chave repetida é erro. O arquivo tem até 256 KiB, ao ler e ao gravar.
 
