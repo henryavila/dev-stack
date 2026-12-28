@@ -337,6 +337,32 @@ func TestProjectAddGitQuebradoNaoRegistra(t *testing.T) {
 	}
 }
 
+// O git para na fronteira do disco: o .git do outro lado não é deste projeto.
+func TestProjectAddPontoDeMontagem(t *testing.T) {
+	const at = "/repo/disco/p"
+	refused := wanted{"project/fixture-a", domain.ItemUnverified, []string{"há um .git em"}}
+	cases := []struct {
+		name, gitDir, mount string
+		want                wanted
+	}{
+		{"alem_da_fronteira", "/repo/.git", "/repo", wanted{"project/fixture-a", domain.ItemOK, nil}},
+		{"na_raiz_do_disco", "/repo/disco/.git", "/repo", refused},
+		{"fronteira_que_nao_esta_acima", "/repo/.git", "/outra", refused},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			w := newWorld(t, nil)
+			w.put(at, map[string]string{mainFile: valid})
+			if err := w.disk.MkdirAll(c.gitDir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			step := git(at, 128, "", "fatal: not a git repository (or any parent up to mount point "+c.mount+")\n"+
+				"Stopping at filesystem boundary (GIT_DISCOVERY_ACROSS_FILESYSTEM not set).\n")
+			check(t, add(w.deps(step), at), c.want)
+		})
+	}
+}
+
 // stuckLock toma a trava e falha ao soltar.
 type stuckLock struct{}
 

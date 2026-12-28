@@ -94,6 +94,11 @@ func resolveDir(typed string) (string, error) {
 		// Sem Join, que limpa: um ".." depois de um atalho é do destino dele.
 		dir = wd + string(filepath.Separator) + dir
 	}
+	// O EvalSymlinks resolve o ".." sozinho e atravessaria uma pasta sem
+	// permissão; o Stat pergunta ao sistema o caminho como foi digitado.
+	if _, err := os.Stat(dir); err != nil {
+		return typed, nil
+	}
 	if physical, err := filepath.EvalSymlinks(dir); err == nil {
 		return physical, nil
 	}

@@ -46,6 +46,25 @@ func TestBinarioCaminhoQueNaoExiste(t *testing.T) {
 	noState(t, s)
 }
 
+// O sistema não atravessa uma pasta sem permissão; o texto "np/../p" sim.
+func TestBinarioPontoPontoSemPermissao(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Fatal("a permissão da pasta não vale para o root: rode o teste sem privilégio de root")
+	}
+	s := newSandbox(t)
+	s.project(t, "p", goodTOML)
+	np := filepath.Join(s.root, "np")
+	if err := os.Mkdir(np, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(np, 0o755) })
+	code, out, _ := s.run(t, "", "project", "add", "--json", "np/../p")
+	if env := envelope(t, out); code != 2 || !strings.Contains(env.Items[0].Detail, "permission denied") {
+		t.Errorf("%d %s, quer 2", code, out)
+	}
+	noState(t, s)
+}
+
 // O ".." depois de um atalho é do destino dele.
 func TestBinarioAtalhoEPontoPonto(t *testing.T) {
 	s := linked(t)
@@ -251,5 +270,65 @@ func TestInterrompido(t *testing.T) {
 	if env := envelope(t, out.String()); code != domain.ExitIncomplete || len(env.Items) != 2 ||
 		env.Items[1].State != domain.ItemUnverified {
 		t.Errorf("%d %s", code, &out)
+	}
+	// O comando que já disse "não verificado" não ganha um segundo item.
+	out.Reset()
+	c.run = func(_ context.Context, _ invocation, emit func(domain.Event)) {
+		emit(domain.Event{Kind: domain.EventItem, Item: domain.Item{ID: "x", State: domain.ItemUnverified}})
+	}
+	code = execute(ctx, c, invocation{asJSON: true}, &out, &errb)
+	if env := envelope(t, out.String()); code != domain.ExitIncomplete || len(env.Items) != 1 {
+		t.Errorf("%d %s, quer só o item do comando", code, &out)
+	}
+}
+
+// signalOnWrite recebe um sinal enquanto a saída é escrita.
+type signalOnWrite struct{ cancel context.CancelFunc }
+
+func (s signalOnWrite) Write(p []byte) (int, error) {
+	s.cancel()
+	return len(p), nil
+}
+
+// Com --json, quem escreve é o Close: um sinal nessa hora também sai 2.
+func TestInterrompidoNaEscrita(t *testing.T) {
+	for _, asJSON := range []bool{true, false} {
+		ctx, cancel := context.WithCancel(context.Background())
+		var errb bytes.Buffer
+		c, _, _ := lookup([]string{"version"})
+		code := execute(ctx, c, invocation{asJSON: asJSON}, signalOnWrite{cancel}, &errb)
+		if code != domain.ExitIncomplete || asJSON && !strings.Contains(errb.String(), "interrompido") {
+			t.Errorf("json %v: %d %q, quer 2", asJSON, code, &errb)
+		}
+	}
+}
+
+// Com "comando &" num script, o shell manda ignorar o SIGINT; ele continua
+// ignorado.
+func TestBinarioSIGINTIgnorado(t *testing.T) {
+	s := newSandbox(t)
+	pidFile := sleepingGit(t, &s, "")
+	s.project(t, "p", goodTOML)
+	cmd := exec.Command("sh", "-c", `trap '' INT; exec "$0" project add p`, binary(nil).bin)
+	cmd.Env, cmd.Dir = s.env, s.root
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill() })
+	git := readPID(t, pidFile)
+	if err := cmd.Process.Signal(os.Interrupt); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(300 * time.Millisecond)
+	if !alive(git) {
+		t.Error("o SIGINT ignorado encerrou o git")
+	}
+	// O SIGTERM continua valendo.
+	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	wait(t, cmd)
+	if code := cmd.ProcessState.ExitCode(); code != 2 {
+		t.Errorf("%v, quer 2", cmd.ProcessState)
 	}
 }

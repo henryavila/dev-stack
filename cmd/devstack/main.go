@@ -51,10 +51,20 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) (c
 	// O git roda noutro grupo: o Ctrl-C do terminal não chega a ele. O primeiro
 	// sinal cancela o contexto, e o Exec o encerra; o AfterFunc devolve o
 	// comportamento padrão, e o segundo sinal encerra o devstack na hora.
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(context.Background(), interrupts()...)
 	defer stop()
 	context.AfterFunc(ctx, stop)
 	return execute(ctx, c, inv, stdout, stderr)
+}
+
+// interrupts são os sinais que cancelam o comando. O SIGINT que o pai mandou
+// ignorar ("comando &" num script) fica de fora: o Notify o religaria.
+func interrupts() []os.Signal {
+	out := []os.Signal{syscall.SIGTERM}
+	if !signal.Ignored(os.Interrupt) {
+		out = append(out, os.Interrupt)
+	}
+	return out
 }
 
 // execute roda o comando e fecha a saída.
@@ -82,6 +92,11 @@ func execute(ctx context.Context, c command, inv invocation, stdout, stderr io.W
 	code, err := out.Close()
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "devstack: %v\n", err)
+		return domain.ExitIncomplete
+	}
+	// Com --json, quem escreve é o Close, e o sinal pode chegar durante ele.
+	if ctx.Err() != nil && code == domain.ExitOK {
+		_, _ = fmt.Fprintln(stderr, "devstack: interrompido por um sinal")
 		return domain.ExitIncomplete
 	}
 	return code

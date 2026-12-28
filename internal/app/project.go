@@ -126,9 +126,11 @@ func commonDir(ctx context.Context, d ReadDeps, dir string) (string, error) {
 }
 
 // outsideGit confirma o "não é repositório": com um .git à vista, na pasta ou
-// acima, o repositório está ilegível ou quebrado.
+// acima, o repositório está ilegível ou quebrado. A busca para onde o git
+// parou: o que há além do ponto de montagem não é deste projeto.
 func outsideGit(fsys host.ReadFS, dir, message string) error {
-	for at := dir; ; at = filepath.Dir(at) {
+	beyond := gitBoundary(message)
+	for at := dir; at != beyond; at = filepath.Dir(at) {
 		_, err := fsys.Stat(filepath.Join(at, ".git"))
 		switch {
 		case err == nil:
@@ -140,4 +142,16 @@ func outsideGit(fsys host.ReadFS, dir, message string) error {
 			return nil
 		}
 	}
+	return nil
+}
+
+// gitBoundary devolve a primeira pasta que o git não olhou, a que fica acima
+// do ponto de montagem; "" quando ele não diz que parou num.
+func gitBoundary(message string) string {
+	_, rest, _ := strings.Cut(message, "(or any parent up to mount point ")
+	boundary, _, found := strings.Cut(rest, ")\nStopping at filesystem boundary")
+	if !found {
+		return ""
+	}
+	return boundary
 }
