@@ -19,6 +19,7 @@ type platformState struct {
 	ca       []byte // nil: nenhuma
 	hosts    map[string]bool
 	open     map[string]bool // pasta que o servidor web atravessa
+	stale    bool            // as listas de pacotes estão vazias
 }
 
 func newPlatformState() platformState {
@@ -38,6 +39,7 @@ func (s platformState) clone() platformState {
 	out := platformState{
 		packages: maps.Clone(s.packages), running: maps.Clone(s.running), sites: map[string]host.SiteFiles{},
 		ca: bytes.Clone(s.ca), hosts: maps.Clone(s.hosts), open: maps.Clone(s.open),
+		stale: s.stale,
 	}
 	for id, f := range s.sites {
 		out.sites[id] = cloneFiles(f)

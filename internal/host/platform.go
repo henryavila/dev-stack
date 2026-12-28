@@ -28,6 +28,9 @@ type ReadPlatform interface {
 // Platform observa e aplica. Só o Apply a recebe.
 type Platform interface {
 	ReadPlatform
+	// RefreshPackages atualiza as listas de pacotes, no máximo uma vez por
+	// execução: a mesma vez do InstallPackage. Sem elas, a Candidate vem vazia.
+	RefreshPackages(ctx context.Context) error
 	InstallPackage(ctx context.Context, name string) error
 	// InstallService instala, habilita e sobe.
 	InstallService(ctx context.Context, id string) error

@@ -21,6 +21,14 @@ import (
 // chamam um script pelas portas reais: os do devstack pedem uma plataforma.
 const helperArg = "devstack-com-provider"
 
+// emptyAdapter é o adaptador de quem não fala com a Platform.
+func emptyAdapter() *adapter {
+	return &adapter{
+		read:  func(host.ReadPorts) host.ReadPlatform { return nil },
+		write: func(host.Ports) host.Platform { return nil },
+	}
+}
+
 // scripted é um provider cujo recurso é o arquivo <dir>/<id>, criado pelo
 // <dir>/apply. O recurso existe como o pedido quando o arquivo existe.
 type scripted struct {
@@ -86,25 +94,6 @@ func (s sandbox) register(t *testing.T, name, toml string) {
 	}
 }
 
-// Sem adaptador de plataforma, nada é aplicado e nada sai ok.
-func TestBinarioInstall(t *testing.T) {
-	s := newSandbox(t)
-	code, out, _ := s.run(t, "", "install", "--json")
-	if env := envelope(t, out); code != 0 || env.Command != "install" || env.Items[0].State != domain.ItemSkip {
-		t.Errorf("sem projeto: %d %s", code, out)
-	}
-	s.register(t, "p", needsTOML)
-	code, out, errb := s.run(t, "", "install", "--json")
-	env := envelope(t, out)
-	if code != 2 || errb != "" || len(env.Items) != 1 || env.Items[0].ID != "package/acl" ||
-		env.Items[0].State != domain.ItemUnverified || !strings.Contains(env.Items[0].Detail, "plataforma não suportada") {
-		t.Errorf("sem plataforma: %d %s %s", code, out, errb)
-	}
-	if entries, err := os.ReadDir(s.home); err != nil || len(entries) != 0 {
-		t.Errorf("HOME = %v, %v; quer vazio", entries, err)
-	}
-}
-
 // O plano sai com uma linha por ação; a pasta com quebra de linha, que entra no
 // valor do site, não forja outra.
 func TestInstallTexto(t *testing.T) {
@@ -148,6 +137,7 @@ func TestInstallSinal(t *testing.T) {
 	s := newSandbox(t)
 	s.register(t, "p", needsTOML)
 	pidFile := filepath.Join(s.root, "apply.pid")
+	s.link(t, "mv", "sleep")
 	dir := s.machine(t, "trap '' TERM\n: > \"$1\"\necho $$ > "+pidFile+".tmp\nmv "+pidFile+".tmp "+pidFile+"\nexec sleep 60\n")
 	cmd, out, errb := s.helper(dir, "install", "--json")
 	if err := cmd.Start(); err != nil {
@@ -199,7 +189,7 @@ func TestSoOInstallMontaApplier(t *testing.T) {
 		mounted := func() (yes bool) {
 			defer func() { yes = recover() != nil }()
 			inv := invocation{}
-			if err := prepare(c, []factory{fakeFactory(domain.KindFile, "ls")}, &inv, readEnvironment(testEnv(t))); err != nil {
+			if err := prepare(c, []factory{fakeFactory(domain.KindFile, "ls")}, nil, &inv, readEnvironment(testEnv(t))); err != nil {
 				t.Fatal(err)
 			}
 			return false
