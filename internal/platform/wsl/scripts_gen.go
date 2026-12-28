@@ -582,7 +582,7 @@ const writeScript = "" +
 	"#   line              argumentos do PowerShell elevado; sem ele, nada eleva\n" +
 	"#   request, want     o pedido de nomes, e como o status mostra o id dele\n" +
 	"# Sai 3 se o pedido de administrador foi recusado, 4 se nao acabou em 5 min e\n" +
-	"# 5 em outro erro.\n" +
+	"# 5 em outro erro, com o numero dele na saida: o codigo de saida so tem 8 bits.\n" +
 	"$ErrorActionPreference = 'Stop'\n" +
 	"Set-StrictMode -Version 3.0\n" +
 	"$ascii = [Text.Encoding]::ASCII\n" +
@@ -626,8 +626,10 @@ const writeScript = "" +
 	"\n" +
 	"$binary = [Microsoft.Win32.RegistryValueKind]::Binary\n" +
 	"$code = 0\n" +
-	"$key = [Microsoft.Win32.Registry]::Users.CreateSubKey($ascii.GetString($data['sid']) + '\\Software\\devstack')\n" +
+	"[int]$number = 0\n" +
+	"$key = $null\n" +
 	"try {\n" +
+	"    $key = [Microsoft.Win32.Registry]::Users.CreateSubKey($ascii.GetString($data['sid']) + '\\Software\\devstack')\n" +
 	"    foreach ($name in 'setup', 'sync', 'ca', 'request') {\n" +
 	"        if ($data.ContainsKey($name)) { $key.SetValue($name, [byte[]]$data[$name], $binary) }\n" +
 	"    }\n" +
@@ -640,9 +642,16 @@ const writeScript = "" +
 	"} catch {\n" +
 	"    $code = 5\n" +
 	"    $why = $_.Exception.GetBaseException()\n" +
-	"    if ($why -is [ComponentModel.Win32Exception] -and $why.NativeErrorCode -eq 1223) { $code = 3 }\n" +
+	"    $number = $why.HResult\n" +
+	"    if ($why -is [ComponentModel.Win32Exception]) { $number = $why.NativeErrorCode }\n" +
+	"    if ($number -eq 1223) { $code = 3 }\n" +
 	"} finally {\n" +
-	"    foreach ($name in 'setup', 'sync', 'ca') { $key.DeleteValue($name, $false) }\n" +
-	"    $key.Close()\n" +
+	"    if ($null -ne $key) {\n" +
+	"        foreach ($name in 'setup', 'sync', 'ca') { $key.DeleteValue($name, $false) }\n" +
+	"        $key.Close()\n" +
+	"    }\n" +
 	"}\n" +
-	"if ($code -ne 0) { exit $code }\n"
+	"if ($code -ne 0) {\n" +
+	"    $number\n" +
+	"    exit $code\n" +
+	"}\n"

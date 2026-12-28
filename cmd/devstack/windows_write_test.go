@@ -35,6 +35,7 @@ if [ -e in.line ]; then
   printf '{\\"heartbeat\\":\\"2026-12-28T12:00:00Z\\",\\"id\\":\\"\\",\\"code\\":0,\\"error\\":\\"\\"}' > status
 elif [ -e in.request ]; then
   did=pede
+  sed 1d in.request | grep -qvE '^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*\.test$' && exit 8
   id=$(sed -n '1s/devstack-1 //p' in.request)
   { printf '# devstack:begin\r\n'; sed '1d; s/^/127.0.0.1 /' in.request; printf '# devstack:end\r\n'; } | base64 -w0 > hosts
   printf '{\\"heartbeat\\":\\"2026-12-28T12:00:00Z\\",\\"id\\":\\"%s\\",\\"code\\":0,\\"error\\":\\"\\"}' "$id" > status
@@ -58,6 +59,9 @@ func newWindowsInstall(t *testing.T) windowsInstall {
 	t.Helper()
 	w := windowsInstall{newSandbox(t), newWindowsHost(t, fakeWindows), testkit.NewPlatform(domain.PlatformLinux)}
 	w.terminal(t, "34816")
+	if err := w.win.disk.WriteFile("/etc/hosts", []byte("127.0.0.1 localhost\n127.0.0.1 maquina\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	return w
 }
 
@@ -177,4 +181,48 @@ func TestInstallSemAceite(t *testing.T) {
 	see("sem terminal", domain.ItemAction, "a partir de um terminal", "le", "le")
 	w.terminal(t, "34816")
 	see("aceito", domain.ItemOK, "aplicado", "le", "le", "administrador-install", "le", "le", "pede", "le")
+}
+
+// A espera pela pessoa vem depois de o Linux mudar: o que o devstack criou nele é
+// "criado", ainda que outro comando complete.
+func TestOrigemDoQueEsperou(t *testing.T) {
+	origins := func(w windowsInstall) string {
+		t.Helper()
+		text, err := os.ReadFile(filepath.Join(w.state, "devstack", "origins.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Join(strings.Fields(string(text)), "")
+	}
+	see := func(w windowsInstall, id, origin string) {
+		t.Helper()
+		kind, name, _ := strings.Cut(id, "/")
+		if row := `"kind":"` + kind + `","id":"` + name + `","origin":"` + origin + `"`; !strings.Contains(origins(w), row) {
+			t.Errorf("quer %s em %s", row, origins(w))
+		}
+	}
+	waits := func(w windowsInstall, id string) {
+		t.Helper()
+		w.terminal(t, "0")
+		_, items, _ := w.install(t)
+		if it := items[id]; it.State != domain.ItemAction || it.Hint != "faça o que falta e rode devstack install de novo" ||
+			!strings.Contains(it.Detail, "rodar a partir de um terminal e aceitar o pedido de administrador do Windows") {
+			t.Errorf("sem terminal: %+v", it)
+		}
+		see(w, id, "created")
+		w.terminal(t, "34816")
+		if code, items, _ := w.install(t); code != domain.ExitOK {
+			t.Errorf("com terminal: código %d, %v", code, items)
+		}
+		see(w, id, "created")
+	}
+	w := newWindowsInstall(t)
+	w.site(t, "app", "a.test")
+	waits(w, "ca/local")
+	// A tarefa sumiu do Windows, e a CA ficou: quem espera é o site novo.
+	w.site(t, "outro", "c.test")
+	if err := os.Remove(filepath.Join(w.win.root, "status")); err != nil {
+		t.Fatal(err)
+	}
+	waits(w, "site/c.test")
 }

@@ -3,11 +3,26 @@ package wsl
 import (
 	"context"
 	"errors"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/henryavila/dev-stack/internal/domain"
 	"github.com/henryavila/dev-stack/internal/host"
 )
+
+// waits diz se o erro é o de quem espera a pessoa. Ele nunca é ErrNoRoot, que para
+// o state é "nada rodou": o Linux já mudou.
+func waits(err error) bool {
+	return errors.Is(err, domain.ErrNeedsUser) && !errors.Is(err, host.ErrNoRoot)
+}
+
+// isAction é o contrário para as falhas: nenhum dos dois erros que viram action.
+func isAction(err error) bool {
+	return errors.Is(err, domain.ErrNeedsUser) || errors.Is(err, host.ErrNoRoot)
+}
 
 // Quando a pessoa não aceita, não é falha: o erro diz o que falta, o Linux fica,
 // o registro dela sai limpo, o mesmo comando não insiste e o seguinte completa.
@@ -35,7 +50,7 @@ func TestSemAceite(t *testing.T) {
 			c.change(m)
 			p := m.process()
 			err := p.TrustCA(ctx, ca)
-			if !errors.Is(err, host.ErrNoRoot) || !strings.Contains(err.Error(), c.want) ||
+			if !waits(err) || !strings.Contains(err.Error(), c.want) ||
 				!strings.Contains(err.Error(), "falta confiar na CA") || !strings.Contains(err.Error(), "rode devstack install de novo") {
 				t.Errorf("%v", err)
 			}
@@ -43,7 +58,7 @@ func TestSemAceite(t *testing.T) {
 			if yes, err := m.linux.CATrusted(ctx, ca); err != nil || !yes || len(m.roots) != 0 {
 				t.Errorf("linux %v %v, windows %q", yes, err, m.roots)
 			}
-			if err := p.EditHosts(ctx, []string{"a.test"}, nil); !errors.Is(err, host.ErrNoRoot) {
+			if err := p.EditHosts(ctx, []string{"a.test"}, nil); !waits(err) {
 				t.Errorf("nomes no mesmo comando: %v", err)
 			}
 			m.want(name+", insistiu", "lê")
@@ -77,7 +92,7 @@ func TestResultadoDaElevacao(t *testing.T) {
 		m := newMachine(t)
 		m.onGrant = func(g grant) (int, error) { m.setup = c.setup(g.id); return 0, nil }
 		err := m.process().TrustCA(ctx, ca)
-		if err == nil || errors.Is(err, host.ErrNoRoot) || !strings.Contains(err.Error(), c.want) {
+		if err == nil || isAction(err) || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v", name, err)
 		}
 		m.want(name, "lê", "administrador install")
@@ -88,10 +103,71 @@ func TestResultadoDaElevacao(t *testing.T) {
 	if err := b.full().TrustCA(ctx, ca); err == nil || !strings.Contains(err.Error(), "não deixou ler o resultado") {
 		t.Errorf("ilegível: %v", err)
 	}
+}
+
+// O número do erro do Windows chega à mensagem, e só número: o resto do texto é
+// de fora.
+func TestNumeroDoErro(t *testing.T) {
+	ctx := context.Background()
+	ca, _ := testCA(t)
+	for said, want := range map[string]string{
+		"-2147024891\r\n":     "saiu com o código 5: erro -2147024891 do Windows;",
+		"1260\r\n":            "saiu com o código 5: erro 1260 do Windows;",
+		"":                    "saiu com o código 5;",
+		"acesso negado":       "saiu com o código 5;",
+		"5 \x1b[2J":           "saiu com o código 5;",
+		"99999999999999999\n": "saiu com o código 5;",
+	} {
+		m := newMachine(t)
+		m.onGrant = func(grant) (int, error) { m.said = said; return 5, nil }
+		if err := m.process().TrustCA(ctx, ca); err == nil || isAction(err) || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: %v", said, err)
+		}
+		m.want(said, "lê", "administrador install", "limpa")
+	}
+	// Recusado continua recusado, com ou sem número.
 	m := newMachine(t)
-	m.onGrant = func(grant) (int, error) { return 5, nil }
-	if err := m.process().TrustCA(ctx, ca); err == nil || errors.Is(err, host.ErrNoRoot) || !strings.Contains(err.Error(), "código 5") {
-		t.Errorf("código 5: %v", err)
+	m.onGrant = func(grant) (int, error) { m.said = "1223\r\n"; return 3, nil }
+	if err := m.process().TrustCA(ctx, ca); !waits(err) || !strings.Contains(err.Error(), "recusado") {
+		t.Errorf("recusado: %v", err)
+	}
+}
+
+// Os tempos do Go cobrem os dos scripts: quem corta antes deixa a pessoa no meio
+// do pedido, ou a tarefa no meio da volta. Os números saem dos scripts.
+func TestTempos(t *testing.T) {
+	number := func(text, form string) time.Duration {
+		t.Helper()
+		all := regexp.MustCompile(form).FindAllStringSubmatch(text, -1)
+		if len(all) != 1 {
+			t.Fatalf("%s aparece %d vezes", form, len(all))
+		}
+		n, err := strconv.Atoi(all[0][1])
+		checkErr(t, err)
+		return time.Duration(n)
+	}
+	polling := func(name string) time.Duration {
+		body := function(t, writeScript, name)
+		return number(body, `\$i -lt (\d+)`) * number(body, `Sleep\((\d+)\)`) * time.Millisecond
+	}
+	const cold = 20 * time.Second // o PowerShell frio e a leitura no fim
+	person := number(writeScript, `AddMinutes\((\d+)\)`) * time.Minute
+	if need := person + polling("Wait-Beat") + cold; elevateLimit < need {
+		t.Errorf("a elevação tem %v, e precisa de %v", elevateLimit, need)
+	}
+	if need := polling("Wait-Status") + cold; requestLimit < need {
+		t.Errorf("o pedido tem %v, e precisa de %v", requestLimit, need)
+	}
+	// A volta da tarefa é a pausa dela mais o trabalho.
+	round := number(syncScript, `Threading\.Thread\]::Sleep\((\d+)\)`) * time.Millisecond
+	pause := number(pauseScript, `Sleep\((\d+)\)`) * time.Millisecond
+	if pause <= round {
+		t.Errorf("a pausa tem %v, e a volta da tarefa, %v", pause, round)
+	}
+	for _, name := range []string{"Wait-Beat", "Wait-Status"} {
+		if polling(name) < 2*round {
+			t.Errorf("%s espera %v, menos que duas voltas", name, polling(name))
+		}
 	}
 }
 
@@ -102,7 +178,7 @@ func TestQuedaNoMeio(t *testing.T) {
 	m := newMachine(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	m.onGrant = func(grant) (int, error) { cancel(); return 0, ctx.Err() }
-	if err := m.process().TrustCA(ctx, ca); !errors.Is(err, context.Canceled) || errors.Is(err, host.ErrNoRoot) {
+	if err := m.process().TrustCA(ctx, ca); !errors.Is(err, context.Canceled) || isAction(err) {
 		t.Errorf("interrompido: %v", err)
 	}
 	m.want("interrompido", "lê", "administrador install", "limpa")

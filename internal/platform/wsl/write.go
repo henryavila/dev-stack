@@ -1,6 +1,7 @@
 package wsl
 
 import (
+	"cmp"
 	"context"
 	"encoding/pem"
 	"errors"
@@ -85,32 +86,37 @@ func (p *platform) untrust(ctx context.Context, der []byte) error {
 // projeto. Sem a CA à mão, a elevação daqui leva só a tarefa e o script.
 func (p *platform) EditHosts(ctx context.Context, add, remove []string) error {
 	win, errWin := p.read.look(ctx)
-	var theirs []string
-	if errWin == nil {
-		theirs, errWin = win.names()
-	}
-	keep := slices.DeleteFunc(slices.Clone(theirs), func(n string) bool { return !validName(n) || slices.Contains(remove, n) })
-	if err := p.Platform.EditHosts(ctx, slices.Concat(add, keep), remove); err != nil {
-		return err
-	}
-	names, err := p.Platform.Hosts(ctx)
+	theirs, err := win.names()
+	errWin = cmp.Or(errWin, err)
+	names, err := p.union(ctx, theirs, add, remove)
 	if err != nil {
 		return err
 	}
-	if errWin == nil {
-		errWin = p.send(ctx, win, names, slices.Equal(names, theirs), len(add) == 0)
+	// A remoção que já está feita não precisa da tarefa, nem de administrador.
+	if errWin == nil && (len(add) > 0 || !slices.Equal(names, theirs)) {
+		errWin = p.send(ctx, win, add, remove)
 	}
 	return left("mudar os nomes do arquivo hosts", "devstack install", errWin)
 }
 
-// send põe os nomes no Windows. A remoção que já está feita não precisa da
-// tarefa, e não pede administrador por causa dela.
-func (p *platform) send(ctx context.Context, win windows, names []string, same, removal bool) error {
-	if same && removal {
-		return nil
+// union põe no Linux os nomes do Windows, menos os que saem, e devolve o bloco.
+func (p *platform) union(ctx context.Context, theirs, add, remove []string) ([]string, error) {
+	keep := slices.DeleteFunc(slices.Clone(theirs), func(n string) bool { return !validName(n) || slices.Contains(remove, n) })
+	if err := p.Platform.EditHosts(ctx, slices.Concat(add, keep), remove); err != nil {
+		return nil, err
 	}
+	return p.Platform.Hosts(ctx)
+}
+
+// send refaz a união depois da espera, em que outra distro pode ter posto um nome.
+func (p *platform) send(ctx context.Context, win windows, add, remove []string) error {
 	win, err := p.prepare(ctx, win, nil)
-	if err != nil || same {
+	theirs, errNames := win.names()
+	if err = cmp.Or(err, errNames); err != nil {
+		return err
+	}
+	names, err := p.union(ctx, theirs, add, remove)
+	if err != nil || slices.Equal(names, theirs) {
 		return err
 	}
 	return p.request(ctx, win, names)

@@ -105,7 +105,7 @@ func TestIlegivelNaoEleva(t *testing.T) {
 		b.write(statFile, withTerm)
 		b.answer(map[string]any{field: nil})
 		err := b.full().TrustCA(ctx, ca)
-		if err == nil || errors.Is(err, host.ErrNoRoot) || len(b.calls) != 1 {
+		if err == nil || isAction(err) || len(b.calls) != 1 {
 			t.Errorf("%s: %v, %d chamadas", field, err, len(b.calls))
 		}
 	}
@@ -127,7 +127,7 @@ func TestSoOsNomes(t *testing.T) {
 	p := m.process()
 	checkErr(t, p.EditHosts(ctx, []string{"a.test"}, nil))
 	m.want("nomes", "lê", "administrador install", "pede")
-	if err := p.TrustCA(ctx, ca); !errors.Is(err, host.ErrNoRoot) || !strings.Contains(err.Error(), "uma vez") {
+	if err := p.TrustCA(ctx, ca); !waits(err) || !strings.Contains(err.Error(), "uma vez") {
 		t.Errorf("CA no mesmo comando: %v", err)
 	}
 	m.want("CA", "lê")
@@ -163,6 +163,73 @@ func TestUniaoDosDoisLados(t *testing.T) {
 	m.hosts("sai tudo", nil, nil)
 }
 
+// Outra distro muda o bloco do Windows enquanto este comando espera: o pedido
+// parte do que está lá agora, sem devolver o nome que sai e sem o que não vale.
+func TestNomeDuranteAEspera(t *testing.T) {
+	ctx := context.Background()
+	asleep := func(m *machine) { m.status = status(beatOld, "x", 0, "") }
+	wakes := func(m *machine, names ...string) {
+		m.onPause = func() { m.names, m.status = names, status(beatNow, "x", 0, "") }
+	}
+	granted := func(m *machine, names ...string) {
+		m.onGrant = func(g grant) (int, error) { m.names = names; return m.accept(g) }
+	}
+	const install = "administrador install"
+	for name, c := range map[string]struct {
+		change      func(m *machine)
+		add, remove []string
+		want        []string
+		ran         []string
+	}{
+		"na_elevação": {func(m *machine) { m.status = ""; granted(m, "fica.test", "outra.test", "sai.test") },
+			[]string{"a.test"}, []string{"sai.test"}, []string{"a.test", "fica.test", "outra.test"}, []string{"lê", install, "pede"}},
+		"na_pausa": {func(m *machine) { asleep(m); wakes(m, "fica.test", "outra.test", "sai.test", "Posto.À.Mão") },
+			[]string{"a.test"}, []string{"sai.test"}, []string{"a.test", "fica.test", "outra.test"}, []string{"lê", "espera e lê", "pede"}},
+		"só_remoção": {func(m *machine) { asleep(m); wakes(m, "fica.test", "outra.test", "sai.test") },
+			nil, []string{"sai.test"}, []string{"fica.test", "outra.test"}, []string{"lê", "espera e lê", "pede"}},
+		"já_estava_certo": {func(m *machine) { asleep(m); wakes(m, "fica.test", "outra.test", "sai.test") },
+			[]string{"fica.test"}, nil, []string{"fica.test", "outra.test", "sai.test"}, []string{"lê", "espera e lê"}},
+		"sumiu": {func(m *machine) { asleep(m); wakes(m, "sai.test") },
+			[]string{"fica.test"}, nil, []string{"fica.test", "sai.test"}, []string{"lê", "espera e lê", "pede"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := newMachine(t).ready(nil, "fica.test", "sai.test")
+			c.change(m)
+			checkErr(t, m.process().EditHosts(ctx, c.add, c.remove))
+			m.hosts(name, c.want, c.want)
+			m.want(name, c.ran...)
+		})
+	}
+}
+
+// O que a espera deixou ilegível é erro, e nenhum pedido sai sem os nomes de lá.
+func TestIlegivelDepoisDaEspera(t *testing.T) {
+	m := newMachine(t).ready(nil, "fica.test")
+	m.status = status(beatOld, "x", 0, "")
+	m.onPause = func() { m.status, m.locked = status(beatNow, "x", 0, ""), true }
+	err := m.process().EditHosts(context.Background(), []string{"a.test"}, nil)
+	if err == nil || isAction(err) || !strings.Contains(err.Error(), "não deixou ler o arquivo hosts") {
+		t.Errorf("%v", err)
+	}
+	m.want("ilegível", "lê", "espera e lê")
+}
+
+// O localhost e o nome da máquina, de fora do bloco, não vão no pedido: a tarefa
+// recusaria o pedido inteiro.
+func TestSoOsNomesDoBloco(t *testing.T) {
+	m := newMachine(t).ready(nil)
+	checkErr(t, m.process().EditHosts(context.Background(), []string{"a.test"}, nil))
+	if len(m.asked) != 1 || !strings.HasSuffix(m.asked[0], "\na.test\n") || strings.Count(m.asked[0], "\n") != 2 {
+		t.Errorf("pedido %q", m.asked)
+	}
+	m.hosts("bloco", []string{"a.test"}, []string{"a.test"})
+	// O fake recusa como o sync.ps1: sem isso, este teste não provaria nada.
+	m.sync5s("devstack-1 x\na.test\nlocalhost\n", `"id":"x","code":`)
+	if !strings.Contains(m.status, `"code":1`) || !slices.Equal(m.names, []string{"a.test"}) {
+		t.Errorf("a tarefa de mentira aceitou o localhost: %s %q", m.status, m.names)
+	}
+}
+
 // A resposta só vale com o id deste pedido.
 func TestRespostaDoPedido(t *testing.T) {
 	ctx := context.Background()
@@ -189,7 +256,7 @@ func TestRespostaDoPedido(t *testing.T) {
 			continue
 		}
 		if err == nil || !strings.Contains(err.Error(), c.want) || strings.Contains(err.Error(), "velho") ||
-			errors.Is(err, host.ErrNoRoot) || !strings.Contains(err.Error(), "devstack install") {
+			isAction(err) || !strings.Contains(err.Error(), "devstack install") {
 			t.Errorf("%s: %v", name, err)
 		}
 		m.hosts(name, []string{"a.test"}, nil)

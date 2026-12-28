@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/henryavila/dev-stack/internal/domain"
 	"github.com/henryavila/dev-stack/internal/host"
 )
 
@@ -33,16 +34,6 @@ const (
 	modeInstall = "install"
 	modeUntrust = "untrust"
 )
-
-// waiting é o que só anda quando a pessoa aceita o pedido de administrador do
-// Windows: não é falha do devstack.
-// escolha do executor: vale como host.ErrNoRoot, o único erro que o app leva ao
-// estado action.
-type waiting struct{ why string }
-
-func (w waiting) Error() string { return w.why }
-
-func (w waiting) Is(target error) bool { return target == host.ErrNoRoot }
 
 // lack é o que falta no Windows e só um administrador põe.
 type lack struct {
@@ -99,10 +90,10 @@ func (p *platform) prepare(ctx context.Context, win windows, der []byte) (window
 // id deste pedido.
 func (p *platform) elevate(ctx context.Context, win windows, mode string, der []byte) (windows, error) {
 	if p.asked {
-		return windows{}, waiting{"o devstack só pede administrador uma vez por comando, e já pediu"}
+		return windows{}, fmt.Errorf("%w: aceitar o pedido de administrador do Windows, que só é feito uma vez por comando", domain.ErrNeedsUser)
 	}
 	if !p.terminal() {
-		return windows{}, waiting{"falta um pedido de administrador, e o devstack só o faz a partir de um terminal"}
+		return windows{}, fmt.Errorf("%w: rodar a partir de um terminal e aceitar o pedido de administrador do Windows", domain.ErrNeedsUser)
 	}
 	id := newID()
 	line, err := elevatedLine(*win.SID, mode, id, der)
@@ -122,14 +113,14 @@ func (p *platform) elevate(ctx context.Context, win windows, mode string, der []
 	case err == nil:
 		return got, got.result(id)
 	case errors.Is(err, codeRefused):
-		return windows{}, waiting{"o pedido de administrador do Windows foi recusado"}
+		return windows{}, fmt.Errorf("%w: aceitar o pedido de administrador do Windows, que foi recusado", domain.ErrNeedsUser)
 	case !errors.Is(err, codeSlow):
 		// O write.ps1 pode ter morrido no meio: o que ele deixou no registro sai agora.
 		_, _ = p.read.talk(context.WithoutCancel(ctx), writeScript+lookScript,
 			input(map[string]string{"sid": *win.SID}), lookLimit)
 	}
 	if errors.Is(err, codeSlow) || errors.Is(err, host.ErrLimit) {
-		err = waiting{"o pedido de administrador do Windows não terminou em 5 minutos"}
+		err = fmt.Errorf("%w: aceitar o pedido de administrador do Windows, que não terminou em 5 minutos", domain.ErrNeedsUser)
 	}
 	return windows{}, err
 }

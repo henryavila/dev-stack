@@ -41,12 +41,17 @@ type machine struct {
 	onGrant func(g grant) (code int, err error) // no lugar da elevação; nil é aceitar
 	onAsk   func(id string) string              // o status depois do pedido; nil é aplicar
 	onPause func()
+
+	said   string // o stdout de quem sai com erro
+	locked bool   // o Windows não deixa ler o hosts
 }
 
 func newMachine(t *testing.T) *machine {
 	t.Helper()
 	m := &machine{windowsBox: newBox(t), person: map[string]string{}}
 	m.write(statFile, withTerm)
+	// O que o WSL põe fora do bloco: nada disto é nome do devstack.
+	m.write(hostsFile, "127.0.0.1 localhost\n127.0.0.1 maquina.exemplo maquina\n::1 ip6-localhost\n")
 	return m
 }
 
@@ -101,9 +106,15 @@ func (m *machine) Run(ctx context.Context, c host.Call) (host.Result, error) {
 	default:
 		m.t.Errorf("script desconhecido")
 	}
-	m.answer(map[string]any{"sync": m.sync, "status": m.status, "setup": m.setup, "ca": m.ours,
-		"roots": strings.Join(m.roots, " "), "hosts": block(m.names...)})
-	m.res.Code = code
+	if code != 0 {
+		return host.Result{Code: code, Stdout: []byte(m.said)}, nil // o read.ps1 não chega a rodar
+	}
+	doc := map[string]any{"sync": m.sync, "status": m.status, "setup": m.setup, "ca": m.ours,
+		"roots": strings.Join(m.roots, " "), "hosts": block(m.names...)}
+	if m.locked {
+		doc["hosts"] = nil
+	}
+	m.answer(doc)
 	return m.res, nil
 }
 
@@ -202,7 +213,32 @@ func (m *machine) sync5s(text, want string) {
 		m.status = m.onAsk(id)
 		return
 	}
-	m.names, m.status = strings.Fields(rest), status(beatNow, id, 0, "")
+	names := strings.Split(strings.TrimSuffix(rest, "\n"), "\n")
+	if rest == "" {
+		names = nil
+	}
+	name := requestName(m.t)
+	for i, n := range names {
+		if len(n) > 253 || !name.MatchString(n) {
+			m.status = status(beatNow, id, 1, fmt.Sprintf("pedido recusado: nome invalido na linha %d", i+2))
+			return
+		}
+	}
+	m.names, m.status = names, status(beatNow, id, 0, "")
+}
+
+// requestName é a regra do nome, tirada do próprio sync.ps1.
+func requestName(t *testing.T) *regexp.Regexp {
+	t.Helper()
+	found := regexp.MustCompile(`\$Name -cmatch '([^']+)'`).FindStringSubmatch(syncScript)
+	if found == nil {
+		t.Fatal("sync.ps1 não confere o nome com -cmatch")
+	}
+	// O $ do .NET aceita quebra final e o do Go não: só \A e \z valem igual.
+	if !strings.HasPrefix(found[1], `\A`) || !strings.HasSuffix(found[1], `\z`) {
+		t.Fatalf("a expressão %q não está presa por \\A e \\z", found[1])
+	}
+	return regexp.MustCompile(found[1])
 }
 
 // want confere as chamadas desde a última vez, e que nada do que a elevação lê

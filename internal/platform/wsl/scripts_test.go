@@ -287,15 +287,7 @@ func TestBlocoComumIgual(t *testing.T) {
 // A expressão do nome é tirada do script e provada aqui: \A, \z e as classes
 // dela valem o mesmo no .NET e no Go.
 func TestNomeDoPedido(t *testing.T) {
-	found := regexp.MustCompile(`\$Name -cmatch '([^']+)'`).FindStringSubmatch(syncScript)
-	if found == nil {
-		t.Fatal("sync.ps1 não confere o nome com -cmatch")
-	}
-	// O $ do .NET aceita quebra final e o do Go não: só \A e \z valem igual.
-	if !strings.HasPrefix(found[1], `\A`) || !strings.HasSuffix(found[1], `\z`) {
-		t.Fatalf("a expressão %q não está presa por \\A e \\z", found[1])
-	}
-	name := regexp.MustCompile(found[1])
+	name := requestName(t)
 	cases := map[string]bool{
 		"app.test": true, "a.b-c.test": true, "0.test": true,
 		"": false, "test": false, ".test": false, "app.test\n": false, "app.test\r": false,

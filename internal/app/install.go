@@ -308,6 +308,8 @@ func applyFailure(it domain.Item, interrupted bool, a domain.Action, applyErr, d
 		it.Detail = fmt.Sprintf("%s interrompido: %v", a.Effect, applyErr)
 	case errors.Is(applyErr, host.ErrNoRoot):
 		it.State, it.Hint = domain.ItemAction, "rode sudo -v e repita"
+	case errors.Is(applyErr, domain.ErrNeedsUser):
+		it.State, it.Hint = domain.ItemAction, "faça o que falta e rode devstack install de novo"
 	default:
 		it.State = domain.ItemFail
 	}

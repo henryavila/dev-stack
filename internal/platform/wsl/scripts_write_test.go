@@ -14,12 +14,13 @@ func TestEscritaNaConta(t *testing.T) {
 		t.Fatal("sem o corpo do write.ps1")
 	}
 	inOrder(t, main,
-		`::Users.CreateSubKey($ascii.GetString($data['sid']) + '\Software\devstack')`, "try {\n",
+		"[int]$number = 0\n", "$key = $null\ntry {\n", `::Users.CreateSubKey($ascii.GetString($data['sid']) + '\Software\devstack')`,
 		"foreach ($name in 'setup', 'sync', 'ca', 'request') {", "$key.SetValue($name, [byte[]]$data[$name], $binary)",
 		"$before = Get-Status\n", "$code = Start-Elevated ", "if ($code -eq 0 -and $data.ContainsKey('sync')) { Wait-Beat $before }",
-		"Wait-Status ", "} catch {\n    $code = 5\n", "-is [ComponentModel.Win32Exception] -and $why.NativeErrorCode -eq 1223) { $code = 3 }",
-		"} finally {\n    foreach ($name in 'setup', 'sync', 'ca') { $key.DeleteValue($name, $false) }\n    $key.Close()\n}\n",
-		"if ($code -ne 0) { exit $code }\n")
+		"Wait-Status ", "} catch {\n    $code = 5\n", "$number = $why.HResult\n",
+		"if ($why -is [ComponentModel.Win32Exception]) { $number = $why.NativeErrorCode }", "if ($number -eq 1223) { $code = 3 }",
+		"} finally {\n    if ($null -ne $key) {\n        foreach ($name in 'setup', 'sync', 'ca') { $key.DeleteValue($name, $false) }\n        $key.Close()\n    }\n}\n",
+		"if ($code -ne 0) {\n    $number\n    exit $code\n}\n")
 	inOrder(t, function(t, writeScript, "Start-Elevated"), "AddMinutes(5)", "SystemDirectory + '\\WindowsPowerShell\\v1.0\\powershell.exe', $Line)",
 		"$info.UseShellExecute = $true", "$info.Verb = 'runas'", "::Start($info)", ".WaitForExit(", "{ return 0 }\n    return 4")
 	inOrder(t, function(t, writeScript, "Wait-Status"), "$i -lt 60", "Sleep(500)", "$status = Get-Status",
@@ -31,8 +32,9 @@ func TestEscritaNaConta(t *testing.T) {
 	if strings.Contains(writeScript, "DeleteSubKey") {
 		t.Error("apaga a chave, onde mora o pedido de nomes")
 	}
-	// Quem lê o resultado é o read.ps1: o write.ps1 não anuncia nada.
-	for _, said := range []string{"[Console]", "Write-", marker, "SetValue('"} {
+	// Quem lê o resultado é o read.ps1: o write.ps1 só diz o número do erro, que
+	// o [int] garante que é número, nunca o texto.
+	for _, said := range []string{"[Console]", "Write-", marker, "SetValue('", ".Message", "$_\n"} {
 		if strings.Contains(writeScript, said) {
 			t.Errorf("%q não pode aparecer", said)
 		}
@@ -56,7 +58,7 @@ func TestCabecalhoDaEscrita(t *testing.T) {
 			t.Errorf("campo %q fora do cabeçalho", found[1])
 		}
 	}
-	if codeRefused != 3 || codeSlow != 4 || !strings.Contains(head, "Sai 3 se o pedido de administrador foi recusado, 4 se nao acabou em 5 min e\n# 5 em outro erro.") {
+	if codeRefused != 3 || codeSlow != 4 || !strings.Contains(head, "Sai 3 se o pedido de administrador foi recusado, 4 se nao acabou em 5 min e\n# 5 em outro erro, com o numero dele na saida: o codigo de saida so tem 8 bits.") {
 		t.Error("os códigos do cabeçalho não são os do Go")
 	}
 }

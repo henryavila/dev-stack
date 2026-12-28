@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf16"
@@ -125,7 +126,12 @@ func (r *reader) talk(ctx context.Context, script string, stdin []byte, limit ti
 		return windows{}, err
 	}
 	if res.Code != 0 {
-		return windows{}, exitCode(res.Code)
+		err = exitCode(res.Code)
+		// O texto é de fora: só um número passa.
+		if n, bad := strconv.ParseInt(strings.TrimSpace(string(res.Stdout)), 10, 32); bad == nil {
+			err = fmt.Errorf("%w: erro %d do Windows", err, n)
+		}
+		return windows{}, err
 	}
 	return parseReply(res.Stdout)
 }

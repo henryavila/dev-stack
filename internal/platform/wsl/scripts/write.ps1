@@ -6,7 +6,7 @@
 #   line              argumentos do PowerShell elevado; sem ele, nada eleva
 #   request, want     o pedido de nomes, e como o status mostra o id dele
 # Sai 3 se o pedido de administrador foi recusado, 4 se nao acabou em 5 min e
-# 5 em outro erro.
+# 5 em outro erro, com o numero dele na saida: o codigo de saida so tem 8 bits.
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 3.0
 $ascii = [Text.Encoding]::ASCII
@@ -50,8 +50,10 @@ function Wait-Status([string]$Want) {
 
 $binary = [Microsoft.Win32.RegistryValueKind]::Binary
 $code = 0
-$key = [Microsoft.Win32.Registry]::Users.CreateSubKey($ascii.GetString($data['sid']) + '\Software\devstack')
+[int]$number = 0
+$key = $null
 try {
+    $key = [Microsoft.Win32.Registry]::Users.CreateSubKey($ascii.GetString($data['sid']) + '\Software\devstack')
     foreach ($name in 'setup', 'sync', 'ca', 'request') {
         if ($data.ContainsKey($name)) { $key.SetValue($name, [byte[]]$data[$name], $binary) }
     }
@@ -64,9 +66,16 @@ try {
 } catch {
     $code = 5
     $why = $_.Exception.GetBaseException()
-    if ($why -is [ComponentModel.Win32Exception] -and $why.NativeErrorCode -eq 1223) { $code = 3 }
+    $number = $why.HResult
+    if ($why -is [ComponentModel.Win32Exception]) { $number = $why.NativeErrorCode }
+    if ($number -eq 1223) { $code = 3 }
 } finally {
-    foreach ($name in 'setup', 'sync', 'ca') { $key.DeleteValue($name, $false) }
-    $key.Close()
+    if ($null -ne $key) {
+        foreach ($name in 'setup', 'sync', 'ca') { $key.DeleteValue($name, $false) }
+        $key.Close()
+    }
 }
-if ($code -ne 0) { exit $code }
+if ($code -ne 0) {
+    $number
+    exit $code
+}
