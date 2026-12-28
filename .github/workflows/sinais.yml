@@ -1,6 +1,6 @@
-# Sinais de alerta (ADR 0030, item 8): toda segunda, e à mão. O job sai
-# vermelho com alerta (1) ou com sinal não medido (2); as issues dos alertas
-# são abertas nos dois casos.
+# Sinais de alerta (ADR 0030, item 8): toda segunda, e à mão. O job fica
+# vermelho só com o código 2 (sinal não medido, ou issue que não abriu). Com
+# alerta e a issue aberta, fica verde: o aviso é a issue.
 name: sinais
 
 on:
@@ -10,6 +10,11 @@ on:
 
 permissions:
   contents: read
+
+# Duas execuções ao mesmo tempo poderiam abrir a mesma issue.
+concurrency:
+  group: sinais
+  cancel-in-progress: false
 
 jobs:
   sinais:
@@ -31,4 +36,8 @@ jobs:
       - name: calcular e abrir as issues
         env:
           GH_TOKEN: ${{ github.token }}
-        run: bash scripts/sinais.sh --abrir
+        run: |
+          code=0
+          bash scripts/sinais.sh --abrir || code=$?
+          [[ "$code" -ne 1 ]] || exit 0
+          exit "$code"

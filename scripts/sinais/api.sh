@@ -81,15 +81,30 @@ signal_pulls() {
   judge pr-esperando-wsl "$n PR(s), o mais antigo há $oldest dia(s)" "$limit" $((n > 0))
 }
 
-# Uma issue por alerta sem issue aberta de mesmo título. Sem a lista, não cria
-# nada: poderia repetir. Nunca fecha nem edita.
+# Quem assina as issues que este processo abre: na CI, o GITHUB_TOKEN; fora
+# dela, o dono do token do gh.
+issue_author() {
+  local login
+  if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+    printf '%s\n' 'github-actions[bot]'
+    return 0
+  fi
+  login="$(gh api user 2> /dev/null | jq -er '.login | strings' 2> /dev/null)" && [[ -n "$login" ]] ||
+    return 1
+  printf '%s\n' "$login"
+}
+
+# Uma issue por alerta sem issue aberta, do mesmo autor, com o mesmo título,
+# tenha ou não a etiqueta. Sem o autor ou a lista, não cria nada: poderia
+# repetir. Nunca fecha nem edita.
 open_issues() { # <linhas>
-  local out titles name value limit state title status=0
+  local out author titles name value limit state title status=0
   local -a owner=()
   [[ ! "${GITHUB_REPOSITORY_OWNER:-}" =~ ^[A-Za-z0-9-]+$ ]] ||
     owner=(-f "assignees[]=$GITHUB_REPOSITORY_OWNER")
-  if ! out="$(api 'issues?state=open&labels=sinal&per_page=100')" ||
-    ! titles="$(jq -r '.[] | .title | gsub("[\n\r]"; " ")' <<< "$out" 2> /dev/null)"; then
+  if ! author="$(issue_author)" || ! out="$(api 'issues?state=open&per_page=100')" ||
+    ! titles="$(jq -r --arg a "$author" '.[] | select(.user.login == $a and (has("pull_request") | not))
+      | .title | gsub("[\n\r]"; " ")' <<< "$out" 2> /dev/null)"; then
     echo 'sinais: erro: não deu para listar as issues; nada foi aberto' >&2
     return 1
   fi

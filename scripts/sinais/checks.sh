@@ -29,14 +29,15 @@ signal_structure() {
   judge estrutura-sem-adr "$n de $total entrada(s) na main" "$limit" $((n > 0))
 }
 
-# O L-TXT do check-shell-lints.sh só lê teste de shell. Com teste em Go, o
-# que ele acha é um piso: acima do limite é alerta, abaixo não se sabe.
+# O L-TXT do check-shell-lints.sh só lê teste de shell: a medida é só deles, e
+# o teste em Go fica fora.
 signal_static() {
-  local limit='> 5% dos arquivos de teste' out status=0 line bad shell go total
+  local name=testes-estaticos-shell limit='> 5% dos arquivos de teste de shell'
+  local out status=0 line bad total
   local -A seen=()
   out="$(bash "$script_dir/check-shell-lints.sh" 2> /dev/null)" || status=$?
   if [[ "$status" -gt 1 ]]; then
-    unmeasured testes-estaticos "$limit" "o check-shell-lints.sh saiu $status"
+    unmeasured "$name" "$limit" "o check-shell-lints.sh saiu $status"
     return
   fi
   while IFS= read -r line; do
@@ -44,15 +45,10 @@ signal_static() {
     seen["${BASH_REMATCH[1]}"]=1
   done <<< "$out"
   bad=${#seen[@]}
-  shell="$(git_ro ls-files -- ':(glob)scripts/*_test.sh' | grep -c .)"
-  go="$(git_ro ls-files -- '*_test.go' | grep -c .)"
-  total=$((shell + go))
+  total="$(git_ro ls-files -- ':(glob)scripts/*_test.sh' | grep -c .)"
   if [[ "$total" -eq 0 ]]; then
-    unmeasured testes-estaticos "$limit" 'nenhum arquivo de teste'
-  elif [[ $((bad * 100)) -le $((total * 5)) && "$go" -gt 0 ]]; then
-    unmeasured testes-estaticos "$limit" \
-      "$bad de $total com L-TXT, mas o check-shell-lints.sh não lê os $go de Go"
-  else
-    judge testes-estaticos "$bad de $total arquivo(s) de teste" "$limit" $((bad * 100 > total * 5))
+    unmeasured "$name" "$limit" 'nenhum arquivo de teste de shell'
+    return
   fi
+  judge "$name" "$bad de $total arquivo(s) de teste de shell" "$limit" $((bad * 100 > total * 5))
 }

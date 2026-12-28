@@ -12,7 +12,7 @@ export LC_ALL=C GIT_NO_REPLACE_OBJECTS=1 GIT_OPTIONAL_LOCKS=0
 
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 root="$(cd -- "$script_dir/.." && pwd -P)"
-work="" today="" today_day=0 history="" repo='{owner}/{repo}'
+finished=0 work="" today="" today_day=0 history="" repo='{owner}/{repo}'
 
 usage() {
   cat << 'HELP'
@@ -20,13 +20,14 @@ uso: sinais.sh [--json] [--abrir] [--hoje AAAA-MM-DD]
 
   --json    saída no schema 1 (alerta é fail, não medido é unverified)
   --abrir   uma issue com a etiqueta "sinal" por alerta, se não há uma aberta
-            com o mesmo título; nunca fecha
+            de mesmo autor e título; nunca fecha
   --hoje    a data de referência, em UTC (testes)
 
-Conta os commits alcançáveis do HEAD, pela data do committer em UTC; uma
-janela de N dias é hoje e os N-1 anteriores. O merge não conta como commit:
-contam os que ele traz. O squash conta como um commit; o rebase, pela data
-nova. Clone raso não é medido.
+Conta os commits alcançáveis do HEAD, em UTC. A janela de 30 dias é pela data
+do committer: hoje e os 29 anteriores. A de 7 dias são os 7 dias completos
+antes de hoje, pela entrada na main (a data do primeiro commit first-parent que
+trouxe o commit). O merge não conta como commit: contam os que ele traz. O
+squash conta como um commit; o rebase, pela data nova. Clone raso não é medido.
 
   fix-30d               assuntos fix sobre os commits de 30 dias (> 40%)
   arquivo-corrigido-3x  arquivos em 3 ou mais commits fix em 7 dias (>= 5)
@@ -34,17 +35,18 @@ nova. Clone raso não é medido.
                         commits desde ele, merges incluídos (> 14 ou > 100)
   pr-esperando-wsl      PRs abertos há mais de 7 dias sem o check e2e-wsl
                         verde no head (>= 1)
-  crescimento           linhas somadas menos apagadas entre o HEAD e a main de
-                        antes dos últimos 7 dias (> 5000), ou o Go de
-                        internal/ sem teste, testkit e gerado (> 15000)
+  crescimento           linhas somadas menos apagadas na main nos 7 dias
+                        (> 5000), ou o Go de internal/ no HEAD sem teste,
+                        testkit e gerado (> 15000)
   estrutura-sem-adr     entradas na main (first-parent) de 30 dias que o
                         check-governance.sh recusa por estrutura sem ADR (>= 1)
-  commits-num-dia       dia, nos últimos 7, com mais de 30 commits e sem e2e
-                        verde na main nesse dia
+  commits-num-dia       dia do committer, com commit que entrou nos 7 dias, com
+                        mais de 30 commits e sem e2e verde na main nesse dia
   commits-so-docs       commits de 30 dias que só mexem em docs/, .ai/,
                         .claude/ e *.md (> 50%)
-  testes-estaticos      scripts/*_test.sh com L-TXT sobre os arquivos de teste
-                        (> 5%); o check-shell-lints.sh não lê teste em Go
+  testes-estaticos-shell
+                        scripts/*_test.sh com L-TXT sobre todos eles (> 5%);
+                        os testes em Go não são medidos
   custo-por-entrega     entregas do trailer Entrega (menos avulso) com mais fix
                         que feat em 30 dias (>= 1); não é medido se a maioria
                         dos commits não traz o trailer
@@ -134,7 +136,7 @@ main() {
   today_day="$(day_of "$today")" || die "data inválida"
   [[ ! "${GITHUB_REPOSITORY:-}" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || repo=$GITHUB_REPOSITORY
   work="$(mktemp -d)" || die "mktemp falhou"
-  trap 'rm -rf -- "$work"' EXIT
+  trap 'on_exit $?' EXIT
   cd -- "$root" || die "não entrou na raiz do repositório"
   load_history
   out="$(signals)"
@@ -150,7 +152,16 @@ main() {
   else
     printf '%s\n' "$out" || die "não foi possível escrever a saída"
   fi
+  finished=1
   exit "$status"
+}
+
+# Saída que não passou pelo fim do main é 2: um erro do próprio script não pode
+# parecer o 1 de "só alerta", que deixa o job verde.
+# shellcheck disable=SC2329 # chamada pelo trap
+on_exit() { # <código>
+  rm -rf -- "$work"
+  [[ "$finished" -eq 1 || "$1" -eq 2 ]] || exit 2
 }
 
 main "$@"

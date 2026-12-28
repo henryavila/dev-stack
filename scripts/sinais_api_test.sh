@@ -97,12 +97,71 @@ case_abre() {
 case_ja_aberta() {
   new_repo
   green "$(head_sha)" 20
-  echo '[{"title":"sinal: e2e-verde","number":3}]' > "$GH/issues.json"
+  issue 'sinal: e2e-verde' 'github-actions[bot]'
   run --abrir
   [[ ! -e "$GH/criadas" ]] && expect_code 1 || return 1
-  echo '[{"title":"sinal: e2e-verde antigo","number":3}]' > "$GH/issues.json"
+  issue 'sinal: e2e-verde antigo' 'github-actions[bot]'
   run --abrir
   created 'title=sinal: e2e-verde'
+}
+
+# Uma issue aberta, sem etiqueta.
+issue() { # <título> <autor> [é PR]
+  jq -n --arg t "$1" --arg a "$2" --arg p "${3:-}" \
+    '[{number: 3, title: $t, user: {login: $a}, labels: []} + (if $p == "" then {} else {pull_request: {}} end)]' \
+    > "$GH/issues.json"
+}
+
+# Issue de outra pessoa ou PR com o mesmo título não cala o sinal.
+case_de_outro() {
+  local args
+  for args in 'alguem:' 'github-actions[bot]:pr'; do
+    new_repo
+    green "$(head_sha)" 20
+    issue 'sinal: e2e-verde' "${args%%:*}" "${args#*:}"
+    run --abrir
+    created 'title=sinal: e2e-verde' || { show_failure; return 1; }
+  done
+}
+
+# Fora da CI, o autor é o do token; sem saber quem é, não cria.
+case_autor_local() {
+  new_repo
+  green "$(head_sha)" 20
+  export CI_MODE=''
+  issue 'sinal: e2e-verde' pessoa
+  run --abrir
+  [[ ! -e "$GH/criadas" ]] && expect_code 1 || return 1
+  : > "$GH/falha.user"
+  issue outra pessoa
+  run --abrir
+  [[ ! -e "$GH/criadas" ]] && expect_code 2
+}
+
+case_paginas() {
+  local sha
+  new_repo
+  sha="$(head_sha)"
+  green "$sha" 20
+  pull 2 "$sha"
+  jq -n --arg d "$(ago 9)" --arg s "$sha" '[{created_at: $d, head: {sha: $s}}]' >> "$GH/pulls.json"
+  check pr-esperando-wsl alerta '1 PR' || return 1
+  printf '%s\n' '{"check_runs":[]}' '{"check_runs":[{"name":"e2e-wsl","conclusion":"success"}]}' \
+    > "$GH/checks.$sha"
+  check pr-esperando-wsl ok '0 PR' || return 1
+  issue outra 'github-actions[bot]'
+  jq -n '[{title: "sinal: e2e-verde", user: {login: "github-actions[bot]"}}]' >> "$GH/issues.json"
+  run --abrir
+  [[ ! -e "$GH/criadas" ]] && expect_code 1
+}
+
+# Saída inesperada do script não pode parecer "só alerta".
+case_quebra() {
+  new_repo
+  green "$(head_sha)" 20
+  printf '%s\n' $'open_issues() { echo "$variavel_que_nao_existe"; }' >> "$REPO/scripts/sinais/api.sh"
+  run --abrir
+  expect_code 2
 }
 
 case_abre_erro() {
@@ -168,14 +227,32 @@ case_uso() {
   expect_code 0 && [[ "$OUT" == *fix-30d*merge* && "$OUT" == *crescimento* ]]
 }
 
-# O workflow: segunda e manual, issues: write, sem if:.
+# O workflow: segunda e manual, permissões, uma execução por vez, sem if:.
 case_workflow() {
-  local text
+  local text want
   text="$(< "$WORKFLOW")" || return 1
-  [[ "$text" == *"cron: '0 12 * * 1'"* && "$text" == *workflow_dispatch:* &&
-    "$text" == *'issues: write'* && "$text" == *'fetch-depth: 0'* &&
-    "$text" == *'bash scripts/sinais.sh --abrir'* ]] || return 1
+  for want in "cron: '0 12 * * 1'" workflow_dispatch: 'issues: write' 'actions: read' \
+    'checks: read' 'pull-requests: read' 'fetch-depth: 0' $'GH_TOKEN: ${{ github.token }}' \
+    $'concurrency:\n  group: sinais\n  cancel-in-progress: false' 'bash scripts/sinais.sh --abrir'; do
+    [[ "$text" == *"$want"* ]] || { echo "  falta: $want"; return 1; }
+  done
   [[ ! "$text" =~ (^|$'\n')[[:space:]]*(-[[:space:]]+)?if: ]]
+}
+
+# O passo do workflow fica verde com 0 e 1 e vermelho com o resto.
+case_passo() {
+  local code want step
+  new_repo
+  step="$(sed -n '/run: |/,$ s/^          //p' "$WORKFLOW")"
+  [[ -n "$step" ]] || return 1
+  for code in 0 1 2 127; do
+    printf 'exit %d\n' "$code" > "$REPO/scripts/sinais.sh"
+    want=$code
+    [[ "$code" -ne 1 ]] || want=0
+    STATUS=0
+    (cd "$REPO" && bash -e -c "$step") || STATUS=$?
+    [[ "$STATUS" -eq "$want" ]] || { echo "  script $code, passo $STATUS"; return 1; }
+  done
 }
 
 run_case case_tudo_ok "dez linhas, todas ok, código 0 e nada criado"
@@ -191,5 +268,10 @@ run_case case_alerta_e_nao_medido "não medido vence alerta no código"
 run_case case_hostil "texto de commit, arquivo e e-mail não saem"
 run_case case_json "--json traz o schema 1"
 run_case case_uso "uso errado sai 2 e a ajuda diz o que conta"
-run_case case_workflow "sinais.yml: segunda, manual, issues: write, sem if"
+run_case case_workflow "sinais.yml: segunda, manual, permissões, concurrency, sem if"
+run_case case_passo "sinais.yml: vermelho só com código 2"
+run_case case_de_outro "--abrir: issue de outra pessoa ou PR não cala o sinal"
+run_case case_autor_local "--abrir fora da CI: autor é o do token"
+run_case case_paginas "listas de duas páginas"
+run_case case_quebra "saída inesperada sai 2"
 finish

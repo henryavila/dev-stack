@@ -10,6 +10,7 @@ GIT=(git -c user.name=sinais-test -c user.email=autor-secreto@example.invalid
   -c commit.gpgsign=false -c init.defaultBranch=main -c core.hooksPath=/dev/null)
 TODAY=2026-03-31
 WORK="" REPO="" GH="" OUT="" ERR="" STATUS=0 FAILED=0
+CI_MODE=true
 TMPDIRS=()
 
 # shellcheck disable=SC2329 # chamada pelo trap
@@ -61,6 +62,8 @@ if [[ "$path" == "$base/issues" && $# -gt 0 ]]; then
   exit 0
 fi
 [[ $# -eq 0 ]] || unexpected "$path" "$@"
+# Uma lista sem --paginate perderia as páginas seguintes.
+[[ "$paged" -eq 1 || "$path" != *per_page=100* ]] || unexpected sem-paginate "$path"
 case "$path" in
   "$base/actions/workflows/e2e.yml/runs?branch=main&event=push&status=success&per_page=1") reply runs "$GH/runs.json" ;;
   "$base/actions/workflows/e2e.yml/runs?branch=main&event=push&status=success&per_page=1&created="*)
@@ -75,7 +78,8 @@ case "$path" in
     [[ -e "$GH/checks.$sha" ]] && reply checks "$GH/checks.$sha"
     reply checks "$GH/checks.nada"
     ;;
-  "$base/issues?state=open&labels=sinal&per_page=100") reply issues "$GH/issues.json" ;;
+  "$base/issues?state=open&per_page=100") reply issues "$GH/issues.json" ;;
+  user) reply user "$GH/user.json" ;;
   *) unexpected "$path" ;;
 esac
 EOT
@@ -84,6 +88,7 @@ EOT
   echo '[]' > "$GH/issues.json"
   echo '{"total_count":0,"workflow_runs":[]}' > "$GH/dia.nada"
   echo '{"check_runs":[]}' > "$GH/checks.nada"
+  echo '{"login":"pessoa"}' > "$GH/user.json"
 }
 
 # Último e2e verde: <commit> rodado há <n> dias.
@@ -102,14 +107,21 @@ commit() { # <n> <mensagem> [caminho...]
 
 # Igual, com a mensagem como veio.
 bare() { # <n> <mensagem> [caminho...]
-  local n=$1 msg=$2 p d
+  local d
+  d="$(ago "$1")"
+  shift
+  dated "$d" "$@"
+}
+
+# Igual, com a data e a hora dadas.
+dated() { # <data ISO> <mensagem> [caminho...]
+  local d=$1 msg=$2 p
   shift 2
   for p in "$@"; do
     mkdir -p -- "$REPO/$(dirname -- "$p")"
     printf 'linha\n' >> "$REPO/$p"
     "${GIT[@]}" -C "$REPO" add -- "$p"
   done
-  d="$(ago "$n")"
   GIT_AUTHOR_DATE="$d" GIT_COMMITTER_DATE="$d" "${GIT[@]}" -C "$REPO" commit -q --allow-empty -m "$msg"
 }
 
@@ -133,13 +145,13 @@ branch() { # <nome>
 new_repo() {
   WORK="$(mktemp -d)"
   TMPDIRS+=("$WORK")
-  REPO="$WORK/repo" GH="$WORK/gh"
+  REPO="$WORK/repo" GH="$WORK/gh" CI_MODE=true
   "${GIT[@]}" init -q "$REPO"
   mkdir -p "$REPO/scripts"
-  cp -R "$SCRIPT_DIR"/{sinais.sh,sinais,check-governance.sh,governance,shell,check-shell-lints.sh,shell-lints} \
+  cp -R "$SCRIPT_DIR"/{sinais.sh,sinais,check-governance.sh,governance,shell,limits,check-shell-lints.sh,shell-lints} \
     "$REPO/scripts/"
   printf '/scripts/%s\n' sinais.sh sinais/ check-governance.sh governance/ shell/ \
-    check-shell-lints.sh shell-lints/ >> "$REPO/.git/info/exclude"
+    check-shell-lints.sh shell-lints/ limits/ >> "$REPO/.git/info/exclude"
   fake_gh
   commit 60 'chore: base' scripts/base_test.sh
   green "$(head_sha)" 0
@@ -148,7 +160,7 @@ new_repo() {
 run() { # <argumento...>
   STATUS=0
   OUT="$(cd "$WORK" && env PATH="$WORK/bin:$PATH" GH="$GH" GITHUB_REPOSITORY=dono/repo \
-    GITHUB_REPOSITORY_OWNER=dono bash "$REPO/scripts/sinais.sh" --hoje "$TODAY" "$@" 2> "$WORK/err")" ||
+    GITHUB_REPOSITORY_OWNER=dono GITHUB_ACTIONS="$CI_MODE" bash "$REPO/scripts/sinais.sh" --hoje "$TODAY" "$@" 2> "$WORK/err")" ||
     STATUS=$?
   ERR="$(<"$WORK/err")"
 }

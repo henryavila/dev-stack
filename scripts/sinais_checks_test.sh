@@ -36,6 +36,15 @@ case_estrutura_sem_verificador() {
   check estrutura-sem-adr 'não medido' check-governance && expect_code 2
 }
 
+# 30 dias com hoje: a entrada de 29 dias conta, a de 30 não.
+case_estrutura_janela() {
+  new_repo
+  commit 30 'feat: a' internal/domain/a.go
+  check estrutura-sem-adr ok || return 1
+  commit 29 'feat: b' internal/domain/b.go
+  check estrutura-sem-adr alerta '1 '
+}
+
 # <n> testes de shell no total, um deles estático.
 static_tests() { # <n>
   local i
@@ -52,29 +61,31 @@ static_tests() { # <n>
 case_estaticos() {
   new_repo
   static_tests 20
-  check testes-estaticos ok '1 de 20' || return 1
+  check testes-estaticos-shell ok '1 de 20' || return 1
   "${GIT[@]}" -C "$REPO" rm -q scripts/t2_test.sh
   commit 40 'test: menos um'
-  check testes-estaticos alerta '1 de 19'
+  check testes-estaticos-shell alerta '1 de 19'
 }
 
-# O check-shell-lints não lê Go: com teste em Go, abaixo do limite não é ok.
+# Teste em Go não é medido nem entra na conta.
 case_estaticos_go() {
   new_repo
+  static_tests 19
   commit 40 'test: go' internal/a/a_test.go
-  check testes-estaticos 'não medido' Go && expect_code 2
+  check testes-estaticos-shell alerta '1 de 19'
 }
 
 case_estaticos_sem_verificador() {
   new_repo
   rm "$REPO/scripts/shell-lints/rules.awk"
-  check testes-estaticos 'não medido' check-shell-lints && expect_code 2
+  check testes-estaticos-shell 'não medido' check-shell-lints && expect_code 2
 }
 
 run_case case_estrutura "estrutura sem ADR: nenhuma é ok, uma é alerta"
+run_case case_estrutura_janela "estrutura sem ADR: a janela é de 30 dias"
 run_case case_estrutura_merge "estrutura sem ADR: a conta é por entrada na main"
 run_case case_estrutura_sem_verificador "estrutura sem ADR: verificador que sai 2 não é medido"
 run_case case_estaticos "testes estáticos: 5% é ok, acima é alerta"
-run_case case_estaticos_go "testes estáticos: teste em Go fica sem medida"
+run_case case_estaticos_go "testes estáticos: o Go não entra na conta"
 run_case case_estaticos_sem_verificador "testes estáticos: verificador que sai 2 não é medido"
 finish
