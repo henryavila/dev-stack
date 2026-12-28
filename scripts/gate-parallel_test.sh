@@ -71,15 +71,16 @@ EOF
     [[ "$(< "$MARKS/tmp-a")" != "$(< "$MARKS/tmp-b")" ]] || show
 }
 
-# <n> testes que anotam quantos rodam; OUT_MAX é o maior número visto.
-OUT_MAX=0
-count_running() { # <n>
+# <n> testes anotam quantos rodam (OUT_MAX é o maior). Nenhum sai antes de
+# <esperado> rodarem juntos, ou de 10 s; a folga só dá tempo de um a mais chegar.
+count_running() { # <n> <esperado>
   local i seen
-  mkdir "$MARKS/run"
+  mkdir "$MARKS/run" && echo "$2" > "$MARKS/want"
   for ((i = 1; i <= $1; i++)); do
     fake_test "t$i" <<'EOF'
-: > "$marks/run/$name"; sleep 0.3
-set -- "$marks"/run/*; echo $# >> "$marks/seen"; sleep 0.1; rm "$marks/run/$name"
+: > "$marks/run/$name"; read -r want < "$marks/want"; set -- "$marks"/run/*
+[[ $# -lt $want ]] || : > "$marks/cheio"; wait_for cheio || : > "$marks/cheio"; sleep 0.6
+set -- "$marks"/run/*; echo $# >> "$marks/seen"; rm "$marks/run/$name"
 EOF
   done
   run_gate
@@ -95,8 +96,10 @@ EOF
 limit_is() {
   new_repo
   fake_bin nproc "$3"
+  # Cada teste demora a subir, como na máquina carregada: o mkdir da pasta dele.
+  printf '#!/bin/bash\n[[ "$*" != */tmp ]] || sleep 0.2\nexec /usr/bin/mkdir "$@"\n' > "$FAKEBIN/mkdir" && chmod +x "$FAKEBIN/mkdir"
   GATE_ENV+=(OMP_NUM_THREADS=5 OMP_THREAD_LIMIT=5)
-  count_running "$1" || return 1
+  count_running "$1" "$2" || return 1
   [[ "$OUT_MAX" -eq "$2" ]] || { echo "  máximo $OUT_MAX, quero $2"; return 1; }
 }
 
@@ -333,9 +336,7 @@ case_erro_no_meio() {
   ends_clean "erro no meio" 1
 }
 
-case_ignora_term() {
-  interrupted TERM 143 "trap '' TERM"
-}
+case_ignora_term() { interrupted TERM 143 "trap '' TERM"; }
 
 case_sem_biblioteca() {
   new_repo
