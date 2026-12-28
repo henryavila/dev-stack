@@ -88,3 +88,31 @@ func TestReleaseAtrasado(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// TestPerdedorFechaODescritor prova que quem perde a disputa não deixa o
+// arquivo aberto: o menor descritor livre é o mesmo antes e depois. Sem
+// t.Parallel: outro teste poderia pegar o número.
+func TestPerdedorFechaODescritor(t *testing.T) {
+	l := NewLock(filepath.Join(t.TempDir(), "lock"))
+	lease := acquire(t, l)
+	defer func() { _ = lease.Release() }()
+	lowest := func() int {
+		t.Helper()
+		fd, err := syscall.Dup(int(lease.file.Fd()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := syscall.Close(fd); err != nil {
+			t.Fatal(err)
+		}
+		return fd
+	}
+	before := lowest()
+	var busy *host.BusyError
+	if _, err := l.TryAcquire(context.Background(), domain.CommandCheck); !errors.As(err, &busy) {
+		t.Fatalf("erro = %v, quer BusyError", err)
+	}
+	if after := lowest(); after != before {
+		t.Errorf("menor descritor livre = %d, quer %d: o perdedor não fechou o arquivo", after, before)
+	}
+}

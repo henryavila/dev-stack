@@ -61,11 +61,15 @@ func (s *Store) readProjects() ([]Project, error) {
 		if err := p.validate(); err != nil {
 			return nil, badFile(path, err)
 		}
-		dir := filepath.Clean(p.Dir)
-		if seen[dir] {
-			return nil, badFile(path, fmt.Errorf("pasta repetida: %s", dir))
+		// A Session grava as duas pastas normalizadas; outra forma não é dela.
+		// escolha do executor: vale também para a pasta git comum.
+		if p.Dir != filepath.Clean(p.Dir) || p.CommonDir != "" && p.CommonDir != filepath.Clean(p.CommonDir) {
+			return nil, badFile(path, fmt.Errorf("pasta não normalizada: %q, pasta git comum %q", p.Dir, p.CommonDir))
 		}
-		seen[dir] = true
+		if seen[p.Dir] {
+			return nil, badFile(path, fmt.Errorf("pasta repetida: %s", p.Dir))
+		}
+		seen[p.Dir] = true
 		out = append(out, p)
 	}
 	return out, nil

@@ -271,10 +271,14 @@ func TestLockCaminhoRuim(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			lease, err := real.NewLock(c.path).TryAcquire(context.Background(), domain.CommandInstall)
-			var busy *host.BusyError
-			if err == nil || lease != nil || errors.As(err, &busy) || (c.want != nil && !errors.Is(err, c.want)) {
-				t.Errorf("= %v, %v; quer %v", lease, err, c.want)
+			// A segunda tentativa acusa a trava que a primeira não soltou: no
+			// fifo, a falha é da gravação do dono, já com a trava tomada.
+			for range 2 {
+				lease, err := real.NewLock(c.path).TryAcquire(context.Background(), domain.CommandInstall)
+				var busy *host.BusyError
+				if err == nil || lease != nil || errors.As(err, &busy) || (c.want != nil && !errors.Is(err, c.want)) {
+					t.Errorf("= %v, %v; quer %v", lease, err, c.want)
+				}
 			}
 		})
 	}

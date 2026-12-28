@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/henryavila/dev-stack/internal/host"
 	"github.com/henryavila/dev-stack/internal/host/real"
+	"github.com/henryavila/dev-stack/internal/testkit"
 )
 
 // fakeSudo devolve um Exec cujo PATH só tem um sudo falso e os programas
@@ -186,6 +188,47 @@ func TestExecNomeRecusado(t *testing.T) {
 			t.Errorf("= %q, %v", res.Stdout, err)
 		}
 	})
+}
+
+// TestExecRecusaContrato: o fake recusa os mesmos nomes que o real e trata do
+// mesmo jeito o código de root que diz que o comando não rodou (ADR 0026).
+func TestExecRecusaContrato(t *testing.T) {
+	plain := host.Call{Argv: []string{"-x"}, Limit: 20 * time.Second}
+	common := shell("echo saida; echo motivo >&2; exit 127")
+	root := rootCall(20*time.Second, "prog")
+	said := func(code int) host.Result {
+		return host.Result{Code: code, Stdout: []byte("saida\n"), Stderr: []byte("motivo\n")}
+	}
+	cases := []struct {
+		name string
+		call host.Call
+		want host.Result // o zero quer recusa antes de procurar o programa
+		fail bool
+	}{
+		{"opcao", rootCall(20*time.Second, "-x"), host.Result{}, true},
+		{"opcao_sem_root", plain, host.Result{}, true},
+		{"variavel", rootCall(20*time.Second, "A=1"), host.Result{}, true},
+		{"nao_rodou_125", root, said(125), true},
+		{"nao_rodou_126", root, said(126), true},
+		{"nao_rodou_127", root, said(127), true},
+		{"rodou_128", root, said(128), false},
+		{"comum_127", common, said(127), false},
+	}
+	for _, c := range cases {
+		sudo, _ := fakeSudo(t, fmt.Sprintf(`[ "$2" = true ] && exit 0; echo saida; echo motivo >&2; exit %d`, c.want.Code))
+		if !c.call.Root {
+			sudo = real.NewExec([]string{"PATH=" + toolDir(t, "sh")})
+		}
+		fake := testkit.NewExec([]testkit.Step{{Call: c.call, Result: c.want}})
+		for name, e := range map[string]host.Exec{"fake": fake, "real": sudo} {
+			t.Run(name+"/"+c.name, func(t *testing.T) {
+				res, err := e.Run(context.Background(), c.call)
+				if (err != nil) != c.fail || !reflect.DeepEqual(res, c.want) {
+					t.Errorf("= %+v, %v; quer %+v e erro %v", res, err, c.want, c.fail)
+				}
+			})
+		}
+	}
 }
 
 // TestExecRootCancelado cancela durante a conferência do sudo: o comando não

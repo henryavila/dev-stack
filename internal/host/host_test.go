@@ -190,3 +190,11 @@ func TestBusyError(t *testing.T) {
 		t.Errorf("mensagem %q não diz o dono", busy.Error())
 	}
 }
+
+// Sem o nome do dono, a mensagem diz que ele é desconhecido.
+func TestBusyErrorSemDono(t *testing.T) {
+	var busy host.BusyError
+	if got := busy.Error(); got != "trava ocupada: dono desconhecido" {
+		t.Errorf("Error() = %q", got)
+	}
+}
