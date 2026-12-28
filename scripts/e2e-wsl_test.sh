@@ -22,6 +22,7 @@ case_suite_falha() {
   run_run FAKE_SUITE_RC=1
   [[ "$STATUS" -eq 1 ]] || return 1
   log_has "--unregister $NAME" || return 1
+  log_has "bash -s -- $NAME wsl " || return 1
   log_has "-u devstack --exec" || return 1
   log_has "DEVSTACK_E2E_ENV=wsl" || return 1
   log_has "DEVSTACK_E2E_DISK_FULL=/mnt/e2e-disk-full" || return 1

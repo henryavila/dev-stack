@@ -3,6 +3,7 @@
 package suite
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"fmt"
@@ -68,12 +69,50 @@ func lineScenarios() []lineScenario {
 		{name: "neto_segura_a_saida", ids: redis, lines: only, fails: true, run: leaveGrandchild},
 		{name: "forja", ids: []string{"app-a-site"}, run: forgeLine,
 			lines: []string{"caso container/forja consumidores=app-a-site", lineOfAfter}},
+		{name: "fala_e_espera", ids: redis, run: speakTwice,
+			lines: []string{"caso container/fala_e_espera consumidores=app-a-redis", lineOfAfter}},
 		{name: "id_com_caixa", run: pass, ids: []string{"App_A"}, fails: true},
 		{name: "id_com_quebra", run: pass, ids: []string{"app-a\n" + forgedLine}, fails: true},
 		{name: "id_vazio", run: pass, ids: []string{""}, fails: true},
 		{name: "id_repetido", run: pass, ids: []string{"app-a-redis", "app-a-redis"}, fails: true},
 		{name: "nome com espaço", run: pass, ids: redis, fails: true},
 		{name: "depois", run: pass, ids: redis, fails: true},
+	}
+}
+
+const streamPause = 2 * time.Second
+
+// speakTwice é o caso que ainda roda depois de escrever.
+func speakTwice(*testing.T, suiteEnv) {
+	fmt.Println("primeira fala")
+	time.Sleep(streamPause)
+	fmt.Println("segunda fala")
+}
+
+// TestCaseStreams confere que a saída do caso aparece enquanto ele roda, e não
+// só no fim: do job cortado, é o que sobra.
+func TestCaseStreams(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.v", "-test.run=^TestCaseLinesChild$")
+	cmd.Env = append(os.Environ(), linesEnv+"=fala_e_espera")
+	pipe, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]time.Time{}
+	for scan := bufio.NewScanner(pipe); scan.Scan(); {
+		seen[strings.TrimSpace(scan.Text())] = time.Now()
+	}
+	if err := cmd.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	first, second := seen["primeira fala"], seen["segunda fala"]
+	if first.IsZero() || second.IsZero() || second.Sub(first) < streamPause/2 {
+		t.Errorf("a primeira fala chegou %s antes da segunda, quer perto de %s", second.Sub(first), streamPause)
 	}
 }
 

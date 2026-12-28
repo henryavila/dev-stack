@@ -53,9 +53,13 @@ jobs:
   e2e-wsl:
     name: e2e-wsl
     runs-on: windows-2025
-    timeout-minutes: 45
+    # As três suítes têm 45 min de prazo somados; o resto é o preparo, estimado em
+    # uns 12 min, e folga. O e2e-wsl-job_test.sh confere a soma.
+    timeout-minutes: 75
     env:
       WSL_UTF8: "1"
+      # As duas variáveis da trava dos casos que mudam o Windows, para o run.sh.
+      WSLENV: GITHUB_ACTIONS/u:RUNNER_ENVIRONMENT/u
     steps:
       # Antes do checkout: CRLF num .sh o quebra dentro da distro.
       - run: git config --global core.autocrlf false
@@ -96,6 +100,24 @@ jobs:
           path: casos-wsl.txt
           if-no-files-found: error
           overwrite: true
+      # Daqui para baixo o job muda o Windows do runner. O start.ps1, o run.sh e
+      # a suíte só rodam no runner hospedado; nenhum deles chama o shutdown, que
+      # derruba todas as distros da máquina e só existe aqui.
+      # escolha do executor: a saída fica no log; o job consumidor só conhece os casos do container e do wsl.
+      - name: preparar o Windows
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File e2e\windows\start.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      # O 1 da primeira metade é caso que falhou: a segunda roda mesmo assim, e
+      # devolve o pior dos dois códigos.
+      - name: rodar o e2e do Windows
+        run: |
+          wsl -d devstack-builder -u root -- bash /root/repo/e2e/windows/run.sh --windows
+          if ($LASTEXITCODE -notin 0, 1) { exit $LASTEXITCODE }
+          wsl --shutdown
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          wsl -d devstack-builder -u root -- bash /root/repo/e2e/windows/run.sh --windows --depois
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   # O always() faz o job falhar, em vez de ser pulado, quando o e2e falha. O
   # que decide mora no scripts/consumer-job.sh. O download sem token só vê os
