@@ -1,0 +1,22 @@
+libnginx-mod-http-image-filter:
+  Installed: (none)
+  Candidate: 1.28.3-2ubuntu1.16
+  Version table:
+     1.28.3-2ubuntu1.16 500
+        500 http://archive.ubuntu.com/ubuntu resolute-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu resolute-security/main amd64 Packages
+     1.28.3-2ubuntu1 500
+        500 http://archive.ubuntu.com/ubuntu resolute/main amd64 Packages
+libnginx-mod-stream-geoip2:
+  Installed: (none)
+  Candidate: 1:3.4-7build3
+  Version table:
+     1:3.4-7build3 500
+        500 http://archive.ubuntu.com/ubuntu resolute/main amd64 Packages
+golang-github-nginxinc-nginx-plus-go-client-dev:
+  Installed: (none)
+  Candidate: 3.0.1-1
+  Version table:
+     3.0.1-1 500
+        500 http://archive.ubuntu.com/ubuntu resolute/universe amd64 Packages
+libnginx-mod-http-uploadprogress:

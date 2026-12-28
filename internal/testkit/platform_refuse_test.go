@@ -69,10 +69,11 @@ func failing(cert []byte) map[string]op {
 		"Hosts":       func(c context.Context, p *Platform) error { _, err := p.Hosts(c); return err },
 		"CanTraverse": func(c context.Context, p *Platform) error { _, err := p.CanTraverse(c, "/casa"); return err },
 
-		"InstallPackage": func(c context.Context, p *Platform) error { return p.InstallPackage(c, "acl") },
-		"InstallService": func(c context.Context, p *Platform) error { return p.InstallService(c, "redis") },
-		"StartService":   func(c context.Context, p *Platform) error { return p.StartService(c, "nginx") },
-		"RemoveService":  func(c context.Context, p *Platform) error { return p.RemoveService(c, "nginx") },
+		"RefreshPackages": func(c context.Context, p *Platform) error { return p.RefreshPackages(c) },
+		"InstallPackage":  func(c context.Context, p *Platform) error { return p.InstallPackage(c, "acl") },
+		"InstallService":  func(c context.Context, p *Platform) error { return p.InstallService(c, "redis") },
+		"StartService":    func(c context.Context, p *Platform) error { return p.StartService(c, "nginx") },
+		"RemoveService":   func(c context.Context, p *Platform) error { return p.RemoveService(c, "nginx") },
 		"WriteSite": func(c context.Context, p *Platform) error {
 			return p.WriteSite(c, siteID, host.SiteFiles{Conf: []byte("x")})
 		},

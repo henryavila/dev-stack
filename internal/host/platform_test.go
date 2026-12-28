@@ -13,8 +13,8 @@ import (
 func TestPlatformMetodos(t *testing.T) {
 	read := []string{"CATrusted", "CanTraverse", "Hosts", "ID", "Package", "Service", "Site", "SitePaths"}
 	write := []string{
-		"AllowTraverse", "EditHosts", "InstallPackage", "InstallService", "RemoveService",
-		"RemoveSite", "StartService", "TrustCA", "UntrustCA", "WriteSite",
+		"AllowTraverse", "EditHosts", "InstallPackage", "InstallService", "RefreshPackages",
+		"RemoveService", "RemoveSite", "StartService", "TrustCA", "UntrustCA", "WriteSite",
 	}
 	full := slices.Concat(read, write)
 	slices.Sort(full)
