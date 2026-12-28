@@ -40,6 +40,10 @@ func (e *Exec) Run(ctx context.Context, c host.Call) (host.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return host.Result{}, err
 	}
+	// O nome que o real recusa antes de procurar o programa (ADR 0026, item 3).
+	if len(c.Argv) > 0 && (strings.HasPrefix(c.Argv[0], "-") || c.Root && strings.Contains(c.Argv[0], "=")) {
+		return host.Result{}, fmt.Errorf("testkit: programa %q: o nome seria lido como opção ou variável", c.Argv[0])
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if len(e.steps) == 0 || !sameCall(e.steps[0].Call, c) {
@@ -48,6 +52,10 @@ func (e *Exec) Run(ctx context.Context, c host.Call) (host.Result, error) {
 	}
 	step := e.steps[0]
 	e.steps = e.steps[1:]
+	// Em root, 125, 126 e 127 são o timeout dizendo que o comando não rodou.
+	if code := step.Result.Code; step.Err == nil && c.Root && code >= 125 && code <= 127 {
+		return step.Result, fmt.Errorf("testkit: o comando de root não rodou: código %d", code)
+	}
 	return step.Result, step.Err
 }
 
@@ -88,6 +96,9 @@ func (r readExec) Observe(ctx context.Context, c host.Call) (host.Result, error)
 	}
 	if c.Limit > limit {
 		return host.Result{}, host.ErrOverLimit
+	}
+	if slices.ContainsFunc(c.Env, func(kv string) bool { return strings.HasPrefix(kv, "PATH=") }) {
+		return host.Result{}, fmt.Errorf("%w: Env troca o PATH", host.ErrUndeclared)
 	}
 	return r.exec.Run(ctx, c)
 }

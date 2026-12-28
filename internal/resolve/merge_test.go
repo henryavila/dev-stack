@@ -96,6 +96,31 @@ func TestMergeAttributes(t *testing.T) {
 	}
 }
 
+// Os pedidos de um conflito saem sem repetição e na mesma ordem, qualquer que
+// seja a ordem deles dentro do projeto: por chave e, na mesma chave, por valor.
+func TestMergeAsks(t *testing.T) {
+	port := func(key, value string) domain.Requirement {
+		return req("fixture-a", key, domain.KindService, "redis", spec{"port": value})
+	}
+	ask := func(key, value string) resolve.Ask { return resolve.Ask{By: "fixture-a", Key: key, Value: value} }
+	for name, c := range map[string]struct {
+		a, b domain.Requirement
+		want []resolve.Ask
+	}{
+		"por chave": {port("k.a", "2"), port("k.b", "1"), []resolve.Ask{ask("k.a", "2"), ask("k.b", "1")}},
+		"por valor": {port("k", "1"), port("k", "2"), []resolve.Ask{ask("k", "1"), ask("k", "2")}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for _, in := range [][]domain.Requirement{{c.a, c.b}, {c.b, c.a}, {c.a, c.b, c.a}} {
+				_, got := resolve.Merge(in)
+				if len(got) != 1 || !slices.Equal(got[0].Asks, c.want) {
+					t.Errorf("conflitos = %v, quero os pedidos %v", got, c.want)
+				}
+			}
+		})
+	}
+}
+
 func TestMergeSharedNames(t *testing.T) {
 	ask := func(by, key, value string) resolve.Ask { return resolve.Ask{By: by, Key: key, Value: value} }
 	siteRef := func(id string) domain.Ref { return domain.Ref{Kind: domain.KindSite, ID: id} }

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/pelletier/go-toml/v2"
 
@@ -84,7 +85,7 @@ func readSources(files map[string][]byte) []source {
 // depois do operador (">= 22").
 func foreignRange(text string) (domain.Range, error) {
 	if len(text) > maxValue {
-		return domain.Range{}, fmt.Errorf("a faixa %q... tem %d bytes; fixe a versão no TOML", text[:maxValue], len(text))
+		return domain.Range{}, fmt.Errorf("a faixa %q... tem %d bytes; fixe a versão no TOML", cut(text), len(text))
 	}
 	s := regexp.MustCompile(`(>=|<=|>|<|\^|~)\s+`).ReplaceAllString(strings.TrimSpace(text), "$1")
 	if s == "" {
@@ -114,9 +115,18 @@ func lines(data []byte) []string {
 func shown(v any) string {
 	s := fmt.Sprint(v)
 	if len(s) > maxValue {
-		s = s[:maxValue] + "..."
+		s = cut(s) + "..."
 	}
 	return strconv.Quote(s)
+}
+
+// cut corta s, maior que maxValue, sem partir um caractere no meio.
+func cut(s string) string {
+	n := maxValue
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
 }
 
 func severalVersions(found any) error {
@@ -137,32 +147,36 @@ func readNvmrc(data []byte) (string, bool, error) {
 // readToolVersions lê a linha "node X" ou "nodejs X", o nome do asdf.
 func readToolVersions(data []byte) (string, bool, error) {
 	var versions []string
-	found := 0
+	found := false
 	for _, l := range lines(data) {
 		f := strings.Fields(l)
 		if f[0] == "node" || f[0] == "nodejs" {
-			found++
+			found = true
 			versions = append(versions, f[1:]...)
 		}
 	}
 	// escolha do executor: várias versões são uma lista de reserva, e não há
 	// como traduzi-la numa faixa.
-	if found > 1 || len(versions) > 1 {
+	if len(versions) > 1 {
 		return "", true, severalVersions(strings.Join(versions, " "))
 	}
-	return strings.Join(versions, ""), found == 1, nil
+	return strings.Join(versions, ""), found, nil
 }
 
 func readMise(data []byte) (string, bool, error) {
 	var doc struct {
-		Tools map[string]any `toml:"tools"`
+		Tools any `toml:"tools"`
 	}
 	if err := toml.Unmarshal(data, &doc); err != nil {
 		return "", false, fmt.Errorf("TOML inválido: %s", shown(err))
 	}
+	tools, ok := doc.Tools.(map[string]any)
+	if doc.Tools != nil && !ok {
+		return "", true, errors.New("tools tem de ser uma tabela do TOML")
+	}
 	var found []any
 	for _, name := range []string{"node", "nodejs"} {
-		if v, ok := doc.Tools[name]; ok {
+		if v, ok := tools[name]; ok {
 			found = append(found, v)
 		}
 	}
@@ -189,7 +203,9 @@ func miseVersion(v any) (string, error) {
 		v = list[0]
 	}
 	if table, ok := v.(map[string]any); ok {
-		v = table["version"]
+		if v, ok = table["version"]; !ok {
+			return "", errors.New("a tabela de node não tem version; fixe a versão no TOML")
+		}
 	}
 	text, ok := v.(string)
 	if !ok {
@@ -201,6 +217,10 @@ func miseVersion(v any) (string, error) {
 func readPackage(data []byte) (string, bool, error) {
 	var doc map[string]json.RawMessage
 	if err := json.Unmarshal(data, &doc); err != nil {
+		var wrong *json.UnmarshalTypeError
+		if errors.As(err, &wrong) { // a mensagem dele cita o tipo do Go
+			return "", false, errors.New("o topo do arquivo tem de ser um objeto")
+		}
 		return "", false, fmt.Errorf("JSON inválido: %w", err)
 	}
 	var engines map[string]json.RawMessage

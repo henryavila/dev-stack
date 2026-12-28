@@ -198,7 +198,11 @@ func caseRemovePontos(t *testing.T, f host.FS, base string) {
 		"Remove e/.":  f.Remove("e/."),
 		"Remove e/./": f.Remove("e/./"),
 	})
-	wantErrors(t, syscall.ENOTEMPTY, map[string]error{"Remove e/..": f.Remove("e/..")})
+	wantErrors(t, syscall.ENOTEMPTY, map[string]error{
+		"Remove e/..":    f.Remove("e/.."),
+		"Remove ..":      f.Remove(".."),
+		"Remove e/../..": f.Remove("e/../.."),
+	})
 	if st, err := f.Stat("e"); err != nil || !st.IsDir() {
 		t.Errorf("a pasta saiu: %v", err)
 	}
@@ -213,7 +217,47 @@ func caseMkdirBarra(t *testing.T, f host.FS, base string) {
 		"MkdirAll a//": f.MkdirAll(file+"//", 0o700),
 	})
 	wantErrors(t, syscall.ENOTDIR, map[string]error{"MkdirAll a/./": f.MkdirAll(file+"/./", 0o700)})
-	mustMkdirAll(t, f, filepath.Join(base, "d")+"/")
+	dir := filepath.Join(base, "d") + "/"
+	mustMkdirAll(t, f, dir)
+	mustMkdirAll(t, f, dir) // sobre a pasta que já existe
+}
+
+// caseMkdirBarraDupla: o MkdirAll do real corta no último separador, e o pai
+// que sobra com barra no fim, sobre um arquivo, é EEXIST.
+func caseMkdirBarraDupla(t *testing.T, f host.FS, base string) {
+	t.Helper()
+	file := filepath.Join(base, "a")
+	mustPut(t, f, file, "x")
+	wantErrors(t, syscall.EEXIST, map[string]error{
+		"MkdirAll a//x":   f.MkdirAll(file+"//x", 0o700),
+		"MkdirAll a//x/y": f.MkdirAll(file+"//x/y", 0o700),
+		"MkdirAll a//..":  f.MkdirAll(file+"//..", 0o700),
+	})
+}
+
+func caseMkdirSticky(t *testing.T, f host.FS, base string) {
+	t.Helper()
+	dir := filepath.Join(base, "d")
+	if err := f.MkdirAll(dir, 0o700|fs.ModeSticky); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+	if st, err := f.Stat(dir); err != nil || st.Mode() != fs.ModeDir|fs.ModeSticky|0o700 {
+		t.Errorf("Stat = %v, %v; quer o sticky", st, err)
+	}
+}
+
+// caseEscrevePontoPonto só roda dentro da pasta do teste.
+func caseEscrevePontoPonto(t *testing.T, f host.FS, base string) {
+	t.Helper()
+	if base != "" {
+		t.Chdir(base)
+	}
+	mustMkdirAll(t, f, "e")
+	mustPut(t, f, "a.txt", "x")
+	write := func(path string) error { return f.WriteFile(path, []byte("y"), 0o600) }
+	wantErrors(t, syscall.EEXIST, map[string]error{"..": write(".."), "e/../..": write("e/../..")})
+	wantErrors(t, syscall.ENOENT, map[string]error{"falta/../b": write("falta/../b")})
+	wantErrors(t, syscall.ENOTDIR, map[string]error{"falta/../a.txt/b": write("falta/../a.txt/b")})
 }
 
 func caseMkdirPreserva(t *testing.T, f host.FS, base string) {

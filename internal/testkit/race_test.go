@@ -87,6 +87,10 @@ func TestClockConcorrente(t *testing.T) {
 
 func TestFSConcorrente(t *testing.T) {
 	f := NewFS()
+	var removed atomic.Int32
+	if err := f.WriteFile("b", []byte("x"), 0o600); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
 	together(func() {
 		if err := f.MkdirAll("d", 0o700); err != nil {
 			t.Errorf("MkdirAll: %v", err)
@@ -101,7 +105,12 @@ func TestFSConcorrente(t *testing.T) {
 			t.Errorf("leitura: %v, %v, %v", statErr, readErr, dirErr)
 		}
 		// Só uma goroutine acha o arquivo; para as outras, ele já saiu.
-		_ = f.Remove("d/b")
+		if f.Remove("b") == nil {
+			removed.Add(1)
+		}
 		f.snapshot()
 	})
+	if n := removed.Load(); n != 1 {
+		t.Errorf("%d remoções deram certo, quer 1", n)
+	}
 }

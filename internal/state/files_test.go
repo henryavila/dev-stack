@@ -4,6 +4,7 @@ import (
 	"context"
 	"maps"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -36,16 +37,30 @@ func entryRow(id, op, effect, resource, stage string) string {
 		`","hash":"` + strings.Repeat("a", 64) + `","stage":"` + stage + `","begun":"2026-12-23T10:00:00Z"}`
 }
 
+type badCase struct{ name, file, data string }
+
+func badProjects() []badCase {
+	return []badCase{
+		{"projetos_cortado", "projects.json", `{"schema":1,"projects":[{"id":"a"`},
+		{"projetos_schema_2", "projects.json", `{"schema":2,"projects":[],"novo":{}}`},
+		{"projetos_sem_pasta", "projects.json", `{"schema":1,"projects":[{"id":"a","dir":"","common_dir":""}]}`},
+		{"projetos_pasta_com_barra", "projects.json", projectsJSON(projectRow("a", "/a/"))},
+		{"projetos_pasta_com_ponto_ponto", "projects.json", projectsJSON(projectRow("a", "/a/../b"))},
+		{"projetos_comum_com_barra", "projects.json", `{"schema":1,"projects":[{"id":"a","dir":"/a","common_dir":"/a/.git/"}]}`},
+		{"projetos_sem_lista", "projects.json", `{"schema":1}`},
+		{"projetos_pasta_repetida", "projects.json", projectsJSON(projectRow("a", "/a"), projectRow("b", "/a"))},
+		{"projetos_pasta_repetida_com_barra", "projects.json", projectsJSON(projectRow("a", "/a"), projectRow("b", "/a/"))},
+		{"projetos_lista_repetida", "projects.json", `{"schema":1,"projects":[` + projectRow("a", "/a") + `],"projects":[]}`},
+		{"projetos_caixa", "projects.json", `{"schema":1,"Projects":[]}`},
+	}
+}
+
 // Arquivo que não se entende é erro, solta a trava e fica como estava, assim
 // como os outros dois: a retomada pendente não é gravada.
 func TestArquivoRuim(t *testing.T) {
 	h := strings.Repeat("a", 64)
 	good := entryRow("1", "1", "create", "x", "open")
-	cases := []struct{ name, file, data string }{
-		{"projetos_cortado", "projects.json", `{"schema":1,"projects":[{"id":"a"`},
-		{"projetos_schema_2", "projects.json", `{"schema":2,"projects":[],"novo":{}}`},
-		{"projetos_sem_pasta", "projects.json", `{"schema":1,"projects":[{"id":"a","dir":"","common_dir":""}]}`},
-		{"projetos_sem_lista", "projects.json", `{"schema":1}`},
+	cases := []badCase{
 		{"origens_vazio", "origins.json", ``},
 		{"origens_cortado", "origins.json", originsJSON(originRow("file", "x", "adopted", h))[:60]},
 		{"origens_schema_2", "origins.json", `{"schema":2,"origins":[]}`},
@@ -57,10 +72,6 @@ func TestArquivoRuim(t *testing.T) {
 		{"origens_tipo_novo", "origins.json", originsJSON(originRow("outro", "x", "adopted", h))},
 		{"origens_hash_curto", "origins.json", originsJSON(originRow("file", "x", "adopted", "aa"))},
 		{"origens_repetida", "origins.json", originsJSON(originRow("file", "x", "adopted", h), originRow("file", "x", "created", h))},
-		{"projetos_pasta_repetida", "projects.json", projectsJSON(projectRow("a", "/a"), projectRow("b", "/a"))},
-		{"projetos_pasta_repetida_com_barra", "projects.json", projectsJSON(projectRow("a", "/a"), projectRow("b", "/a/"))},
-		{"projetos_lista_repetida", "projects.json", `{"schema":1,"projects":[` + projectRow("a", "/a") + `],"projects":[]}`},
-		{"projetos_caixa", "projects.json", `{"schema":1,"Projects":[]}`},
 		{"origens_lista_repetida", "origins.json", `{"schema":1,"origins":[` + originRow("file", "x", "adopted", h) + `],"origins":[]}`},
 		{"origens_lista_repetida_herda", "origins.json", `{"schema":1,"origins":[` + originRow("file", "x", "created", h) +
 			`],"origins":[{"kind":"file","id":"y","hash":"` + h + `"}]}`},
@@ -83,7 +94,7 @@ func TestArquivoRuim(t *testing.T) {
 		{"journal_op_volta", "journal.json", journalJSON(entryRow("1", "2", "create", "x", "done"), entryRow("2", "1", "create", "y", "done"))},
 		{"journal_aberta_no_meio", "journal.json", journalJSON(good, entryRow("2", "1", "start", "x", "done"))},
 	}
-	for _, c := range cases {
+	for _, c := range slices.Concat(badProjects(), cases) {
 		t.Run(c.name, func(t *testing.T) {
 			e := newEnv()
 			e.put(t, "journal.json", journalJSON(good))
@@ -98,6 +109,15 @@ func TestArquivoRuim(t *testing.T) {
 			}
 			e.free(t)
 		})
+	}
+}
+
+// O schema maior é dito antes das chaves que só ele conhece.
+func TestSchemaAntesDasChaves(t *testing.T) {
+	e := newEnv()
+	e.put(t, "projects.json", `{"schema":2,"byDir":{}}`)
+	if _, err := e.store().Projects(); err == nil || !strings.Contains(err.Error(), "schema 2;") {
+		t.Errorf("Projects = %v, quero o erro do schema 2", err)
 	}
 }
 

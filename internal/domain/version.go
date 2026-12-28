@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"slices"
@@ -82,7 +83,7 @@ func NewRange(min, below string) (Range, error) {
 		return Range{}, err
 	}
 	if r.empty() {
-		return Range{}, fmt.Errorf("faixa vazia: o piso %s não é menor que o teto %s", min, below)
+		return Range{}, fmt.Errorf("faixa vazia: o piso %s não é menor que o teto %s", cmp.Or(min, "0"), below)
 	}
 	return r, nil
 }
@@ -103,6 +104,9 @@ func ParseRange(s string) (Range, error) {
 		return Range{}, nil
 	}
 	r, err := parseExpr(s)
+	if err == nil && r.empty() {
+		err = errors.New("faixa vazia: nenhuma versão fica abaixo de 0")
+	}
 	if err == nil {
 		return r, nil
 	}
@@ -216,9 +220,10 @@ func upTo(v Version, i int) (Range, error) {
 	return Range{min: v, below: below, hasMin: true, hasBelow: true}, nil
 }
 
-// empty diz se nenhuma versão cabe entre os dois lados.
+// empty diz se nenhuma versão cabe entre os dois lados. Sem piso, o min é o
+// valor zero, a menor versão: por isso "<0" é vazia.
 func (r Range) empty() bool {
-	return r.hasMin && r.hasBelow && r.min.Compare(r.below) >= 0
+	return r.hasBelow && r.min.Compare(r.below) >= 0
 }
 
 // Contains diz se v está em [min, below).

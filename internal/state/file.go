@@ -33,11 +33,11 @@ func (s *Store) read(name string, out any) (bool, error) {
 	if err := json.Unmarshal(data, &head); err != nil {
 		return false, badFile(path, err)
 	}
-	if err := checkKeys(json.NewDecoder(bytes.NewReader(data))); err != nil {
-		return false, badFile(path, err)
-	}
 	if head.Schema != schemaVersion {
 		return false, badFile(path, fmt.Errorf("schema %d; esta versão só lê o %d", head.Schema, schemaVersion))
+	}
+	if err := checkKeys(json.NewDecoder(bytes.NewReader(data))); err != nil {
+		return false, badFile(path, err)
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()

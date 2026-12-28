@@ -23,5 +23,9 @@ type BusyError struct {
 }
 
 func (e *BusyError) Error() string {
+	var unknown domain.Command
+	if e.Holder == unknown {
+		return "trava ocupada: dono desconhecido"
+	}
 	return "trava ocupada pelo comando " + string(e.Holder)
 }

@@ -260,6 +260,57 @@ func TestAddProjectTrocaID(t *testing.T) {
 	}
 }
 
+// A mesma pasta com o mesmo id atualiza a pasta git comum, e só quando ela vem
+// e difere: o projeto registrado antes do git init passa a aceitar a worktree.
+func TestAddProjectPastaGit(t *testing.T) {
+	out := state.Project{ID: "app", Dir: "/src/app"}
+	in := state.Project{ID: "app", Dir: "/src/app", CommonDir: "/src/app/.git"}
+	moved := state.Project{ID: "app", Dir: "/src/app", CommonDir: "/src/git"}
+	wt := state.Project{ID: "app", Dir: "/src/wt", CommonDir: "/src/app/.git"}
+	cases := []struct {
+		name   string
+		had    []state.Project
+		add    state.Project
+		err    error
+		writes int
+		want   []state.Project
+	}{
+		{"git_init_depois", []state.Project{out}, in, nil, 1, []state.Project{in}},
+		{"vazio_nao_apaga", []state.Project{in}, out, nil, 0, []state.Project{in}},
+		{"igual_nao_escreve", []state.Project{in}, in, nil, 0, []state.Project{in}},
+		{"troca", []state.Project{in}, moved, nil, 1, []state.Project{moved}},
+		{"com_worktree_nao_casa", []state.Project{in, wt}, moved, state.ErrProjectID, 0, []state.Project{in, wt}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			e := newEnv()
+			s := e.open(t)
+			for _, p := range c.had {
+				must(t, s.AddProject(p))
+			}
+			must(t, s.Close())
+			disk := &failFS{FS: e.disk}
+			s, err := e.storeOn(disk).Lock(context.Background(), domain.CommandInstall)
+			must(t, err)
+			before := disk.writes
+			if err := s.AddProject(c.add); !errors.Is(err, c.err) {
+				t.Fatalf("AddProject = %v, quero %v", err, c.err)
+			}
+			got, err := e.store().Projects()
+			must(t, err)
+			if disk.writes-before != c.writes || !slices.Equal(got, c.want) {
+				t.Errorf("%d escritas e %v; quero %d e %v", disk.writes-before, got, c.writes, c.want)
+			}
+		})
+	}
+	// Depois da atualização, a worktree do repositório entra.
+	e := newEnv()
+	s := e.open(t)
+	must(t, s.AddProject(out))
+	must(t, s.AddProject(in))
+	must(t, s.AddProject(wt))
+}
+
 func TestRecusas(t *testing.T) {
 	cases := map[string]func(s *state.Session) error{
 		"id_vazio":       func(s *state.Session) error { return s.AddProject(state.Project{Dir: "/a"}) },

@@ -43,7 +43,8 @@ func pathError(op, name string, err error) error {
 
 // node devolve o que há na chave já resolvida.
 func (f *FS) node(key string) (file, bool) {
-	if key == "." || key == "/" {
+	// ".." acima do começo ("..", "../..") é a pasta de cima, que existe.
+	if key == "/" || key == "." || strings.ReplaceAll(key+"/", "../", "") == "" {
 		return file{perm: 0o755, dir: true}, true
 	}
 	n, ok := f.files[key]
@@ -157,12 +158,21 @@ func (f *FS) ReadDir(name string) ([]fs.DirEntry, error) {
 	return out, nil
 }
 
-// WriteFile exige que a pasta do arquivo exista, como o real.
+// WriteFile exige que a pasta do arquivo exista, como o real, que cria o
+// temporário em filepath.Dir (o ".." resolvido no texto) antes de o kernel
+// resolver o nome inteiro no rename.
 func (f *FS) WriteFile(name string, data []byte, perm fs.FileMode) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if name == "" {
 		return pathError("write", name, fs.ErrInvalid)
+	}
+	dir, err := f.walk(path.Dir(name), refuseMissing)
+	if err == nil {
+		err = f.enter(dir)
+	}
+	if err != nil {
+		return pathError("open", name, err)
 	}
 	key, err := f.walk(name, refuseMissing)
 	if err != nil {
@@ -208,9 +218,19 @@ func refusedRemove(name, key string) error {
 	}
 }
 
-// slashedFile diz se name é um arquivo seguido de barra: o MkdirAll do real
-// responde EEXIST a isso, e não ENOTDIR.
+// slashedFile diz se o MkdirAll do real pararia num arquivo seguido de barra:
+// ele responde EEXIST a isso, e não ENOTDIR. Para chegar lá, cria antes os
+// pais, cortando cada vez no último separador.
 func (f *FS) slashedFile(name string) bool {
+	for ; name != ""; name = name[:max(strings.LastIndex(strings.TrimRight(name, "/"), "/"), 0)] {
+		if f.fileWithSlash(name) {
+			return true
+		}
+	}
+	return false
+}
+
+func (f *FS) fileWithSlash(name string) bool {
 	trimmed := strings.TrimRight(name, "/")
 	if trimmed == name || trimmed == "" {
 		return false
@@ -227,7 +247,7 @@ func (f *FS) MkdirAll(name string, perm fs.FileMode) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	create := func(key string) error {
-		f.files[key] = file{perm: perm.Perm(), dir: true}
+		f.files[key] = file{perm: perm & (fs.ModePerm | fs.ModeSticky), dir: true}
 		return nil
 	}
 	if f.slashedFile(name) {

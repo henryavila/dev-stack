@@ -237,6 +237,7 @@ func TestReadExecContrato(t *testing.T) {
 		{"root_antes_do_nao_declarado", with(func(c *host.Call) { c.Root = true; other(c) }), host.ErrRootDenied},
 		{"nao_declarado_antes_do_limite", with(func(c *host.Call) { c.Limit++; other(c) }), host.ErrUndeclared},
 		{"acima_do_declarado", with(func(c *host.Call) { c.Limit++ }), host.ErrOverLimit},
+		{"env_troca_o_path", with(func(c *host.Call) { c.Env = []string{"A=1", "PATH=" + t.TempDir()} }), host.ErrUndeclared},
 	}
 	exe := real.NewExec([]string{"PATH=" + toolDir(t, "sh")})
 	ports := map[string]host.ReadExec{
@@ -253,13 +254,6 @@ func TestReadExecContrato(t *testing.T) {
 			})
 		}
 	}
-	t.Run("real/env_troca_o_path", func(t *testing.T) {
-		call := with(func(c *host.Call) { c.Env = []string{"A=1", "PATH=" + t.TempDir()} })
-		if _, err := ports["real"].Observe(context.Background(), call); !errors.Is(err, host.ErrUndeclared) {
-			t.Errorf("erro = %v, quer ErrUndeclared", err)
-		}
-		missing(t, mark)
-	})
 	t.Run("real/declarado_roda", func(t *testing.T) {
 		call := shell(`echo "$A"; exit 4`)
 		call.Env = []string{"A=1"}

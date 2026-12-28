@@ -61,11 +61,15 @@ func (s *Store) readProjects() ([]Project, error) {
 		if err := p.validate(); err != nil {
 			return nil, badFile(path, err)
 		}
-		dir := filepath.Clean(p.Dir)
-		if seen[dir] {
-			return nil, badFile(path, fmt.Errorf("pasta repetida: %s", dir))
+		// A Session grava as duas pastas normalizadas; outra forma não é dela.
+		// escolha do executor: vale também para a pasta git comum.
+		if p.Dir != filepath.Clean(p.Dir) || p.CommonDir != "" && p.CommonDir != filepath.Clean(p.CommonDir) {
+			return nil, badFile(path, fmt.Errorf("pasta não normalizada: %q, pasta git comum %q", p.Dir, p.CommonDir))
 		}
-		seen[dir] = true
+		if seen[p.Dir] {
+			return nil, badFile(path, fmt.Errorf("pasta repetida: %s", p.Dir))
+		}
+		seen[p.Dir] = true
 		out = append(out, p)
 	}
 	return out, nil
@@ -80,14 +84,15 @@ func (s *Store) writeProjects(all []Project) error {
 }
 
 // register devolve a lista com p. Uma pasta tem um registro só: com id novo,
-// ele troca o que havia, no mesmo lugar. Falso sem erro: nada mudou.
+// ou com outra pasta git comum, ele troca o que havia, no mesmo lugar; sem
+// pasta git comum, não apaga a que havia. Falso sem erro: nada mudou.
 func register(all []Project, p Project) ([]Project, bool, error) {
 	at := slices.IndexFunc(all, func(old Project) bool { return old.Dir == p.Dir })
-	if at >= 0 && all[at].ID == p.ID {
+	if at >= 0 && all[at].ID == p.ID && (p.CommonDir == "" || p.CommonDir == all[at].CommonDir) {
 		return all, false, nil
 	}
-	for _, old := range all {
-		if old.ID == p.ID && (p.CommonDir == "" || old.CommonDir != p.CommonDir) {
+	for i, old := range all {
+		if i != at && old.ID == p.ID && (p.CommonDir == "" || old.CommonDir != p.CommonDir) {
 			return nil, false, fmt.Errorf("%w: %s está em %s", ErrProjectID, p.ID, old.Dir)
 		}
 	}
