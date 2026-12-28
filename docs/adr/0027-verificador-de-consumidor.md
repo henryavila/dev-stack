@@ -19,6 +19,7 @@ Uma funcionalidade só entra quando um consumidor real precisa dela, e chega com
    - Fora de `pull_request`, o job sai 0.
    - Editar só o corpo não dispara o workflow (`edited` não está nos eventos). Quem corrige o corpo roda o job de novo pela interface; o `GITHUB_EVENT_PATH` de um rerun é o antigo, então o job relê o corpo por `gh api` com o token só de leitura e `pull-requests: read`.
 6. **Códigos:** 0 passou ou não se aplica; 1 id ou caso ausente, ou o caso não cita o id; 2 não deu para ler o corpo, a tabela ou os casos.
+7. **Leitura:** as duas linhas do par são seguidas e começam na primeira coluna; linha `Consumidor:` ou `Prova:` sem a outra é achado, e todo par tem de passar. O CR do fim da linha, os brancos do fim do par e os brancos a mais depois de `Consumidor:` são tirados; byte nulo não é descartado. A tabela é uma só, com o cabeçalho começado por `id`; linha de tabela fora do formato ou tabela vazia saem 2. Mais de uma merge-base entre a base e o `HEAD` sai 2. PR que não é de funcionalidade sai 0 sem ler os arquivos.
 
 O verificador não prova que o teste exercita a necessidade. Isso é pergunta obrigatória da revisão.
 
@@ -28,7 +29,7 @@ Primeiro commit da `m1/d11`, com a linha no índice e uma linha na regra `testin
 
 ## Como é verificado
 
-`scripts/check-consumer_test.sh`, com fixtures: PR sem funcionalidade (0), completo (0), sem as linhas (1), id que não existe (1), caso que não rodou (1), caso que cita outro id (1), corpo ilegível (2), tabela com id repetido (2).
+`scripts/check-consumer_test.sh`, com fixtures: PR sem funcionalidade (0), completo (0), sem as linhas (1), id que não existe (1), caso que não rodou (1), caso que cita outro id (1), corpo ilegível (2), tabela com id repetido (2); e ainda os casos do item 7, arquivo apagado ou renomeado, só teste mudado, base inválida e texto hostil no corpo.
 
 ## Consequências
 
