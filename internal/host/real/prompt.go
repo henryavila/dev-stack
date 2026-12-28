@@ -104,15 +104,15 @@ func (p *prompt) ask(ctx context.Context, question string, echo bool, buf []byte
 	n, err = readLine(ctx, fd, out, buf)
 	// Só a pergunta interrompida não espera o resto de um texto colado.
 	if !echo && !errors.Is(err, context.Canceled) {
-		err = errors.Join(err, settle(ctx, fd))
+		err = errors.Join(err, discard(ctx, fd))
 	}
 	return n, err
 }
 
-// settle joga fora o que ainda chega, até o terminal ficar settleQuiet sem nada
+// discard joga fora o que ainda chega, até o terminal ficar settleQuiet sem nada
 // novo, ou até settleMax. O erro é só o do cancelamento: a falha de leitura só
 // encerra a espera, e a fila ainda é descartada.
-func settle(ctx context.Context, fd int) error {
+func discard(ctx context.Context, fd int) error {
 	limit, cancel := context.WithTimeout(ctx, settleMax)
 	defer cancel()
 	var b [1]byte

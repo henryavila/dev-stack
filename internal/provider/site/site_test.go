@@ -110,6 +110,10 @@ func TestSiteConserta(t *testing.T) {
 		{"conf mudado à mão", "redirect", func(b *box) {
 			b.ok(b.p.WriteSite(ctx, id, host.SiteFiles{Conf: append(b.site().Conf, '\n')}))
 		}, nil, map[string]string{"conf": "diferente"}},
+		{"conf com a escuta antiga, só no 127.0.0.1", "redirect", func(b *box) {
+			old := strings.NewReplacer("listen ", "listen 127.0.0.1:", "    allow 127.0.0.1;\n    deny all;\n", "").Replace(string(b.site().Conf))
+			b.ok(b.p.WriteSite(ctx, id, host.SiteFiles{Conf: []byte(old)}))
+		}, nil, map[string]string{"conf": "diferente"}},
 		{"alias a mais", "redirect", func(b *box) { b.ok(b.apply(domain.EffectRewrite, ask("aliases", "www.a.test x.test"))) },
 			nil, map[string]string{"conf": "diferente"}},
 		{"29 dias", "redirect", func(b *box) { b.clock.Advance((397 - 29) * day) }, []string{"https"}, map[string]string{"cert": "vencendo"}},
@@ -136,6 +140,9 @@ func TestSiteConserta(t *testing.T) {
 			b.ok(b.apply(domain.EffectRewrite, want))
 			if st := b.see(want); !maps.Equal(st.Spec, want.Spec) {
 				t.Errorf("não consertou: %+v", st)
+			}
+			if got := b.site().Conf; !bytes.Equal(got, golden(t, c.https)) {
+				t.Errorf("depois do conserto:\n%s", got)
 			}
 		})
 	}

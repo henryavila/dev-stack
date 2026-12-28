@@ -23,9 +23,11 @@ import (
 )
 
 type envelopeItem struct {
-	ID    string            `json:"id"`
-	State domain.ItemState  `json:"state"`
-	Data  map[string]string `json:"data"`
+	ID     string            `json:"id"`
+	State  domain.ItemState  `json:"state"`
+	Detail string            `json:"detail"`
+	Hint   string            `json:"hint"`
+	Data   map[string]string `json:"data"`
 }
 
 type envelope struct {

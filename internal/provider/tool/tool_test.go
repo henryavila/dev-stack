@@ -199,7 +199,7 @@ func TestObserveErro(t *testing.T) {
 }
 
 // O ambiente e a pasta de cada chamada ao mise: nenhuma lê a configuração da
-// pessoa nem de um repositório, e só o install usa a rede.
+// pessoa nem de um repositório, e só o install usa a rede e mexe no cache.
 func TestAmbienteDoMise(t *testing.T) {
 	b := newBox(t)
 	b.ok(b.apply(node22()))
@@ -217,7 +217,7 @@ func TestAmbienteDoMise(t *testing.T) {
 		case c.Argv[0] == "curl":
 			want, dir = nil, ""
 		case c.Argv[1] != "install":
-			want = append(slices.Clone(base), "MISE_OFFLINE=1", "MISE_AUTO_INSTALL=0")
+			want = append(slices.Clone(base), "MISE_OFFLINE=1", "MISE_AUTO_INSTALL=0", "MISE_CACHE_PRUNE_AGE=0s", "MISE_DISABLE_UPDATE_WARNING=1")
 		}
 		limit := map[string]time.Duration{"install": 15 * time.Minute, "-fsSL": 10 * time.Minute}[c.Argv[1]]
 		if c.Limit != max(limit, time.Minute) {

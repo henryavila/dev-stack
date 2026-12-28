@@ -41,6 +41,9 @@ type platform struct {
 	exec host.Exec
 	data string // Ports.Data
 
+	clock host.Clock
+	pause func(time.Duration) // time.Sleep; os testes o trocam
+
 	mu      sync.Mutex // um apt, ou uma gravação no sistema, por vez
 	updated bool       // o apt-get update desta execução já rodou
 }
@@ -52,7 +55,8 @@ func New(p host.Ports) host.Platform {
 }
 
 func newPlatform(p host.Ports) *platform {
-	return &platform{reader: reader{observe: p.Exec.Run, files: p.FS}, fs: p.FS, exec: p.Exec, data: p.Data}
+	return &platform{reader: reader{observe: p.Exec.Run, files: p.FS}, fs: p.FS, exec: p.Exec, data: p.Data,
+		clock: p.Clock, pause: time.Sleep}
 }
 
 // Observations declara todo comando que a porta de leitura roda.

@@ -1,0 +1,43 @@
+# Sinais de alerta (ADR 0030, item 8): toda segunda, e à mão. O job fica
+# vermelho só com o código 2 (sinal não medido, ou issue que não abriu). Com
+# alerta e a issue aberta, fica verde: o aviso é a issue.
+name: sinais
+
+on:
+  schedule:
+    - cron: '0 12 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Duas execuções ao mesmo tempo poderiam abrir a mesma issue.
+concurrency:
+  group: sinais
+  cancel-in-progress: false
+
+jobs:
+  sinais:
+    name: sinais
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+      pull-requests: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # Os sinais contam a história; clone raso não é medido.
+          fetch-depth: 0
+      - name: calcular e abrir as issues
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          code=0
+          bash scripts/sinais.sh --abrir || code=$?
+          [[ "$code" -ne 1 ]] || exit 0
+          exit "$code"

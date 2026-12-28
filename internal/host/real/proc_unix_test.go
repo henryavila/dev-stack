@@ -44,11 +44,13 @@ func sleeper(t *testing.T, secs string) *exec.Cmd {
 	return cmd
 }
 
-// TestSinalRecusado troca o sinal por um que falha com EPERM, como o de um
-// processo comum para um de root. Com hold, o run só volta quando o processo
-// acaba ou no teto; sem hold, volta logo depois do SIGKILL.
-func TestSinalRecusado(t *testing.T) {
+// TestRootSemSinal espia o kill com processos de verdade: na chamada de root
+// (hold), nenhum sinal sai, e o run só volta quando o processo acaba ou no teto.
+// O kill espiado falha com EPERM: sem root, o run manda os dois sinais e desiste
+// do processo que não morreu.
+func TestRootSemSinal(t *testing.T) {
 	t.Parallel()
+	const second = time.Second
 	cases := []struct {
 		name     string
 		secs     string
@@ -58,19 +60,20 @@ func TestSinalRecusado(t *testing.T) {
 		cause    error
 		min, max time.Duration
 		ended    bool
+		sigs     []syscall.Signal
 	}{
-		{"root_cancelado_espera_o_fim", "1.5", time.Minute, true, true, context.Canceled, 1500 * time.Millisecond, 10 * time.Second, true},
-		{"root_cancelado_para_no_teto", "300", 1500 * time.Millisecond, true, true, context.Canceled, 1500 * time.Millisecond, 10 * time.Second, false},
-		{"root_no_limite", "300", 500 * time.Millisecond, true, false, host.ErrLimit, 700 * time.Millisecond, 10 * time.Second, false},
-		{"comum_nao_espera_o_limite", "300", time.Minute, false, true, context.Canceled, 200 * time.Millisecond, 10 * time.Second, false},
+		{"root_cancelado_espera_o_fim", "1.5", time.Minute, true, true, context.Canceled, 3 * second / 2, 10 * second, true, nil},
+		{"root_cancelado_para_no_teto", "300", 3 * second / 2, true, true, context.Canceled, 3 * second / 2, 10 * second, false, nil},
+		{"root_no_teto", "300", second / 2, true, false, host.ErrLimit, second / 2, 10 * second, false, nil},
+		{"comum_nao_espera_o_limite", "300", time.Minute, false, true, context.Canceled, second / 5, 10 * second, false, []syscall.Signal{syscall.SIGTERM, syscall.SIGKILL}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
+			var sigs []syscall.Signal
 			plan := killPlan{
-				kill:  func(int, syscall.Signal) error { return syscall.EPERM },
-				grace: 100 * time.Millisecond,
-				wait:  100 * time.Millisecond,
+				kill:  func(_ int, sig syscall.Signal) error { sigs = append(sigs, sig); return syscall.EPERM },
+				grace: 100 * time.Millisecond, wait: 100 * time.Millisecond,
 			}
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
@@ -91,13 +94,37 @@ func TestSinalRecusado(t *testing.T) {
 			if took := time.Since(begin); took < c.min {
 				t.Errorf("voltou em %v, antes de %v", took, c.min)
 			}
+			if !reflect.DeepEqual(sigs, c.sigs) {
+				t.Errorf("sinais = %v, quer %v", sigs, c.sigs)
+			}
 			pid := cmd.Process.Pid
 			gone := errors.Is(syscall.Kill(pid, 0), syscall.ESRCH)
 			alive := err != nil && strings.Contains(err.Error(), fmt.Sprintf("o processo %d não encerrou", pid))
 			if !errors.Is(err, c.cause) || gone != c.ended || alive == c.ended {
 				t.Errorf("erro = %v, recolhido = %v; quer %v e recolhido = %v", err, gone, c.cause, c.ended)
 			}
+			// O Ctrl+C do terminal vai ao grupo do devstack, que não é o do processo.
+			if group, err := syscall.Getpgid(pid); !c.ended && (err != nil || group != pid) {
+				t.Errorf("grupo = %d, %v; quer o do próprio processo, %d", group, err, pid)
+			}
 		})
+	}
+}
+
+// TestTetoDoComeco cancela a chamada de root perto do fim do teto: ele conta do
+// começo dela, e o cancelamento não lhe dá outro limite inteiro nem prazo a mais.
+func TestTetoDoComeco(t *testing.T) {
+	t.Parallel()
+	const limit, late = 3 * time.Second, 2500 * time.Millisecond
+	ctx, cancel := context.WithTimeout(context.Background(), late)
+	defer cancel()
+	begin := time.Now()
+	_, err := defaultPlan().run(ctx, sleeper(t, "300"), limit, true)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("erro = %v, quer o do cancelamento", err)
+	}
+	if took := time.Since(begin); took < limit || took > limit+2*time.Second {
+		t.Errorf("voltou em %v, quer %v do começo", took, limit)
 	}
 }
 

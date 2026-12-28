@@ -38,15 +38,21 @@ func confFor(a ask, cert, key string) ([]byte, error) {
 		}
 		fmt.Fprintf(&b, "    ssl_certificate %s;\n    ssl_certificate_key %s;\n", certArg, keyArg)
 	}
-	fmt.Fprintf(&b, "    root %s;\n%s}\n", root, static)
+	fmt.Fprintf(&b, "%s    root %s;\n%s}\n", localOnly, root, static)
 	return []byte(b.String()), nil
 }
 
 const (
-	// A escuta é só na própria máquina: o arquivo de hosts aponta para 127.0.0.1,
-	// e a rede não tem por que alcançar um projeto em desenvolvimento.
-	listen80  = "    listen 127.0.0.1:80;\n"
-	listen443 = "    listen 127.0.0.1:443 ssl;\n    http2 on;\n"
+	// Em todos os endereços: com uma escuta em 127.0.0.1, o nginx deixaria de
+	// procurar ali os sites da pessoa que escutam só em "80" ou "443". Sem IPv6,
+	// porque o hosts só aponta para 127.0.0.1.
+	listen80  = "    listen 80;\n"
+	listen443 = "    listen 443 ssl;\n    http2 on;\n"
+
+	// A rede recebe 403: ela não tem por que alcançar um projeto em desenvolvimento.
+	// Vale em todo location sem regra própria, e a única que há é um deny. No
+	// servidor do redirect não faria nada: o return responde antes do acesso.
+	localOnly = "    allow 127.0.0.1;\n    deny all;\n"
 
 	static = `    index index.html;
     location / {
