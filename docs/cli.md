@@ -9,6 +9,7 @@ Gerado da tabela de comandos de `cmd/devstack`. Não edite à mão: `go test ./c
 | `devstack project add <pasta> [--json]` | valida e registra o projeto da pasta |
 | `devstack project list [--json]` | lista os projetos registrados |
 | `devstack check [--project <pasta>] [--profile <nome>] [--json]` | compara o host com o que um projeto pede, sem mudar nada |
+| `devstack install [--json]` | leva o host ao que os projetos registrados pedem; mostra o plano antes |
 
 `--project` vale a pasta atual quando falta. `--profile` escolhe um perfil do projeto; sem ele, vale a base. `--json` escreve o [schema 1](schema/output-1.schema.json).
 

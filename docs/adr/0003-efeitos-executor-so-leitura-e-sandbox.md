@@ -25,7 +25,7 @@ O devstack segue o ciclo desejado → observado → plano → aplicar. Duas cois
    | `rewrite` | muda um recurso que já existe | `ALTER USER` quando a senha do banco diverge |
    | `destructive` | remove recurso ou dado | remoção do que o devstack criou |
 
-   **Valor zero inválido** (decidido pelo operador em 2026-12-15, D05-38): o valor zero de `Effect` não é nenhum dos cinco, e o executor recusa a `Action` que o tem. Uma `Action` montada como literal sem `Effect` não passa. **Implementado no D06:** `domain.Effect` tem base `string` e os cinco valores; `Effect.Valid` é falso para `""`, e `Action.Validate` recusa a ação com o efeito zero com `ErrInvalidEffect` ([ADR 0023](0023-esqueleto-do-d06-assinaturas-go.md)). Quem chama `Validate` antes de todo `Apply` são o harness do `testkit` (D06-KIT) e o executor (D12).
+   **Valor zero inválido** (decidido pelo operador em 2026-12-15, D05-38): o valor zero de `Effect` não é nenhum dos cinco, e o executor recusa a `Action` que o tem. Uma `Action` montada como literal sem `Effect` não passa. **Implementado no D06:** `domain.Effect` tem base `string` e os cinco valores; `Effect.Valid` é falso para `""`, e `Action.Validate` recusa a ação com o efeito zero com `ErrInvalidEffect` ([ADR 0023](0023-esqueleto-do-d06-assinaturas-go.md)). Quem chama `Validate` antes de todo `Apply` são o harness do `testkit` (D06-KIT) e o executor, que é o `install` de `internal/app` (M1-11).
 
 2. `Apply` só é chamado pelo executor. O executor recebe o conjunto de efeitos que o comando permite e recusa a ação com efeito fora dele. O escopo fixa o conjunto só para o `doctor --fix` (item 3) e para o `check` (itens 5 e 6); os outros comandos estão na tabela "Efeitos permitidos por comando", abaixo.
 3. `doctor --fix` só aplica `start`. Nunca aplica `create`, `rewrite` nem `destructive`. Ampliar esse conjunto exige ADR novo.
@@ -69,7 +69,7 @@ O devstack segue o ciclo desejado → observado → plano → aplicar. Duas cois
   - **Windows:** no WSL, o `.exe` não roda de dentro, porque o socket do interop fica no `/run`, que a sandbox esconde. O e2e no WSL confere.
   - **Terminal:** não se usa `--new-session`. O kernel dos três ambientes já nega o TIOCSTI (`dev.tty.legacy_tiocsti=0`).
 - **`bwrap` usável** (decidido pelo operador em 2026-12-22, D05-81): antes do código do projeto, o devstack roda `bwrap <as mesmas opções> true`. Se falhar, vale o item 10. Só achar o binário não basta: no D04 o `bwrap` instalado falhou com `setting up uid map: Permission denied`. O custo medido é de 3 a 10 ms por `check`. **Ainda não implementado (M3: é lá que chegam o `step.check` e o `doctor`, os primeiros que o usam).**
-- **Efeitos permitidos por comando** (decidido pelo operador em 2026-12-22, D05-44). **Ainda não implementado (D12):**
+- **Efeitos permitidos por comando** (decidido pelo operador em 2026-12-22, D05-44). **Implementado (M1-11)** para `check` e `install`, em `internal/app`: o `install` confere a ação antes do `Begin`, e a recusada sai `fail` sem entrar no journal (`TestEfeitosPorComando`, `TestInstallRecusaEfeitoForaDoConjunto`). Os outros comandos entram na função com o cartão de cada um. No M1 o `install` não aplica `destructive` de jeito nenhum:
 
   | Comando | Efeitos permitidos | Observação |
   |---|---|---|
@@ -91,7 +91,8 @@ O devstack segue o ciclo desejado → observado → plano → aplicar. Duas cois
 | Estado do host igual antes e depois do `check` | A11: parte 1 (providers do M1), parte 2 (`step.check` e `doctor` no `bwrap`, sem `bwrap` sai 2) e parte 3 (`check --profile=prod` não roda código do projeto) | M1, M3 e M4 |
 | `destructive` não roda sozinho na retomada | A18 | M1 |
 | `bwrap` funciona no container do e2e | hello do D07 (sem `bwrap`, o hello falha) | D07 |
-| Efeitos permitidos do `doctor --fix` | revisão de outra família; teste do executor no D12 | D12 |
+| Efeitos permitidos do `check` e do `install` | `TestEfeitosPorComando`, em `internal/app` | existe desde o M1-11 |
+| Efeitos permitidos do `doctor --fix` | revisão de outra família; a linha dele no teste acima | M3 |
 
 ## Consequências
 

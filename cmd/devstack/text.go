@@ -11,13 +11,31 @@ import (
 	"github.com/henryavila/dev-stack/internal/domain"
 )
 
+// planItem é o item do install que traz uma linha por ação. O app garante que
+// só ele quebra as linhas; nenhum ID que vem de fora é igual, porque todos os
+// outros levam prefixo.
+const planItem = "plan"
+
+// planLines mantém as linhas do plano, recuadas, e escapa o resto de cada uma.
+func planLines(detail string) string {
+	lines := strings.Split(detail, "\n")
+	for i, line := range lines {
+		lines[i] = escape(line)
+	}
+	return strings.Join(lines, "\n    ")
+}
+
 // visible escapa o que o terminal interpretaria. Texto de devstack.toml e nome
 // de pasta são de outra pessoa: podem limpar a tela ou forjar uma linha "ok".
 func visible(emit func(domain.Event)) func(domain.Event) {
 	return func(e domain.Event) {
 		it := &e.Item
-		it.ID, it.Label = escape(it.ID), escape(it.Label)
-		it.Detail, it.Hint = escape(it.Detail), escape(it.Hint)
+		clean := escape
+		if it.ID == planItem {
+			clean = planLines
+		}
+		it.Detail = clean(it.Detail)
+		it.ID, it.Label, it.Hint = escape(it.ID), escape(it.Label), escape(it.Hint)
 		emit(e)
 	}
 }

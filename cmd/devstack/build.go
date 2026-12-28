@@ -44,6 +44,15 @@ func observers(fs []factory, fsys *real.FS, run *real.Exec) map[domain.ResourceK
 	return out
 }
 
+// appliers monta um Applier por tipo, com as portas que escrevem.
+func appliers(fs []factory, rw host.Ports) map[domain.ResourceKind]provider.Applier {
+	out := make(map[domain.ResourceKind]provider.Applier, len(fs))
+	for _, f := range fs {
+		out[f.describe().Kind] = f.newApplier(rw)
+	}
+	return out
+}
+
 func providers() []factory {
 	return nil
 }

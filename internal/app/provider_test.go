@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"slices"
+	"testing"
 
 	"github.com/henryavila/dev-stack/internal/app"
 	"github.com/henryavila/dev-stack/internal/domain"
@@ -14,8 +16,11 @@ import (
 // host, com um gancho por chamada.
 type machine struct {
 	has       map[domain.Ref]domain.State
-	calls     []string // "observe tool/node"
+	calls     []string // "observe tool/node", "create tool/node"
 	onObserve func(ctx context.Context, r domain.Ref) error
+	onApply   func(ctx context.Context, a domain.Action) error // roda antes de mudar o mapa
+	applied   func(r domain.Ref)                               // roda depois de mudar o mapa
+	inert     bool                                             // o Apply não muda nada
 }
 
 func newMachine() *machine { return &machine{has: map[domain.Ref]domain.State{}} }
@@ -35,6 +40,32 @@ func (o machineObserver) Observe(ctx context.Context, r domain.Resource) (domain
 		}
 	}
 	return o.m.has[r.Ref()], nil
+}
+
+type machineApplier struct{ m *machine }
+
+func (p machineApplier) Apply(ctx context.Context, a domain.Action) error {
+	p.m.calls = append(p.m.calls, string(a.Effect)+" "+a.Resource.Ref().String())
+	if p.m.onApply != nil {
+		if err := p.m.onApply(ctx, a); err != nil {
+			return err
+		}
+	}
+	if !p.m.inert {
+		p.m.set(a.Resource)
+	}
+	if p.m.applied != nil {
+		p.m.applied(a.Resource.Ref())
+	}
+	return nil
+}
+
+func (m *machine) appliers() map[domain.ResourceKind]provider.Applier {
+	out := map[domain.ResourceKind]provider.Applier{}
+	for _, k := range domain.ResourceKinds() {
+		out[k] = machineApplier{m}
+	}
+	return out
 }
 
 func (m *machine) observers() map[domain.ResourceKind]provider.Observer {
@@ -65,4 +96,11 @@ func pkg(id string) domain.Resource { return domain.Resource{Kind: domain.KindPa
 
 func runCheck(ctx context.Context, d app.ReadDeps, in app.CheckInput) []domain.Item {
 	return items(func(emit func(domain.Event)) { app.Check(ctx, d, in, emit) })
+}
+
+func sameCalls(t *testing.T, got []string, want ...string) {
+	t.Helper()
+	if !slices.Equal(got, want) {
+		t.Errorf("chamadas = %q, quer %q", got, want)
+	}
 }

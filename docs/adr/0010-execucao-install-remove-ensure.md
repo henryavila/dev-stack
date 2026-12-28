@@ -17,12 +17,13 @@ O uninstall do mesh não funciona e dá muito erro. A revisão do escopo achou q
 - **Mecanismo** (decidido pelo operador em 2026-12-15, D05-67): `flock(2)` num arquivo do diretório de estado. O kernel solta a trava quando o processo morre, o que cumpre a A18 sem limpar trava velha.
 - **Trava ocupada** (decidido pelo operador em 2026-12-15, D05-66): o `ensure` espera, com limite, porque o código do projeto o chama em paralelo (A13); `install` e `remove` falham na hora, dizendo qual operação segura a trava.
 - **Chamada aninhada** (decidido pelo operador em 2026-12-15, D05-73): um step ou hook que roda dentro de um `install` ou de um `doctor --fix` pode chamar `devstack ensure` enquanto o pai segura a trava. O pai passa ao filho um token de posse, emitido pelo `state` e válido só para a operação em curso, e o `ensure` com token válido roda sem pedir a trava. O canal do token (variável de ambiente ou descritor herdado) se fixa com o código da trava. As opções descartadas estão no [ADR 0011](0011-cli-publica-como-api.md).
-- **Ainda não implementado (D12):** a trava nasce com o `state` no D12.
+- **Implementado:** a trava nasceu com o `state` (M1-09), e o `install` a segura do começo ao fim (M1-11). Ocupada, ele sai `fail` dizendo o comando dono, quando se sabe qual é (`TestInstallTravaOcupada`). A espera do `ensure` e o token de posse ainda não existem (M3).
+- **Sinal durante o `install`** (decisão do executor no M1-11, a confirmar no aceite deste ADR): o primeiro sinal cancela a ação em andamento, e o devstack avisa no stderr que espera ela terminar. Um segundo SIGINT, SIGTERM ou SIGHUP não o encerra, porque morrer soltaria a trava com a ação ainda mudando o host. Nos comandos que só leem, o segundo sinal encerra na hora. Prova: `TestInstallSinal` e `TestInstallInterrompidoNoApply`.
 
 **Journal.** O `state` grava cada ação **antes** e **depois** de aplicá-la, por escrita atômica em `~/.local/state/devstack` (ADR 0008).
 
 **Falha no meio.**
-- A ação N falha: o plano para ali. Não há rollback nem compensação.
+- A ação N falha: o plano para ali. Não há rollback nem compensação. **Implementado (M1-11):** cada recurso que sobrou sai `skip` com o motivo (`TestInstallParaNoMeio`), e o estado gravado leva o `install` seguinte ao mesmo fim em cada ponto de queda (`TestInstallMorreNaAcao`, `TestInstallEstadoQueFalha`, `TestInstallFimQueFalha`).
 - O journal diz o que foi feito. O próximo `install` recalcula o plano a partir do **observado**, não do journal.
 - Ação `destructive` nunca roda sozinha numa retomada: o plano recalculado não a aplica sem o pedido explícito de quem roda.
 
@@ -65,13 +66,14 @@ A diferença é intencional: o `install` para na primeira falha, porque a ação
 | Retomada, origem e `destructive` | A18: processo morto entre aplicar e gravar; o `install` seguinte converge, `create` interrompido fica "criado", `rewrite` sobre adotado fica "adotado", nada `destructive` roda | M1 |
 | Timeout da árvore de processos | caso de borda: processo sem root que trava e cria filhos é encerrado inteiro (`TestExecEncerraArvore`, em `internal/host/real`) | existe desde o M1-03 |
 | Trava com `ensure` concorrente | A13 (3): dois `ensure` ao mesmo tempo não duplicam | M3 |
-| Trava ocupada (`ensure` espera, `install` e `remove` falham) e `ensure` aninhado com token de posse | testes do `state` | D12 |
+| Trava ocupada: o `install` falha na hora | `TestInstallTravaOcupada` e `TestInstallSinal` | existe desde o M1-11 |
+| Trava ocupada: o `ensure` espera, e o aninhado usa o token de posse; o `remove` falha | testes do `state` e do `app` | M3 e M4 |
 | Remoção por referência, apt e dados, idempotência | A8 | M4 |
 | Adotado não sai sem flag | A14 | M4 |
 | `file` editado à mão fica | A8b | M5 |
 | Provider sem remoção nem declaração | harness de contrato do `testkit` | existe desde o D06 (`testkit.Contract`, passo 2; `TestRemocao`) |
 
-Só o último (D06) e o do timeout (M1-03) existem; os outros nascem com o código que provam.
+Existem o do provider sem remoção (D06), o do timeout (M1-03) e o da trava ocupada no `install` (M1-11); os outros nascem com o código que provam.
 
 ## Consequências
 

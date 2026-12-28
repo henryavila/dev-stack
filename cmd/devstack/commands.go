@@ -11,6 +11,7 @@ import (
 
 	"github.com/henryavila/dev-stack/internal/app"
 	"github.com/henryavila/dev-stack/internal/domain"
+	"github.com/henryavila/dev-stack/internal/provider"
 )
 
 // command descreve um comando: dele saem o parse, o usage e o docs/cli.md.
@@ -20,16 +21,18 @@ type command struct {
 	project bool   // aceita --project, que vale a pasta atual
 	profile bool   // aceita --profile; sem ele, vale a base
 	ports   bool   // usa as portas do host e o estado
+	applies bool   // muda o host: monta os Applier e não morre no segundo sinal
 	help    string
 	run     func(context.Context, invocation, func(domain.Event))
 }
 
 // invocation é um comando pronto para rodar.
 type invocation struct {
-	dir     string // o argumento ou o --project; prepare a torna absoluta
-	profile string
-	asJSON  bool
-	deps    app.ReadDeps
+	dir      string // o argumento ou o --project; prepare a torna absoluta
+	profile  string
+	asJSON   bool
+	deps     app.ReadDeps
+	appliers map[domain.ResourceKind]provider.Applier // nil no comando que só lê
 }
 
 // commands é a tabela única de comandos.
@@ -66,6 +69,13 @@ func commands() []command {
 			help: "compara o host com o que um projeto pede, sem mudar nada",
 			run: func(ctx context.Context, inv invocation, emit func(domain.Event)) {
 				app.Check(ctx, inv.deps, app.CheckInput{Dir: inv.dir, Profile: inv.profile}, emit)
+			},
+		},
+		{
+			name: domain.CommandInstall, ports: true, applies: true,
+			help: "leva o host ao que os projetos registrados pedem; mostra o plano antes",
+			run: func(ctx context.Context, inv invocation, emit func(domain.Event)) {
+				app.Install(ctx, app.Deps{ReadDeps: inv.deps, Appliers: inv.appliers}, emit)
 			},
 		},
 	}

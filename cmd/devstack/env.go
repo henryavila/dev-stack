@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/henryavila/dev-stack/internal/app"
+	"github.com/henryavila/dev-stack/internal/host"
 	"github.com/henryavila/dev-stack/internal/host/real"
 	"github.com/henryavila/dev-stack/internal/state"
 )
@@ -74,7 +75,7 @@ func (e environment) root(base string, standard ...string) (string, error) {
 
 // prepare monta as portas reais e resolve a pasta, quando o comando as usa.
 // Montar não toca no disco.
-func prepare(c command, inv *invocation, env environment) error {
+func prepare(c command, fs []factory, inv *invocation, env environment) error {
 	if !c.ports {
 		return nil
 	}
@@ -89,8 +90,11 @@ func prepare(c command, inv *invocation, env environment) error {
 		FS:        fsys.ReadOnly(),
 		Git:       real.NewReadExec(run, app.GitObservations()),
 		Store:     state.New(root, fsys, lock, real.NewClock()),
-		Observers: observers(providers(), fsys, run),
+		Observers: observers(fs, fsys, run),
 		Version:   buildInfo().Version,
+	}
+	if c.applies {
+		inv.appliers = appliers(fs, host.Ports{FS: fsys, Exec: run})
 	}
 	if inv.dir != "" {
 		inv.dir, err = resolveDir(inv.dir)

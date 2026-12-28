@@ -89,13 +89,24 @@ func registered(store *state.Store, dir string) (state.Project, error) {
 
 // registerFailure separa a recusa, que foi verificada, da falha do estado.
 func registerFailure(id string, err error) domain.Item {
+	it := stateFailure(id, err)
+	if errors.Is(err, state.ErrProjectID) {
+		it.State, it.Hint = domain.ItemFail, "troque o project.id de um dos dois projetos"
+	}
+	return it
+}
+
+// stateFailure é o item de um erro do estado. Trava ocupada é uma recusa; o
+// dono pode não ser conhecido.
+func stateFailure(id string, err error) domain.Item {
 	it := domain.Item{ID: id, State: domain.ItemUnverified, Detail: err.Error()}
 	var busy *host.BusyError
 	if errors.As(err, &busy) {
 		it.State, it.Hint = domain.ItemFail, "espere a outra operação terminar e repita"
-	}
-	if errors.Is(err, state.ErrProjectID) {
-		it.State, it.Hint = domain.ItemFail, "troque o project.id de um dos dois projetos"
+		it.Detail = "outro devstack está rodando"
+		if busy.Holder.Valid() {
+			it.Detail += ": comando " + string(busy.Holder)
+		}
 	}
 	return it
 }
