@@ -96,6 +96,14 @@ Desta lista, **implementado** no cartão M1-05 (`internal/config`): schema ou ch
 - **Espaço depois de `>=`, `>`, `<=`, `<`, `^` e `~`** é tirado nas fontes, e só nelas. Prova: `TestLoadSourceSpaces`.
 - **Tamanho:** 64 KiB por fonte; 1 MiB no `package.json` (escolha do executor). Prova: `TestLoadSourceSize`.
 
+**Cofre no `config`** (**implementado**, cartão M2-04; [ADR 0031](0031-cofre.md), itens 3 e 5):
+- **Pedido:** cada item vira `vault-item/<project.id>/<item>`, com `kind`, `path` limpo, `repo` como está no TOML, `scope` e `dir`; `env-file` leva `except`, mesmo vazio, e `json` leva `key`. O `json` em `~/` é `vault-item/<path>#<key>`: não leva `dir`, para dois projetos com a mesma fonte não darem conflito, e leva `item`, o nome no cofre (escolha do executor). Prova: `TestLoadVaultExample`, `TestLoadVaultSpec` e `TestMergeVault`.
+- **`repo`:** `dono/nome`, sem `.git`, `https://servidor/caminho` ou `file:///caminho`. Usuário, senha, consulta, `%`, `..` e qualquer outra forma são erro, e a mensagem não mostra o valor, que pode trazer um token. Prova: `TestLoadVaultRepo`.
+- **`path`:** só texto. É erro o absoluto, o que sai do projeto ou da pasta pessoal, a pasta, o caractere invisível, `\` e `*` fora do último segmento de um `glob`. Por escolha do executor, também `~` fora do `~/` do começo, qualquer parte `.git` e a pasta `.devstack` do projeto, em qualquer caixa, e `?`, `[` e `]` em `glob`. Link, `git check-ignore` e o arquivo que o `glob` traz são do provider. Prova: `TestLoadProblems`.
+- **Um item por destino:** dois itens no mesmo arquivo, um dentro do outro ou num `glob` que casa com ele são erro. Dois `json` dividem o arquivo com chaves diferentes. Prova: `TestLoadVaultClash`.
+- **Chave do `.env` com dois donos:** a regra do `except` existe, e nenhuma seção escreve no `.env` ainda. Prova: `TestExceptProblems`.
+- **Perfil:** `repo`, `scope` e os campos do item se fundem; a lista `except` é a união. Prova: `TestLoadProfileFields` e `TestLoadVaultProfile`.
+
 ## Como é verificado
 
 - **Pureza do `config`:** o `depguard` do `.golangci.yml` (regra `pure`) já recusa import de `config` fora de `domain`.

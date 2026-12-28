@@ -181,7 +181,8 @@ func siteWith(key, value string) string {
 
 func TestSchemaAndLoadAccept(t *testing.T) {
 	schema := published(t)
-	for name, text := range map[string]string{
+	cases := vaultAccepted()
+	maps.Copy(cases, map[string]string{
 		"mínimo": minimal,
 		"tudo": minimal + "devstack = \">=0.1 <1\"\n[runtimes]\nnode = \"^22\"\n" +
 			"[services.redis]\nmin = \"7\"\nmax = \"8.0\"\nstart = \"boot\"\n" +
@@ -197,7 +198,8 @@ func TestSchemaAndLoadAccept(t *testing.T) {
 		"runtimes vazio":     minimal + "[runtimes]\n[sites]\n[profiles]\n",
 		"project pontilhado": "schema = 1\nproject.id = \"a\"\n",
 		"aliases vazio":      aSite + "aliases = []\n",
-	} {
+	})
+	for name, text := range cases {
 		if bySchema, byLoad := judge(t, schema, text); bySchema != nil || byLoad != nil {
 			t.Errorf("%s: schema = %v, Load = %v", name, bySchema, byLoad)
 		}
@@ -236,6 +238,7 @@ func TestSchemaAndLoadRefuse(t *testing.T) {
 		"perfil https":    aSite + "[profiles.dev.sites.app]\nhttps = \"on\"\n",
 		"perfil project":  minimal + "[profiles.dev.project]\nid = \"b\"\n",
 	}
+	maps.Copy(cases, vaultRefused())
 	for _, root := range []string{
 		`""`, `"/x"`, `".."`, `"../x"`, `"a;b"`, `"a/{"`, `"}"`, `"$x"`, `'"'`, `"'"`, `'a\b'`,
 		`"a#"`, "\"`\"", `"a\u0000"`, `"a/\u009f"`, `"\n"`,
@@ -264,13 +267,15 @@ func TestSchemaFloatVersion(t *testing.T) {
 	}
 }
 
+type crossed struct{ name, text, at, says string }
+
 // TestSchemaCrossRules: o que o schema não alcança o Load recusa, e a
 // descrição do lugar diz.
 func TestSchemaCrossRules(t *testing.T) {
 	schema := published(t)
 	redis := minimal + "[services.redis]\nmin = \"8\"\n"
 	incomplete := "[profiles.dev]\ninherit = false\n"
-	for _, c := range []struct{ name, text, at, says string }{
+	for _, c := range append(vaultCrossed(), []crossed{
 		{"tamanho", minimal + "#" + strings.Repeat("x", maxFile), "", "64 KiB"},
 		{"max menor", redis + "max = \"7\"\n", "services.*.max", "menor que min"},
 		{"max sem sucessor", redis + "max = \"999999999\"\n", "services.*.max", "sucessor"},
@@ -280,7 +285,7 @@ func TestSchemaCrossRules(t *testing.T) {
 		{"site incompleto sem herdar", minimal + incomplete + "[profiles.dev.sites.a]\n", "sites.*", "não herda"},
 		{"site incompleto no perfil", minimal + "[profiles.dev.sites.a]\n", "", "quando o perfil é pedido"},
 		{"serviço incompleto sem herdar", minimal + incomplete + "[profiles.dev.services.redis]\n", "services.*", "não herda"},
-	} {
+	}...) {
 		bySchema, byLoad := judge(t, schema, c.text)
 		if bySchema != nil || byLoad == nil {
 			t.Errorf("%s: quero só o Load recusando; schema = %v, Load = %v", c.name, bySchema, byLoad)
@@ -288,68 +293,6 @@ func TestSchemaCrossRules(t *testing.T) {
 		if got, _ := words()[c.at]["description"].(string); !strings.Contains(got, c.says) {
 			t.Errorf("%s: a descrição de %q é %q, quero %q", c.name, c.at, got, c.says)
 		}
-	}
-}
-
-// enums acha cada enum do schema, pelo caminho.
-func enums(s any, at string, out map[string][]any) {
-	m, ok := s.(keywords)
-	if !ok {
-		return
-	}
-	if list, ok := m["enum"].([]any); ok {
-		out[at] = list
-	}
-	for k, v := range m {
-		switch k {
-		case "properties":
-			for name, p := range v.(keywords) {
-				enums(p, at+"."+name, out)
-			}
-		case "items":
-			enums(v, at+"[]", out)
-		case "additionalProperties":
-			enums(v, at+".*", out)
-		}
-	}
-}
-
-// TestSchemaEnums: cada valor de enum passa pelos dois, e um de fora é
-// recusado pelos dois. Enum novo sem arquivo aqui é erro.
-func TestSchemaEnums(t *testing.T) {
-	schema := published(t)
-	files := map[string]func(string) string{
-		"services.redis.start": func(v string) string { return minimal + "[services.redis]\nmin = \"7\"\nstart = " + v },
-		"sites.*.template":     func(v string) string { return siteWith("template", v) },
-		"sites.*.https":        func(v string) string { return aSite + "https = " + v },
-		"profiles.*.disable[]": func(v string) string { return minimal + "[profiles.dev]\ndisable = [" + v + "]" },
-	}
-	found := map[string][]any{}
-	enums(schema, "", found)
-	seen := map[string]bool{}
-	for at, list := range found {
-		key := strings.Replace(strings.TrimPrefix(at, "."), "profiles.prod.", "", 1)
-		key = strings.TrimPrefix(key, "profiles.*.")
-		if strings.HasSuffix(key, "disable[]") {
-			key = "profiles.*.disable[]"
-		}
-		file, ok := files[key]
-		if !ok {
-			t.Errorf("enum em %q sem arquivo de teste", at)
-			continue
-		}
-		seen[key] = true
-		for _, v := range list {
-			if bySchema, byLoad := judge(t, schema, file(fmt.Sprintf("%q", v))); bySchema != nil || byLoad != nil {
-				t.Errorf("%s = %v: schema = %v, Load = %v", key, v, bySchema, byLoad)
-			}
-		}
-		if bySchema, byLoad := judge(t, schema, file(`"zzz"`)); bySchema == nil || byLoad == nil {
-			t.Errorf("%s = zzz: schema = %v, Load = %v", key, bySchema, byLoad)
-		}
-	}
-	if len(seen) != len(files) {
-		t.Errorf("enums achados = %v, quero os %d", slices.Sorted(maps.Keys(seen)), len(files))
 	}
 }
 

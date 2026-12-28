@@ -228,3 +228,35 @@ func TestMergeKeepsInput(t *testing.T) {
 		t.Errorf("entrada mudou: %v, era %v", in, before)
 	}
 }
+
+// TestMergeVault: a chave de um json fora do projeto é um recurso só. Fontes
+// diferentes são conflito; a mesma, não.
+func TestMergeVault(t *testing.T) {
+	const id = "~/.config/composer/auth.json#http-basic"
+	ask := func(by, repo, scope string) domain.Requirement {
+		return req(by, "vault.items.composer", domain.KindVaultItem, id, spec{
+			"kind": "json", "path": "~/.config/composer/auth.json", "key": "http-basic",
+			"item": "composer", "repo": repo, "scope": scope,
+		})
+	}
+	a := ask("fixture-a", "d/n", "time")
+	for name, c := range map[string]struct {
+		b    domain.Requirement
+		attr string
+	}{
+		"mesma fonte":       {ask("fixture-b", "d/n", "time"), ""},
+		"outro repositório": {ask("fixture-b", "d/m", "time"), "repo"},
+		"outro escopo":      {ask("fixture-b", "d/n", "b"), "scope"},
+	} {
+		got, conflicts := resolve.Merge([]domain.Requirement{a, c.b})
+		if c.attr == "" {
+			if len(conflicts) != 0 || !reflect.DeepEqual(got, []domain.Resource{a.Resource}) {
+				t.Errorf("%s: recursos = %v, conflitos = %v", name, got, conflicts)
+			}
+			continue
+		}
+		if len(got) != 0 || len(conflicts) != 1 || conflicts[0].Attr != c.attr || len(conflicts[0].Asks) != 2 {
+			t.Errorf("%s: recursos = %v, conflitos = %v; quero só %q", name, got, conflicts, c.attr)
+		}
+	}
+}

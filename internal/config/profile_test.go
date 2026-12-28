@@ -175,8 +175,14 @@ type merged struct {
 // o do perfil.
 func TestLoadProfileFields(t *testing.T) {
 	const redis, site = "services.redis", "sites.app"
+	const repo, item = "repo = 'd/n'\n", "items.i = {kind = 'file', path = 'x'}\n"
 	domainRest, rootRest := "domain = 'a.test'\n", "root = 'x'\ntemplate = 'static'\n"
 	cases := []merged{
+		{"vault", item, "repo", "repo", "'d/n'", "'d/m'", "d/n", "d/m"},
+		{"vault", repo + item, "scope", "scope", "'x'", "'y'", "x", "y"},
+		{"vault", repo + "items.i.path = 'x'\n", "items.i.kind", "kind", "'file'", "'env-file'", "file", "env-file"},
+		{"vault", repo + "items.i.kind = 'file'\n", "items.i.path", "path", "'x'", "'y'", "x", "y"},
+		{"vault", repo + "items.i.kind = 'json'\nitems.i.path = 'x'\n", "items.i.key", "key", "'x'", "'y'", "x", "y"},
 		{"runtimes", "", "node", domain.SpecMin, "'20'", "'22'", "20", "22"},
 		{redis, "", "min", domain.SpecMin, "'6'", "'7'", "6", "7"},
 		{redis, "min = '6'\n", "max", domain.SpecBelow, "'7'", "'8'", "8", "9"},
