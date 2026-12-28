@@ -45,15 +45,28 @@ func checkFiles(f host.SiteFiles) error {
 	return nil
 }
 
-// checkCA exige um certificado só: uma chave no lugar dele iria para uma pasta
-// que todos leem.
-func checkCA(certPEM []byte) error {
-	block, rest := pem.Decode(certPEM)
-	if block == nil || block.Type != "CERTIFICATE" || len(bytes.TrimSpace(rest)) != 0 {
-		return errors.New("testkit: a CA não é um certificado PEM só")
+// checkCA exige um certificado só, sem texto nem cabeçalho em volta, como o
+// adaptador linux: uma chave ali iria para uma pasta que todos leem.
+func checkCA(certPEM []byte) (*x509.Certificate, error) {
+	const begin = "-----BEGIN "
+	text := bytes.TrimSpace(certPEM)
+	block, rest := pem.Decode(text)
+	// O pem.Decode pula o texto antes do bloco, e o bloco quebrado também.
+	if block == nil || block.Type != "CERTIFICATE" || len(block.Headers) != 0 || len(bytes.TrimSpace(rest)) != 0 ||
+		!bytes.HasPrefix(text, []byte(begin)) || bytes.Count(text, []byte(begin)) != 1 {
+		return nil, errors.New("testkit: a CA não é um certificado PEM só")
 	}
-	if _, err := x509.ParseCertificate(block.Bytes); err != nil {
-		return fmt.Errorf("testkit: CA: %w", err)
+	cert, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		return nil, fmt.Errorf("testkit: CA: %w", err)
+	}
+	return cert, nil
+}
+
+// checkSigner é o que só o TrustCA exige: tirar não depende disso.
+func checkSigner(c *x509.Certificate) error {
+	if c != nil && (!c.BasicConstraintsValid || !c.IsCA || c.KeyUsage&x509.KeyUsageCertSign == 0) {
+		return errors.New("testkit: o certificado não é de uma CA que assina certificados")
 	}
 	return nil
 }

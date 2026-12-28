@@ -1,6 +1,7 @@
 package testkit
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"reflect"
@@ -180,6 +181,11 @@ func TestPlatformCA(t *testing.T) {
 	must(t, p.UntrustCA(ctx, first))
 	trusted(false, true)
 	must(t, p.UntrustCA(ctx, second), p.UntrustCA(ctx, second))
+	trusted(false, false)
+	// O mesmo certificado escrito de outra forma é a mesma CA.
+	must(t, p.TrustCA(ctx, bytes.ReplaceAll(slices.Concat([]byte("\n"), first), []byte("\n"), []byte("\r\n"))))
+	trusted(true, false)
+	must(t, p.UntrustCA(ctx, slices.Concat(first, []byte("\n"))))
 	trusted(false, false)
 }
 

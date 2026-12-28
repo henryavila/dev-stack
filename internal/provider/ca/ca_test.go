@@ -173,7 +173,9 @@ func TestCAMaisSolta(t *testing.T) {
 			cert, key := issue(t, tmpl, parent, parentKey)
 			b.write(certFile, certPEM(cert), 0o644)
 			b.write(keyFile, keyPEM(t, key), 0o600)
-			b.ok(b.p.TrustCA(context.Background(), certPEM(cert)))
+			if cert.IsCA { // o sistema não aceita a que não é
+				b.ok(b.p.TrustCA(context.Background(), certPEM(cert)))
+			}
 			b.exists("no começo", c.same)
 			b.create()
 			b.exists("depois do create", true)

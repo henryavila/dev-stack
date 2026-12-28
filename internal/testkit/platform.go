@@ -292,20 +292,22 @@ func (p *Platform) RemoveSite(ctx context.Context, id string) error {
 func (p *Platform) CATrusted(ctx context.Context, certPEM []byte) (bool, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if err := cmp.Or(p.begin(ctx, "CATrusted"), checkCA(certPEM)); err != nil {
+	cert, err := checkCA(certPEM)
+	if err := cmp.Or(p.begin(ctx, "CATrusted"), err); err != nil {
 		return false, err
 	}
-	return bytes.Equal(p.state.ca, certPEM), nil
+	return bytes.Equal(p.state.ca, cert.Raw), nil
 }
 
 // TrustCA troca a CA anterior: o arquivo do real é um só.
 func (p *Platform) TrustCA(ctx context.Context, certPEM []byte) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if err := cmp.Or(p.begin(ctx, "TrustCA"), checkCA(certPEM)); err != nil {
+	cert, err := checkCA(certPEM)
+	if err := cmp.Or(p.begin(ctx, "TrustCA"), err, checkSigner(cert)); err != nil {
 		return err
 	}
-	p.state.ca = bytes.Clone(certPEM)
+	p.state.ca = bytes.Clone(cert.Raw)
 	return nil
 }
 
@@ -314,10 +316,11 @@ func (p *Platform) TrustCA(ctx context.Context, certPEM []byte) error {
 func (p *Platform) UntrustCA(ctx context.Context, certPEM []byte) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if err := cmp.Or(p.begin(ctx, "UntrustCA"), checkCA(certPEM)); err != nil {
+	cert, err := checkCA(certPEM)
+	if err := cmp.Or(p.begin(ctx, "UntrustCA"), err); err != nil {
 		return err
 	}
-	if bytes.Equal(p.state.ca, certPEM) {
+	if bytes.Equal(p.state.ca, cert.Raw) {
 		p.state.ca = nil
 	}
 	return nil
