@@ -1,92 +1,72 @@
 package main
 
 import (
-	"flag"
+	"context"
 	"fmt"
 	"io"
 	"os"
-	"runtime/debug"
+	"os/signal"
+	"syscall"
 
-	"github.com/henryavila/dev-stack/internal/app"
 	"github.com/henryavila/dev-stack/internal/domain"
-	"github.com/henryavila/dev-stack/internal/host"
-	"github.com/henryavila/dev-stack/internal/provider"
 	"github.com/henryavila/dev-stack/internal/ui/cli"
 )
 
-// factory junta as três funções de um provider/* (escolha 1, opção B). Não exportado.
-type factory struct {
-	describe    func() provider.Descriptor
-	newObserver func(host.ReadPorts) provider.Observer
-	newApplier  func(host.Ports) provider.Applier
-}
-
 func main() {
-	os.Exit(int(run(os.Args[1:], os.Stdout, os.Stderr)))
+	// Sem isto, o Go morre por SIGPIPE quando o leitor do stdout fecha; com o
+	// sinal tratado, a escrita falha e o comando sai 2. O Notify, ao contrário
+	// do Ignore, não passa o sinal ignorado aos filhos.
+	signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE)
+	os.Exit(int(run(os.Args[1:], os.Getenv, os.Stdout, os.Stderr)))
 }
 
-func run(args []string, stdout, stderr io.Writer) (code domain.ExitCode) {
+func run(args []string, getenv func(string) string, stdout, stderr io.Writer) (code domain.ExitCode) {
 	defer func() {
 		if r := recover(); r != nil {
 			_, _ = fmt.Fprintf(stderr, "devstack: erro inesperado: %v\n", r)
 			code = domain.ExitIncomplete
 		}
 	}()
-	if len(args) == 0 {
+	c, rest, ok := lookup(args)
+	if !ok {
+		if len(args) > 0 {
+			_, _ = fmt.Fprintf(stderr, "devstack: comando desconhecido: %q\n", args[0])
+		}
 		usage(stderr)
 		return domain.ExitIncomplete
 	}
-	if args[0] != string(domain.CommandVersion) {
-		_, _ = fmt.Fprintf(stderr, "devstack: comando desconhecido: %s\n", args[0])
+	// Erro de uso ou de montagem: mensagem só no stderr, também com --json
+	// (ADR 0006, item 13).
+	inv, err := parse(c, rest)
+	if err != nil {
+		// A mensagem repete o argumento digitado.
+		_, _ = fmt.Fprintf(stderr, "devstack: %s\n", escape(err.Error()))
 		usage(stderr)
 		return domain.ExitIncomplete
 	}
-	fs := flag.NewFlagSet("version", flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	asJSON := fs.Bool("json", false, "saída em schema 1")
-	if err := fs.Parse(args[1:]); err != nil {
+	if err := prepare(c, &inv, readEnvironment(getenv)); err != nil {
+		_, _ = fmt.Fprintf(stderr, "devstack: %s\n", escape(err.Error()))
 		return domain.ExitIncomplete
 	}
-	if fs.NArg() > 0 {
-		_, _ = fmt.Fprintf(stderr, "devstack: argumento inesperado: %s\n", fs.Arg(0))
-		usage(stderr)
-		return domain.ExitIncomplete
-	}
+	return execute(c, inv, stdout, stderr)
+}
+
+// execute roda o comando e fecha a saída.
+func execute(c command, inv invocation, stdout, stderr io.Writer) domain.ExitCode {
 	var out *cli.Output
-	if *asJSON {
-		out = cli.NewJSON(stdout, domain.CommandVersion)
+	var emit func(domain.Event)
+	if inv.asJSON {
+		out = cli.NewJSON(escapedJSON{stdout}, c.name)
+		emit = out.Emit
 	} else {
-		out = cli.NewText(stdout, domain.CommandVersion)
+		out = cli.NewText(stdout, c.name)
+		emit = visible(out.Emit)
 	}
-	app.Version(buildInfo(), out.Emit)
-	c, err := out.Close()
+	c.run(context.Background(), inv, emit)
+	code, err := out.Close()
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "devstack: %v\n", err)
 		return domain.ExitIncomplete
 	}
-	return c
-}
-
-func usage(w io.Writer) {
-	_, _ = fmt.Fprintln(w, "uso: devstack <comando> [flags]")
-	_, _ = fmt.Fprintln(w, "comandos:")
-	_, _ = fmt.Fprintln(w, "  version [--json]   mostra a versão do devstack")
-}
-
-func buildInfo() app.BuildInfo {
-	bi, ok := debug.ReadBuildInfo()
-	if !ok {
-		return app.BuildInfo{}
-	}
-	b := app.BuildInfo{Known: true, Version: bi.Main.Version}
-	for _, s := range bi.Settings {
-		if s.Key == "vcs.revision" {
-			b.Revision = s.Value
-		}
-	}
-	return b
-}
-
-func providers() []factory {
-	return nil
+	return code
 }

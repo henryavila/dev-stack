@@ -52,7 +52,7 @@ Os dois lados precisam de um contrato que não dependa de onde os arquivos estã
 - **Contrato nos dois sentidos:** a prova A17, com um projeto-fixture Laravel no M3 (D33) e com a app-a no M4.
 - **Preflight:** as provas A16 (M4) e A11 parte 3 (M4).
 - **`ensure` concorrente:** a prova A13, item 3 (M3).
-- **Help gerado:** o passo da CI que compara o help ainda não existe; nasce no D12, com a CLI.
+- **Help gerado:** **Implementado no D12:** o `usage` e [`docs/cli.md`](../cli.md) saem da tabela de comandos de `cmd/devstack`; `TestDocCLI`, que o `go test` do gate roda (local e CI), falha na diferença e regenera com `-update`.
 - **Saída `--json`:** testes golden contra o schema 1, no D12 e no D33.
 - **`version --json`** (D05-43, D05-102): teste do binário real do `cmd` (`TestBinarioReal`), desde o D06, e o hello do D07.
 
