@@ -78,21 +78,49 @@ func (v vault) Refresh(ctx context.Context, repo string) error {
 	if err != nil || pull.Code == 0 {
 		return err
 	}
-	// A mensagem do git muda com a versão; a contagem, não.
-	count, err := v.git(ctx, dir, "rev-list", "--left-right", "--count", "HEAD...@{upstream}")
-	if err != nil {
-		return err
+	return v.unstick(ctx, repo, dir, pull.Code)
+}
+
+// unstick decide o que fazer com o pull recusado. A mensagem do git muda com a
+// versão; os códigos e as contagens, não. Só clona de novo o que não tem nada que
+// falte no remoto.
+func (v vault) unstick(ctx context.Context, repo, dir string, code int) error {
+	ask := func(args ...string) (string, int) {
+		res, err := v.git(ctx, dir, args...)
+		if err != nil {
+			return "", -1
+		}
+		return strings.TrimSpace(string(res.Stdout)), res.Code
 	}
-	ours, theirs, _ := strings.Cut(strings.TrimSpace(string(count.Stdout)), "\t")
-	if count.Code == 0 && ours != "0" && theirs != "0" {
-		return fmt.Errorf("%w: o cofre tem commit que não foi enviado, e o remoto mudou: junte os dois em %q",
-			domain.ErrNeedsUser, dir)
+	branch, _ := ask("symbolic-ref", "--short", "HEAD") // vazio: a pasta está num commit solto
+	_, there := ask("ls-remote", "--exit-code", "origin", "refs/heads/"+branch)
+	switch {
+	case branch != "" && there == 2: // o remoto responde, e não tem o ramo
+		_, fetched := ask("fetch", "--prune", "--quiet", "origin")
+		dirty, status := ask("status", "--porcelain", "--untracked-files=all")
+		ours, count := ask("rev-list", "--count", "--all", "--not", "--remotes") // com o stash
+		known := fetched == 0 && status == 0 && count == 0
+		if known && dirty == "" && ours == "0" {
+			return v.clone(ctx, repo, dir)
+		}
+		if known {
+			return fmt.Errorf("%w: o ramo %s do cofre não existe mais no remoto, e em %q há trabalho que não foi enviado: envie-o ou apague a pasta",
+				domain.ErrNeedsUser, branch, dir)
+		}
+	default:
+		count, res := ask("rev-list", "--left-right", "--count", "HEAD...@{upstream}")
+		ours, theirs, _ := strings.Cut(count, "\t")
+		if res == 0 && ours != "0" && theirs != "0" {
+			return fmt.Errorf("%w: o cofre tem commit que não foi enviado, e o remoto mudou: junte os dois em %q",
+				domain.ErrNeedsUser, dir)
+		}
 	}
-	return fmt.Errorf("o cofre não foi atualizado; git pull --ff-only em %q saiu com código %d", dir, pull.Code)
+	return fmt.Errorf("o cofre não foi atualizado (código %d): rode git pull --ff-only em %q para ver o motivo; "+
+		"se a pasta está estragada, apague-a e repita", code, dir)
 }
 
 // clone só dá o nome à pasta depois do fim: um processo morto deixa a .novo, que
-// sai na vez seguinte.
+// sai na vez seguinte. A pasta que já existe só sai com a nova pronta.
 func (v vault) clone(ctx context.Context, repo, dir string) error {
 	url, err := repoURL(repo)
 	if err != nil {
@@ -104,7 +132,8 @@ func (v vault) clone(ctx context.Context, repo, dir string) error {
 	fresh := dir + ".novo"
 	for _, argv := range [][]string{
 		{"rm", "-rf", "--", fresh},
-		{"git", "clone", "--quiet", "--", url, fresh},
+		gitArgs("clone", "--quiet", "--", url, fresh),
+		{"rm", "-rf", "--", dir},
 		{"mv", "--", fresh, dir},
 	} {
 		res, err := v.run(ctx, path.Dir(dir), argv)
@@ -112,14 +141,21 @@ func (v vault) clone(ctx context.Context, repo, dir string) error {
 			err = fmt.Errorf("%s saiu com código %d", argv[0], res.Code)
 		}
 		if err != nil {
-			return fmt.Errorf("clonar o cofre: %w: %w", err, fs.ErrNotExist)
+			_, there := v.fs.Lstat(dir)
+			return fmt.Errorf("clonar o cofre em %q: %w", dir, errors.Join(err, there))
 		}
 	}
 	return nil
 }
 
 func (v vault) git(ctx context.Context, dir string, args ...string) (host.Result, error) {
-	return v.run(ctx, dir, append([]string{"git"}, args...))
+	return v.run(ctx, dir, gitArgs(args...))
+}
+
+// gitArgs desliga o que o config da pessoa faria rodar com o conteúdo do cofre:
+// hooks, fsmonitor e submódulos.
+func gitArgs(args ...string) []string {
+	return append([]string{"git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "submodule.recurse=false"}, args...)
 }
 
 // run não deixa o git procurar o repositório acima da pasta do cofre: um clone
@@ -134,6 +170,7 @@ func (v vault) run(ctx context.Context, dir string, argv []string) (host.Result,
 // source é o <escopo>.age do clone. Com why, ele não está lá.
 type source struct {
 	sealed []byte
+	dir    string // o clone
 	sum    string // SHA-256
 	why    string
 }
@@ -156,11 +193,11 @@ func (r reader) source(a ask) (source, error) {
 	}
 	// O repositório pode trazer um link, até para um arquivo que não tem fim.
 	if !info.Mode().IsRegular() || info.Size() > maxSealed {
-		return source{}, fmt.Errorf("%q não é um arquivo comum de até %d bytes", name, maxSealed)
+		return source{why: fmt.Sprintf("%q não é um arquivo comum de até %d bytes: conserte-o no repositório do cofre", name, maxSealed)}, nil
 	}
 	sealed, err := r.fs.ReadFile(name)
 	sum := sha256.Sum256(sealed)
-	return source{sealed: sealed, sum: hex.EncodeToString(sum[:])}, err
+	return source{sealed: sealed, dir: dir, sum: hex.EncodeToString(sum[:])}, err
 }
 
 // open abre o cofre e devolve os arquivos do item, que têm de ser os que o
@@ -178,7 +215,7 @@ func (r reader) open(a ask, s source) ([]seal.File, error) {
 	}
 	items, err := seal.Decrypt(s.sealed, a.scope, domain.NewSecret(id))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w; se o arquivo %s.age está estragado, apague a pasta %q e repita: ela é clonada de novo", err, a.scope, s.dir)
 	}
 	for _, it := range items {
 		if it.ID == a.item {

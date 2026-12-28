@@ -39,6 +39,7 @@ type record struct {
 	Applied *version `json:"applied,omitempty"`
 	Next    *version `json:"next,omitempty"`
 	Past    []string `json:"past,omitempty"` // SHA-256 dos cofres que Applied já teve
+	Seen    string   `json:"seen,omitempty"` // o cofre em que um arquivo do glob foi achado editado
 }
 
 type ledger struct {
@@ -129,10 +130,11 @@ func (r record) done(v version) record {
 }
 
 // matched é a versão que o destino ainda tem; nil é que ele foi editado, e a
-// diferença diz em que chaves.
+// diferença diz em que chaves. Next vem antes: num .env que só ganhou chaves, o
+// que está no disco também casa com Applied, e a chave nova pareceria da pessoa.
 func (a ask) matched(mac domain.Secret, rec record, rel string, now domain.Secret) (*version, []provider.VaultDiff, error) {
 	var first []provider.VaultDiff
-	for _, v := range []*version{rec.Applied, rec.Next} {
+	for _, v := range []*version{rec.Next, rec.Applied} {
 		if v == nil {
 			continue
 		}
@@ -146,7 +148,7 @@ func (a ask) matched(mac domain.Secret, rec record, rel string, now domain.Secre
 		if len(diff) == 0 {
 			return v, nil, nil
 		}
-		if first == nil {
+		if first == nil || len(diff) < len(first) {
 			first = diff
 		}
 	}

@@ -2,10 +2,10 @@ package vault
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"path"
 	"slices"
 	"strings"
@@ -14,8 +14,6 @@ import (
 	"github.com/henryavila/dev-stack/internal/host"
 	"github.com/henryavila/dev-stack/internal/seal"
 )
-
-const leftover = ".devstack-" // o começo do nome do temporário do FS real
 
 // Apply grava os destinos do item; repetir não muda nada.
 func (p applier) Apply(ctx context.Context, act domain.Action) error {
@@ -47,6 +45,15 @@ type job struct {
 
 // write confere todos os destinos antes de gravar o primeiro.
 func (p applier) write(ctx context.Context, a ask) error {
+	// Antes de qualquer recusa: o temporário de um processo morto tem segredo.
+	folder := path.Dir(a.rel)
+	exists, err := walk(p.fs, a.base, folder, true)
+	if err == nil && exists {
+		err = sweep(p.rw, path.Join(a.base, folder))
+	}
+	if err != nil {
+		return err
+	}
 	src, err := p.source(a)
 	if err != nil {
 		return err
@@ -76,23 +83,14 @@ func (p applier) write(ctx context.Context, a ask) error {
 			return err
 		}
 		if j.write && !a.home {
-			yes, inGit, err := p.ignored(ctx, a, rel)
-			if err != nil {
-				return err
-			}
-			if inGit && !yes {
-				return fmt.Errorf("o git não ignora %s, e o segredo iria para um commit: ponha-o no .gitignore", rel)
+			if why, deny, err := p.exposed(ctx, a, rel); err != nil || deny {
+				return cmp.Or(err, errors.New(why))
 			}
 		}
 		jobs = append(jobs, j)
 	}
 	return p.commit(ctx, a, b, src.sum, jobs, edited)
 }
-
-// refusal é uma recusa que o errors.Is reconhece.
-type refusal string
-
-func (r refusal) Error() string { return string(r) }
 
 const errEdited refusal = "o destino foi editado à mão, e nada foi gravado nele"
 
@@ -187,10 +185,13 @@ func (p applier) commit(ctx context.Context, a ask, b *book, sum string, jobs []
 	gone := b.files(a)
 	for _, j := range jobs {
 		gone = slices.DeleteFunc(gone, func(rel string) bool { return rel == j.rel })
-		// O editado que já tem registro fica com ele.
-		if !slices.Contains(edited, j.rel) || j.rec.Applied == nil && j.rec.Next == nil {
-			b.Targets[a.id(j.rel)] = j.rec.done(version(j))
+		// O editado que já tem registro fica com ele, e com o cofre que já foi visto.
+		if slices.Contains(edited, j.rel) && (j.rec.Applied != nil || j.rec.Next != nil) {
+			j.rec.Seen = sum
+			b.Targets[a.id(j.rel)] = j.rec
+			continue
 		}
+		b.Targets[a.id(j.rel)] = j.rec.done(version(j))
 	}
 	for _, rel := range gone { // saiu do cofre: o arquivo passa a ser da pessoa
 		delete(b.Targets, a.id(rel))
@@ -204,11 +205,7 @@ func (p applier) replace(ctx context.Context, a ask, j job) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	name := path.Join(a.base, j.rel)
-	if err := p.rw.MkdirAll(path.Dir(name), 0o700); err != nil {
-		return err
-	}
-	if err := sweep(p.rw, path.Dir(name)); err != nil {
+	if err := p.folder(a.base, path.Dir(j.rel)); err != nil {
 		return err
 	}
 	now, err := p.read(a, j.rel)
@@ -218,28 +215,25 @@ func (p applier) replace(ctx context.Context, a ask, j job) error {
 	if now.exists != j.old.exists || !bytes.Equal(now.data.Reveal(), j.old.data.Reveal()) {
 		return fmt.Errorf("%s mudou enquanto o devstack o lia, e não foi gravado: repita", j.rel)
 	}
-	return p.rw.WriteFile(name, j.next.Reveal(), 0o600)
+	return p.rw.WriteFile(path.Join(a.base, j.rel), j.next.Reveal(), 0o600)
 }
 
-// sweep apaga os temporários que um processo morto deixou: têm segredo, e o
-// .gitignore do projeto não os conhece. Só ele cria esse nome, com 0600.
-func sweep(fsys host.FS, dir string) error {
-	entries, err := fsys.ReadDir(dir)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
+// folder cria o que falta até rel, um componente por vez: o MkdirAll do caminho
+// inteiro seguiria um link posto no meio.
+func (p applier) folder(base, rel string) error {
+	if ok, err := walk(p.fs, base, rel, true); ok || err != nil {
+		return err
 	}
-	for _, e := range entries {
-		number, ours := strings.CutPrefix(e.Name(), leftover)
-		if !ours || number == "" || strings.Trim(number, "0123456789") != "" {
-			continue
-		}
-		name := path.Join(dir, e.Name())
-		if info, err := fsys.Lstat(name); err != nil || info.Mode() != 0o600 {
-			continue
-		}
-		if err := fsys.Remove(name); err != nil {
-			return err
-		}
+	if err := p.folder(base, path.Dir(rel)); err != nil {
+		return err
+	}
+	return p.rw.MkdirAll(path.Join(base, rel), 0o700)
+}
+
+func sweep(fsys host.FS, dir string) error {
+	names, err := leftovers(fsys, dir)
+	for i := 0; err == nil && i < len(names); i++ {
+		err = fsys.Remove(names[i])
 	}
 	return err
 }

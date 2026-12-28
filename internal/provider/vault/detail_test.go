@@ -50,7 +50,7 @@ func TestAvisos(t *testing.T) {
 		"shell":     {"PATH=/" + sentinel + "\nA=1\n", 0, false, "ok, PATH vem do cofre e muda o próprio shell ou o Node"},
 		"node":      {"A=\"" + sentinel + "' \\$x\"\nB=\"d'agua\"\n", 0, false, "ok, A: o dotenv do Node pode ler este valor com barras a mais"},
 		"fora":      {"A=1\n", 128, true, "ok, o projeto está fora do git"},
-		"rastreado": {"A=1\n", 1, false, "ok, o git não ignora .env: ponha-o no .gitignore"},
+		"rastreado": {"A=1\n", 1, false, "ok, o git não ignora .env, e o segredo iria para um commit: ponha-o no .gitignore"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			b := newBox(t)

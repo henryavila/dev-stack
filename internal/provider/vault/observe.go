@@ -23,6 +23,8 @@ type view struct {
 	present []string // caminhos
 	absent  int
 	stale   bool // há o que gravar
+	clean   bool // algum destino não foi editado
+	blocked bool // algum destino é recusado, e o Apply só daria erro
 	notes   []string
 }
 
@@ -30,6 +32,17 @@ func (v *view) note(format string, args ...any) {
 	if text := fmt.Sprintf(format, args...); !slices.Contains(v.notes, text) {
 		v.notes = append(v.notes, text)
 	}
+}
+
+// refused põe na nota a recusa do destino; falso é que err é outra coisa.
+func (v *view) refused(rel string, err error) bool {
+	var why refusal
+	if !errors.As(err, &why) {
+		return false
+	}
+	v.present, v.blocked = append(v.present, rel), true
+	v.note("nada foi gravado: %v", why)
+	return true
 }
 
 // Observe segue a tabela do ADR 0031, item 5. Só lê: não atualiza o clone, não
@@ -47,35 +60,25 @@ func (o observer) Observe(ctx context.Context, r domain.Resource) (domain.State,
 		return domain.State{}, nil
 	}
 	spec := map[string]string{attrSource: changed}
-	if !v.stale && v.absent == 0 {
+	if v.blocked || !v.stale && v.absent == 0 {
 		spec = maps.Clone(r.Spec)
-		if err := o.exposed(ctx, a, &v); err != nil {
-			return domain.State{}, fmt.Errorf("%s: %w", a.ref, err)
+		for _, rel := range v.present {
+			if a.home || v.blocked {
+				break
+			}
+			why, _, err := o.exposed(ctx, a, rel)
+			if err != nil {
+				return domain.State{}, fmt.Errorf("%s: %w", a.ref, err)
+			}
+			if why != "" {
+				v.note("%s", why)
+			}
 		}
 	}
 	if len(v.notes) != 0 {
 		spec[domain.SpecNote] = strings.Join(v.notes, "; ")
 	}
 	return domain.State{Exists: true, Spec: spec}, nil
-}
-
-// exposed avisa do destino que pode ir para o git.
-func (o observer) exposed(ctx context.Context, a ask, v *view) error {
-	for _, rel := range v.present {
-		if a.home {
-			return nil
-		}
-		yes, inGit, err := o.ignored(ctx, a, rel)
-		switch {
-		case err != nil:
-			return err
-		case !inGit:
-			v.note("o projeto está fora do git")
-		case !yes:
-			v.note("o git não ignora %s: ponha-o no .gitignore", rel)
-		}
-	}
-	return nil
 }
 
 func (o observer) see(a ask) (view, error) {
@@ -91,6 +94,9 @@ func (o observer) see(a ask) (view, error) {
 	known := b.files(a)
 	for _, rel := range known {
 		now, err := o.read(a, rel)
+		if v.refused(rel, err) {
+			continue
+		}
 		if err != nil {
 			return view{}, err
 		}
@@ -105,6 +111,16 @@ func (o observer) see(a ask) (view, error) {
 		err = o.first(a, src, &v)
 	} else if src.why != "" {
 		v.note("%s", src.why)
+	}
+	if err != nil || v.blocked || len(v.present) == 0 {
+		return v, err
+	}
+	left, err := leftovers(o.fs, path.Join(a.base, path.Dir(a.rel)))
+	v.stale = v.stale || len(left) != 0 && v.clean
+	for _, name := range left {
+		if !v.clean {
+			v.note("sobrou o temporário %s, que tem segredo: apague-o", name)
+		}
 	}
 	return v, err
 }
@@ -134,6 +150,10 @@ func (b *book) files(a ask) []string {
 func (v *view) judge(a ask, b *book, src source, rel string, now dest) {
 	rec := b.Targets[a.id(rel)]
 	base, diff, err := a.matched(b.mac, rec, rel, now.data)
+	if a.kind == kindGlob && base == nil && src.why == "" {
+		// O cofre novo pode ter outro arquivo: uma vez por versão, o Apply olha.
+		v.stale = v.stale || rec.Seen != src.sum && (rec.Applied == nil || rec.Applied.Sealed != src.sum)
+	}
 	switch {
 	case err != nil:
 		v.note("editado à mão: %v", err)
@@ -142,6 +162,7 @@ func (v *view) judge(a ask, b *book, src source, rel string, now dest) {
 		v.note("editado à mão: %s", diffText(diff))
 		return
 	}
+	v.clean = true
 	if rec.Next != nil || src.why == "" && base.Sealed != src.sum || base.Except != strings.Join(a.except, " ") {
 		v.stale = true
 	}
@@ -157,6 +178,9 @@ func (v *view) judge(a ask, b *book, src source, rel string, now dest) {
 // abrir. A chave das impressões só serve a esta comparação.
 func (o observer) first(a ask, src source, v *view) error {
 	here, err := o.onDisk(a)
+	if v.refused(a.rel, err) {
+		return nil
+	}
 	if err != nil || len(here) == 0 {
 		return err
 	}
@@ -176,6 +200,9 @@ func (o observer) first(a ask, src source, v *view) error {
 	for _, f := range files {
 		rel := strings.TrimPrefix(f.Path, "~/")
 		now, err := o.read(a, rel)
+		if v.refused(rel, err) {
+			continue
+		}
 		if err != nil {
 			return err
 		}
@@ -194,6 +221,8 @@ func (o observer) first(a ask, src source, v *view) error {
 			v.note("não comparado: %v", err)
 		} else if diff := compare(a.item, want, have); len(diff) != 0 {
 			v.note("diferente do cofre, e nunca aplicado: %s", diffText(diff))
+		} else {
+			v.clean = true
 		}
 	}
 	return nil
@@ -209,10 +238,8 @@ func (o observer) onDisk(a ask) ([]string, error) {
 		return []string{a.rel}, nil
 	}
 	folder, _ := path.Split(a.rel)
-	if folder != "" {
-		if ok, err := walk(o.fs, a.base, path.Clean(folder), true); !ok {
-			return nil, err
-		}
+	if ok, err := walk(o.fs, a.base, path.Clean(folder), true); !ok {
+		return nil, err
 	}
 	entries, err := o.fs.ReadDir(path.Join(a.base, folder))
 	var out []string

@@ -26,7 +26,10 @@ const (
 	ignoreLimit = 10 * time.Second
 )
 
-func ignoreArgs() []string { return []string{"check-ignore", "-q", "--"} }
+// ignoreArgs desliga o core.fsmonitor, que é um comando do config do projeto.
+func ignoreArgs() []string {
+	return []string{"-c", "core.fsmonitor=false", "check-ignore", "-q", "--"}
+}
 
 // Describe declara o único comando que olha. Não remove: os destinos são do
 // usuário (ADR 0036).

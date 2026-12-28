@@ -55,7 +55,7 @@ func envItem(dir, repo string) domain.Resource {
 func vaultCase() testkit.Case {
 	const project = "/home/pessoa/projeto"
 	ignored := testkit.Step{Call: host.Call{
-		Argv: []string{"git", "check-ignore", "-q", "--", "./.env"}, Dir: project, Limit: time.Second,
+		Argv: []string{"git", "-c", "core.fsmonitor=false", "check-ignore", "-q", "--", "./.env"}, Dir: project, Limit: time.Second,
 	}}
 	return testkit.Case{
 		Sample: envItem(project, vaultRepo),
