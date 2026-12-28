@@ -103,7 +103,7 @@ Desta lista, **implementado** no cartão M1-05 (`internal/config`): schema ou ch
 - **Pureza do `config`:** o `depguard` do `.golangci.yml` (regra `pure`) já recusa import de `config` fora de `domain`.
 - **Cobertura ≥ 90% em `config` e `resolve`:** o `scripts/check-coverage.sh` já mede `internal/config`, `internal/resolve` e `internal/plan` (ADR 0015).
 - **Precedência, faixa e perfis:** testes de tabela no `config` (`source_test.go`, `profile_test.go`) e no `resolve` ([0012](0012-estrategia-de-testes.md)).
-- **Schema gerado:** o passo da CI que compara o schema versionado com o gerado ainda não existe; nasce no D12 com o `config`.
+- **Schema gerado:** o `TestSchema` (`internal/config/schema_test.go`) compara `docs/schema/devstack-1.schema.json` com o gerado, no `go test` do gate, e regenera com `-update`.
 - **Seleção por pasta e faixa da Sury:** a prova A3 (M3).
 - **Mudança de formato:** mudar o `devstack.toml`, o `profile.toml` ou um lock exige atualizar este ADR e a regra `config-state` no mesmo commit (`keeping-rules-current`, item 2).
 

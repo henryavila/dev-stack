@@ -48,7 +48,7 @@ A coluna "Módulo" segue a tabela do [ADR 0002](0002-dependencias-nucleo-e-teto-
 | `internal/ui/cli` | `domain`; `app` é permitido e não é usado no D06 | `encoding/json`, `fmt`, `io` | OUT | ADR 0011 |
 | `internal/testkit` | `domain`, `host`, `provider`; só `_test.go` o importa | `testing`, `io/fs` | KIT | ADR 0012 |
 | `cmd/devstack` | todos | `flag`, `io`, `os`, `runtime/debug` | CMD | ADR 0002 |
-| `internal/host/real`, `state`, `config`, `resolve`, `plan` | — | — | `FS` de `host/real` nasceu no D07, verificado em `fs_test.go`; o resto sem código no D06 | D07, D12 e seguintes |
+| `internal/host/real`, `state`, `config`, `resolve`, `plan` | — | — | no D06, sem código. Hoje existem: `host/real` tem `FS`, `Exec`, `Clock` e `Lock` (`TestFSContrato`, `TestExecContrato`, `TestClockContrato`, `TestLockContrato`), e há `state`, `config`, `resolve` e `plan` | D07, D12 e seguintes |
 | `internal/provider/<tipo>`, `internal/platform/*` | — | sem a lista de negação da regra 4, sem as funções do L-PORT e sem cgo (regra 6) | sem código no D06; a regra do `depguard`, o L-PORT e o L-CGO entram com o D06-LINT | D12, D13 e seguintes |
 
 ### `internal/domain` (cartões D06-DOM e D06-SEC)
@@ -308,7 +308,7 @@ var (
 
 - `ReadExec` e `Exec` têm métodos de nomes diferentes de propósito: um `Exec` não satisfaz `ReadExec` por acaso.
 - O `ReadExec` de um provider é montado com a declaração dele (`[]domain.Observation`, D05-36) e confere cada chamada com `domain.Match` antes de rodar: sem item que case, `ErrUndeclared`; com `c.Limit` maior que o limite do item, `ErrOverLimit`. Quem o monta é o executor (D12); no D06, só o harness do `testkit`. O construtor fica com a implementação (`host/real`, D12), não com a porta.
-- Toda implementação recusa `Limit <= 0` com `ErrNoLimit`, antes de rodar. O encerramento da árvore no limite (D05-69) é do `host/real`, no D12.
+- Toda implementação recusa `Limit <= 0` com `ErrNoLimit`, antes de rodar. O encerramento da árvore no limite (D05-69) é do `host/real`, no D12. **Implementado** (`TestExecEncerraArvore`); com root, o encerramento da árvore não é garantido ([ADR 0010](0010-execucao-install-remove-ensure.md)). O `ReadExec` de verdade é o `real.NewReadExec`, e quem o monta é o `cmd`.
 
 **Portas por fase** (ADR 0003, item 6; D05-37).
 
@@ -327,6 +327,8 @@ type Ports struct {
 ```
 
 A implementação de `ReadFS` e de `ReadExec` posta em `ReadPorts` é de um tipo que não implementa `FS` nem `Exec`: a conversão `ro.FS.(host.FS)` falha. O harness confere isso nos fakes; o `host/real` (D12), no real.
+
+Esses são os campos do D06. O M1 acrescenta `Platform`, `Clock`, `Data` e `Home` às duas ([ADR 0028](0028-plataforma-linux-e-providers-do-m1.md), item 1; `TestPortasPorFase`), e o harness as preenche também com a plataforma de mentira.
 
 **Trava global: só texto, sem código no D06** (ADR 0010; D05-66, D05-67, D05-73; escolha 8). Nenhum arquivo do D06 declara a trava: o primeiro consumidor é o `state`, no D12. A forma fica aqui porque a interface do `state` (abaixo, D05-103) depende dela; o ADR do D12 a confirma ou a substitui.
 
@@ -532,9 +534,11 @@ O harness, para cada `Case`, com um `FS` novo e instâncias novas dos construtor
 1. `Describe().Kind` válido e um `Case` por tipo; `Sample.Kind` igual a ele; tipo de `domain` sem `Case` e fora de `pending` falha; tipo em `pending` com `Case` falha, para a lista só encolher (D05-35; ver escolha 3);
 2. `Describe().Removal` válido: o zero falha, e assim o provider sem remoção testada nem declaração (ADR 0010, regra 6);
 3. cada `Observation` com `Program` não vazio, sem barra e fora da lista de programas recusados, e com `Limit > 0` (D05-68). A lista recusa os shells (`sh`, `bash`, `dash`, `zsh`, `fish`) e os programas que rodam outro programa (`env`, `sudo`, `doas`, `su`, `xargs`, `nohup`, `nice`, `timeout`, `stdbuf`, `busybox`): com eles, o resto livre depois do prefixo rodaria qualquer comando. A lista é do `testkit`; tirar um nome pede ADR;
-4. `Observe` de `NewObserver(ro)`, com as `ReadPorts` dos fakes, deixa o fake igual. O `ReadExec` do D06 aplica a declaração com `domain.Match` (`ErrUndeclared` e `ErrOverLimit`) e não tem resposta para nenhum comando: todo comando declarado dá erro, porque nenhum provider do D06 observa por comando. O fake de `Exec` com respostas entra com o primeiro provider que observa por comando (D13), por ADR;
+4. `Observe` de `NewObserver(ro)`, com as `ReadPorts` dos fakes, deixa o fake igual. O `ReadExec` do D06 aplica a declaração com `domain.Match` (`ErrUndeclared` e `ErrOverLimit`) e não tem resposta para nenhum comando: todo comando declarado dá erro, porque nenhum provider do D06 observa por comando. Hoje o fake de `Exec` responde por roteiro (`testkit.NewExec`, [ADR 0026](0026-nucleo-do-m1.md), item 9);
 5. `Apply` de `Action{Effect: EffectRead}` deixa o fake igual; `Apply` de `Action{Effect: EffectCreate}` muda o fake (toda ação que muda o fake declara outro efeito, ADR 0012). Depois do `create`, o harness tira uma cópia do fake; o `Observe` seguinte diz `Exists` e deixa o fake igual à cópia;
 6. com `RemovalTested`, `Apply` de `Action{Effect: EffectDestructive}` volta o fake ao estado do começo, e o `Observe` seguinte diz `!Exists`.
+
+**O harness hoje** (`internal/testkit`) faz mais que os seis passos: o `Case` tem `Prepare`, `Script` e `Repairs`; o host de mentira tem a `Platform` e coisas de outro projeto, que nenhuma fase pode mudar; e cada fase se repete com uma falha posta em cada chamada à `Platform` e em cada comando, e o erro tem de voltar. No passo 6, a volta ao começo compara os arquivos e a plataforma: pasta que o `create` fez pode ficar, e também o pacote, a travessia e as listas de pacotes atualizadas. O `service` continua a existir depois da remoção, que só para e desabilita (`TestRemocao`, `TestContratoRemocao`, `TestContratoErroEngolido`).
 
 Os passos 4 a 6 provam o que os lints fecham: o harness vê só o que passa pelas portas, e a regra 6 (a lista de negação, o L-PORT e o L-CGO) recusa os caminhos até o host que os lints conhecem. O que sobra está no "O que cada lint deixa passar" do [ADR 0024](0024-analisador-proprio-do-gate.md): por exemplo `unsafe`, `reflect`, um pacote fora da lista que lê o host por dentro (`time.LoadLocation`, `mime.TypeByExtension`, `crypto/x509.SystemCertPool`) e uma função de leitura fora do L-PORT. Um provider que use um desses passa no harness sem passar pelas portas; a defesa é a revisão.
 
@@ -542,7 +546,7 @@ O `FixtureCase` passa no harness com o `FS` fake. A prova contra o FS real é o 
 
 ### `internal/state` (D05-103): só interface, sem código no D06
 
-Nenhum arquivo de `internal/state` nasce no D06. A forma abaixo é a que o D12 implementa; o ADR do D12 a confirma ou a substitui. Ela usa a trava, que também é só texto no D06 ("Trava global", acima).
+Nenhum arquivo de `internal/state` nasce no D06. A forma abaixo é a que o D12 implementa; o ADR do D12 a confirma ou a substitui. Ela usa a trava, que também é só texto no D06 ("Trava global", acima). O [ADR 0026](0026-nucleo-do-m1.md), item 6, a substitui: hoje há a `Store` e a `Session`.
 
 ```go
 package state
@@ -576,7 +580,7 @@ Cresce por ADR, com o primeiro consumidor:
 - `Origin`, o estado de unidade (ADR 0002) e o journal: no D12.
 - A porta `Clock`; `Call` com stdin, ambiente e pasta; a entrega de `Secret` por stdin ou arquivo 0600 (ADR 0004, item 4); a porta `Platform` e o `PlatformID` (escolha 6); o código da trava (escolha 8).
 - Os outros valores de `Command`: um por caso de uso.
-- As implementações: `host/real` (FS, `Exec` com grupo de processos e encerramento da árvore, `Lock` com `flock`), os adaptadores de plataforma e as sondas (D05-65), o executor e o `ReadOnlyExecutor`: D07 e D12.
+- As implementações: `host/real` (FS, `Exec` com grupo de processos e encerramento da árvore, `Lock` com `flock`), os adaptadores de plataforma e as sondas (D05-65), o executor e o `ReadOnlyExecutor`: D07 e D12. Hoje elas existem ([ADRs 0026](0026-nucleo-do-m1.md), [0028](0028-plataforma-linux-e-providers-do-m1.md) e [0029](0029-plataforma-wsl.md)).
 - O help gerado da CLI (ADR 0011): D12.
 
 ### Quem implementa

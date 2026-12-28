@@ -30,7 +30,7 @@ Os dois lados precisam de um contrato que não dependa de onde os arquivos estã
 **Chamada de volta.** O devstack roda o comando da seção `[doctor]` do projeto, que emite schema 1, e valida a saída. No `check` de desenvolvimento, o `doctor` do projeto só roda com `doctor.read_only = true` e dentro do `bwrap` (ADR 0003). Em prod, nunca roda.
 
 **Concorrência.** `ensure` e `step run` mudam o host e passam pela trava global do ADR 0010; dois `ensure` ao mesmo tempo não duplicam nada. `check` não trava.
-- **Chamada aninhada** (decidido pelo operador em 2026-12-15, D05-73): um step ou hook dentro de um `install` ou de um `doctor --fix` que chama `devstack ensure` recebe do pai um token de posse, emitido pelo `state` e válido só para a operação em curso, e não espera a trava que o pai segura. O desenho fica no [ADR 0010](0010-execucao-install-remove-ensure.md). **Ainda não implementado (D12).**
+- **Chamada aninhada** (decidido pelo operador em 2026-12-15, D05-73): um step ou hook dentro de um `install` ou de um `doctor --fix` que chama `devstack ensure` recebe do pai um token de posse, emitido pelo `state` e válido só para a operação em curso, e não espera a trava que o pai segura. O desenho fica no [ADR 0010](0010-execucao-install-remove-ensure.md). **Ainda não implementado (M3).**
 
 **O que é mudança de API.** Remover ou renomear um dos comandos públicos (os quatro da tabela e o `version --json`) ou uma flag deles, mudar o significado de um código de saída, ou mudar o schema 1 de forma que um leitor do schema 1 quebre. Essa mudança exige ADR novo e a atualização da regra `cli-api` no mesmo commit (`keeping-rules-current`, itens 2 e 4).
 

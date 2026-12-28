@@ -112,7 +112,7 @@ func NewLock(path string) host.Lock
 - **Programa pelo PATH do `env`** recebido, não pelo do processo.
 - **Grupo próprio** (`Setpgid`). No limite ou no cancelamento: SIGTERM ao grupo, 5 segundos, SIGKILL. `Cmd.WaitDelay` de 6 segundos cobre o neto que segura o stdout. Estouro devolve `ErrLimit`; cancelamento, `ctx.Err()`.
 - **Código diferente de 0 não é erro:** volta em `Result.Code`. Erro é não ter rodado.
-- **Root:** a chamada vira `sudo -n -- timeout --signal=TERM --kill-after=5s <limite>s <argv>`. O processo comum não pode mandar sinal a um processo de root; por isso quem encerra a árvore é o `timeout`, que roda como root. O 124 do `timeout` vira `ErrLimit`. Antes, `sudo -n true`: se falha, `ErrNoRoot`, e nada roda. O limite do contexto do lado de fora é o da chamada mais 10 segundos.
+- **Root:** a chamada vira `sudo -n -- timeout --signal=TERM --kill-after=5s <limite>s <argv>`. O devstack não manda sinal ao comando de root: quem o encerra no limite é o `timeout`, que roda como root, e o cancelamento espera o comando acabar ([ADR 0010](0010-execucao-install-remove-ensure.md), "Timeout"; `TestExecRootCancelado`, `TestRootSemSinal`). A árvore inteira só tem encerramento garantido sem root. O 124 do `timeout`, e o 137 depois do limite, viram `ErrLimit`. Os códigos 125 a 127 são erro: o comando não rodou (`TestExecRootNaoRodou`). Chamada de root com `Env` é recusada. Antes, `sudo -n true`: se falha, `ErrNoRoot`, e nada roda. O limite de fora é o da chamada mais 10 segundos.
 - **`NewReadExec`** recusa `Root` com `ErrRootDenied`, além do que o ADR 0023 já fixa. O tipo devolvido não implementa `host.Exec`.
 - **Arquivos por sistema:** `proc_unix.go` (`//go:build unix`) e `proc_other.go` (`//go:build !unix`), onde `Run` e `TryAcquire` devolvem erro "não suportado". O L-PLAT só aceita isso em `host/real`.
 - **Trava:** `flock(LOCK_EX|LOCK_NB)` num arquivo 0600, que guarda o nome do comando dono. Quem perde lê o nome e devolve `*BusyError`. O arquivo nunca é apagado: apagar um arquivo travado abre corrida.
@@ -236,13 +236,13 @@ func (s *Session) Close() error  // solta a trava; sem Finish, a operação fica
 var ErrProjectID = errors.New("project.id já registrado em outra pasta")
 ```
 
-- **Escrita só pela `Session`,** que só existe com a trava: quem não travou não tem o método.
+- **Escrita só pela `Session`,** que só existe com a trava: quem não travou não tem o método. Depois de uma escrita que falhou, a `Session` não grava mais nada, e só o `Close` vale (`TestAdoptDepoisDeBeginQueFalhou`).
 - **Arquivos** em `root` (0700), cada um 0600, com `"schema": 1`: `projects.json`, `journal.json`, `origins.json`; a trava é `lock`. Schema maior que o conhecido é erro, sem tocar no arquivo.
 - **`origins.json`** guarda por `Ref`: a origem e o SHA-256 do `Spec` em JSON com chaves ordenadas.
 - **Retomada,** ao abrir a `Session`, antes de devolver: `create` com `Begin` e sem `Done` vira "criado"; `start` e `rewrite` sem `Done` mantêm a origem que havia ou, sem nenhuma, "adotado".
 - **`Done` com erro** num `create` conta como interrompido: pode ter criado parte. Com `host.ErrNoRoot` o comando não rodou, e a origem fica como era antes do `Begin` (`TestDoneSemRoot`).
 - **Poda:** `Finish` deixa só as entradas da operação atual e as incompletas.
-- **`project add`:** o mesmo ID em outra pasta que existe só passa se o `CommonDir` for igual e não vazio, ou se o arquivo `.git` da pasta antiga já aponta para dentro de `<CommonDir>/worktrees/` (principal movido e reparado), e então o registro dela recebe o `CommonDir` novo na mesma gravação (`TestBinarioRepoMovido`, `TestBinarioCloneAlheio`). Recusado com a pasta git antiga ausente, a dica manda rodar `git worktree repair`. Os registros do ID cuja pasta não existe mais saem, e os recursos e as origens do projeto continuam (`TestAddProjectPastaQueSumiu`). Só o "não existe" conta: sem permissão, outro erro ou link pendente mantêm o registro. Repetir a mesma pasta com o mesmo ID não muda nada, salvo uma pasta git comum nova, que atualiza o registro. Na união, vale o primeiro registro de cada ID cuja pasta existe: a segunda worktree só tem efeito próprio com os workers, no M3.
+- **`project add`:** o mesmo ID em outra pasta que existe só passa se o `CommonDir` for igual e não vazio, ou se o arquivo `.git` da pasta antiga já aponta para dentro de `<CommonDir>/worktrees/` (principal movido e reparado), e então o registro dela recebe o `CommonDir` novo na mesma gravação (`TestBinarioRepoMovido`, `TestBinarioCloneAlheio`). Recusado com a pasta git antiga ausente, a dica manda rodar `git worktree repair`. Os registros do ID cuja pasta não existe mais saem, e os recursos e as origens do projeto continuam (`TestAddProjectPastaQueSumiu`). Só o "não existe" conta: sem permissão, outro erro ou link pendente mantêm o registro. Repetir a mesma pasta com o mesmo ID não muda nada, salvo uma pasta git comum nova, que atualiza o registro; a mesma pasta com um ID novo troca o registro dela (`TestAddProjectTrocaID`). Na união, vale o primeiro registro de cada ID cuja pasta existe: a segunda worktree só tem efeito próprio com os workers, no M3.
 
 ### 7. `internal/app`
 
@@ -286,7 +286,7 @@ func Install(ctx context.Context, d Deps, emit func(domain.Event))
 A observação que decide é feita uma a uma, e não só no começo, porque aplicar um recurso muda o que o seguinte vê: instalar o pacote do nginx já sobe o serviço.
 
 - **Pasta registrada que não existe mais** sai `warn` e não impede o resto: vale a primeira pasta seguinte do mesmo ID que existe, e o aviso diz qual; sem ela, o projeto é pulado. A dica manda registrar a pasta nova (`TestInstallPastaQueSumiu`, `TestInstallWorktreeQueSumiu`). Pasta sem permissão ou ilegível impede o `install`.
-- **`ErrNoRoot`** vira item `action` (código 1) com a dica `rode sudo -v e repita`.
+- **`ErrNoRoot`** vira item `action` (código 1) com a dica `rode sudo -v e repita`. **`domain.ErrNeedsUser`** (falta algo que só a pessoa faz, como aceitar o UAC) também vira `action`, com a dica `faça o que falta e rode devstack install de novo` (`TestSemAceite`).
 - **Sem confirmação interativa no M1:** o `install` só faz `create`, `start` e `rewrite`, e nenhum apaga dado. O plano aparece no passo 3.
 
 ### 8. `cmd/devstack`
@@ -342,7 +342,7 @@ O primeiro commit da `m1/d12` traz este ADR, a linha no índice e, nas regras: `
 - **Plano inteiro antes de aplicar:** a observação do começo fica velha no meio do `install`.
 - **Campo de dependência entre recursos:** sem consumidor no M1.
 - **`config` lendo arquivo:** fere a tabela do ADR 0002.
-- **Encerrar root mandando sinal pelo processo comum:** o kernel recusa (EPERM), e a árvore ficaria viva.
+- **Encerrar root mandando sinal pelo processo comum:** o sinal chega ao `sudo`, e o SIGKILL o mata com o comando de root ainda vivo ([ADR 0010](0010-execucao-install-remove-ensure.md)).
 - **Estado num arquivo só:** cada escrita regravaria tudo, e um formato novo migraria tudo junto.
 
 ## Em aberto
