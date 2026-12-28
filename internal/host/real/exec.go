@@ -16,21 +16,30 @@ import (
 )
 
 // Exec é a implementação real de host.Exec (ADR 0026, item 3). Cada processo
-// roda em grupo próprio, e o limite ou o cancelamento encerra o grupo inteiro.
+// roda em grupo próprio. Sem root, o limite ou o cancelamento encerra o grupo
+// inteiro; com root, quem encerra é o timeout, e um neto que ignora o SIGTERM
+// pode sobreviver (ADR 0010).
 type Exec struct {
 	env []string
+	run runner // runProc; os testes deste pacote o trocam
 }
+
+// runner roda cmd e devolve o código de saída. Com hold, só volta quando o
+// processo terminou, ou quando o limite passou e ele não morreu.
+type runner func(ctx context.Context, cmd *exec.Cmd, limit time.Duration, hold bool) (int, error)
 
 var _ host.Exec = (*Exec)(nil)
 
 // NewExec recebe o ambiente base dos processos. O do processo atual nunca é
 // herdado: com env vazio, o filho roda sem variável nenhuma.
 func NewExec(env []string) *Exec {
-	return &Exec{env: slices.Clone(env)}
+	return &Exec{env: slices.Clone(env), run: runProc}
 }
 
 // Run roda c e devolve o código de saída em Result.Code; código diferente de
-// zero não é erro. Numa falha, o Result volta vazio.
+// zero não é erro. Numa falha, o Result volta vazio, menos no comando de root
+// que o timeout não conseguiu rodar. Com root, o cancelamento só volta quando o
+// comando acabar, ou no limite de fora.
 func (e *Exec) Run(ctx context.Context, c host.Call) (host.Result, error) {
 	if c.Limit <= 0 {
 		return host.Result{}, host.ErrNoLimit
@@ -38,7 +47,7 @@ func (e *Exec) Run(ctx context.Context, c host.Call) (host.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return host.Result{}, err
 	}
-	if err := checkProgram(c.Argv); err != nil {
+	if err := checkProgram(c.Argv, c.Root); err != nil {
 		return host.Result{}, err
 	}
 	if c.Root {
@@ -47,12 +56,17 @@ func (e *Exec) Run(ctx context.Context, c host.Call) (host.Result, error) {
 	return e.start(ctx, c, c.Limit)
 }
 
-// checkProgram recusa o argv sem programa e o caminho relativo.
+// checkProgram recusa o argv sem programa, o caminho relativo e o nome que um
+// intermediário leria de outro jeito: com "-" é opção do timeout, e com "=", em
+// root, variável de ambiente.
 // escolha do executor: caminho com barra só vale absoluto; o relativo mudaria
 // de programa conforme a pasta.
-func checkProgram(argv []string) error {
+func checkProgram(argv []string, root bool) error {
 	if len(argv) == 0 || argv[0] == "" {
 		return errors.New("chamada sem programa")
+	}
+	if strings.HasPrefix(argv[0], "-") || (root && strings.Contains(argv[0], "=")) {
+		return fmt.Errorf("programa %q: o nome seria lido como opção ou variável", argv[0])
 	}
 	if strings.Contains(argv[0], "/") && !filepath.IsAbs(argv[0]) {
 		return fmt.Errorf("programa %q com caminho relativo: use o nome ou o caminho absoluto", argv[0])
@@ -75,7 +89,7 @@ func (e *Exec) start(ctx context.Context, c host.Call, limit time.Duration) (hos
 		cmd.Stdin = bytes.NewReader(c.Stdin)
 	}
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	code, err := runProc(ctx, cmd, limit)
+	code, err := e.run(ctx, cmd, limit, c.Root)
 	if err != nil {
 		// Os buffers ficam de fora: um processo que não morreu ainda escreve neles.
 		return host.Result{}, err
@@ -112,17 +126,23 @@ const (
 	rootMargin  = 10 * time.Second // folga do limite de fora sobre o do timeout
 	codeTimeout = 124              // o timeout encerrou o comando com SIGTERM
 	codeKilled  = 128 + 9          // o timeout precisou do SIGKILL, que também o mata
+
+	// 125: o timeout falhou; 126: o programa não é executável; 127: não existe.
+	codeNotRunMin, codeNotRunMax = 125, 127
 )
 
-// runRoot roda c por sudo. Quem encerra a árvore no limite é o timeout, que
-// roda como root: o processo comum não pode mandar sinal a ela.
+// runRoot roda c por sudo. Quem encerra o comando no limite é o timeout, que
+// roda como root: o processo comum não pode mandar sinal a ele.
 func (e *Exec) runRoot(ctx context.Context, c host.Call) (host.Result, error) {
 	if len(c.Env) > 0 {
 		return host.Result{}, errors.New("chamada de root com Env: o sudo descartaria as variáveis")
 	}
-	probe := host.Call{Argv: []string{"sudo", "-n", "true"}}
+	probe := host.Call{Argv: []string{"sudo", "-n", "true"}, Root: true}
 	res, err := e.start(ctx, probe, min(c.Limit, rootMargin))
 	if ctxErr := ctx.Err(); ctxErr != nil {
+		if errors.Is(err, ctxErr) {
+			return host.Result{}, err // traz o pid, se o processo não encerrou
+		}
 		return host.Result{}, ctxErr
 	}
 	if err != nil {
@@ -147,6 +167,9 @@ func (e *Exec) runRoot(ctx context.Context, c host.Call) (host.Result, error) {
 	// SIGTERM sai 137. Antes do limite, 137 é do próprio comando.
 	if res.Code == codeTimeout || (res.Code == codeKilled && time.Since(begin) >= c.Limit) {
 		return host.Result{}, host.ErrLimit
+	}
+	if res.Code >= codeNotRunMin && res.Code <= codeNotRunMax {
+		return res, fmt.Errorf("o comando de root não rodou: código %d", res.Code)
 	}
 	return res, nil
 }

@@ -5,7 +5,9 @@ package real_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -126,6 +128,62 @@ func TestExecRootFim(t *testing.T) {
 		e := real.NewExec([]string{"PATH=" + t.TempDir()})
 		if _, err := e.Run(context.Background(), call); !errors.Is(err, host.ErrNoRoot) {
 			t.Errorf("erro = %v, quer ErrNoRoot", err)
+		}
+	})
+}
+
+// TestExecRootNaoRodou prova que o 125, o 126 e o 127 de uma chamada de root
+// são erro, com o código e o stderr no Result: o timeout os usa para dizer que
+// não rodou. Sem root, são só o código do comando.
+func TestExecRootNaoRodou(t *testing.T) {
+	for _, code := range []int{125, 126, 127} {
+		body := fmt.Sprintf(`[ "$2" = true ] && exit 0; echo motivo >&2; exit %d`, code)
+		e, _ := fakeSudo(t, body, "sh")
+		res, err := e.Run(context.Background(), rootCall(20*time.Second, "prog"))
+		if err == nil || res.Code != code || string(res.Stderr) != "motivo\n" {
+			t.Errorf("root %d: %+v, %v; quer erro com o código e o stderr", code, res, err)
+		}
+		res, err = e.Run(context.Background(), shell(fmt.Sprintf("exit %d", code)))
+		if err != nil || res.Code != code {
+			t.Errorf("comum %d: %+v, %v; quer só o código", code, res, err)
+		}
+	}
+	t.Run("timeout_real", func(t *testing.T) {
+		e, _ := fakeSudo(t, `[ "$2" = true ] && exit 0; shift 2; exec "$@"`, "timeout")
+		res, err := e.Run(context.Background(), rootCall(20*time.Second, "devstack-nao-existe"))
+		if err == nil || res.Code != 127 {
+			t.Errorf("= %+v, %v; quer erro com 127", res, err)
+		}
+	})
+}
+
+// TestExecNomeRecusado prova que o programa que viraria opção ou variável é
+// recusado sem criar processo.
+func TestExecNomeRecusado(t *testing.T) {
+	cases := []struct {
+		name string
+		root bool
+	}{
+		{"--help", true}, {"-x", true}, {"A=1", true}, {"/x/A=1", true}, {"-x", false},
+	}
+	for _, c := range cases {
+		t.Run(fmt.Sprintf("%s_root_%v", c.name, c.root), func(t *testing.T) {
+			e, log := fakeSudo(t, "")
+			call := rootCall(20*time.Second, c.name)
+			call.Root = c.root
+			_, err := e.Run(context.Background(), call)
+			if err == nil || errors.Is(err, exec.ErrNotFound) || len(calls(t, log)) != 0 {
+				t.Errorf("erro = %v, chamadas = %q; quer recusa antes de procurar", err, calls(t, log))
+			}
+		})
+	}
+	t.Run("igual_sem_root_vale", func(t *testing.T) {
+		dir := t.TempDir()
+		writeProgram(t, filepath.Join(dir, "a=b"), "echo rodou")
+		res, err := real.NewExec([]string{"PATH=" + dir}).Run(context.Background(),
+			host.Call{Argv: []string{"a=b"}, Limit: 20 * time.Second})
+		if err != nil || string(res.Stdout) != "rodou\n" {
+			t.Errorf("= %q, %v", res.Stdout, err)
 		}
 	})
 }
