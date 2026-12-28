@@ -3,6 +3,7 @@ package linux
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"slices"
 	"strings"
@@ -120,54 +121,205 @@ func TestEditHosts(t *testing.T) {
 	}
 }
 
+// hostsBox é um disco com o /etc/hosts de old, num ponto de montagem ou não.
+func hostsBox(t *testing.T, inPlace bool, old string) *box {
+	t.Helper()
+	_, b := newBox(t)
+	if inPlace {
+		checkErr(t, b.disk.WriteFile(mountsFile, []byte(mountLine), 0o444))
+	}
+	checkErr(t, b.disk.WriteFile(hostsFile, []byte(old), 0o664))
+	return b
+}
+
+const (
+	hostsOld  = "127.0.0.1 localhost\n10.0.0.1 da-pessoa\n"
+	savedCopy = "/etc/devstack/hosts.antes"
+	nextCopy  = "/etc/devstack/hosts.novo"
+)
+
+// isWrite diz se o comando escreve por cima do /etc/hosts.
+func isWrite(call string) bool {
+	return strings.HasPrefix(call, "cp ") && strings.HasSuffix(call, " "+hostsFile)
+}
+
+// checkHostsClean confere o conteúdo, o modo, e que nenhuma cópia sobrou.
+func checkHostsClean(t *testing.T, b *box, want string) {
+	t.Helper()
+	if got := b.tree()[hostsFile]; got != "-rw-rw-r-- "+want {
+		t.Errorf("hosts = %q, quer %q; rodou %q", got, want, b.calls)
+	}
+	if b.has(savedCopy) || b.has(nextCopy) {
+		t.Errorf("sobraram cópias: %q", b.tree())
+	}
+	checkClean(t, b)
+}
+
 // TestEditHostsFalha falha em cada comando: o arquivo fica como estava, no
-// rename e na escrita no lugar.
+// rename e na escrita no lugar, e repetir conclui.
 func TestEditHostsFalha(t *testing.T) {
-	for name, mount := range map[string]string{"arquivo": "", "montagem": mountLine} {
-		for kind, fault := range map[string]error{"codigo": nil, "limite": host.ErrLimit, "sudo_vence": host.ErrNoRoot} {
-			t.Run(name+"/"+kind, func(t *testing.T) {
+	ctx := context.Background()
+	for _, inPlace := range []bool{false, true} {
+		for _, kind := range []string{"codigo", "limite", "sudo_vence", "cancela"} {
+			t.Run(fmt.Sprintf("%v/%s", inPlace, kind), func(t *testing.T) {
 				for at := 0; ; at++ {
-					p, b := newBox(t)
-					checkErr(t, b.disk.WriteFile(mountsFile, []byte(mount), 0o444))
-					checkErr(t, b.disk.WriteFile(hostsFile, []byte("x"), 0o644))
-					b.hook = func(n int, c host.Call) (bool, error) {
-						if hit := n == at || (n > at && kind == "sudo_vence"); hit {
-							if strings.HasPrefix(b.calls[n], "cp") && strings.HasSuffix(b.calls[n], hostsFile) && fault != host.ErrNoRoot {
-								checkErr(t, b.disk.WriteFile(hostsFile, []byte("metade"), 0o644))
-							}
-							return true, fault
+					b := hostsBox(t, inPlace, hostsOld)
+					run, cancel := context.WithCancel(ctx)
+					b.hook = func(n int, _ host.Call) (bool, error) {
+						switch {
+						case kind == "sudo_vence" && n >= at:
+							return true, host.ErrNoRoot
+						case n != at:
+							return false, nil
+						case kind == "cancela":
+							cancel()
+							return false, nil
+						case isWrite(b.calls[n]): // parou no meio
+							checkErr(t, b.disk.WriteFile(hostsFile, []byte(hostsOld[:30]), 0o664))
 						}
-						return false, nil
+						return true, map[string]error{"limite": host.ErrLimit}[kind]
 					}
-					err := p.EditHosts(context.Background(), []string{"a.test"}, nil)
+					err := b.platform().EditHosts(run, []string{"a.test"}, nil)
+					cancel()
 					if len(b.calls) <= at {
 						break
 					}
-					cleaning := strings.HasPrefix(b.calls[at], "rm")
-					if got := b.read(hostsFile); err == nil || (got != "x" && !cleaning) {
-						t.Errorf("falha em %q: %q, %v", b.calls[at], got, err)
-					}
-					if errors.Is(err, host.ErrNoRoot) && b.read(hostsFile) != "x" {
-						t.Errorf("ErrNoRoot com o arquivo mudado em %q", b.calls[at])
-					}
+					checkHostsFailed(t, b, at, kind, err)
+					b.hook = nil
+					checkErr(t, b.platform().EditHosts(ctx, []string{"a.test"}, nil))
+					checkHostsClean(t, b, hostsOld+blockA)
 				}
 			})
 		}
 	}
 }
 
+func checkHostsFailed(t *testing.T, b *box, at int, kind string, err error) {
+	t.Helper()
+	got, call := b.read(hostsFile), b.calls[at]
+	if err == nil { // o cancelamento que chega com tudo conferido
+		if kind != "cancela" || !strings.HasPrefix(call, "rm") {
+			t.Errorf("falha em %q: sem erro", call)
+		}
+		checkHostsClean(t, b, hostsOld+blockA)
+	}
+	if kind == "sudo_vence" && errors.Is(err, host.ErrNoRoot) != (got == hostsOld) {
+		t.Errorf("em %q, com o arquivo %q: %v", call, got, err)
+	}
+	written := slices.ContainsFunc(b.calls[:at], isWrite) || strings.HasPrefix(call, "mv") && strings.HasSuffix(call, " "+hostsFile)
+	if written {
+		return // já tinha o conteúdo novo; a falha foi depois
+	}
+	if got != hostsOld {
+		t.Errorf("falha em %q: %q", call, got)
+	}
+	if kind == "cancela" {
+		checkHostsClean(t, b, hostsOld)
+	}
+}
+
+// TestEditHostsMorre mata o processo em cada passo da escrita no lugar, com o
+// cp cortado em vários pontos. Repetir, com os mesmos nomes ou com outros, não
+// perde nenhuma linha da pessoa.
+func TestEditHostsMorre(t *testing.T) {
+	ctx := context.Background()
+	for _, cut := range []int{-1, 0, 5, 25, len(hostsOld), len(hostsOld) + 8, len(hostsOld) + len(blockA) - 1} {
+		for _, name := range []string{"a.test", "b.test"} {
+			t.Run(fmt.Sprintf("%d/%s", cut, name), func(t *testing.T) {
+				for at := 0; ; at++ {
+					b := hostsBox(t, true, hostsOld)
+					died := b.dies(at, func(p *platform) error { return p.EditHosts(ctx, []string{"a.test"}, nil) })
+					if !died {
+						break
+					}
+					if cut >= 0 && isWrite(b.calls[at]) {
+						checkErr(t, b.disk.WriteFile(hostsFile, []byte((hostsOld + blockA)[:cut]), 0o664))
+					}
+					if names, err := b.platform().Hosts(ctx); err != nil || (b.has(savedCopy) && names != nil) {
+						t.Errorf("morte depois de %q: Hosts = %q, %v", b.calls[at], names, err)
+					}
+					block := b.read(hostsFile) == hostsOld+blockA
+					want := hostsOld + strings.ReplaceAll(blockA, "a.test", name)
+					if block && name == "b.test" {
+						want = hostsOld + blockAB
+					}
+					checkErr(t, b.platform().EditHosts(ctx, []string{name}, nil))
+					checkHostsClean(t, b, want)
+				}
+			})
+		}
+	}
+}
+
+// TestEditHostsMorreNaVolta: a queda durante a reposição não perde a cópia, e o
+// que ela cortou também se conserta.
+func TestEditHostsMorreNaVolta(t *testing.T) {
+	ctx, old := context.Background(), hostsOld+"::1 x\n"
+	for _, now := range []string{"", "127", hostsOld + "::", hostsOld + blockA[:9]} {
+		for cut := range len(old) + 1 {
+			b := hostsBox(t, true, now)
+			checkErr(t, b.disk.MkdirAll("/etc/devstack", 0o755))
+			checkErr(t, b.disk.WriteFile(savedCopy, []byte(old), 0o644))
+			checkErr(t, b.disk.WriteFile(nextCopy, []byte(hostsOld+blockA+"::1 x\n"), 0o644))
+			if !b.dies(0, func(p *platform) error { return p.EditHosts(ctx, nil, nil) }) || !isWrite(b.calls[0]) {
+				t.Fatalf("%q: rodou %q", now, b.calls)
+			}
+			if b.read(savedCopy) != old {
+				t.Fatalf("a cópia virou %q", b.read(savedCopy))
+			}
+			checkErr(t, b.disk.WriteFile(hostsFile, []byte(old[:cut]), 0o664))
+			checkErr(t, b.platform().EditHosts(ctx, nil, nil))
+			checkHostsClean(t, b, old)
+		}
+	}
+}
+
+// TestEditHostsMudadoDepois: com a cópia presente e um arquivo que não é nenhum
+// dos dois textos nem um pedaço deles, nada é escrito.
+func TestEditHostsMudadoDepois(t *testing.T) {
+	b := hostsBox(t, true, "10.0.0.9 outra\n")
+	checkErr(t, b.disk.MkdirAll("/etc/devstack", 0o755))
+	checkErr(t, b.disk.WriteFile(savedCopy, []byte(hostsOld), 0o644))
+	checkErr(t, b.disk.WriteFile(nextCopy, []byte(hostsOld+blockA), 0o644))
+	before := b.tree()
+	checkErr(t, b.platform().EditHosts(context.Background(), []string{"a.test"}, nil), hostsFile, savedCopy)
+	if !sameTree(before, b.tree()) || len(b.calls) != 0 {
+		t.Errorf("rodou %q", b.calls)
+	}
+}
+
+// TestEditHostsNaoConfere: o cp que diz que deu certo e não gravou o pedido é
+// erro. O cortado volta; o que não se reconhece fica, com a cópia.
+func TestEditHostsNaoConfere(t *testing.T) {
+	for wrote, restored := range map[string]bool{hostsOld[:9]: true, "outra coisa": false} {
+		b := hostsBox(t, true, hostsOld)
+		b.after = func(n int) {
+			if isWrite(b.calls[n]) && strings.Contains(b.calls[n], nextCopy) {
+				checkErr(t, b.disk.WriteFile(hostsFile, []byte(wrote), 0o664))
+			}
+		}
+		checkErr(t, b.platform().EditHosts(context.Background(), []string{"a.test"}, nil), "não é o de "+nextCopy)
+		if restored {
+			checkHostsClean(t, b, hostsOld)
+		} else if b.read(savedCopy) != hostsOld || b.read(hostsFile) != wrote {
+			t.Errorf("disco = %q", b.tree())
+		}
+	}
+}
+
 // TestEditHostsSemVolta: sem conseguir repor, o erro diz onde está a cópia.
 func TestEditHostsSemVolta(t *testing.T) {
-	p, b := newBox(t)
-	checkErr(t, b.disk.WriteFile(mountsFile, []byte(mountLine), 0o444))
-	checkErr(t, b.disk.WriteFile(hostsFile, []byte("x"), 0o644))
+	b := hostsBox(t, true, hostsOld)
 	b.hook = func(n int, _ host.Call) (bool, error) {
-		return strings.HasPrefix(b.calls[n], "cp") && strings.HasSuffix(b.calls[n], hostsFile), nil
+		if !isWrite(b.calls[n]) {
+			return false, nil
+		}
+		checkErr(t, b.disk.WriteFile(hostsFile, nil, 0o664))
+		return true, nil
 	}
-	saved := backupName(hostsFile)
-	checkErr(t, p.EditHosts(context.Background(), []string{"a.test"}, nil), "pela metade", saved)
-	if b.read(saved) != "x" {
-		t.Errorf("a cópia = %q", b.read(saved))
+	checkErr(t, b.platform().EditHosts(context.Background(), []string{"a.test"}, nil), savedCopy)
+	if b.read(savedCopy) != hostsOld {
+		t.Errorf("a cópia = %q", b.read(savedCopy))
 	}
 }
 
@@ -212,7 +364,8 @@ func TestEditHostsLink(t *testing.T) {
 	checkErr(t, b.disk.WriteFile(hostsFile, nil, 0o644))
 	p.files = linkFS{FS: b.disk, link: hostsFile}
 	checkErr(t, p.EditHosts(context.Background(), []string{"a.test"}, nil))
-	if len(b.ran("mv")) != 0 || b.read(hostsFile) != blockA {
+	moved := func(c string) bool { return strings.HasPrefix(c, "mv") && strings.HasSuffix(c, " "+hostsFile) }
+	if slices.ContainsFunc(b.calls, moved) || b.read(hostsFile) != blockA {
 		t.Errorf("rodou %q", b.calls)
 	}
 }

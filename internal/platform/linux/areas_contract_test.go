@@ -17,13 +17,15 @@ import (
 func TestContratoAreas(t *testing.T) {
 	ctx := context.Background()
 	one, two := tlsSite(t, "um"), tlsSite(t, "dois")
+	caOne, _ := testCA(t)
+	caTwo, _ := testCA(t)
 	real, _ := newBox(t)
 	fake := testkit.NewPlatform(domain.PlatformLinux)
 	checkErr(t, fake.InstallService(ctx, "nginx"))
 	look := func(p host.Platform) string {
 		st, err := p.Site(ctx, site)
-		a, errA := p.CATrusted(ctx, one.CertPEM)
-		b, errB := p.CATrusted(ctx, two.CertPEM)
+		a, errA := p.CATrusted(ctx, caOne)
+		b, errB := p.CATrusted(ctx, caTwo)
 		names, errH := p.Hosts(ctx)
 		open, errT := p.CanTraverse(ctx, "/")
 		return fmt.Sprintf("%v %q %q %v %v %#v %v %v", st.Exists, st.Conf, st.CertPEM, a, b, names, open,
@@ -42,11 +44,11 @@ func TestContratoAreas(t *testing.T) {
 	}
 	add("tira", func(p host.Platform) error { return p.RemoveSite(ctx, site) })
 	add("tira_de_novo", func(p host.Platform) error { return p.RemoveSite(ctx, site) })
-	add("ca_um", func(p host.Platform) error { return p.TrustCA(ctx, one.CertPEM) })
-	add("ca_dois", func(p host.Platform) error { return p.TrustCA(ctx, two.CertPEM) })
-	add("ca_tira_outra", func(p host.Platform) error { return p.UntrustCA(ctx, one.CertPEM) })
-	add("ca_tira", func(p host.Platform) error { return p.UntrustCA(ctx, two.CertPEM) })
-	add("ca_tira_de_novo", func(p host.Platform) error { return p.UntrustCA(ctx, two.CertPEM) })
+	add("ca_um", func(p host.Platform) error { return p.TrustCA(ctx, caOne) })
+	add("ca_dois", func(p host.Platform) error { return p.TrustCA(ctx, caTwo) })
+	add("ca_tira_outra", func(p host.Platform) error { return p.UntrustCA(ctx, caOne) })
+	add("ca_tira", func(p host.Platform) error { return p.UntrustCA(ctx, caTwo) })
+	add("ca_tira_de_novo", func(p host.Platform) error { return p.UntrustCA(ctx, caTwo) })
 	add("ca_chave", func(p host.Platform) error { return p.TrustCA(ctx, one.KeyPEM) })
 	for _, c := range []struct{ name, add, remove string }{{"soma", "b.test a.test b.test", ""}, {"troca", "c.test", "a.test nunca.test"},
 		{"dos_dois_lados", "b.test", "b.test"}, {"fora", "a.com", ""}, {"tira_fora", "", "a.com"}, {"esvazia", "", "b.test c.test"}} {

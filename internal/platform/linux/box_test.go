@@ -1,6 +1,7 @@
 package linux
 
 import (
+	"cmp"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -15,6 +16,7 @@ import (
 	"math/big"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -37,6 +39,7 @@ type box struct {
 	tested  bool              // o nginx -t aprovou o disco como está
 	serving map[string]string // o que o nginx carregou
 	acl     string
+	dead    bool // o processo morreu: nada mais que ele peça acontece
 }
 
 func newBox(t *testing.T) (*platform, *box) {
@@ -49,23 +52,64 @@ func newBox(t *testing.T) (*platform, *box) {
 
 // platform é um processo novo sobre o mesmo disco.
 func (b *box) platform() *platform {
-	return newPlatform(host.Ports{FS: guardFS{FS: b.disk, t: b.t}, Exec: b, Data: testData})
+	return newPlatform(host.Ports{FS: guardFS{b}, Exec: b, Data: testData})
 }
 
 // guardFS é o disco visto pelo processo, que nunca lê uma chave.
-type guardFS struct {
-	*testkit.FS
-	t *testing.T
+type guardFS struct{ b *box }
+
+var errDead = errors.New("o processo morreu")
+
+func (g guardFS) alive() error {
+	if g.b.dead {
+		return errDead
+	}
+	return nil
+}
+
+func (g guardFS) Stat(name string) (fs.FileInfo, error) {
+	info, err := g.b.disk.Stat(name)
+	return info, cmp.Or(g.alive(), err)
+}
+
+func (g guardFS) ReadDir(name string) ([]fs.DirEntry, error) {
+	entries, err := g.b.disk.ReadDir(name)
+	return entries, cmp.Or(g.alive(), err)
 }
 
 func (g guardFS) ReadFile(name string) ([]byte, error) {
 	if strings.HasSuffix(name, ".key") {
-		g.t.Errorf("leu a chave %s", name)
+		g.b.t.Errorf("leu a chave %s", name)
 	}
-	return g.FS.ReadFile(name)
+	data, err := g.b.disk.ReadFile(name)
+	return data, cmp.Or(g.alive(), err)
+}
+
+func (g guardFS) WriteFile(name string, data []byte, mode fs.FileMode) error {
+	if g.b.dead {
+		return errDead
+	}
+	return g.b.disk.WriteFile(name, data, mode)
+}
+
+func (g guardFS) Remove(name string) error {
+	if g.b.dead {
+		return errDead
+	}
+	return g.b.disk.Remove(name)
+}
+
+func (g guardFS) MkdirAll(name string, mode fs.FileMode) error {
+	if g.b.dead {
+		return errDead
+	}
+	return g.b.disk.MkdirAll(name, mode)
 }
 
 func (b *box) Run(ctx context.Context, c host.Call) (host.Result, error) {
+	if b.dead {
+		return host.Result{}, errDead
+	}
 	if err := ctx.Err(); err != nil {
 		return host.Result{}, err
 	}
@@ -146,6 +190,13 @@ func (b *box) obey(argv []string, asRoot bool) host.Result {
 	return host.Result{}
 }
 
+func modeOf(t *testing.T, octal string) fs.FileMode {
+	t.Helper()
+	mode, err := strconv.ParseUint(octal, 8, 32)
+	checkErr(t, err)
+	return fs.FileMode(mode)
+}
+
 // change obedece aos comandos que mexem em arquivo.
 func (b *box) change(argv []string, from, last string) {
 	put := func(data string, mode fs.FileMode) { checkErr(b.t, b.disk.WriteFile(last, []byte(data), mode)) }
@@ -153,11 +204,13 @@ func (b *box) change(argv []string, from, last string) {
 	case argv[0] == "install" && argv[1] == "-d":
 		checkErr(b.t, b.disk.MkdirAll(last, 0o755))
 	case argv[0] == "install":
-		put(b.read(from), map[string]fs.FileMode{"0600": 0o600, "0644": 0o644}[argv[2]])
+		put(b.read(from), modeOf(b.t, argv[2]))
 	case argv[0] == "touch":
 		put("", 0o644)
-	case argv[0] == "cp":
-		put(b.read(from), 0o644)
+	case argv[0] == "cp": // por cima, o modo do destino fica
+		info, err := b.disk.Stat(last)
+		checkErr(b.t, err)
+		put(b.read(from), info.Mode())
 	case argv[0] == "mv":
 		info, err := b.disk.Stat(from)
 		checkErr(b.t, err)
@@ -193,11 +246,16 @@ func (b *box) broken() string {
 		}
 		id := strings.TrimSuffix(strings.TrimPrefix(name, "devstack-"), ".conf")
 		cert, key := b.platform().SitePaths(id)
-		if strings.Contains(conf, "ssl") && checkPair([]byte(b.read(cert)), []byte(b.read(key))) != nil {
+		if strings.Contains(conf, "ssl") && !pairs(b.read(cert), b.read(key)) {
 			return "o par não casa em " + name
 		}
 	}
 	return ""
+}
+
+func pairs(cert, key string) bool {
+	_, err := checkFiles(host.SiteFiles{Conf: siteConf("x"), CertPEM: []byte(cert), KeyPEM: []byte(key)})
+	return cert != "" && err == nil
 }
 
 // tree é o disco inteiro, menos as pastas.
@@ -228,35 +286,31 @@ func (b *box) ran(program string) []string {
 	return slices.DeleteFunc(slices.Clone(b.calls), func(c string) bool { return !strings.HasPrefix(c+" ", program+" ") })
 }
 
-type death struct{}
-
-// dies roda do e mata o processo logo depois do comando n. Diz se ele morreu.
+// dies roda do e mata o processo logo depois do comando n: dali em diante nem a
+// limpeza dele acontece. Diz se ele morreu.
 func (b *box) dies(n int, do func(*platform) error) (died bool) {
 	b.calls = nil
-	b.after = func(i int) {
-		if i == n {
-			panic(death{})
-		}
+	b.after = func(i int) { b.dead = i == n }
+	err := do(b.platform())
+	died, b.dead, b.after = b.dead, false, nil
+	if !died {
+		checkErr(b.t, err)
 	}
-	defer func() {
-		b.after = nil
-		if r := recover(); r != nil {
-			if _, ok := r.(death); !ok {
-				panic(r)
-			}
-			died = true
-		}
-	}()
-	checkErr(b.t, do(b.platform()))
-	return false
+	return died
 }
 
 // testPair gera um certificado autoassinado e a chave dele.
-func testPair(t *testing.T) (cert, key []byte) {
+func testPair(t *testing.T) (cert, key []byte) { return testCert(t, 0, false) }
+
+// testCA gera uma CA.
+func testCA(t *testing.T) (cert, key []byte) { return testCert(t, x509.KeyUsageCertSign, true) }
+
+func testCert(t *testing.T, usage x509.KeyUsage, isCA bool) (cert, key []byte) {
 	t.Helper()
 	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	checkErr(t, err)
-	tpl := &x509.Certificate{SerialNumber: big.NewInt(1), NotAfter: time.Now().Add(time.Hour)}
+	tpl := &x509.Certificate{SerialNumber: big.NewInt(1), NotAfter: time.Now().Add(time.Hour),
+		KeyUsage: usage, IsCA: isCA, BasicConstraintsValid: isCA}
 	der, err := x509.CreateCertificate(rand.Reader, tpl, tpl, &priv.PublicKey, priv)
 	checkErr(t, err)
 	keyDER, err := x509.MarshalPKCS8PrivateKey(priv)

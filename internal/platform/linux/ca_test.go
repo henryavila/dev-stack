@@ -2,6 +2,7 @@ package linux
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
 	"slices"
 	"strings"
@@ -12,7 +13,7 @@ import (
 
 func TestTrustCA(t *testing.T) {
 	ctx := context.Background()
-	ca, _ := testPair(t)
+	ca, _ := testCA(t)
 	p, b := newBox(t)
 	checkErr(t, p.TrustCA(ctx, ca))
 	if got := b.tree()[caFile]; got != "-rw-r--r-- "+string(ca) || len(b.ran("update-ca-certificates")) != 1 {
@@ -37,7 +38,7 @@ func TestTrustCA(t *testing.T) {
 // TestTrustCAFalha: a falha depois de gravar não é ErrNoRoot, e repetir conclui.
 func TestTrustCAFalha(t *testing.T) {
 	ctx := context.Background()
-	ca, _ := testPair(t)
+	ca, _ := testCA(t)
 	for name, fault := range map[string]error{"codigo": nil, "sudo_vence": host.ErrNoRoot} {
 		t.Run(name, func(t *testing.T) {
 			p, b := newBox(t)
@@ -66,8 +67,8 @@ func TestTrustCAFalha(t *testing.T) {
 
 func TestUntrustCA(t *testing.T) {
 	ctx := context.Background()
-	ours, _ := testPair(t)
-	other, _ := testPair(t)
+	ours, _ := testCA(t)
+	other, _ := testCA(t)
 	cases := []struct {
 		name            string
 		file, bundle    []byte
@@ -105,9 +106,10 @@ func TestUntrustCA(t *testing.T) {
 // TestCARecusa: o que não é um certificado só não chega à pasta que todos leem.
 func TestCARecusa(t *testing.T) {
 	ctx := context.Background()
-	ca, key := testPair(t)
+	ca, key := testCA(t)
 	for name, bad := range map[string][]byte{
 		"vazia": nil, "texto": []byte("x"), "chave": key, "duas": slices.Concat(ca, ca), "com_a_chave": slices.Concat(ca, key),
+		"texto_antes": slices.Concat([]byte("nota\n"), ca), "chave_quebrada_antes": slices.Concat([]byte("-----BEGIN PRIVATE KEY-----\n"), ca),
 		"rotulo": []byte(strings.ReplaceAll(string(ca), pemCert, "OUTRO")),
 	} {
 		p, b := newBox(t)
@@ -123,9 +125,52 @@ func TestCARecusa(t *testing.T) {
 	}
 }
 
+// TestTrustCANaoCA: só entra na lista do sistema quem é CA de verdade; tirar
+// não depende disso.
+func TestTrustCANaoCA(t *testing.T) {
+	ctx := context.Background()
+	for name, c := range map[string]struct {
+		usage x509.KeyUsage
+		isCA  bool
+	}{"de_site": {x509.KeyUsageCertSign, false}, "sem_uso": {0, true}, "outro_uso": {x509.KeyUsageCRLSign, true}} {
+		cert, _ := testCert(t, c.usage, c.isCA)
+		p, b := newBox(t)
+		checkErr(t, p.TrustCA(ctx, cert), "não é de uma CA")
+		if len(b.calls) != 0 {
+			t.Errorf("%s: rodou %q", name, b.calls)
+		}
+		checkErr(t, p.UntrustCA(ctx, cert))
+	}
+}
+
+// TestCAOutroTexto: o mesmo certificado escrito de outra forma é a mesma CA.
+func TestCAOutroTexto(t *testing.T) {
+	ctx := context.Background()
+	ca, _ := testCA(t)
+	other := []byte("\n" + strings.ReplaceAll(string(ca), "\n", "\r\n") + "\n")
+	p, b := newBox(t)
+	checkErr(t, p.TrustCA(ctx, other))
+	if got := b.read(caFile); got != string(ca) {
+		t.Errorf("gravou %q", got)
+	}
+	checkErr(t, b.disk.WriteFile(caFile, other, 0o644))
+	b.calls = nil
+	if ok, err := p.CATrusted(ctx, ca); !ok || err != nil {
+		t.Errorf("CATrusted = %v, %v", ok, err)
+	}
+	checkErr(t, p.TrustCA(ctx, ca))
+	if len(b.calls) != 0 {
+		t.Errorf("rodou %q", b.calls)
+	}
+	checkErr(t, p.UntrustCA(ctx, ca))
+	if b.has(caFile) || strings.Contains(b.read(caBundle), "BEGIN") {
+		t.Error("a CA continua lá")
+	}
+}
+
 func TestUntrustCAFalha(t *testing.T) {
 	ctx := context.Background()
-	ours, _ := testPair(t)
+	ours, _ := testCA(t)
 	t.Run("sudo_vence_no_meio", func(t *testing.T) {
 		p, b := newBox(t)
 		checkErr(t, p.TrustCA(ctx, ours))

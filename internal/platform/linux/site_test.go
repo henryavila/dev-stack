@@ -106,11 +106,19 @@ func TestWriteSiteRecusa(t *testing.T) {
 		{"variavel_no_id", "$host", good, nil, []string{"não é um domínio"}},
 		{"sem_conf", site, host.SiteFiles{}, nil, []string{"sem .conf"}},
 		{"conf_aberto", site, host.SiteFiles{Conf: []byte("server {")}, nil, []string{"acaba no meio"}},
-		{"so_o_certificado", site, host.SiteFiles{Conf: good.Conf, CertPEM: good.CertPEM}, nil, []string{"não é um PEM de chave"}},
-		{"so_a_chave", site, host.SiteFiles{Conf: good.Conf, KeyPEM: good.KeyPEM}, nil, []string{"não é um PEM"}},
+		{"so_o_certificado", site, host.SiteFiles{Conf: good.Conf, CertPEM: good.CertPEM}, nil, []string{"a chave do site"}},
+		{"so_a_chave", site, host.SiteFiles{Conf: good.Conf, KeyPEM: good.KeyPEM}, nil, []string{"o certificado do site"}},
 		{"chave_de_outro", site, host.SiteFiles{Conf: good.Conf, CertPEM: good.CertPEM, KeyPEM: other.KeyPEM}, nil, []string{"não é a do certificado"}},
 		{"chave_no_certificado", site, host.SiteFiles{Conf: good.Conf, CertPEM: slices.Concat(good.CertPEM, good.KeyPEM), KeyPEM: good.KeyPEM},
-			nil, []string{"outra coisa além"}},
+			nil, []string{"certificado do site"}},
+		{"texto_no_certificado", site, host.SiteFiles{Conf: good.Conf, CertPEM: slices.Concat([]byte("nota\n"), good.CertPEM), KeyPEM: good.KeyPEM},
+			nil, []string{"certificado do site"}},
+		{"chave_quebrada_no_certificado", site, host.SiteFiles{Conf: good.Conf, KeyPEM: good.KeyPEM,
+			CertPEM: slices.Concat(good.CertPEM, good.KeyPEM[:80], []byte("\n"), good.CertPEM)}, nil, []string{"certificado do site"}},
+		{"texto_no_fim_da_chave", site, host.SiteFiles{Conf: good.Conf, CertPEM: good.CertPEM, KeyPEM: slices.Concat(good.KeyPEM, []byte("x"))},
+			nil, []string{"chave do site"}},
+		{"duas_chaves", site, host.SiteFiles{Conf: good.Conf, CertPEM: good.CertPEM, KeyPEM: slices.Concat(good.KeyPEM, other.KeyPEM)},
+			nil, []string{"chave do site"}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -130,6 +138,19 @@ func TestWriteSiteRecusa(t *testing.T) {
 	b := startSite(t, nil)
 	b.port = caddy
 	checkErr(t, b.platform().WriteSite(context.Background(), site, plainSite("um")))
+}
+
+// TestWriteSiteNormaliza: o que vai ao disco é reescrito do que foi lido.
+func TestWriteSiteNormaliza(t *testing.T) {
+	good := tlsSite(t, "um")
+	dos := func(b []byte) []byte { return []byte("\n\n" + strings.ReplaceAll(string(b), "\n", "\r\n") + " \n") }
+	b := startSite(t, nil)
+	checkErr(t, b.platform().WriteSite(context.Background(), site, host.SiteFiles{Conf: good.Conf, CertPEM: dos(good.CertPEM), KeyPEM: dos(good.KeyPEM)}))
+	checkSite(t, b, good)
+	chain := good
+	chain.CertPEM = slices.Concat(good.CertPEM, tlsSite(t, "x").CertPEM)
+	checkErr(t, b.platform().WriteSite(context.Background(), site, chain))
+	checkSite(t, b, chain)
 }
 
 func TestCheckConf(t *testing.T) {

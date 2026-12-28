@@ -230,3 +230,87 @@ func TestSiteMorreNaVolta(t *testing.T) {
 		})
 	}
 }
+
+// siteLeft é tudo que uma gravação interrompida pode deixar do site.
+func siteLeft() []string {
+	var out []string
+	s := pathsOf(site)
+	for _, f := range []string{s.conf, s.cert, s.key} {
+		name := stageName(f)
+		out = append(out, testData+"/tmp/"+name, newDir+"/"+name, newDir+"/"+name+".antes")
+	}
+	return out
+}
+
+// TestSiteMorreEMudaDePlano: depois da morte em cada passo de uma gravação com
+// chave, outra operação, que não grava nenhuma, também não deixa sobra dela.
+func TestSiteMorreEMudaDePlano(t *testing.T) {
+	ctx, plain := context.Background(), plainSite("outro")
+	next := map[string]func(t *testing.T, b *box){
+		"tira": func(t *testing.T, b *box) {
+			checkErr(t, b.platform().RemoveSite(ctx, site))
+			checkGone(t, b)
+		},
+		"so_na_80": func(t *testing.T, b *box) {
+			checkErr(t, b.platform().WriteSite(ctx, site, plain))
+			checkSite(t, b, plain)
+		},
+		"reprovado": func(t *testing.T, b *box) {
+			if b.platform().WriteSite(ctx, site, plainSite("ruim")) == nil {
+				t.Error("aceitou o .conf ruim")
+			}
+			checkNoLeft(t, b)
+		},
+		"nginx_parado": func(t *testing.T, b *box) {
+			b.down = true
+			checkErr(t, b.platform().WriteSite(ctx, site, plain), "não está de pé")
+			checkNoLeft(t, b)
+		},
+	}
+	for start, old := range siteStarts(t) {
+		for name, then := range next {
+			t.Run(start+"/"+name, func(t *testing.T) {
+				for at := 0; ; at++ {
+					b := startSite(t, old)
+					if !b.dies(at, func(p *platform) error { return p.WriteSite(ctx, site, tlsSite(t, "novo")) }) {
+						break
+					}
+					b.calls = nil
+					then(t, b)
+				}
+			})
+		}
+	}
+}
+
+func checkNoLeft(t *testing.T, b *box) {
+	t.Helper()
+	for _, name := range siteLeft() {
+		if b.has(name) {
+			t.Errorf("sobrou %s; rodou %q", name, b.calls)
+		}
+	}
+}
+
+// TestSiteSoSobra: sem nenhum arquivo do site, a sobra sai do mesmo jeito.
+func TestSiteSoSobra(t *testing.T) {
+	b := startSite(t, nil)
+	withDirs(t, b.disk, testData+"/tmp", newDir)
+	for _, name := range siteLeft() {
+		checkErr(t, b.disk.WriteFile(name, []byte("chave"), 0o600))
+	}
+	checkErr(t, b.platform().RemoveSite(context.Background(), site))
+	checkGone(t, b)
+	checkNoLeft(t, b)
+}
+
+// TestSiteSobraPresa: a sobra que não dá para apagar é erro, e a marca fica.
+func TestSiteSobraPresa(t *testing.T) {
+	b, s := startSite(t, nil), pathsOf(site)
+	withDirs(t, b.disk, testData+"/tmp", sitesDir)
+	checkErr(t, b.disk.WriteFile(s.pending, nil, 0o644))
+	b.hook = func(n int, _ host.Call) (bool, error) { return strings.HasPrefix(b.calls[n], "rm"), nil }
+	if err := b.platform().RemoveSite(context.Background(), site); err == nil || !b.has(s.pending) {
+		t.Errorf("erro = %v; marca = %v", err, b.has(s.pending))
+	}
+}

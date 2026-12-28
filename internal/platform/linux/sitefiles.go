@@ -1,6 +1,8 @@
 package linux
 
 import (
+	"bytes"
+	"cmp"
 	"crypto"
 	"crypto/x509"
 	"encoding/pem"
@@ -23,49 +25,69 @@ func checkDomain(name string) error {
 	return nil
 }
 
-// checkFiles recusa, antes de tocar no disco, o que o nginx reprovaria. Sem
-// certificado e sem chave é o site só na 80.
-func checkFiles(f host.SiteFiles) error {
+// checkFiles recusa, antes de tocar no disco, o que o nginx reprovaria, e
+// devolve o que gravar. Sem certificado e sem chave é o site só na 80. Nenhum
+// erro traz pedaço dos arquivos.
+func checkFiles(f host.SiteFiles) (host.SiteFiles, error) {
 	if len(f.Conf) == 0 {
-		return errors.New("site sem .conf")
+		return f, errors.New("site sem .conf")
 	}
 	if err := checkConf(string(f.Conf)); err != nil {
-		return fmt.Errorf("o .conf do site: %w", err)
+		return f, fmt.Errorf("o .conf do site: %w", err)
 	}
 	if len(f.CertPEM) == 0 && len(f.KeyPEM) == 0 {
-		return nil
+		return f, nil
 	}
-	return checkPair(f.CertPEM, f.KeyPEM)
+	// O arquivo do certificado todos leem: nada além dele pode entrar ali.
+	certs, certPEM := pemBlocks(f.CertPEM, pemCert)
+	if len(certs) == 0 {
+		return f, errors.New("o certificado do site não é só certificados em PEM")
+	}
+	keys, keyPEM := pemBlocks(f.KeyPEM, "PRIVATE KEY")
+	if len(keys) != 1 {
+		return f, errors.New("a chave do site não é uma chave privada só, em PEM")
+	}
+	if err := checkPair(certs, keys[0]); err != nil {
+		return f, err
+	}
+	return host.SiteFiles{Conf: f.Conf, CertPEM: certPEM, KeyPEM: keyPEM}, nil
 }
 
-// checkPair confere que a chave é a do certificado. O tls.X509KeyPair faria
-// isso, mas o crypto/tls é negado aqui (ADR 0023, regra 6). Nenhum erro traz
-// pedaço dos arquivos.
-func checkPair(certPEM, keyPEM []byte) error {
+// pemBlocks lê data, que tem de ser só blocos do tipo com esse fim, separados
+// por espaço em branco, e a devolve reescrita a partir do que foi lido. nil é
+// qualquer outra coisa: o pem.Decode sozinho pula o texto de fora dos blocos e
+// o bloco quebrado, que iriam junto para o disco.
+func pemBlocks(data []byte, suffix string) (blocks []*pem.Block, clean []byte) {
+	const begin = "-----BEGIN "
+	for rest := bytes.TrimSpace(data); len(rest) != 0; rest = bytes.TrimSpace(rest) {
+		block, after := pem.Decode(rest)
+		if block == nil || !strings.HasSuffix(block.Type, suffix) || len(block.Headers) != 0 {
+			return nil, nil
+		}
+		used := rest[:len(rest)-len(after)]
+		if !bytes.HasPrefix(used, []byte(begin)) || bytes.Count(used, []byte(begin)) != 1 {
+			return nil, nil
+		}
+		blocks, clean, rest = append(blocks, block), append(clean, pem.EncodeToMemory(block)...), after
+	}
+	return blocks, clean
+}
+
+// checkPair confere que a chave é a do primeiro certificado. O
+// tls.X509KeyPair faria isso, mas o crypto/tls é negado aqui (ADR 0023, regra
+// 6).
+func checkPair(certs []*pem.Block, keyBlock *pem.Block) error {
 	var leaf *x509.Certificate
-	for rest := certPEM; ; {
-		var block *pem.Block
-		if block, rest = pem.Decode(rest); block == nil {
-			break
-		}
-		// O arquivo do certificado todos leem: nada além dele entra ali.
-		if block.Type != pemCert {
-			return errors.New("o certificado do site traz outra coisa além de certificados")
-		}
+	for _, block := range certs {
 		cert, err := x509.ParseCertificate(block.Bytes)
 		if err != nil {
 			return errors.New("o certificado do site não é válido")
 		}
-		if leaf == nil {
-			leaf = cert
-		}
+		leaf = cmp.Or(leaf, cert)
 	}
-	if leaf == nil {
-		return errors.New("o certificado do site não é um PEM")
-	}
-	key, ok := parseKey(keyPEM)
+	key, ok := parseKey(keyBlock.Bytes)
 	if !ok {
-		return errors.New("a chave do site não é um PEM de chave privada")
+		return errors.New("a chave do site não dá para ler")
 	}
 	public, ok := key.Public().(interface{ Equal(crypto.PublicKey) bool })
 	if !ok || !public.Equal(leaf.PublicKey) {
@@ -74,31 +96,24 @@ func checkPair(certPEM, keyPEM []byte) error {
 	return nil
 }
 
-// parseKey lê a primeira chave do PEM, nos três formatos que o nginx aceita.
-func parseKey(keyPEM []byte) (crypto.Signer, bool) {
-	for {
-		var block *pem.Block
-		if block, keyPEM = pem.Decode(keyPEM); block == nil {
-			return nil, false
-		}
-		if !strings.HasSuffix(block.Type, "PRIVATE KEY") {
-			continue
-		}
-		if key, err := x509.ParsePKCS8PrivateKey(block.Bytes); err == nil {
-			signer, ok := key.(crypto.Signer)
-			return signer, ok
-		}
-		if key, err := x509.ParseECPrivateKey(block.Bytes); err == nil {
-			return key, true
-		}
-		key, err := x509.ParsePKCS1PrivateKey(block.Bytes)
-		return key, err == nil
+// parseKey lê a chave nos três formatos que o nginx aceita.
+func parseKey(der []byte) (crypto.Signer, bool) {
+	if key, err := x509.ParsePKCS8PrivateKey(der); err == nil {
+		signer, ok := key.(crypto.Signer)
+		return signer, ok
 	}
+	if key, err := x509.ParseECPrivateKey(der); err == nil {
+		return key, true
+	}
+	key, err := x509.ParsePKCS1PrivateKey(der)
+	return key, err == nil
 }
 
 // checkConf confere a forma do texto, como o nginx o lê: aspas, chaves e ";"
-// fecham, e fora das chaves só há "server". Um valor sem escape que feche o
-// bloco e abra outro para aqui. O sentido das diretivas é com o nginx -t.
+// fecham, e fora das chaves só há "server". É contra descuido, não contra valor
+// hostil: um valor sem escape que feche o server e abra outro passa. Quem
+// impede isso é o escape do provider site. O sentido das diretivas é com o
+// nginx -t.
 func checkConf(conf string) error {
 	depth, args, first := 0, 0, ""
 	for conf != "" {

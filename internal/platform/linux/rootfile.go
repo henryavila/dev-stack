@@ -50,18 +50,13 @@ func (p *platform) writeRootBy(ctx context.Context, dest string, data []byte, mo
 	if err := p.rootDirs(ctx, what, path.Dir(dest)); err != nil {
 		return err
 	}
-	dir := path.Join(p.data, "tmp")
-	if err := p.fs.MkdirAll(dir, 0o700); err != nil {
-		return fmt.Errorf("%s: %w", what, err)
-	}
 	// O nome é fixo por destino: a sobra de um processo morto é regravada e
 	// apagada na próxima vez.
-	tmp := path.Join(dir, stageName(dest))
-	defer func() {
-		if rmErr := p.fs.Remove(tmp); rmErr != nil && !errors.Is(rmErr, fs.ErrNotExist) {
-			err = errors.Join(err, fmt.Errorf("apagar o temporário: %w", rmErr))
-		}
-	}()
+	tmp := p.tempName(dest)
+	if err := p.fs.MkdirAll(path.Dir(tmp), 0o700); err != nil {
+		return fmt.Errorf("%s: %w", what, err)
+	}
+	defer func() { err = errors.Join(err, p.dropTemp(dest)) }()
 	if err := p.fs.WriteFile(tmp, data, 0o600); err != nil {
 		return fmt.Errorf("%s: %w", what, err)
 	}
@@ -82,6 +77,16 @@ func stageName(dest string) string {
 
 // backupName é onde o conteúdo anterior de dest espera, também só para root.
 func backupName(dest string) string { return path.Join(newDir, stageName(dest)+".antes") }
+
+func (p *platform) tempName(dest string) string { return path.Join(p.data, "tmp", stageName(dest)) }
+
+// dropTemp apaga o temporário de dest na pasta da pessoa.
+func (p *platform) dropTemp(dest string) error {
+	if err := p.fs.Remove(p.tempName(dest)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("apagar o temporário: %w", err)
+	}
+	return nil
+}
 
 // rootDirs deixa prontas a newDir, já conferida, e a pasta do destino.
 func (p *platform) rootDirs(ctx context.Context, what, dir string) error {

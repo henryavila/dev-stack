@@ -1,6 +1,7 @@
 package linux
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -17,6 +18,11 @@ const (
 	hostsEnd   = "# devstack:end"
 	hostsAddr  = "127.0.0.1"
 	mountsFile = "/proc/self/mountinfo"
+
+	// Os dois textos de uma escrita no lugar: o anterior e o novo. Todos os leem,
+	// como o arquivo. O anterior só existe enquanto ela não foi conferida.
+	hostsSaved = "/etc/devstack/hosts.antes"
+	hostsNext  = "/etc/devstack/hosts.novo"
 )
 
 // hostsText é o texto do arquivo partido pelo bloco do devstack.
@@ -130,9 +136,18 @@ func editHosts(text string, add, remove []string) (string, error) {
 	return h.before + block + h.after, nil
 }
 
+// Hosts não devolve nome nenhum enquanto há uma escrita no lugar por conferir:
+// o arquivo pode estar cortado, e é o pedido de novo dos nomes que o conserta.
 func (r *reader) Hosts(ctx context.Context) ([]string, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	unfinished, err := r.exists(hostsSaved)
+	if err != nil {
+		return nil, fmt.Errorf("ler os nomes locais: %w", err)
+	}
+	if unfinished {
+		return nil, nil
 	}
 	text, err := r.readMaybe(hostsFile)
 	if err != nil {
@@ -156,6 +171,9 @@ func (p *platform) EditHosts(ctx context.Context, add, remove []string) error {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if err := p.settleHosts(ctx, false); err != nil {
+		return err
+	}
 	old, err := p.readMaybe(hostsFile)
 	if err != nil {
 		return fmt.Errorf("ler os nomes locais: %w", err)
@@ -180,20 +198,37 @@ func (p *platform) writeHosts(ctx context.Context, old, text string) error {
 	if err != nil {
 		return fmt.Errorf("gravar %s: %w", hostsFile, err)
 	}
-	return p.writeRootBy(ctx, hostsFile, []byte(text), mode, func(ctx context.Context, staged string) error {
-		// Outro programa, como o WSL, pode ter escrito no arquivo nesse meio-tempo.
-		now, err := p.readMaybe(hostsFile)
-		if err != nil {
-			return fmt.Errorf("gravar %s: %w", hostsFile, err)
+	// moveTo leva a cópia de root a dest, se ninguém, como o WSL, escreveu no
+	// /etc/hosts nesse meio-tempo.
+	moveTo := func(dest string) func(context.Context, string) error {
+		return func(ctx context.Context, staged string) error {
+			now, err := p.readMaybe(hostsFile)
+			if err != nil {
+				return fmt.Errorf("gravar %s: %w", hostsFile, err)
+			}
+			if string(now) != old {
+				return fmt.Errorf("gravar %s: outro programa mudou o arquivo agora: repita", hostsFile)
+			}
+			return p.move(ctx, "gravar "+dest, staged, dest)
 		}
-		if string(now) != old {
-			return fmt.Errorf("gravar %s: outro programa mudou o arquivo agora: repita", hostsFile)
-		}
-		if inPlace {
-			return p.copyOver(ctx, staged, hostsFile)
-		}
-		return p.move(ctx, "gravar "+hostsFile, staged, hostsFile)
-	})
+	}
+	if !inPlace {
+		return p.writeRootBy(ctx, hostsFile, []byte(text), mode, moveTo(hostsFile))
+	}
+	err = p.writeRoot(ctx, hostsNext, []byte(text), 0o644)
+	if err == nil {
+		err = p.writeRootBy(ctx, hostsSaved, []byte(old), 0o644, moveTo(hostsSaved))
+	}
+	if err == nil {
+		err = p.copyHosts(ctx, hostsNext)
+	}
+	if errors.Is(err, host.ErrNoRoot) {
+		return err // o arquivo não mudou; as cópias saem na próxima vez
+	}
+	if undo := p.settleHosts(context.WithoutCancel(ctx), err != nil); undo != nil {
+		return partial("a gravação de "+hostsFile+" não terminou", errors.Join(err, undo))
+	}
+	return err
 }
 
 // hostsInPlace diz se o arquivo é um ponto de montagem, como num container, em
@@ -212,30 +247,56 @@ func (p *platform) hostsInPlace() (bool, error) {
 	return p.isLink(hostsFile)
 }
 
-// copyOver escreve staged por cima de dest, sem trocar o arquivo. A cópia do
-// conteúdo anterior fica na pasta de root até dar certo, e volta numa falha.
-func (p *platform) copyOver(ctx context.Context, staged, dest string) error {
-	what, saved := "gravar "+dest, backupName(dest)
-	replace := func(ctx context.Context, from, to string) error {
-		_, err := p.run(ctx, what, root(fileLimit, "cp", "--", from, to))
+// copyHosts escreve from por cima do /etc/hosts, sem trocar o arquivo, e relê.
+func (p *platform) copyHosts(ctx context.Context, from string) error {
+	what := "gravar " + hostsFile
+	if _, err := p.run(ctx, what, root(fileLimit, "cp", "--", from, hostsFile)); err != nil {
 		return err
 	}
-	if err := replace(ctx, dest, saved); err != nil {
-		return err
+	now, errNow := p.fs.ReadFile(hostsFile)
+	want, errWant := p.fs.ReadFile(from)
+	if err := errors.Join(errNow, errWant); err != nil {
+		return fmt.Errorf("%s: %w", what, err)
 	}
-	err := replace(ctx, staged, dest)
-	after := context.WithoutCancel(ctx) // o que já começou termina
-	if err == nil {
-		if err := p.removeRoot(after, what, staged, saved); err != nil {
-			return partial(dest+" foi gravado, mas sobraram cópias em "+newDir, err)
-		}
+	if !bytes.Equal(now, want) {
+		return fmt.Errorf("%s: o cp terminou, e o conteúdo não é o de %s", what, from)
+	}
+	return nil
+}
+
+// settleHosts encerra a escrita no lugar que parou: o arquivo inteiro fica, o
+// cortado volta ao texto anterior, e as cópias saem. Com undo, o novo inteiro
+// também volta. O arquivo que não é nenhum dos dois textos, nem o começo de um,
+// foi mudado por alguém: é erro, sem escrever.
+func (p *platform) settleHosts(ctx context.Context, undo bool) error {
+	now, errNow := p.readMaybe(hostsFile)
+	saved, errSaved := p.readMaybe(hostsSaved) // nil é não existir
+	next, errNext := p.readMaybe(hostsNext)
+	if err := errors.Join(errNow, errSaved, errNext); err != nil {
+		return fmt.Errorf("ler os nomes locais: %w", err)
+	}
+	switch {
+	case saved == nil && next == nil:
 		return nil
+	case saved == nil, bytes.Equal(now, saved), !undo && bytes.Equal(now, next):
+		return p.dropHostsCopies(ctx)
+	case !bytes.HasPrefix(saved, now) && !bytes.HasPrefix(next, now):
+		return fmt.Errorf("uma gravação de %s parou no meio, e depois o arquivo mudou: deixe nele o que vale, "+
+			"olhando o conteúdo anterior em %s, apague essa cópia e repita", hostsFile, hostsSaved)
 	}
-	if errors.Is(err, host.ErrNoRoot) {
-		return err
+	if err := p.copyHosts(ctx, hostsSaved); err != nil {
+		if errors.Is(err, host.ErrNoRoot) {
+			return err
+		}
+		return fmt.Errorf("%s pode estar pela metade: o conteúdo anterior está em %s: %w", hostsFile, hostsSaved, err)
 	}
-	if undo := replace(after, saved, dest); undo != nil {
-		return partial(dest+" pode ter ficado pela metade: o conteúdo anterior está em "+saved, errors.Join(err, undo))
+	if err := p.dropHostsCopies(ctx); err != nil {
+		return partial(hostsFile+" voltou ao conteúdo anterior", err)
 	}
-	return errors.Join(err, p.removeRoot(after, what, saved))
+	return nil
+}
+
+// dropHostsCopies apaga primeiro a que diz que há uma escrita por conferir.
+func (p *platform) dropHostsCopies(ctx context.Context) error {
+	return p.removeRoot(ctx, "apagar as cópias de "+hostsFile, hostsSaved, hostsNext)
 }

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"path"
 
 	"github.com/henryavila/dev-stack/internal/host"
 )
@@ -27,9 +28,37 @@ func pathsOf(id string) sitePaths {
 		pending: base + ".pendente"}
 }
 
-// backups são as cópias do conjunto anterior, só para root.
-func (s sitePaths) backups() []string {
-	return []string{backupName(s.conf), backupName(s.cert), backupName(s.key)}
+// all tem o .conf primeiro: ele é quem cita os outros dois.
+func (s sitePaths) all() []string { return []string{s.conf, s.cert, s.key} }
+
+// sweepSite apaga tudo o que uma gravação do site pode ter deixado, desta vez
+// ou de outra: a chave pode estar em qualquer um. last sai por último.
+func (p *platform) sweepSite(ctx context.Context, what string, s sitePaths, last ...string) error {
+	var left []string
+	for _, name := range s.all() {
+		if err := p.dropTemp(name); err != nil {
+			return fmt.Errorf("%s: %w", what, err)
+		}
+		left = append(left, path.Join(newDir, stageName(name)), backupName(name))
+	}
+	return p.removeRoot(ctx, what, append(left, last...)...)
+}
+
+// sweepOld limpa a sobra de um processo que morreu. A pasta de root não se vê
+// sem root: quem denuncia a sobra é a marca, que nasce antes dela e sai depois,
+// ou um temporário.
+func (p *platform) sweepOld(ctx context.Context, what, id string) error {
+	s := pathsOf(id)
+	for _, name := range []string{s.pending, p.tempName(s.conf), p.tempName(s.cert), p.tempName(s.key)} {
+		there, err := p.exists(name)
+		if err != nil {
+			return fmt.Errorf("%s: %w", what, err)
+		}
+		if there {
+			return p.sweepSite(ctx, what, s)
+		}
+	}
+	return nil
 }
 
 // SitePaths não tem erro para devolver: vazio para o id inválido.
@@ -87,8 +116,8 @@ type siteFile struct {
 	moved bool // o anterior está na pasta de root
 }
 
-// siteChange é a troca de um site. files tem o .conf primeiro: ele é quem cita
-// os outros dois, por isso sai antes deles e volta depois.
+// siteChange é a troca de um site. files segue a ordem de sitePaths.all: o .conf
+// sai antes dos outros e volta depois.
 type siteChange struct {
 	sitePaths
 	what    string
@@ -104,7 +133,7 @@ func (p *platform) openSite(ctx context.Context, what, id string, create bool) (
 		return nil, false, fmt.Errorf("%s: %w", what, err)
 	}
 	found = c.resumed
-	for _, name := range []string{c.conf, c.cert, c.key} {
+	for _, name := range c.all() {
 		had, err := p.exists(name)
 		if err != nil {
 			return nil, false, fmt.Errorf("%s: %w", what, err)
@@ -135,11 +164,19 @@ func (p *platform) openSite(ctx context.Context, what, id string, create bool) (
 // o nginx sobe com os outros sites. O que roda só muda no reload, depois de o
 // nginx -t aprovar o que está no disco.
 func (p *platform) WriteSite(ctx context.Context, id string, f host.SiteFiles) error {
-	if err := cmp.Or(ctx.Err(), checkDomain(id), checkFiles(f)); err != nil {
+	if err := cmp.Or(ctx.Err(), checkDomain(id)); err != nil {
 		return err
 	}
+	f, err := checkFiles(f)
+	if err != nil {
+		return err
+	}
+	what := "gravar o site " + id
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if err := p.sweepOld(ctx, what, id); err != nil {
+		return err
+	}
 	nginx, err := p.nginx(ctx)
 	if err != nil {
 		return err
@@ -154,7 +191,7 @@ func (p *platform) WriteSite(ctx context.Context, id string, f host.SiteFiles) e
 			return err
 		}
 	}
-	c, _, err := p.openSite(ctx, "gravar o site "+id, id, true)
+	c, _, err := p.openSite(ctx, what, id, true)
 	if err != nil {
 		return err
 	}
@@ -168,7 +205,7 @@ func (p *platform) WriteSite(ctx context.Context, id string, f host.SiteFiles) e
 	if err := p.reload(ctx); err != nil {
 		return partial("o site "+id+" foi gravado, mas falta recarregar o nginx", err)
 	}
-	if err := p.removeRoot(ctx, c.what, append(c.backups(), c.pending)...); err != nil {
+	if err := p.sweepSite(ctx, what, c.sitePaths, c.pending); err != nil {
 		return partial("o site "+id+" está no ar, mas falta apagar as cópias", err)
 	}
 	return nil
@@ -197,7 +234,7 @@ func (p *platform) replaceSite(ctx context.Context, c *siteChange, f host.SiteFi
 // pela metade não volta: é apagado.
 func (p *platform) setAside(ctx context.Context, c *siteChange) error {
 	if c.resumed {
-		if err := p.removeRoot(ctx, c.what, c.conf, c.cert, c.key); err != nil {
+		if err := p.removeRoot(ctx, c.what, c.all()...); err != nil {
 			return err
 		}
 		for _, f := range c.files {
@@ -221,10 +258,18 @@ func (p *platform) setAside(ctx context.Context, c *siteChange) error {
 	return nil
 }
 
-// undoSite volta ao conjunto anterior. O .conf novo sai antes de tudo e o
-// anterior volta por último: se um passo falha, o disco fica sem o site, e o
-// nginx continua subindo.
+// undoSite volta ao conjunto anterior e apaga as sobras. A marca só sai se ele
+// voltou inteiro.
 func (p *platform) undoSite(ctx context.Context, c *siteChange) error {
+	if err := p.restoreSite(ctx, c); err != nil {
+		return errors.Join(err, p.sweepSite(ctx, c.what, c.sitePaths))
+	}
+	return p.sweepSite(ctx, c.what, c.sitePaths, c.pending)
+}
+
+// restoreSite tira o .conf novo antes de tudo e repõe o anterior por último: se
+// um passo falha, o disco fica sem o site, e o nginx continua subindo.
+func (p *platform) restoreSite(ctx context.Context, c *siteChange) error {
 	var added []string
 	for _, f := range c.files {
 		if f.moved || !f.had {
@@ -246,7 +291,7 @@ func (p *platform) undoSite(ctx context.Context, c *siteChange) error {
 	if c.resumed {
 		return errors.New("a gravação anterior também não tinha terminado: não há conjunto bom para repor")
 	}
-	return p.removeRoot(ctx, c.what, c.pending)
+	return nil
 }
 
 // RemoveSite pode repetir. Com o nginx parado, só apaga os arquivos. O par sai
@@ -257,7 +302,11 @@ func (p *platform) RemoveSite(ctx context.Context, id string) error {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	c, found, err := p.openSite(ctx, "tirar o site "+id, id, false)
+	what := "tirar o site " + id
+	if err := p.sweepOld(ctx, what, id); err != nil {
+		return err
+	}
+	c, found, err := p.openSite(ctx, what, id, false)
 	if err != nil || !found {
 		return err
 	}
@@ -283,7 +332,7 @@ func (p *platform) takeDown(ctx context.Context, c *siteChange) error {
 			return err
 		}
 	}
-	return p.removeRoot(ctx, c.what, append([]string{c.cert, c.key}, append(c.backups(), c.pending)...)...)
+	return p.sweepSite(ctx, c.what, c.sitePaths, c.cert, c.key, c.pending)
 }
 
 type nginxState struct {
