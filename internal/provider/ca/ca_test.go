@@ -88,16 +88,6 @@ func TestCARestrita(t *testing.T) {
 	}
 }
 
-// loose é uma CA sem a restrição de nomes, no resto igual.
-func loose(t *testing.T) (cert, key []byte) {
-	t.Helper()
-	parsed, k := issue(t, &x509.Certificate{
-		SerialNumber: big.NewInt(9), NotBefore: start(), NotAfter: start().AddDate(10, 0, 0),
-		IsCA: true, BasicConstraintsValid: true, MaxPathLenZero: true, KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
-	}, nil, nil)
-	return certPEM(parsed), keyPEM(t, k)
-}
-
 // O que não é a CA inteira não existe, e o create conserta. A chave só troca
 // quando a que há não serve: trocá-la derruba a confiança de quem já a tem.
 func TestCAConserta(t *testing.T) {
@@ -113,6 +103,10 @@ func TestCAConserta(t *testing.T) {
 		{"o host confia em outra", func(b box) { b.ok(b.p.TrustCA(context.Background(), other.read(certFile))) }, true},
 		{"chave aberta", func(b box) { b.write(keyFile, b.read(keyFile), 0o644) }, true},
 		{"chave no certificado", func(b box) { b.write(certFile, slices.Concat(b.read(certFile), b.read(keyFile)), 0o644) }, true},
+		{"certificado só do dono", func(b box) { b.write(certFile, b.read(certFile), 0o600) }, true},
+		{"certificado que o grupo escreve", func(b box) { b.write(certFile, b.read(certFile), 0o664) }, true},
+		{"texto a mais na chave", func(b box) { b.write(keyFile, append(b.read(keyFile), "nota\n"...), 0o600) }, true},
+		{"texto a mais no certificado", func(b box) { b.write(certFile, append(b.read(certFile), "nota\n"...), 0o644) }, true},
 		{"sem chave", remove(keyFile), false},
 		{"sem certificado", remove(certFile), false},
 		{"par trocado", func(b box) { b.write(keyFile, other.read(keyFile), 0o600) }, false},
@@ -120,12 +114,6 @@ func TestCAConserta(t *testing.T) {
 		{"certificado ilegível", func(b box) { b.write(certFile, []byte("x"), 0o644) }, false},
 		{"certificado que não se lê", func(b box) {
 			b.write(certFile, []byte("-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n"), 0o644)
-		}, false},
-		{"sem a restrição de nomes", func(b box) {
-			cert, key := loose(t)
-			b.write(certFile, cert, 0o644)
-			b.write(keyFile, key, 0o600)
-			b.ok(b.p.TrustCA(context.Background(), cert))
 		}, false},
 		{"vence em 89 dias", func(b box) { b.clock.Advance(b.untilEnd() - 89*day) }, false},
 	} {
@@ -147,6 +135,72 @@ func TestCAConserta(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Uma CA em que o host confia, mas mais solta que a do devstack num ponto só, não
+// existe para o Observe; o create a troca e tira a confiança nela.
+func TestCAMaisSolta(t *testing.T) {
+	stranger, strangerKey := issue(t, strict(t), nil, nil)
+	for _, c := range []struct {
+		name   string
+		loosen func(c *x509.Certificate)
+		by     bool // assinada por outra CA
+		same   bool // é a do devstack: nada a trocar
+	}{
+		{"igual", func(*x509.Certificate) {}, false, true},
+		{"não é CA", func(c *x509.Certificate) { c.IsCA, c.MaxPathLenZero = false, false }, false, false},
+		{"assina outra CA", func(c *x509.Certificate) { c.MaxPathLenZero = false }, false, false},
+		{"mais um uso", func(c *x509.Certificate) { c.KeyUsage |= x509.KeyUsageDigitalSignature }, false, false},
+		{"sem restrição de nomes", func(c *x509.Certificate) { c.ExtraExtensions = nil }, false, false},
+		{"restrição que não é crítica", func(c *x509.Certificate) { c.ExtraExtensions[0].Critical = false }, false, false},
+		{"mais uma zona", func(c *x509.Certificate) {
+			c.ExtraExtensions = nil
+			c.PermittedDNSDomainsCritical, c.PermittedDNSDomains = true, []string{"test", "com"}
+		}, false, false},
+		{"serve para endereço IP", func(c *x509.Certificate) {
+			c.ExtraExtensions = nil
+			c.PermittedDNSDomainsCritical, c.PermittedDNSDomains = true, []string{"test"}
+		}, false, false},
+		{"assinada por outra", func(*x509.Certificate) {}, true, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			b, tmpl := newBox(t), strict(t)
+			c.loosen(tmpl)
+			parent, parentKey := stranger, strangerKey
+			if !c.by {
+				parent, parentKey = nil, nil
+			}
+			cert, key := issue(t, tmpl, parent, parentKey)
+			b.write(certFile, certPEM(cert), 0o644)
+			b.write(keyFile, keyPEM(t, key), 0o600)
+			b.ok(b.p.TrustCA(context.Background(), certPEM(cert)))
+			b.exists("no começo", c.same)
+			b.create()
+			b.exists("depois do create", true)
+			if _, now := b.pair(); now.Equal(key) != c.same || b.trusts(certPEM(cert)) != c.same {
+				t.Errorf("a chave ficou: %v, a confiança ficou: %v; quer %v", now.Equal(key), b.trusts(certPEM(cert)), c.same)
+			}
+		})
+	}
+}
+
+// strict é o molde de uma CA igual à do devstack: a restrição de nomes vem de
+// uma que ele gerou.
+func strict(t *testing.T) *x509.Certificate {
+	t.Helper()
+	b := newBox(t)
+	b.create()
+	cert, _ := b.pair()
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(9), NotBefore: cert.NotBefore, NotAfter: cert.NotAfter, Subject: cert.Subject,
+		IsCA: true, BasicConstraintsValid: true, MaxPathLenZero: true, KeyUsage: cert.KeyUsage,
+	}
+	for _, e := range cert.Extensions {
+		if e.Id.String() == "2.5.29.30" {
+			tmpl.ExtraExtensions = append(tmpl.ExtraExtensions, e)
+		}
+	}
+	return tmpl
 }
 
 // untilEnd é quanto falta para a CA vencer.
@@ -261,18 +315,31 @@ func TestCARemocao(t *testing.T) {
 	}
 }
 
-// Sem o certificado legível não se sabe em que CA o host confia: a remoção para
-// antes de apagar, e o create destrava.
+// Sem o certificado, ilegível ou ausente, não se sabe em que CA o host confia: a
+// remoção para antes de apagar, e o create destrava. Sem os dois arquivos, não há
+// o que tirar.
 func TestCARemocaoSemCertificado(t *testing.T) {
-	b := newBox(t)
-	b.create()
-	b.write(certFile, []byte("x"), 0o644)
-	err := apply(b.ports(), domain.EffectDestructive, local())
-	if err == nil || !strings.Contains(err.Error(), "devstack install") || len(b.read(keyFile)) == 0 {
-		t.Errorf("remoção: %v", err)
+	for name, spoil := range map[string]func(b box){
+		"ilegível":           func(b box) { b.write(certFile, []byte("x"), 0o644) },
+		"vazio":              func(b box) { b.write(certFile, nil, 0o644) },
+		"ausente":            func(b box) { b.ok(b.fs.Remove(certFile)) },
+		"ilegível sem chave": func(b box) { b.write(certFile, []byte("x"), 0o644); b.ok(b.fs.Remove(keyFile)) },
+	} {
+		b := newBox(t)
+		b.create()
+		spoil(b)
+		before, listErr := b.fs.ReadDir(dir)
+		b.ok(listErr)
+		err := apply(b.ports(), domain.EffectDestructive, local())
+		after, listErr := b.fs.ReadDir(dir)
+		b.ok(listErr)
+		if err == nil || !strings.Contains(err.Error(), "devstack install") || len(after) != len(before) {
+			t.Errorf("%s: %v", name, err)
+		}
+		b.create()
+		b.ok(apply(b.ports(), domain.EffectDestructive, local()))
+		b.ok(apply(b.ports(), domain.EffectDestructive, local()))
 	}
-	b.create()
-	b.ok(apply(b.ports(), domain.EffectDestructive, local()))
 }
 
 // O relógio atrasado não é motivo para trocar a CA.
@@ -303,4 +370,12 @@ func TestCAPastaAberta(t *testing.T) {
 	if entries, err := b.fs.ReadDir(dir); err != nil || len(entries) != 0 {
 		t.Errorf("gravou numa pasta aberta: %v %v", entries, err)
 	}
+	// Com a CA pronta e a pasta aberta depois, o Observe também a recusa.
+	b = newBox(t)
+	b.create()
+	cert, key := b.read(certFile), b.read(keyFile)
+	b.ok(errors.Join(b.fs.Remove(certFile), b.fs.Remove(keyFile), b.fs.Remove(dir), b.fs.MkdirAll(dir, 0o750)))
+	b.write(certFile, cert, 0o644)
+	b.write(keyFile, key, 0o600)
+	b.exists("pasta aberta", false)
 }

@@ -9,6 +9,7 @@ import (
 	"embed"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"path"
 	"slices"
@@ -276,6 +277,43 @@ func TestSiteRemocao(t *testing.T) {
 		b.ok(b.apply(domain.EffectDestructive, ask()))
 		if b.site().Exists || !slices.Equal(b.hosts(), []string{"vizinho.test"}) {
 			t.Errorf("morte em %d: site %v, hosts %v", at, b.site().Exists, b.hosts())
+		}
+	}
+}
+
+// unreadable é o disco em que ler um caminho dá erro.
+type unreadable struct {
+	host.FS
+	name string
+}
+
+func (u unreadable) ReadFile(name string) ([]byte, error) {
+	if name == u.name {
+		return nil, errDead
+	}
+	return u.FS.ReadFile(name)
+}
+
+func (u unreadable) ReadDir(name string) ([]fs.DirEntry, error) {
+	if name == u.name {
+		return nil, errDead
+	}
+	return u.FS.ReadDir(name)
+}
+
+// Não conseguir ler o disco é erro, nunca "não existe" nem motivo para refazer.
+func TestSiteErroDeLeitura(t *testing.T) {
+	for name, seen := range map[string]bool{data + "/ca/ca.crt": true, data + "/ca/ca.key": false, path.Dir(root): true, home: true} {
+		b := newBox(t)
+		b.rw.FS = unreadable{b.fs, name}
+		if err := b.apply(domain.EffectCreate, ask()); !errors.Is(err, errDead) || b.site().Exists || b.open(home) {
+			t.Errorf("%s: create: %v", name, err)
+		}
+		b.rw.FS = b.fs
+		b.ok(b.apply(domain.EffectCreate, ask()))
+		b.rw.FS = unreadable{b.fs, name}
+		if _, err := b.observe(ask()); errors.Is(err, errDead) != seen {
+			t.Errorf("%s: Observe: %v", name, err)
 		}
 	}
 }

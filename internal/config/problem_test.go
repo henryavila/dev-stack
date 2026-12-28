@@ -231,6 +231,16 @@ func TestLoadRootChars(t *testing.T) {
 	}
 }
 
+// TestLoadRootHidden: a pasta oculta guarda o que não é para servir, como o .git.
+func TestLoadRootHidden(t *testing.T) {
+	for _, root := range []string{".git", "public/.x", ".x/public", "./.git", "a/../.git", "a//.git/", "a/.git/../public", "..x", "..."} {
+		_, got := load(siteHead + "domain = \"a.test\"\ntemplate = \"static\"\n\nroot = \"" + root + "\"\n")
+		if len(got) != 1 || got[0].Line != 8 || got[0].Key != "sites.app.root" || !strings.Contains(got[0].Message, "pasta oculta") {
+			t.Errorf("root = %q: problemas = %+v", root, got)
+		}
+	}
+}
+
 func TestLoadSizeLimit(t *testing.T) {
 	const limit = 64 * 1024
 	fits := head + "#" + strings.Repeat("x", limit-len(head)-1)

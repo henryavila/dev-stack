@@ -1,6 +1,7 @@
 package ca
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -50,17 +51,22 @@ func (p pair) usable(now time.Time) bool {
 func (p pair) sound() bool {
 	c := p.cert
 	return c != nil && p.key != nil && p.key.PublicKey.Equal(c.PublicKey) &&
-		c.CheckSignatureFrom(c) == nil && c.IsCA && c.MaxPathLenZero && c.KeyUsage == usage &&
-		c.PermittedDNSDomainsCritical && slices.Equal(c.PermittedDNSDomains, []string{zone})
+		c.CheckSignatureFrom(c) == nil && c.IsCA && c.MaxPathLenZero && c.KeyUsage == usage && limited(c)
 }
 
-// generate faz a CA em memória e a prova antes de devolvê-la.
-func generate(now time.Time) (pair, error) {
+// limited diz se a restrição de nomes é, byte a byte, a que o devstack escreve:
+// só a zona, e nenhum endereço IP.
+func limited(c *x509.Certificate) bool {
+	want, err := nameLimits()
+	return err == nil && slices.ContainsFunc(c.Extensions, func(e pkix.Extension) bool {
+		return e.Id.Equal(want.Id) && e.Critical == want.Critical && bytes.Equal(e.Value, want.Value)
+	})
+}
+
+// generate faz a CA em memória, com a restrição de nomes limits, e a prova antes
+// de devolvê-la.
+func generate(now time.Time, limits pkix.Extension) (pair, error) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		return pair{}, err
-	}
-	limits, err := nameLimits()
 	if err != nil {
 		return pair{}, err
 	}
@@ -74,7 +80,10 @@ func generate(now time.Time) (pair, error) {
 		return pair{}, err
 	}
 	p := pair{cert, key}
-	return p, p.prove(now)
+	if err := p.prove(now); err != nil {
+		return pair{}, err
+	}
+	return p, nil
 }
 
 // subtree é o GeneralSubtree da RFC 5280, só com o nome.
@@ -119,20 +128,33 @@ func sign(tmpl, parent *x509.Certificate, subject, by *ecdsa.PrivateKey) (*x509.
 	return x509.ParseCertificate(der)
 }
 
-// prove assina dois certificados descartáveis: o de .test tem de passar, e o de
-// outro domínio, não.
+// prove assina certificados descartáveis: o de .test tem de passar; o de outro
+// domínio e o que leva também um endereço IP, não.
 func (p pair) prove(now time.Time) error {
 	roots := x509.NewCertPool()
 	roots.AddCert(p.cert)
-	for name, want := range map[string]bool{"a." + zone: true, "exemplo.com": false} {
-		leaf, err := sign(&x509.Certificate{DNSNames: []string{name}, NotBefore: now, NotAfter: now.Add(time.Hour)},
-			p.cert, p.key, p.key)
+	inside := "a." + zone
+	for _, c := range []struct {
+		name string
+		ip   []byte
+		want bool
+	}{
+		{inside, nil, true},
+		{"exemplo.com", nil, false},
+		{inside, []byte{127, 0, 0, 1}, false},
+		{inside, append(make([]byte, 15), 1), false},
+	} {
+		tmpl := &x509.Certificate{DNSNames: []string{c.name}, NotBefore: now, NotAfter: now.Add(time.Hour)}
+		if c.ip != nil {
+			tmpl.IPAddresses = append(tmpl.IPAddresses, c.ip)
+		}
+		leaf, err := sign(tmpl, p.cert, p.key, p.key)
 		if err != nil {
 			return err
 		}
-		_, err = leaf.Verify(x509.VerifyOptions{Roots: roots, DNSName: name, CurrentTime: now})
-		if accepted := err == nil; accepted != want {
-			return fmt.Errorf("a CA gerada não serve: %s aceito é %v", name, accepted)
+		_, err = leaf.Verify(x509.VerifyOptions{Roots: roots, DNSName: c.name, CurrentTime: now})
+		if accepted := err == nil; accepted != c.want {
+			return fmt.Errorf("a CA gerada não serve: %s com o IP %v, aceito é %v", c.name, c.ip, accepted)
 		}
 	}
 	return nil

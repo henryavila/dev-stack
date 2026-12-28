@@ -43,8 +43,10 @@ func confFor(a ask, cert, key string) ([]byte, error) {
 }
 
 const (
-	listen80  = "    listen 80;\n    listen [::]:80;\n"
-	listen443 = "    listen 443 ssl;\n    listen [::]:443 ssl;\n    http2 on;\n"
+	// A escuta é só na própria máquina: o arquivo de hosts aponta para 127.0.0.1,
+	// e a rede não tem por que alcançar um projeto em desenvolvimento.
+	listen80  = "    listen 127.0.0.1:80;\n"
+	listen443 = "    listen 127.0.0.1:443 ssl;\n    http2 on;\n"
 
 	static = `    index index.html;
     location / {

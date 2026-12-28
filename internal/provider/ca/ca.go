@@ -99,7 +99,11 @@ func (a applier) create(ctx context.Context) error {
 		return err
 	}
 	if !s.usable(now) {
-		fresh, err := generate(now)
+		limits, err := nameLimits()
+		if err != nil {
+			return err
+		}
+		fresh, err := generate(now, limits)
 		if err != nil {
 			return fmt.Errorf("gerar a CA local: %w", err)
 		}
@@ -132,8 +136,8 @@ func (a applier) remove(ctx context.Context) error {
 		if err := a.rw.Platform.UntrustCA(ctx, encode(pemCert, s.cert.Raw)); err != nil {
 			return err
 		}
-	} else if s.hasCert {
-		return errors.New("o certificado da CA local não se lê, e sem ele não dá para tirar a confiança do sistema: " +
+	} else if s.hasCert || s.hasKey {
+		return errors.New("o certificado da CA local falta ou não se lê, e sem ele não dá para tirar a confiança do sistema: " +
 			"rode devstack install, que o refaz, e repita a remoção")
 	}
 	return erase(a.rw.FS, a.rw.Data)

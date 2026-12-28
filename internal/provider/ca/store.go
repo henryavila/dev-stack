@@ -20,6 +20,7 @@ const (
 	// leftover é o começo do nome do temporário do FS real: o processo que
 	// morre no WriteFile deixa ali uma cópia da chave.
 	leftover = ".devstack-"
+	certMode = 0o644 // o certificado é público, e só o dono o muda
 )
 
 func folder(data string) string   { return path.Join(data, "ca") }
@@ -30,6 +31,7 @@ func keyPath(data string) string  { return path.Join(folder(data), "ca.key") }
 type store struct {
 	pair
 	hasCert bool // há um ca.crt, legível ou não
+	hasKey  bool // há um ca.key, legível ou não
 	tidy    bool // os dois arquivos são os que save gravaria, com os modos dele
 }
 
@@ -43,7 +45,7 @@ func load(fsys host.ReadFS, data string) (store, error) {
 	if err != nil {
 		return store{}, err
 	}
-	s := store{hasCert: certText != nil}
+	s := store{hasCert: certText != nil, hasKey: keyText != nil}
 	if der := decode(certText, pemCert); der != nil {
 		if cert, err := x509.ParseCertificate(der); err == nil {
 			s.cert = cert
@@ -58,9 +60,35 @@ func load(fsys host.ReadFS, data string) (store, error) {
 	if s.cert == nil || s.key == nil {
 		return s, nil
 	}
-	closed, err := private(fsys, folder(data), keyPath(data))
-	s.tidy = closed && bytes.Equal(certText, encode(pemCert, s.cert.Raw))
+	s.tidy, err = s.exact(fsys, data, certText, keyText)
 	return s, err
+}
+
+// exact diz se os textos e os modos são os que save grava.
+func (s store) exact(fsys host.ReadFS, data string, certText, keyText []byte) (bool, error) {
+	wantKey, err := s.keyText()
+	if err != nil {
+		return false, err
+	}
+	closed, err := private(fsys, folder(data), keyPath(data))
+	if err != nil {
+		return false, err
+	}
+	info, err := fsys.Stat(certPath(data))
+	if err != nil {
+		return false, fmt.Errorf("ler a CA local: %w", err)
+	}
+	return closed && info.Mode().Perm() == certMode &&
+		bytes.Equal(certText, encode(pemCert, s.cert.Raw)) && bytes.Equal(keyText, wantKey), nil
+}
+
+// keyText é o ca.key como save o grava.
+func (s store) keyText() ([]byte, error) {
+	der, err := x509.MarshalPKCS8PrivateKey(s.key)
+	if err != nil {
+		return nil, errors.New("a chave da CA local não vira PKCS #8")
+	}
+	return encode(pemKey, der), nil
 }
 
 func readMaybe(fsys host.ReadFS, name string) ([]byte, error) {
@@ -115,14 +143,14 @@ func (s store) save(fsys host.FS, data string) error {
 	if !closed {
 		return fmt.Errorf("a pasta da CA local está aberta a outros usuários: rode chmod 700 %q e repita", dir)
 	}
-	der, err := x509.MarshalPKCS8PrivateKey(s.key)
+	key, err := s.keyText()
 	if err != nil {
-		return errors.New("a chave da CA local não vira PKCS #8")
-	}
-	if err := fsys.WriteFile(keyPath(data), encode(pemKey, der), 0o600); err != nil {
 		return err
 	}
-	return fsys.WriteFile(certPath(data), encode(pemCert, s.cert.Raw), 0o644)
+	if err := fsys.WriteFile(keyPath(data), key, 0o600); err != nil {
+		return err
+	}
+	return fsys.WriteFile(certPath(data), encode(pemCert, s.cert.Raw), certMode)
 }
 
 // sweep apaga os temporários de um processo que morreu.

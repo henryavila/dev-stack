@@ -30,9 +30,9 @@ func folders(home, root string) (dirs []string, ours bool) {
 	return dirs, ours
 }
 
-// checkRoot diz por que a raiz não pode ser servida; "" é que pode. O link é
-// recusado em qualquer parte do caminho: quem o fez foi o repositório, porque a
-// pasta do projeto chega sem nenhum, e ele poria no ar uma pasta de fora.
+// checkRoot diz por que a raiz não pode ser servida; "" é que pode. Garante só que
+// não há link no caminho até a raiz, ela inclusive. O link de dentro da raiz não
+// é olhado: o nginx o segue, e há projeto que serve arquivos assim, por um link.
 func checkRoot(fsys host.ReadFS, home, root string) (why string, err error) {
 	if root == home || under(home, root) {
 		return "é a pasta pessoal inteira, ou está acima dela", nil

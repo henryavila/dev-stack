@@ -150,7 +150,8 @@ func TestLoadSite(t *testing.T) {
 	cases := []struct{ name, body, key, want string }{
 		{"root ponto", "root = \".\"", "root", "/srv/a"},
 		{"root que volta para dentro", "root = \"x/../public/\"", "root", "/srv/a/public"},
-		{"root com nome que começa por pontos", "root = \"..x\"", "root", "/srv/a/..x"},
+		{"root com ponto no começo do caminho", "root = \"./public\"", "root", "/srv/a/public"},
+		{"root com ponto dentro do nome", "root = \"v1.2/x.\"", "root", "/srv/a/v1.2/x."},
 		{"https padrão", "root = \".\"", "https", "redirect"},
 		{"https both", "root = \".\"\nhttps = \"both\"", "https", "both"},
 		{"https off", "root = \".\"\nhttps = \"off\"", "https", "off"},

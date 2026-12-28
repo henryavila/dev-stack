@@ -58,6 +58,7 @@ func words() map[string]keywords {
 		"sites.*.domain":    host,
 		"sites.*.aliases[]": host,
 		"sites.*.root": {"pattern": rootPattern(), "description": "Pasta relativa ao projeto. " +
+			"Nenhuma pasta do caminho começa por ponto. " +
 			"O schema só recusa o .. no começo; um .. no meio que saia do projeto também é erro."},
 		"sites.*.template": {"enum": templates()},
 		"sites.*.https":    {"enum": httpsModes()},
@@ -69,13 +70,12 @@ func words() map[string]keywords {
 }
 
 // rootPattern é o checker.root no que uma expressão regular alcança: não vazio,
-// relativo, sem ".." como primeira parte e sem os caracteres recusados. As
-// sintaxes do Go e do JavaScript leem igual o que ele usa.
+// relativo, sem ".." como primeira parte, sem pasta oculta e sem os caracteres
+// recusados. As sintaxes do Go e do JavaScript leem igual o que ele usa.
 func rootPattern() string {
 	bad := strings.ReplaceAll(rootRefused, `\`, `\\`) + `\x00-\x1f\x7f-\x9f`
-	first := `[^./` + bad + `]`
-	rest := `[^/` + bad + `]`
-	return `^(\.|\.?` + first + rest + `*|\.\.` + rest + `+)(/[^` + bad + `]*)?$`
+	name := `[^./` + bad + `][^/` + bad + `]*`
+	return `^(\.|` + name + `)(/(\.\.?|` + name + `)?)*$`
 }
 
 // closed são os mapas cujas chaves o formato fecha.

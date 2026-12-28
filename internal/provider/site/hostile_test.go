@@ -185,3 +185,24 @@ func (p *capture) WriteSite(_ context.Context, _ string, f host.SiteFiles) error
 }
 
 func (p *capture) CanTraverse(context.Context, string) (bool, error) { return true, nil }
+
+// Quem está na mesma rede não vê o site: toda escuta é na própria máquina.
+func TestSiteEscutaLocal(t *testing.T) {
+	for https, want := range map[string][]string{
+		"redirect": {"127.0.0.1:80", "127.0.0.1:443"}, "both": {"127.0.0.1:80", "127.0.0.1:443"}, "off": {"127.0.0.1:80"},
+	} {
+		b := newBox(t)
+		b.ok(b.apply(domain.EffectCreate, ask("https", https)))
+		words, _, err := directives(string(b.site().Conf))
+		b.ok(err)
+		var got []string
+		for i, w := range words {
+			if w == "listen" {
+				got = append(got, words[i+1])
+			}
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: escuta em %q, quer %q", https, got, want)
+		}
+	}
+}
