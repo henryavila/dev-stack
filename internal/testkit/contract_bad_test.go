@@ -230,6 +230,42 @@ func (q quietSecond) AllowTraverse(ctx context.Context, dir string) error {
 	return nil
 }
 
+// staleRedis é o redis num host com as listas vazias, criado por create.
+func staleRedis(refresh applyFunc) mock {
+	m := serviceMock("redis")
+	right := m.apply[domain.EffectCreate]
+	m = m.with(domain.EffectCreate, func(ctx context.Context, rw host.Ports) error {
+		if err := refresh(ctx, rw); err != nil {
+			return err
+		}
+		return right(ctx, rw)
+	})
+	return m.edit(func(c *Case) {
+		c.Prepare = func(_ context.Context, rw host.Ports) error {
+			rw.Platform.(*Platform).StaleLists()
+			return nil
+		}
+	})
+}
+
+// TestContratoListas prova que o harness aceita o provider que atualiza as
+// listas, com remoção e reparo, e acusa o que não atualiza, o que engole o erro
+// e a ação read que atualiza.
+func TestContratoListas(t *testing.T) {
+	refresh := func(ctx context.Context, rw host.Ports) error { return rw.Platform.RefreshPackages(ctx) }
+	if rec := staleRedis(refresh).run(t); len(rec.msgs) != 0 {
+		t.Errorf("provider certo reprovado: %q", rec.msgs)
+	}
+	runDefects(t, []defect{
+		{"não atualiza", staleRedis(nothing), "create falhou"},
+		{"engole o erro", staleRedis(func(ctx context.Context, rw host.Ports) error {
+			_ = refresh(ctx, rw)
+			return nil
+		}), "create engoliu o erro de RefreshPackages"},
+		{"read atualiza", staleRedis(refresh).with(domain.EffectRead, refresh), "ação read mudou o fake"},
+	})
+}
+
 // TestContratoErroEngolido prova que o erro de cada chamada tem de voltar, em
 // cada fase.
 func TestContratoErroEngolido(t *testing.T) {

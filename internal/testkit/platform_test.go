@@ -216,3 +216,37 @@ func TestPlatformTraverse(t *testing.T) {
 		}
 	}
 }
+
+// TestPlatformListas prova que, com as listas vazias, a candidata só aparece
+// depois do RefreshPackages, ou da instalação, que também as atualiza.
+func TestPlatformListas(t *testing.T) {
+	ctx, p := context.Background(), NewPlatform(domain.PlatformLinux)
+	want := service(t, p, "redis")
+	must(t, p.InstallPackage(ctx, "nginx"))
+	p.StaleLists()
+	if got := service(t, p, "redis"); got != (host.ServiceState{}) {
+		t.Errorf("com as listas vazias = %+v", got)
+	}
+	if got := service(t, p.ReadOnly(), "nginx"); !got.Installed || got.Version == "" {
+		t.Errorf("o instalado não depende das listas: %+v", got)
+	}
+	boom := errors.New("quebrou")
+	p.Fail("RefreshPackages", boom)
+	if err := p.RefreshPackages(ctx); !errors.Is(err, boom) || service(t, p, "redis").Candidate != "" {
+		t.Errorf("a que falhou = %v, %+v", err, service(t, p, "redis"))
+	}
+	must(t, p.RefreshPackages(ctx), p.RefreshPackages(ctx))
+	if got := service(t, p, "redis"); got != want {
+		t.Errorf("depois = %+v, quer %+v", got, want)
+	}
+	done, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := p.RefreshPackages(done); !errors.Is(err, context.Canceled) || p.Refreshes() != 3 {
+		t.Errorf("cancelada = %v; %d chamadas, quer 3", err, p.Refreshes())
+	}
+	p.StaleLists()
+	must(t, p.InstallPackage(ctx, "acl"))
+	if got := service(t, p, "redis"); got != want || p.Refreshes() != 3 {
+		t.Errorf("depois de instalar = %+v e %d chamadas", got, p.Refreshes())
+	}
+}

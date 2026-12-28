@@ -204,8 +204,31 @@ func TestInstalaAoMesmoTempo(t *testing.T) {
 			}
 		})
 	}
+	wg.Go(func() {
+		if err := p.RefreshPackages(context.Background()); err != nil {
+			t.Error(err)
+		}
+	})
 	wg.Wait()
 	if w.overlap.Load() != 0 || w.updates.Load() != 1 || w.installs.Load() != 3 {
 		t.Errorf("%d apt sobrepostos, %d update, %d install", w.overlap.Load(), w.updates.Load(), w.installs.Load())
 	}
+}
+
+// TestRefreshPackages: a vez é a mesma do InstallPackage, nas duas ordens, e a
+// que falhou não conta.
+func TestRefreshPackages(t *testing.T) {
+	ctx := context.Background()
+	install := []testkit.Step{policy("redis-server", output(t, "policy-redis")), aptInstall("redis-server")}
+	t.Run("antes_de_instalar", func(t *testing.T) {
+		p, _, _ := newTest(t, append([]testkit.Step{failing(update(), host.ErrNoRoot, ""), update(), dpkg("redis-server", 1, "")}, install...)...)
+		if err := p.RefreshPackages(ctx); !errors.Is(err, host.ErrNoRoot) {
+			t.Errorf("erro = %v", err)
+		}
+		checkErr(t, errors.Join(p.RefreshPackages(ctx), p.RefreshPackages(ctx), p.InstallPackage(ctx, "redis-server")))
+	})
+	t.Run("depois_de_instalar", func(t *testing.T) {
+		p, _, _ := newTest(t, append([]testkit.Step{dpkg("redis-server", 1, ""), update()}, install...)...)
+		checkErr(t, errors.Join(p.InstallPackage(ctx, "redis-server"), p.RefreshPackages(ctx)))
+	})
 }

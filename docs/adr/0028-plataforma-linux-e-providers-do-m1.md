@@ -28,6 +28,7 @@ type ReadPlatform interface {
 }
 type Platform interface {
 	ReadPlatform
+	RefreshPackages(ctx context.Context) error // atualiza as listas de pacotes, no máximo uma vez por execução
 	InstallPackage(ctx context.Context, name string) error
 	InstallService(ctx context.Context, id string) error
 	StartService(ctx context.Context, id string) error
@@ -48,6 +49,8 @@ type SiteFiles struct{ Conf, CertPEM, KeyPEM []byte }
 `ReadPorts` e `Ports` ganham `Platform` (de leitura e completa), `Clock`, `Data string`, a pasta de dados do usuário (`$XDG_DATA_HOME/devstack`), e `Home string`, a pasta pessoal. O `cmd` resolve as duas.
 
 `internal/testkit` ganha `NewPlatform(id domain.PlatformID) *Platform`, que implementa `host.Platform` em memória, `(*Platform).ReadOnly() host.ReadPlatform` e `(*Platform).Fail(method string, err error)`, que faz o próximo uso daquele método falhar. O harness de contrato preenche as portas com ele.
+
+**`RefreshPackages`** existe porque a `Candidate` sai das listas de pacotes, que num sistema novo estão vazias, e observar não as atualiza: seria mudar o host. Quem aplica a chama antes de comparar a candidata com a faixa pedida. A vez é a mesma do `InstallPackage`: quem chama os dois atualiza uma vez só. A que falhou é erro e não conta como feita. No fake, `(*Platform).StaleLists()` deixa as listas vazias, e a candidata só aparece depois do `RefreshPackages` ou de uma instalação; `(*Platform).Refreshes() int` conta as chamadas.
 
 ### 2. Adaptador `linux`
 

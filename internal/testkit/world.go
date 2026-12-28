@@ -106,10 +106,12 @@ func (s worldState) equal(o worldState) bool {
 }
 
 // restoredWorld diz se end voltou a start. Além das pastas (restored), só se
-// toleram o pacote e a travessia que o create pôs: a porta não tem como tirar
-// nenhum dos dois, e a remoção de um serviço ou de um site os deixa (ADR 0028).
+// toleram o pacote e a travessia que o create pôs, e as listas de pacotes que
+// ele atualizou: a porta não tem como tirar nenhum dos três, e a remoção de um
+// serviço ou de um site os deixa (ADR 0028).
 func restoredWorld(start, created, end worldState) bool {
 	want := start.platform.clone()
 	want.packages, want.open = created.platform.packages, created.platform.open
+	want.stale = created.platform.stale
 	return restored(start.files, created.files, end.files) && end.platform.equal(want)
 }

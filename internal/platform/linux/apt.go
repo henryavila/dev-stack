@@ -161,6 +161,12 @@ func (p *platform) install(ctx context.Context, name string) error {
 	return err
 }
 
+func (p *platform) RefreshPackages(ctx context.Context) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.update(ctx)
+}
+
 // update baixa as listas uma vez por execução; a que falhou é tentada de novo
 // no próximo pacote. Quem chama segura p.mu.
 func (p *platform) update(ctx context.Context) error {
