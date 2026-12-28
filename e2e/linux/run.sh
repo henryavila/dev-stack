@@ -185,10 +185,12 @@ run_suite() { # <usuário> <ambiente>
   return 2
 }
 
-# Os lugares de onde o install baixa: o Ubuntu, o mise e o node.
+# Os lugares de onde o install baixa: o Ubuntu, o mise e o node. O do Ubuntu é o
+# arquivo que o apt lê: alguns espelhos recusam a listagem da pasta.
 network_up() {
-  local url
-  for url in http://archive.ubuntu.com/ubuntu/ https://github.com/ https://nodejs.org/dist/; do
+  local url codename
+  codename="$(podman exec "$name" sed -n 's/^VERSION_CODENAME=//p' /etc/os-release)" || return 1
+  for url in "http://archive.ubuntu.com/ubuntu/dists/$codename/InRelease" https://github.com/ https://nodejs.org/dist/; do
     if ! podman exec "$name" curl -fsSL -o /dev/null --retry 3 --retry-all-errors \
       --max-time 30 "$url" > /dev/null 2>&1; then
       echo "e2e/linux: sem rede para $url" >&2
