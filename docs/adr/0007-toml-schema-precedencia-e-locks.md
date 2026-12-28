@@ -74,7 +74,7 @@ Os campos de `sites`, `workers` e `vault` acima são os que o escopo já fixa. O
 - **Comando que atualiza os locks** (decidido pelo operador em 2026-12-22, D05-59): `devstack update`. Ele resolve de novo as versões e grava os locks; não aplica nada no host.
 - **Efeito do step** (consequência do D05-44, [ADR 0003](0003-efeitos-executor-so-leitura-e-sandbox.md)): cada item de `steps` declara em `effects` os efeitos além de `read`; sem declaração, o `step run` recusa.
 
-Tudo desta lista: **ainda não implementado (D12)**.
+Desta lista, **implementado** no cartão M1-05 (`internal/config`): schema ou chave desconhecidos são erro, com o caminho da chave e a linha, e `project.devstack` é lida como faixa. A biblioteca aceita `ID` no lugar de `id`; o `config` recusa e diz a forma certa. Prova: `TestLoadProblems` e `TestLoadExample`. O resto da lista, inclusive aplicar o perfil e o `disable`: **ainda não implementado (D12)**.
 
 ## Como é verificado
 
