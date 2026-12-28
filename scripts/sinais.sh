@@ -48,8 +48,9 @@ squash conta como um commit; o rebase, pela data nova. Clone raso não é medido
                         scripts/*_test.sh com L-TXT sobre todos eles (> 5%);
                         os testes em Go não são medidos
   custo-por-entrega     entregas do trailer Entrega (menos avulso) com mais fix
-                        que feat em 30 dias (>= 1); não é medido se a maioria
-                        dos commits não traz o trailer
+                        que feat em 30 dias (>= 1); só conta commit com data
+                        de committer a partir da gravada no check-trailer.sh, e
+                        não é medido se a maioria deles não traz o trailer
 HELP
 }
 
