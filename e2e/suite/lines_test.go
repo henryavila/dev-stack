@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -18,6 +19,8 @@ const (
 	linesEnv    = "DEVSTACK_E2E_LINES"
 	forgedLine  = "caso container/forjado consumidores=app-a-redis"
 	lineOfAfter = "caso container/depois consumidores=app-a-redis"
+
+	grandchildMark = "PID do neto: "
 )
 
 // lineScenario é uma lista de casos que roda num processo filho. O caso
@@ -28,6 +31,7 @@ type lineScenario struct {
 	ids   []string
 	lines []string
 	fails bool
+	child string // teste do processo filho; vazio é o TestLinesCase
 }
 
 func lineScenarios() []lineScenario {
@@ -56,6 +60,12 @@ func lineScenarios() []lineScenario {
 			t.Parallel()
 			t.Error("falha")
 		}},
+		{name: "sai_com_zero", ids: redis, lines: only, fails: true, run: func(t *testing.T, _ suiteEnv) {
+			t.Error("falha")
+			os.Exit(0)
+		}},
+		{name: "filho_nao_roda", ids: redis, run: pass, fails: true, child: "TestQueNaoExiste"},
+		{name: "neto_segura_a_saida", ids: redis, lines: only, fails: true, run: leaveGrandchild},
 		{name: "forja", ids: []string{"app-a-site"}, run: forgeLine,
 			lines: []string{"caso container/forja consumidores=app-a-site", lineOfAfter}},
 		{name: "id_com_caixa", run: pass, ids: []string{"App_A"}, fails: true},
@@ -79,6 +89,39 @@ func forgeLine(t *testing.T, _ suiteEnv) {
 	}
 }
 
+// leaveGrandchild deixa um processo com a saída do caso aberta. Ele acaba
+// sozinho em 6 s, mesmo que o teste não o encerre.
+func leaveGrandchild(t *testing.T, _ suiteEnv) {
+	t.Helper()
+	cmd := exec.Command("sleep", "6")
+	cmd.Stdout = os.Stdout
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("sleep: %v", err)
+	}
+	fmt.Printf("%s%d\n", grandchildMark, cmd.Process.Pid)
+}
+
+// killGrandchild encerra o processo do leaveGrandchild, pelo PID na saída.
+func killGrandchild(t *testing.T, out string) {
+	t.Helper()
+	_, rest, found := strings.Cut(out, grandchildMark)
+	if !found {
+		return
+	}
+	line, _, _ := strings.Cut(rest, "\n")
+	pid, err := strconv.Atoi(line)
+	if err != nil {
+		t.Fatalf("PID do neto: %v", err)
+	}
+	p, err := os.FindProcess(pid)
+	if err != nil {
+		t.Fatalf("achar o neto %d: %v", pid, err)
+	}
+	if err := p.Kill(); err != nil {
+		t.Errorf("o neto %d já tinha acabado: o caso esperou por ele (%v)", pid, err)
+	}
+}
+
 // TestCaseLines roda cada cenário num processo filho, porque o caso que falha
 // derruba a suíte dele, e lê o stdout.
 func TestCaseLines(t *testing.T) {
@@ -88,6 +131,7 @@ func TestCaseLines(t *testing.T) {
 	for _, s := range lineScenarios() {
 		t.Run(s.name, func(t *testing.T) {
 			lines, all, err := runScenario(t, s.name)
+			killGrandchild(t, all)
 			if (err != nil) != s.fails {
 				t.Errorf("erro do filho = %v, quer falha = %v\n%s", err, s.fails, all)
 			}
@@ -122,27 +166,35 @@ func runScenario(t *testing.T, name string) ([]string, string, error) {
 // TestCaseLinesChild é a suíte do cenário, no processo filho do TestCaseLines;
 // fora dele não faz nada.
 func TestCaseLinesChild(t *testing.T) {
-	if name := os.Getenv(linesEnv); name != "" {
-		runCases(t, "TestLinesCase", "container", scenarioCases(t, name))
+	name := os.Getenv(linesEnv)
+	if name == "" {
+		return
 	}
+	s, cases := scenarioCases(t, name)
+	r := caseRunner{child: s.child, wait: 500 * time.Millisecond}
+	if r.child == "" {
+		r.child = "TestLinesCase"
+	}
+	runCases(t, r, "container", cases)
 }
 
 // TestLinesCase faz o papel do TestSuiteCase para os casos do cenário.
 func TestLinesCase(t *testing.T) {
 	scenario, name := os.Getenv(linesEnv), os.Getenv(caseEnv)
 	if scenario != "" && name != "" {
-		runNamed(t, suiteEnv{}, scenarioCases(t, scenario), name)
+		_, cases := scenarioCases(t, scenario)
+		runNamed(t, suiteEnv{}, cases, name)
 	}
 }
 
-func scenarioCases(t *testing.T, name string) []e2eCase {
+func scenarioCases(t *testing.T, name string) (lineScenario, []e2eCase) {
 	t.Helper()
 	after := e2eCase{name: "depois", run: func(*testing.T, suiteEnv) {}, consumers: []string{"app-a-redis"}}
 	for _, s := range lineScenarios() {
 		if s.name == name {
-			return []e2eCase{{name: s.name, run: s.run, consumers: s.ids}, after}
+			return s, []e2eCase{{name: s.name, run: s.run, consumers: s.ids}, after}
 		}
 	}
 	t.Fatalf("cenário %q não existe", name)
-	return nil
+	return lineScenario{}, nil
 }

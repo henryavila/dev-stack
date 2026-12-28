@@ -14,7 +14,7 @@ Uma funcionalidade só entra quando um consumidor real precisa dela, e chega com
 2. **PR de funcionalidade** é o que muda `.go` que não é teste em `internal/provider/<tipo>/` ou `internal/platform/<nome>/`, ou qualquer arquivo de `catalog/` ou `packs/`. Os outros não precisam de nada, e o verificador sai 0 dizendo isso.
 3. **O corpo do PR de funcionalidade** traz pelo menos um par de linhas, na ordem: `Consumidor: <id>` e `Prova: <ambiente>/<caso>`, por exemplo `Prova: container/redis_responde`.
 4. **O caso do e2e cita o consumidor:** `e2eCase` ganha o campo `consumers []string`. Ao fim de cada caso que passou, a suíte imprime `caso <ambiente>/<nome> consumidores=<id>[,<id>]`. Caso que falhou não imprime.
-   - **Implementado (M1-15)** em `e2e/suite/cases_test.go`: o `TestSuite` roda cada caso num processo filho e escreve a linha depois que ele sai com 0, já com as limpezas feitas. Também não imprimem o caso pulado, ou com subteste pulado, o que entra em pânico, o que falha numa limpeza e o que não cita consumidor. Nome de caso ou id fora do formato, ou repetido, falha a suíte antes do primeiro caso.
+   - **Implementado (M1-15)** em `e2e/suite/cases_test.go`: o `TestSuite` roda cada caso num processo filho e escreve a linha depois que ele sai com 0, já com as limpezas feitas. Também não imprimem o caso pulado, ou com subteste pulado, o que entra em pânico, o que falha numa limpeza, o que chama `os.Exit(0)` no meio (o filho roda com `-test.paniconexit0`) e o que não cita consumidor. O caso que deixa um processo com a saída aberta falha depois de 10 s, em vez de travar a suíte. Nome de caso ou id fora do formato, ou repetido, falha a suíte antes do primeiro caso.
    - O que o caso ou um filho dele imprime volta pelo `t.Log`, sempre recuado, e não imita a linha, que começa na primeira coluna.
    - Provado pelo `TestCaseLines`, em `e2e/suite/lines_test.go`, que roda junto da suíte, no e2e.
 5. **O job `consumidor`** fica no `e2e.yml`, com `needs` dos jobs do e2e e `if: always()`, para falhar em vez de ser pulado quando o e2e falha. Ele baixa as saídas do e2e **do próprio run**, que é do SHA do PR, e chama `scripts/check-consumer.sh --body <arquivo> --cases <arquivo> --base <commit>`.
@@ -42,7 +42,7 @@ Primeiro commit da `m1/d11`, com a linha no índice e uma linha na regra `testin
 
 `scripts/check-consumer_test.sh`, com fixtures: PR sem funcionalidade (0), completo (0), sem as linhas (1), id que não existe (1), caso que não rodou (1), caso que cita outro id (1), corpo ilegível (2), tabela com id repetido (2); e ainda os casos do item 7, arquivo apagado ou renomeado, só teste mudado, base inválida e texto hostil no corpo.
 
-`scripts/consumer-job_test.sh` roda o `consumer-job.sh` com um `gh` falso e um repositório temporário, roda o passo do `e2e-linux` como o GitHub o roda e compara o job `consumidor` do `e2e.yml` com o texto esperado. O `scripts/e2e-wsl-job_test.sh` faz o mesmo papel no `e2e-wsl`. O job de verdade, com os artefatos e a API, só a CI prova.
+`scripts/consumer-job_test.sh` roda o `consumer-job.sh` com um `gh` falso e um repositório temporário, roda o passo do `e2e-linux` como o GitHub o roda e compara os jobs `e2e-linux` e `consumidor` do `e2e.yml` com o texto esperado. Confere também que o artefato que cada job do e2e publica é o que o `consumer-job.sh` procura. O `scripts/e2e-wsl-job_test.sh` faz o mesmo papel no `e2e-wsl`. O job de verdade, com os artefatos e a API, só a CI prova.
 
 ## Consequências
 

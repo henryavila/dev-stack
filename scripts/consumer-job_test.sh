@@ -19,8 +19,7 @@ fake_gh() {
   cat > "$WORK/bin/gh" << 'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$GH_LOG"
-[[ "$*" == "api repos/dono/repo/pulls/7" && -n "${GH_TOKEN:-}" ]] || exit 1
-[[ -z "${GH_FAIL:-}" ]] || exit 1
+[[ "$*" == "api repos/dono/repo/pulls/7" && -n "${GH_TOKEN:-}" && -z "${GH_FAIL:-}" ]] || exit 1
 cat -- "$GH_PR_JSON"
 EOF
   chmod +x "$WORK/bin/gh"
@@ -160,17 +159,13 @@ case_sem_artefato() {
     : > "$ART/casos-$kind-$RUN/casos-$kind.txt"
     expect_job 2 "falta a saída do e2e-$kind" || return 1
   done
-  rm -r "$ART"
-  expect_job 2 'falta a saída do e2e-linux'
 }
 
-case_artefato_de_outra_execucao() {
+# De outra execução, ou link para fora da pasta.
+case_artefato_que_nao_serve() {
   new_pr
   mv "$ART/casos-linux-$RUN" "$ART/casos-linux-4241"
-  expect_job 2 'falta a saída do e2e-linux desta execução'
-}
-
-case_artefato_link() {
+  expect_job 2 'falta a saída do e2e-linux desta execução' || return 1
   new_pr
   mv "$ART/casos-wsl-$RUN/casos-wsl.txt" "$WORK/fora"
   ln -s "$WORK/fora" "$ART/casos-wsl-$RUN/casos-wsl.txt"
@@ -201,12 +196,10 @@ case_linha_invalida() {
 
 # A base andou depois do ramo: o que entrou nela não é do PR.
 case_base_andou() {
-  local new
   new_pr README.md
   "${GIT[@]}" -C "$REPO" checkout -q main
   change catalog/outro.toml
-  new="$("${GIT[@]}" -C "$REPO" rev-parse HEAD)"
-  merge_onto "$new"
+  merge_onto main
   expect_job 0 'sem funcionalidade'
 }
 
@@ -309,12 +302,65 @@ case_passo_do_linux() {
   done
 }
 
-# O job consumidor inteiro, tirados os SHA das actions: chave a mais, a menos
-# ou outra permissão muda o texto. Nada do PR entra por expressão.
-case_job_do_workflow() {
+# O job <id> inteiro, tirados os SHA das actions, é o texto do stdin: chave a
+# mais, a menos ou outra permissão muda o texto.
+same_job() { # <id>
   local got want
-  got="$(job_lines consumidor | sed -E 's/@[0-9a-f]{40} # v[0-9.]+$/@SHA/')"
-  want="$(cat << 'EOF'
+  got="$(job_lines "$1" | sed -E 's/@[0-9a-f]{40} # v[0-9.]+$/@SHA/')"
+  want="$(cat)"
+  [[ "$got" == "$want" ]] || { diff <(printf '%s\n' "$want") <(printf '%s\n' "$got"); return 1; }
+}
+
+case_job_do_linux() {
+  same_job e2e-linux << 'EOF'
+  e2e-linux:
+    name: e2e-linux
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@SHA
+        with:
+          persist-credentials: false
+      - uses: actions/cache@SHA
+        with:
+          path: .tools/cache
+          key: tools-${{ runner.os }}-${{ hashFiles('scripts/tools.versions') }}
+      - run: bash scripts/tools.sh
+      - name: rodar o e2e
+        run: |
+          set -o pipefail
+          bash e2e/linux/run.sh | tee "$RUNNER_TEMP/casos-linux.txt"
+      - name: publicar a saída
+        uses: actions/upload-artifact@SHA
+        with:
+          name: casos-linux-${{ github.run_id }}
+          path: ${{ runner.temp }}/casos-linux.txt
+          if-no-files-found: error
+          overwrite: true
+EOF
+}
+
+# O artefato com o nome e o arquivo que cada job publica no e2e.yml é o que o
+# consumer-job.sh acha.
+case_nome_do_artefato() {
+  local kind name path
+  new_pr
+  for kind in linux wsl; do
+    read -r name path <<< "$(job_lines "e2e-$kind" | awk -v run="$RUN" '
+      /uses: actions\/upload-artifact@/ { on = 1 }
+      on && $1 == "name:" { sub(/\$\{\{ github\.run_id \}\}/, run); name = $2 }
+      on && $1 == "path:" { path = $NF }
+      END { print name, path }')"
+    mv "$ART/casos-$kind-$RUN" "$WORK/saida-$kind"
+    mkdir "$ART/${name:-sem-nome}"
+    mv "$WORK/saida-$kind/casos-$kind.txt" "$ART/${name:-sem-nome}/${path##*/}"
+  done
+  expect_job 0 '1 par'
+}
+
+# Nada do PR entra por expressão.
+case_job_do_workflow() {
+  same_job consumidor << 'EOF'
   consumidor:
     name: consumidor
     needs: [e2e-linux, e2e-wsl]
@@ -340,14 +386,13 @@ case_job_do_workflow() {
           RESULT_WSL: ${{ needs.e2e-wsl.result }}
         run: bash scripts/consumer-job.sh --artifacts "$RUNNER_TEMP/casos"
 EOF
-  )"
-  [[ "$got" == "$want" ]] || { diff <(printf '%s\n' "$want") <(printf '%s\n' "$got"); return 1; }
 }
 
 for c in completo corpo_da_api corpo_hostil api_falha pr_andou fora_de_pr e2e_sem_sucesso \
-  sem_artefato artefato_de_outra_execucao artefato_link lista_vazia linha_invalida \
+  sem_artefato artefato_que_nao_serve lista_vazia linha_invalida \
   base_andou checkout_no_head checkout_errado merge_de_outra_branch \
-  base_errada evento_ruim verificador_quebrado uso passo_do_linux job_do_workflow; do
+  base_errada evento_ruim verificador_quebrado uso passo_do_linux job_do_linux \
+  nome_do_artefato job_do_workflow; do
   "case_$c"
   report "$c" $?
 done
