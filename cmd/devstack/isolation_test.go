@@ -46,7 +46,10 @@ func TestBinarioIsoladoDaMaquina(t *testing.T) {
 	s := newSandbox(t)
 	s.register(t, "p", needsTOML)
 	for _, args := range [][]string{{"check", "--project", "p"}, {"install"}} {
-		s.run(t, "", args...)
+		code, out, _ := s.run(t, "", args...)
+		if code != 2 || !strings.Contains(out, `"dpkg-query": executable file not found`) {
+			t.Errorf("%q: %d %s, quer 2 por não achar o dpkg-query", args, code, out)
+		}
 	}
 	// O apply roda dentro do devstack e procura cada programa pelo PATH que
 	// recebeu; o que achar, chama.

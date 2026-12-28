@@ -21,6 +21,7 @@ type command struct {
 	project bool   // aceita --project, que vale a pasta atual
 	profile bool   // aceita --profile; sem ele, vale a base
 	ports   bool   // usa as portas do host e o estado
+	adapter bool   // precisa do adaptador de plataforma
 	applies bool   // muda o host: monta os Applier e não morre no segundo sinal
 	help    string
 	run     func(context.Context, invocation, func(domain.Event))
@@ -65,14 +66,14 @@ func commands() []command {
 			},
 		},
 		{
-			name: domain.CommandCheck, project: true, profile: true, ports: true,
+			name: domain.CommandCheck, project: true, profile: true, ports: true, adapter: true,
 			help: "compara o host com o que um projeto pede, sem mudar nada",
 			run: func(ctx context.Context, inv invocation, emit func(domain.Event)) {
 				app.Check(ctx, inv.deps, app.CheckInput{Dir: inv.dir, Profile: inv.profile}, emit)
 			},
 		},
 		{
-			name: domain.CommandInstall, ports: true, applies: true,
+			name: domain.CommandInstall, ports: true, adapter: true, applies: true,
 			help: "leva o host ao que os projetos registrados pedem; mostra o plano antes",
 			run: func(ctx context.Context, inv invocation, emit func(domain.Event)) {
 				app.Install(ctx, app.Deps{ReadDeps: inv.deps, Appliers: inv.appliers}, emit)

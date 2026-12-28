@@ -22,7 +22,7 @@ func TestMain(m *testing.M) {
 
 func runTests(m *testing.M) int {
 	if len(os.Args) > 2 && os.Args[1] == helperArg {
-		return int(runWith(scriptedProviders(os.Args[2]), os.Args[3:], os.Getenv, os.Stdout, os.Stderr))
+		return int(runWith(scriptedProviders(os.Args[2]), emptyAdapter(), os.Args[3:], os.Getenv, os.Stdout, os.Stderr))
 	}
 	dir, err := os.MkdirTemp("", "devstack-bin-*")
 	if err != nil {

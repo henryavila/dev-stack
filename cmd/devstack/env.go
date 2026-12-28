@@ -75,7 +75,7 @@ func (e environment) root(base string, standard ...string) (string, error) {
 
 // prepare monta as portas reais e resolve a pasta, quando o comando as usa.
 // Montar não toca no disco.
-func prepare(c command, fs []factory, inv *invocation, env environment) error {
+func prepare(c command, fs []factory, ad *adapter, inv *invocation, env environment) error {
 	if !c.ports {
 		return nil
 	}
@@ -89,17 +89,16 @@ func prepare(c command, fs []factory, inv *invocation, env environment) error {
 	}
 	fsys, clock := real.NewFS(), real.NewClock()
 	run := real.NewExec(env.execEnv())
-	platform := platformAdapter()
 	lock := real.NewLock(filepath.Join(root, "lock"))
 	inv.deps = app.ReadDeps{
 		FS:        fsys.ReadOnly(),
 		Git:       real.NewReadExec(run, app.GitObservations()),
 		Store:     state.New(root, fsys, lock, clock),
-		Observers: observers(fs, host.ReadPorts{FS: fsys.ReadOnly(), Clock: clock, Data: data, Home: env.home}, run, platform),
+		Observers: observers(fs, host.ReadPorts{FS: fsys.ReadOnly(), Clock: clock, Data: data, Home: env.home}, run, ad),
 		Version:   buildInfo().Version,
 	}
 	if c.applies {
-		inv.appliers = appliers(fs, host.Ports{FS: fsys, Exec: run, Clock: clock, Data: data, Home: env.home}, platform)
+		inv.appliers = appliers(fs, host.Ports{FS: fsys, Exec: run, Clock: clock, Data: data, Home: env.home}, ad)
 	}
 	if inv.dir != "" {
 		inv.dir, err = resolveDir(inv.dir)

@@ -149,15 +149,26 @@ func (a applier) Apply(ctx context.Context, act domain.Action) error {
 	}
 }
 
-// create confere a versão que ficaria no host antes de instalar.
+// create confere a versão que ficaria no host antes de instalar. A candidata sai
+// das listas de pacotes, que podem estar vazias ou velhas: elas são atualizadas
+// antes da comparação (ADR 0028, item 1), senão o apt instalaria outra versão.
 func (a applier) create(ctx context.Context, id string, want ask) error {
 	st, err := a.rw.Platform.Service(ctx, id)
 	if err != nil {
 		return err
 	}
-	version, what := st.Candidate, "que seria instalada"
-	if st.Installed {
-		version, what = st.Version, "instalada"
+	version, what := st.Version, "instalada"
+	if !st.Installed {
+		if err := a.rw.Platform.RefreshPackages(ctx); err != nil {
+			return err
+		}
+		if st, err = a.rw.Platform.Service(ctx, id); err != nil {
+			return err
+		}
+		if version, what = st.Candidate, "que seria instalada"; version == "" {
+			return fmt.Errorf("%s: o repositório do sistema não tem o pacote deste serviço; nada foi instalado: "+
+				"confira os repositórios do sistema", want.ref)
+		}
 	}
 	fits, err := want.fits(version)
 	if err != nil {
