@@ -137,7 +137,7 @@ func refusedCases() []platformCase {
 func TestBinarioPlataforma(t *testing.T) {
 	for _, c := range append(settledCases(), refusedCases()...) {
 		t.Run(c.name, func(t *testing.T) {
-			touched := trapParent(t)
+			traps := trapParent(t)
 			s := newSandbox(t)
 			m := s.fakes(t, c.files)
 			s.register(t, "p", stackTOML)
@@ -158,9 +158,7 @@ func TestBinarioPlataforma(t *testing.T) {
 					result{0, []string{"ok plan: nada a fazer", "ok package/acl", "ok service/redis"}})
 				m.onlyObserved(t, "install de novo")
 			}
-			if calls, err := os.ReadFile(touched); !os.IsNotExist(err) {
-				t.Errorf("programa da máquina chamado (%v):\n%s", err, calls)
-			}
+			untouched(t, traps)
 		})
 	}
 }
@@ -274,6 +272,34 @@ func TestSemPlataforma(t *testing.T) {
 	for _, path := range []string{lock, filepath.Join(applied, "acl")} {
 		if _, err := os.Stat(path); !os.IsNotExist(err) {
 			t.Errorf("%s existe: %v", path, err)
+		}
+	}
+}
+
+// A falta do adaptador é dita antes de olhar o HOME, a pasta dos dados e o
+// projeto; o uso errado da linha de comando, antes dela.
+func TestSemPlataformaVemAntes(t *testing.T) {
+	t.Chdir(t.TempDir())
+	empty := func(string) string { return "" }
+	for _, name := range []string{"check", "install"} {
+		var out, errb bytes.Buffer
+		code := runWith(providers(), nil, []string{name, "--json"}, empty, &out, &errb)
+		if code != domain.ExitIncomplete || errb.Len() != 0 {
+			t.Errorf("%s --json: %d %s %s", name, code, &out, &errb)
+		} else if items := envelope(t, out.String()).Items; len(items) != 1 || items[0].ID != name ||
+			items[0].State != domain.ItemUnverified || items[0].Detail != "plataforma não suportada" {
+			t.Errorf("%s --json: %+v", name, items)
+		}
+		out.Reset()
+		code = runWith(providers(), nil, []string{name}, empty, &out, &errb)
+		if want := "unverified " + name + "\n    plataforma não suportada\n"; code != domain.ExitIncomplete ||
+			errb.Len() != 0 || out.String() != want {
+			t.Errorf("%s: %d %q %s, quer %q", name, code, &out, &errb, want)
+		}
+		out.Reset()
+		code = runWith(providers(), nil, []string{name, "--nada"}, empty, &out, &errb)
+		if code != domain.ExitIncomplete || out.Len() != 0 || !strings.Contains(errb.String(), "uso: devstack") {
+			t.Errorf("%s --nada: %d %q %q, quer o erro de uso", name, code, &out, &errb)
 		}
 	}
 }

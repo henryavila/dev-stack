@@ -56,7 +56,7 @@ type SiteFiles struct{ Conf, CertPEM, KeyPEM []byte }
 
 `linux.New(p host.Ports) host.Platform`, `linux.NewRead(p host.ReadPorts) host.ReadPlatform`, `linux.Observations() []domain.Observation` e `linux.Probe(ro host.ReadFS, goos string) bool`. O `cmd` monta o `ReadExec` do adaptador com a declaração dele, separado do de cada provider: quem observa por meio da plataforma não ganha os comandos dela.
 
-**Implementado (M1-LIGA):** o `cmd` escolhe o adaptador pelo `linux.Probe`, com `runtime.GOOS` (`TestPlatformAdapter`), e `check` e `install` rodam sobre ele (`TestBinarioPlataforma`, com programas de mentira). Enquanto o adaptador `wsl` não existe, o `linux` atende também o WSL. O devstack que os testes abrem tem um `PATH` de uma pasta só e não alcança os programas da máquina (`TestBinarioIsoladoDaMaquina`).
+**Implementado (M1-LIGA):** o `cmd` escolhe o adaptador pelo `linux.Probe`, com `runtime.GOOS` (`TestPlatformAdapter`), e `check` e `install` rodam sobre ele (`TestBinarioPlataforma`, com programas de mentira). Enquanto o adaptador `wsl` não existe, o `linux` atende também o WSL. O devstack que os testes abrem tem um `PATH` de uma pasta só, e dos programas da máquina alcança só o que o teste liga ali por nome: `git` sempre, `mv` e `sleep` onde o teste precisa (`TestBinarioIsoladoDaMaquina`). O teste que esquece o sandbox para em armadilhas, que vêm na frente do `PATH` do processo de teste, e a suíte falha (`TestSuiteAtrasDasArmadilhas`, `TestSuiteComArmadilhaTocada`).
 
 | Área | Como observa | Como aplica |
 |---|---|---|
@@ -115,7 +115,7 @@ Primeiro commit da `m1/d13`: este ADR, a linha no índice, e as regras `provider
 
 **O que fica para o M3, sem consumidor no M1:** o lock do host com a versão de cada serviço (só há uma versão por serviço no repositório da distro) e a espera e o token da trava (`ensure`).
 
-**Plataforma não suportada:** `ErrUnsupportedPlatform` vira item `unverified`, "plataforma não suportada", e o comando sai 2 antes de qualquer efeito (D05-87). Vale para `check` e `install`, com um item só, que leva o nome do comando, antes da trava e de ler o projeto, também quando nenhum tipo pedido usa a plataforma; `validate` e `project` não precisam do adaptador (`TestSemPlataforma`).
+**Plataforma não suportada:** `ErrUnsupportedPlatform` vira item `unverified`, "plataforma não suportada", e o comando sai 2 antes de qualquer efeito (D05-87). Vale para `check` e `install`, com um item só, que leva o nome do comando, antes da trava, do `HOME`, da pasta dos dados e de ler o projeto, também quando nenhum tipo pedido usa a plataforma; só o erro de uso da linha de comando vem antes. `validate` e `project` não precisam do adaptador (`TestSemPlataforma`, `TestSemPlataformaVemAntes`).
 
 ## Como é verificado
 

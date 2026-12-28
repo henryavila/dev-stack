@@ -54,12 +54,13 @@ func runWith(
 		usage(stderr)
 		return domain.ExitIncomplete
 	}
+	if c.adapter && ad == nil {
+		// Antes do prepare: nem o HOME nem a pasta do projeto contam.
+		c.run, c.ports = unsupported(c.name), false
+	}
 	if err := prepare(c, fs, ad, &inv, readEnvironment(getenv)); err != nil {
 		_, _ = fmt.Fprintf(stderr, "devstack: %s\n", escape(err.Error()))
 		return domain.ExitIncomplete
-	}
-	if c.adapter && ad == nil {
-		c.run = unsupported(c.name)
 	}
 	// Os processos rodam noutro grupo: o Ctrl-C do terminal não chega a eles. O
 	// primeiro sinal cancela o contexto, e o Exec os encerra.

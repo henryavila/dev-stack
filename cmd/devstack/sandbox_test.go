@@ -16,6 +16,9 @@ import (
 // built é o binário real, compilado uma vez.
 type built struct{ dir, bin string }
 
+// traps é a pasta das armadilhas da suíte.
+func (b built) traps() string { return filepath.Join(b.dir, "armadilhas") }
+
 func TestMain(m *testing.M) {
 	os.Exit(runTests(m))
 }
@@ -36,7 +39,7 @@ func runTests(m *testing.M) int {
 		return 1
 	}
 	binary(&b)
-	return m.Run()
+	return guarded(b.traps(), m.Run)
 }
 
 // binary guarda e devolve o binário do TestMain sem variável de pacote.

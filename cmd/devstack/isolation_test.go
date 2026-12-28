@@ -1,6 +1,8 @@
 package main
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,32 +19,114 @@ func hostPrograms() []string {
 	}
 }
 
-// trapParent põe na frente do PATH do teste, que continua sendo o de verdade,
-// um falso de cada programa. O falso anota que foi chamado e falha: nem um
-// isolamento quebrado chega ao de verdade.
-func trapParent(t *testing.T) (touched string) {
-	t.Helper()
-	dir := t.TempDir()
-	touched = filepath.Join(dir, "tocadas")
-	script := "#!/bin/sh\necho \"$0 $*\" >> '" + touched + "'\nexit 97\n"
+// writeTraps põe em dir um falso de cada programa. O falso anota em dir/tocadas
+// que foi chamado e falha.
+func writeTraps(dir string) error {
+	script := "#!/bin/sh\nprintf '%s\\n' \"${0##*/} $*\" >> '" + filepath.Join(dir, trapLog) + "'\nexit 97\n"
 	for _, name := range hostPrograms() {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(script), 0o755); err != nil {
-			t.Fatal(err)
+			return err
 		}
 	}
-	t.Setenv("PATH", dir+string(filepath.ListSeparator)+os.Getenv("PATH"))
+	return nil
+}
+
+const trapLog = "tocadas"
+
+// touchedTraps devolve as chamadas que as armadilhas de dir anotaram.
+func touchedTraps(dir string) (string, error) {
+	calls, err := os.ReadFile(filepath.Join(dir, trapLog))
+	if os.IsNotExist(err) {
+		return "", nil
+	}
+	return string(calls), err
+}
+
+// behindTraps é o PATH do processo com dir na frente.
+func behindTraps(dir string) string {
+	return dir + string(filepath.ListSeparator) + os.Getenv("PATH")
+}
+
+// guarded roda a suíte com as armadilhas na frente do PATH do processo: o teste
+// que esquece o sandbox não chega aos programas da máquina, e a suíte falha.
+func guarded(dir string, suite func() int) int {
+	err := errors.Join(os.Mkdir(dir, 0o755), writeTraps(dir), os.Setenv("PATH", behindTraps(dir)))
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	code := suite()
+	calls, err := touchedTraps(dir)
+	if calls == "" && err == nil {
+		return code
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+	}
+	fmt.Fprintf(os.Stderr, "FAIL: um teste sem o sandbox chamou programa da máquina:\n%s", calls)
+	return max(code, 1)
+}
+
+// trapParent põe armadilhas próprias do teste na frente das da suíte: tocar
+// nelas de propósito não a derruba.
+func trapParent(t *testing.T) (dir string) {
+	t.Helper()
+	dir = t.TempDir()
+	if err := writeTraps(dir); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", behindTraps(dir))
+	reachesTraps(t, dir)
+	return dir
+}
+
+// reachesTraps confere que o processo do teste acha as armadilhas de dir.
+func reachesTraps(t *testing.T, dir string) {
+	t.Helper()
 	for _, name := range hostPrograms() {
 		if got, err := exec.LookPath(name); err != nil || got != filepath.Join(dir, name) {
-			t.Fatalf("o pai não alcança a armadilha de %s: %q %v", name, got, err)
+			t.Errorf("o teste não alcança a armadilha de %s: %q %v", name, got, err)
 		}
 	}
-	return touched
+}
+
+// untouched confere que ninguém chamou as armadilhas de dir.
+func untouched(t *testing.T, dir string) {
+	t.Helper()
+	if calls, err := touchedTraps(dir); calls != "" || err != nil {
+		t.Errorf("programa da máquina chamado (%v):\n%s", err, calls)
+	}
+}
+
+// Todo teste do pacote roda atrás das armadilhas da suíte.
+func TestSuiteAtrasDasArmadilhas(t *testing.T) { reachesTraps(t, binary(nil).traps()) }
+
+// A armadilha tocada derruba a suíte, com o nome do programa; sem toque, vale o
+// código dela.
+func TestSuiteComArmadilhaTocada(t *testing.T) {
+	t.Setenv("PATH", os.Getenv("PATH")) // o guarded o troca; volta no fim
+	for _, c := range []struct {
+		touch       bool
+		suite, want int
+	}{{false, 0, 0}, {false, 2, 2}, {true, 0, 1}, {true, 2, 2}} {
+		dir := filepath.Join(t.TempDir(), "armadilhas")
+		got := guarded(dir, func() int {
+			if c.touch {
+				_ = exec.Command("sudo", "-n", "true").Run()
+			}
+			return c.suite
+		})
+		calls, err := touchedTraps(dir)
+		if want := map[bool]string{true: "sudo -n true\n"}[c.touch]; got != c.want || err != nil || calls != want {
+			t.Errorf("%+v: código %d, chamadas %q, %v", c, got, calls, err)
+		}
+	}
 }
 
 // O pai tem o PATH da máquina; o devstack que o teste abre, e o que ele abre,
-// não acham nenhum programa dela.
+// só acham dela o git, que o sandbox liga por nome.
 func TestBinarioIsoladoDaMaquina(t *testing.T) {
-	touched := trapParent(t)
+	traps := trapParent(t)
 	s := newSandbox(t)
 	s.register(t, "p", needsTOML)
 	for _, args := range [][]string{{"check", "--project", "p"}, {"install"}} {
@@ -64,7 +148,5 @@ func TestBinarioIsoladoDaMaquina(t *testing.T) {
 	if want := filepath.Join(s.bin, "git") + "\n"; err != nil || string(got) != want {
 		t.Errorf("o filho alcança %q (%v), quer só %q", got, err, want)
 	}
-	if calls, err := os.ReadFile(touched); !os.IsNotExist(err) {
-		t.Errorf("programa da máquina chamado (%v):\n%s", err, calls)
-	}
+	untouched(t, traps)
 }
