@@ -40,14 +40,14 @@ func samples() map[domain.ResourceKind]testkit.Case {
 		},
 		domain.KindCA:   {Sample: localCA()},
 		domain.KindSite: siteCase(),
+		domain.KindTool: toolCase(),
 	}
 }
 
 // pending são os tipos sem provider. Só encolhe: o tipo que ganha provider sai daqui (ADR 0023, escolha 3).
 func pending() []domain.ResourceKind {
 	return []domain.ResourceKind{
-		domain.KindTool, domain.KindPHP, domain.KindWorker,
-		domain.KindFile, domain.KindVaultItem, domain.KindStep,
+		domain.KindPHP, domain.KindWorker, domain.KindFile, domain.KindVaultItem, domain.KindStep,
 	}
 }
 
