@@ -1,0 +1,4 @@
+# Sem um arquivo que o mise leia, o node não aparece no terminal. Tem de
+# concordar com o runtimes.node do .devstack/devstack.toml.
+[tools]
+node = "22"
