@@ -58,7 +58,7 @@ func badVault() []bad {
 		{"except vazio em json", vaultHead + vaultItem("a", "json", "a", "key = \"k\"\nexcept = []\n"), []problem{{10, "vault.items.a.except", "só vale em env-file"}}},
 		{"except em glob", vaultHead + vaultItem("a", "glob", "*", "except = [\"A\"]\n"), []problem{{9, "vault.items.a.except", "só vale em env-file"}}},
 		{"except ruim", vaultHead + vaultItem("a", "env-file", ".env", "except = [\n\"A\",\n\"A-B\",\n\"1A\",\n\"A\\n\"]\n"), []problem{
-			{11, "vault.items.a.except", `"A-B" não é um nome`}, {12, "vault.items.a.except", `"1A" não é`}, {13, "vault.items.a.except", `"A\n" não é`},
+			{11, "vault.items.a.except", "o elemento 2 da lista não é um nome"}, {12, "vault.items.a.except", "o elemento 3"}, {13, "vault.items.a.except", "o elemento 4"},
 		}},
 		{"json sem key", vaultHead + vaultItem("a", "json", "a", ""), []problem{{6, "vault.items.a.key", "falta a chave"}}},
 		{"key vazia", vaultHead + vaultItem("a", "json", "a", "key = \"\"\n"), []problem{{9, "vault.items.a.key", "não vale"}}},
@@ -74,10 +74,12 @@ func badVault() []bad {
 func badVaultPaths() []bad {
 	var out []bad
 	for _, c := range []struct{ kind, path, text string }{
-		{"file", "", "vazio"}, {"file", "a\x00", "invisível"}, {"file", "a\nb", "invisível"}, {"file", "a\u202eb", "invisível"},
+		{"file", "", "é uma pasta"}, {"file", "a\x00", "invisível"}, {"file", "a\nb", "invisível"}, {"file", "a\u202eb", "invisível"},
 		{"file", "/etc/passwd", "relativo"}, {"file", "..", "sai da pasta"}, {"file", "../a", "sai da pasta"},
 		{"glob", "a/../../*", "sai da pasta"}, {"json", "~/../a", "sai da pasta"}, {"json", "~//etc/a", "relativo"},
-		{"file", ".", "é uma pasta"}, {"file", "a/..", "é uma pasta"}, {"file", "certs/", "é uma pasta"}, {"json", "~/", "é uma pasta"},
+		{"file", ".", "é uma pasta"}, {"file", "a/..", "é uma pasta"}, {"file", "a/b/..", "é uma pasta"}, {"file", "a/.", "é uma pasta"}, {"json", "~/a/b/..", "é uma pasta"},
+		{"file", "x/../ a", "espaço na ponta"}, {"file", "a /.", "é uma pasta"}, {"json", "~/ a", "espaço na ponta"}, {"file", "./a ", "espaço na ponta"},
+		{"file", "a\u3164", "invisível"}, {"file", "a\ufe0f", "invisível"}, {"json", "~/a#b", "tem #"}, {"json", "a#b", "tem #"}, {"file", "certs/", "é uma pasta"}, {"json", "~/", "é uma pasta"},
 		{"env-file", "~/.env", "só vale em json"}, {"file", "~/a", "só vale em json"}, {"glob", "~/*", "só vale em json"},
 		{"file", "~", "fora do começo"}, {"json", "~ana/a", "fora do começo"}, {"json", "a/~/b", "fora do começo"},
 		{"json", "~/a~", "fora do começo"}, {"json", "~/~/a", "fora do começo"}, {"file", `..\a`, "fora do começo"},
@@ -103,11 +105,11 @@ func tomlEscaped(s string) string {
 
 func TestLoadVaultExample(t *testing.T) {
 	p := mustLoad(t, vaultExample)
-	if want := (config.VaultConfig{Repo: "dono/nome", Scope: "fixture-a"}); p.Vault != want {
+	if want := (config.VaultConfig{Repo: "https://github.com/dono/nome.git", Scope: "fixture-a"}); p.Vault != want {
 		t.Errorf("Vault = %+v, quero %+v", p.Vault, want)
 	}
 	req := func(key, id string, spec map[string]string) domain.Requirement {
-		spec["repo"], spec["scope"] = "dono/nome", "fixture-a"
+		spec["repo"], spec["scope"] = "https://github.com/dono/nome.git", "fixture-a"
 		return domain.Requirement{By: "fixture-a", Key: key, Resource: domain.Resource{Kind: domain.KindVaultItem, ID: id, Spec: spec}}
 	}
 	want := []domain.Requirement{
@@ -139,6 +141,8 @@ func TestLoadVaultSpec(t *testing.T) {
 		{"pasta oculta", vaultItem("i", "file", ".config/.gitignore", ""), "path", ".config/.gitignore"},
 		{".devstack de dentro", vaultItem("i", "file", "a/.devstack/x", ""), "path", "a/.devstack/x"},
 		{"colchete fora do glob", vaultItem("i", "file", "app/[id]/a?", ""), "path", "app/[id]/a?"},
+		{".devstack na pasta pessoal", vaultItem("i", "json", "~/.devstack/x", "key = \"k\"\n"), "path", "~/.devstack/x"},
+		{"cerquilha fora do json", vaultItem("i", "file", "a#b", ""), "path", "a#b"},
 		{"json no projeto", vaultItem("i", "json", "a", "key = \"k\"\n"), "dir", "/srv/a"},
 		{"key com ponto e barra", vaultItem("i", "json", "a", "key = \"a.b/c\"\n"), "key", "a.b/c"},
 		{"except ordenado, sem repetir", vaultItem("i", "env-file", "a", "except = [\"B\", \"_a1\", \"B\"]\n"), "except", "B _a1"},
@@ -157,12 +161,21 @@ func TestLoadVaultSpec(t *testing.T) {
 
 func TestLoadVaultRepo(t *testing.T) {
 	repo := func(v string) string { return head + "[vault]\n\nrepo = '" + v + "'\n" }
-	for _, v := range []string{
-		"dono/nome", "Dono-1/.github", "d/a.b_c-d", "d_x/n", "https://github.com/dono/nome", "https://git.test:8443/a/b/c.git",
-		"file:///srv/cofre.git", "file:///a",
+	const github = "https://github.com/"
+	item := vaultItem("i", "json", "~/a", "key = \"k\"\n")
+	for v, want := range map[string]string{
+		"dono/nome": github + "dono/nome.git", "Dono-1/.github": github + "Dono-1/.github.git",
+		"d/a.b_c-d": github + "d/a.b_c-d.git", "d_x/n": github + "d_x/n.git",
+		github + "dono/nome": github + "dono/nome.git", github + "dono/nome.git": github + "dono/nome.git",
+		"https://GitHub.com/dono/nome":      github + "dono/nome.git",
+		"https://Git.Test:8443/A/b/c":       "https://git.test:8443/A/b/c",
+		"https://git.test:8443/a/b/c.git":   "https://git.test:8443/a/b/c.git",
+		"https://github.com.test/dono/nome": "https://github.com.test/dono/nome",
+		"file:///srv/Cofre.git":             "file:///srv/Cofre.git", "file:///a": "file:///a",
 	} {
-		if p := mustLoad(t, repo(v)); p.Vault.Repo != v {
-			t.Errorf("repo = %q, quero %q", p.Vault.Repo, v)
+		p := mustLoad(t, repo(v)+item)
+		if got := p.Requirements[0].Resource.Spec["repo"]; p.Vault.Repo != want || got != want {
+			t.Errorf("repo %q: Vault = %q, pedido = %q; quero %q", v, p.Vault.Repo, got, want)
 		}
 	}
 	for _, v := range []string{
@@ -200,6 +213,7 @@ func TestLoadVaultLikeSeal(t *testing.T) {
 		{"a", true, true}, {"Fixture-A", true, true}, {"é b", true, true}, {`a\\b`, true, true}, {long, true, true},
 		{"", false, false}, {long + "a", false, false}, {"a/b", false, true}, {" a", false, false}, {"a ", false, false},
 		{`a\u001b[2J`, false, false}, {`a\nb`, false, false}, {`a\u202eb`, false, false}, {`a\u200bb`, false, false},
+		{`a\u3164b`, false, false}, {`a\ufe0fb`, false, false}, {`a\U000e0100b`, false, false}, {`a\u034fb`, false, false},
 	} {
 		for at, text := range map[string]struct {
 			body string
@@ -218,9 +232,16 @@ func TestLoadVaultLikeSeal(t *testing.T) {
 			}
 		}
 	}
+	// O limite é do caminho limpo, com o ~/, como no seal.
 	for size, want := range map[int]int{1024: 0, 1025: 1} {
-		if _, got := load(vaultHead + vaultItem("i", "file", strings.Repeat("a", size), "")); len(got) != want {
-			t.Errorf("path de %d bytes: problemas = %.300v", size, got)
+		for _, body := range []string{
+			vaultItem("i", "file", strings.Repeat("a", size), ""),
+			vaultItem("i", "file", "./x/../"+strings.Repeat("a", size), ""),
+			vaultItem("i", "json", "~/"+strings.Repeat("a", size-2), "key = \"k\"\n"),
+		} {
+			if _, got := load(vaultHead + body); len(got) != want {
+				t.Errorf("path de %d bytes: problemas = %.300v", size, got)
+			}
 		}
 	}
 }
@@ -242,6 +263,12 @@ func TestLoadVaultClash(t *testing.T) {
 		{"um dentro do outro", dest{"file", "a", ""}, dest{"file", "a/b/c", ""}, true},
 		{"json dentro de json", dest{"json", "~/a", "k"}, dest{"json", "~/a/b", "j"}, true},
 		{"só o começo do nome", dest{"file", "a", ""}, dest{"file", "ab", ""}, false},
+		{"outra caixa", dest{"env-file", ".env", ""}, dest{"file", ".ENV", ""}, true},
+		{"outra caixa, com o K do kelvin", dest{"file", "k", ""}, dest{"file", "\u212a", ""}, true},
+		{"outra caixa, com o s longo", dest{"file", "s", ""}, dest{"file", "\u017f", ""}, true},
+		{"outra caixa, um dentro do outro", dest{"file", "A", ""}, dest{"file", "a/b", ""}, true},
+		{"outra caixa no glob", dest{"glob", "C/*.PEM", ""}, dest{"file", "c/a.pem", ""}, true},
+		{"outra caixa na key", dest{"json", "a", "k"}, dest{"json", "a", "K"}, false},
 		{"glob que casa", dest{"glob", "c/*.pem", ""}, dest{"file", "c/a.pem", ""}, true},
 		{"glob que não casa", dest{"glob", "c/*.pem", ""}, dest{"file", "c/a.key", ""}, false},
 		{"glob em outra pasta", dest{"glob", "c/*.pem", ""}, dest{"file", "a.pem", ""}, false},
@@ -280,6 +307,12 @@ func TestLoadVaultClash(t *testing.T) {
 
 // TestLoadVaultProfile: o except se une, e o erro sai de onde está escrito.
 func TestLoadVaultProfile(t *testing.T) {
+	// O texto colado em except pode ser CHAVE=valor: a mensagem diz só onde.
+	pasted := vaultHead + vaultItem("i", "env-file", ".env", "except = [\"A\"]\n") + "[profiles.dev.vault.items.i]\nexcept = [\"A\",\n\"A=sentinela\"]\n"
+	if _, got := loadFiles(pasted, "dev", nil); len(got) != 1 || got[0].Line != 12 ||
+		!strings.Contains(got[0].Message, "o elemento 2 ") || strings.Contains(got[0].Message, "sentinela") {
+		t.Errorf("except colado: problemas = %+v", got)
+	}
 	base := vaultHead + vaultItem("i", "env-file", ".env", "except = [\"B\"]\n") + "[profiles.dev.vault.items.i]\n"
 	p, problems := loadFiles(base+"except = [\"A\", \"B\"]\n", "dev", nil)
 	if len(problems) != 0 || p.Requirements[0].Resource.Spec["except"] != "A B" || p.Requirements[0].Key != "profiles.dev.vault.items.i" {

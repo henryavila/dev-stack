@@ -178,7 +178,7 @@ func TestLoadProfileFields(t *testing.T) {
 	const repo, item = "repo = 'd/n'\n", "items.i = {kind = 'file', path = 'x'}\n"
 	domainRest, rootRest := "domain = 'a.test'\n", "root = 'x'\ntemplate = 'static'\n"
 	cases := []merged{
-		{"vault", item, "repo", "repo", "'d/n'", "'d/m'", "d/n", "d/m"},
+		{"vault", item, "repo", "repo", "'file:///n'", "'file:///m'", "file:///n", "file:///m"},
 		{"vault", repo + item, "scope", "scope", "'x'", "'y'", "x", "y"},
 		{"vault", repo + "items.i.path = 'x'\n", "items.i.kind", "kind", "'file'", "'env-file'", "file", "env-file"},
 		{"vault", repo + "items.i.kind = 'file'\n", "items.i.path", "path", "'x'", "'y'", "x", "y"},

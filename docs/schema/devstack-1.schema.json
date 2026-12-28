@@ -157,7 +157,7 @@
                       "type": "string"
                     },
                     "path": {
-                      "description": "Relativo ao projeto; só json pode começar por ~/. Quem confere é o devstack validate: o que sai do projeto, passa por .git ou .devstack, ou tem * fora do último segmento de um glob é erro.",
+                      "description": "Relativo ao projeto; só json pode começar por ~/. Quem confere é o devstack validate: o que sai do projeto, passa por .git ou .devstack, tem # num json ou * fora do último segmento de um glob é erro.",
                       "minLength": 1,
                       "type": "string"
                     }
@@ -340,7 +340,7 @@
                         "type": "string"
                       },
                       "path": {
-                        "description": "Relativo ao projeto; só json pode começar por ~/. Quem confere é o devstack validate: o que sai do projeto, passa por .git ou .devstack, ou tem * fora do último segmento de um glob é erro.",
+                        "description": "Relativo ao projeto; só json pode começar por ~/. Quem confere é o devstack validate: o que sai do projeto, passa por .git ou .devstack, tem # num json ou * fora do último segmento de um glob é erro.",
                         "minLength": 1,
                         "type": "string"
                       }
@@ -522,7 +522,7 @@
                 "type": "string"
               },
               "path": {
-                "description": "Relativo ao projeto; só json pode começar por ~/. Quem confere é o devstack validate: o que sai do projeto, passa por .git ou .devstack, ou tem * fora do último segmento de um glob é erro.",
+                "description": "Relativo ao projeto; só json pode começar por ~/. Quem confere é o devstack validate: o que sai do projeto, passa por .git ou .devstack, tem # num json ou * fora do último segmento de um glob é erro.",
                 "minLength": 1,
                 "type": "string"
               }

@@ -20,15 +20,16 @@ func TestExceptProblems(t *testing.T) {
 		item    vaultItem
 		want    []Problem
 	}{
-		{"nenhuma no except", written, vaultItem{kind: kindEnv, exceptAt: at}, []Problem{
+		{"nenhuma no except", written, vaultItem{kind: kindEnv, path: ".env", exceptAt: at}, []Problem{
 			problem("workers", "APP_PORT"), problem("services", "REDIS_PORT"),
 		}},
-		{"falta uma", written, vaultItem{kind: kindEnv, except: []string{"X", "APP_PORT"}, exceptAt: at}, []Problem{
+		{"falta uma", written, vaultItem{kind: kindEnv, path: ".env", except: []string{"X", "APP_PORT"}, exceptAt: at}, []Problem{
 			problem("services", "REDIS_PORT"),
 		}},
-		{"todas no except", written, vaultItem{kind: kindEnv, except: []string{"REDIS_PORT", "APP_PORT"}, exceptAt: at}, nil},
-		{"outro tipo", written, vaultItem{kind: kindJSON, exceptAt: at}, nil},
-		{"ninguém escreve", nil, vaultItem{kind: kindEnv, exceptAt: at}, nil},
+		{"todas no except", written, vaultItem{kind: kindEnv, path: ".env", except: []string{"REDIS_PORT", "APP_PORT"}, exceptAt: at}, nil},
+		{"outro tipo", written, vaultItem{kind: kindJSON, path: ".env", exceptAt: at}, nil},
+		{"outro arquivo", written, vaultItem{kind: kindEnv, path: ".env.testing", exceptAt: at}, nil},
+		{"ninguém escreve", nil, vaultItem{kind: kindEnv, path: ".env", exceptAt: at}, nil},
 	} {
 		if got := exceptProblems(c.written, []vaultItem{c.item}); !reflect.DeepEqual(got, c.want) {
 			t.Errorf("%s: problemas = %+v, quero %+v", c.name, got, c.want)

@@ -73,7 +73,7 @@ func words() map[string]keywords {
 			"description": "env-token, login e machines ainda não são suportados."},
 		"vault.items.*.path": {"minLength": 1, "description": "Relativo ao projeto; só json pode começar por ~/. " +
 			"Quem confere é o devstack validate: o que sai do projeto, passa por .git ou .devstack, " +
-			"ou tem * fora do último segmento de um glob é erro."},
+			"tem # num json ou * fora do último segmento de um glob é erro."},
 		"vault.items.*.key":      {"minLength": 1, "description": "Chave do topo do arquivo: obrigatória em json, proibida nos outros."},
 		"vault.items.*.except":   {"description": "Chaves que outro dono escreve; só em env-file."},
 		"vault.items.*.except[]": {"pattern": envKeyPattern},

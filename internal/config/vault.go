@@ -7,6 +7,7 @@ import (
 	"path"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -35,8 +36,8 @@ const (
 	badLabel      = "vazio, longo, com espaço na ponta ou com caractere invisível"
 )
 
-// VaultConfig é o cofre do projeto: o repositório, como está no TOML, e o
-// escopo, que é o project.id quando o TOML não diz.
+// VaultConfig é o cofre do projeto: a URL do repositório, na forma canônica, e
+// o escopo, que é o project.id quando o TOML não diz.
 type VaultConfig struct{ Repo, Scope string }
 
 type vaultTable struct {
@@ -52,9 +53,10 @@ type vaultItemTable struct {
 	Except []string `toml:"except"`
 }
 
-// vaultItem é um item conferido; path já vem limpo.
+// vaultItem é um item conferido; path já vem limpo, e folded é ele sem a caixa.
 type vaultItem struct {
 	name, kind, path, key string
+	folded                string
 	except                []string
 	exceptAt              place // a chave except ou, se ela falta, o item
 }
@@ -76,7 +78,7 @@ func (c *checker) vault(v *vaultTable, id, dir string) (VaultConfig, []domain.Re
 			c.add(repoKey, "o repositório tem de ser dono/nome, sem .git, https://servidor/caminho ou file:///caminho, "+
 				"sem usuário, senha nem caractere especial")
 		}
-		out.Repo = repo
+		out.Repo = canonicalRepo(repo)
 	}
 	if v.Scope != nil {
 		out.Scope = *v.Scope
@@ -129,7 +131,8 @@ func (c *checker) vaultItem(name string, t vaultItemTable) (vaultItem, bool) {
 		if bad != "" {
 			c.add(sub(key, "path"), "%s %s", shown(p), bad)
 		}
-		it.path = clean
+		// O ToUpper antes junta o que só ele iguala, como o ſ e o s.
+		it.path, it.folded = clean, strings.ToLower(strings.ToUpper(clean))
 	}
 	if known {
 		c.vaultKey(&it, t.Key, sub(key, "key"))
@@ -169,7 +172,9 @@ func (c *checker) vaultExcept(it *vaultItem, key []string) {
 	valid := regexp.MustCompile(envKeyPattern)
 	for _, e := range c.list(key, lists[0], lists[1]) {
 		if !valid.MatchString(e.value) {
-			c.badItem(e, "%s não é um nome de chave do .env", shown(e.value))
+			// O elemento não sai na mensagem: pode ser um CHAVE=valor colado.
+			i, _ := strconv.Atoi(e.path[len(e.path)-1])
+			c.badItem(e, "o elemento %d da lista não é um nome de chave do .env", i+1)
 		}
 		it.except = append(it.except, e.value)
 	}
@@ -179,6 +184,7 @@ func (c *checker) vaultExcept(it *vaultItem, key []string) {
 // link, arquivo que o glob casa e git check-ignore são do provider.
 func vaultPath(kind, p string) (clean, bad string) {
 	rel, home := strings.CutPrefix(p, homeDir)
+	last := rel[strings.LastIndex(rel, "/")+1:]
 	clean = path.Clean(rel)
 	parts := strings.Split(clean, "/")
 	folder, name := path.Split(clean)
@@ -189,14 +195,14 @@ func vaultPath(kind, p string) (clean, bad string) {
 	switch {
 	case home && kind != kindJSON:
 		bad = "começa por ~/, que só vale em json"
-	case !label(p, maxVaultPath):
-		bad = "não vale: " + badLabel
 	case path.IsAbs(rel):
 		bad = "tem de ser relativo"
 	case clean == ".." || strings.HasPrefix(clean, "../"):
 		bad = "sai da pasta do projeto ou da pessoal"
-	case clean == "." || strings.HasSuffix(rel, "/"):
+	case clean == "." || last == "" || last == "." || last == "..":
 		bad = "é uma pasta; escreva o arquivo"
+	case !label(clean, maxVaultPath-len(p)+len(rel)): // o ~/ conta no limite
+		bad = "não vale: " + badLabel
 	case strings.ContainsAny(rel, `~\`):
 		// escolha do executor: o ~ só vale no ~/ do começo.
 		bad = `tem ~ fora do começo ou \`
@@ -207,6 +213,8 @@ func vaultPath(kind, p string) (clean, bad string) {
 		// escolha do executor: a pasta inteira, e não só o devstack.toml e o
 		// lock; os steps que o install roda moram nela.
 		bad = "passa pela pasta .devstack, que é do devstack"
+	case kind == kindJSON && strings.Contains(clean, "#"):
+		bad = "tem #, que no ID do pedido separa o caminho da key"
 	case kind != kindGlob && strings.Contains(clean, "*"):
 		bad = "tem *, que só vale em glob"
 	case kind == kindGlob && (strings.Contains(folder, "*") || !strings.Contains(name, "*")):
@@ -221,9 +229,10 @@ func vaultPath(kind, p string) (clean, bad string) {
 }
 
 // clashes diz se os dois itens escrevem no mesmo destino, ou um dentro do
-// outro. Dois json dividem o arquivo, cada um com a sua chave.
+// outro, num disco que não diferencia a caixa. Dois json dividem o arquivo, cada
+// um com a sua chave.
 func (it vaultItem) clashes(other vaultItem) bool {
-	a, b := it.path, other.path
+	a, b := it.folded, other.folded
 	if a == b {
 		return it.kind != kindJSON || other.kind != kindJSON || it.key == other.key
 	}
@@ -278,11 +287,12 @@ func (it vaultItem) request(at []string, v VaultConfig, id, dir string) domain.R
 }
 
 // exceptProblems acha as chaves com dois donos: written é cada chave do .env
-// que outra seção escreve e o nome da seção; items, os itens desse arquivo.
+// que outra seção escreve e o nome da seção. As seções só escrevem no .env da
+// pasta do projeto; os outros env-file não contam.
 func exceptProblems(written map[string]string, items []vaultItem) []Problem {
 	var out []Problem
 	for _, it := range items {
-		if it.kind != kindEnv {
+		if it.kind != kindEnv || it.path != ".env" {
 			continue
 		}
 		for _, k := range slices.Sorted(maps.Keys(written)) {
@@ -293,6 +303,24 @@ func exceptProblems(written map[string]string, items []vaultItem) []Problem {
 		}
 	}
 	return out
+}
+
+// canonicalRepo dá um texto só a cada repositório: dois projetos com a mesma
+// fonte não podem entrar em conflito pela forma. repo já casou com repoPattern.
+func canonicalRepo(repo string) string {
+	const github = "github.com"
+	if !strings.Contains(repo, "://") {
+		repo = "https://" + github + "/" + repo
+	}
+	rest, web := strings.CutPrefix(repo, "https://")
+	if !web {
+		return repo
+	}
+	server, name, _ := strings.Cut(rest, "/")
+	if server = strings.ToLower(server); server == github {
+		name = strings.TrimSuffix(name, ".git") + ".git"
+	}
+	return "https://" + server + "/" + name
 }
 
 func mergeVault(base, over *vaultTable) *vaultTable {
@@ -316,5 +344,7 @@ func segment(s string) bool { return label(s, maxVaultName) && !strings.Contains
 
 func label(s string, limit int) bool {
 	return s != "" && len(s) <= limit && utf8.ValidString(s) && strings.TrimSpace(s) == s &&
-		!strings.ContainsFunc(s, func(r rune) bool { return !unicode.IsPrint(r) })
+		!strings.ContainsFunc(s, func(r rune) bool {
+			return !unicode.IsPrint(r) || unicode.In(r, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector)
+		})
 }

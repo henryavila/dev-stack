@@ -226,9 +226,11 @@ func validPath(p, kind string) bool {
 func segment(s string) bool { return label(s, maxName) && !strings.Contains(s, "/") }
 
 // label diz se s, de até limit bytes, pode ir para o terminal como nome: sem
-// caractere de controle nem o que inverte o texto.
+// caractere de controle, sem o que inverte o texto nem o que não aparece.
 func label(s string, limit int) bool {
-	hidden := func(r rune) bool { return !unicode.IsPrint(r) }
+	hidden := func(r rune) bool {
+		return !unicode.IsPrint(r) || unicode.In(r, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector)
+	}
 	return s != "" && len(s) <= limit && utf8.ValidString(s) &&
 		strings.TrimSpace(s) == s && !strings.ContainsFunc(s, hidden)
 }
