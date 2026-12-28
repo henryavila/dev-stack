@@ -507,3 +507,66 @@ const setupScript = "" +
 // elevateScript é scripts/elevate.ps1, byte a byte.
 const elevateScript = "" +
 	"& { param($u, $h, $m, $i, $y, $c); $env:PSModulePath = [Environment]::SystemDirectory + '\\WindowsPowerShell\\v1.0\\Modules'; $ErrorActionPreference = 'Stop'; Set-StrictMode -Version 3.0; try { if ($u -cnotmatch '\\AS-1-[0-9-]+\\z') { throw 'SID invalido' }; $k = [Microsoft.Win32.Registry]::Users.OpenSubKey($u + '\\Software\\devstack'); if ($null -eq $k) { throw 'chave ausente' }; $b = $k.GetValue('setup'); if ($b -isnot [byte[]] -or $b.Length -gt 65536) { throw 'valor invalido' }; $d = [Security.Cryptography.SHA256CryptoServiceProvider]::new().ComputeHash($b); if ([BitConverter]::ToString($d).Replace('-', '') -ne $h) { throw 'SHA-256 nao confere' }; $s = [ScriptBlock]::Create([Text.Encoding]::ASCII.GetString($b)) } catch { [Console]::WriteLine('devstack: ' + $_); [Threading.Thread]::Sleep(20000); exit 1 }; & $s $u $m $i $y $c }"
+
+// lookScript é scripts/read.ps1, byte a byte.
+const lookScript = "" +
+	"# Leitura do Windows, na conta da pessoa (ADR 0029, itens 6, 8 e 9). So le.\n" +
+	"# Vai inteiro na linha de comando. O que nao se conseguiu ler sai nulo; o que\n" +
+	"# nao existe sai vazio. Nada do registro da pessoa e lido. So ASCII.\n" +
+	"$ProgressPreference = 'SilentlyContinue'\n" +
+	"$ErrorActionPreference = 'Stop'\n" +
+	"$env:PSModulePath = [Environment]::SystemDirectory + '\\WindowsPowerShell\\v1.0\\Modules'\n" +
+	"Set-StrictMode -Version 3.0\n" +
+	"$latin = [Text.Encoding]::GetEncoding(28591)\n" +
+	"\n" +
+	"function Get-Part([scriptblock]$Do) {\n" +
+	"    try { return & $Do } catch { return $null }\n" +
+	"}\n" +
+	"\n" +
+	"function Get-Text([string]$Name) {\n" +
+	"    $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('Software\\devstack')\n" +
+	"    if ($null -eq $key) { return '' }\n" +
+	"    try { $value = $key.GetValue($Name) } finally { $key.Close() }\n" +
+	"    if ($null -eq $value) { return '' }\n" +
+	"    if ($value -isnot [string] -or $value.Length -gt 65536) { throw 'valor invalido' }\n" +
+	"    return $value\n" +
+	"}\n" +
+	"\n" +
+	"function Get-Roots {\n" +
+	"    $sha = [Security.Cryptography.SHA256CryptoServiceProvider]::new()\n" +
+	"    $store = [Security.Cryptography.X509Certificates.X509Store]::new('Root', 'LocalMachine')\n" +
+	"    $store.Open('ReadOnly')\n" +
+	"    try {\n" +
+	"        $all = foreach ($c in $store.Certificates) { [BitConverter]::ToString($sha.ComputeHash($c.RawData)).Replace('-', '') }\n" +
+	"    } finally { $store.Close() }\n" +
+	"    return [string]::Join(' ', @($all))\n" +
+	"}\n" +
+	"\n" +
+	"# Do primeiro marcador ao ultimo, em linhas inteiras. O arquivo abre tambem\n" +
+	"# enquanto a tarefa grava.\n" +
+	"function Get-Block {\n" +
+	"    try { $file = [IO.FileStream]::new([Environment]::SystemDirectory + '\\drivers\\etc\\hosts', 'Open', 'Read', 'ReadWrite, Delete') }\n" +
+	"    catch [IO.FileNotFoundException] { return '' }\n" +
+	"    try {\n" +
+	"        if ($file.Length -gt 33554432) { throw 'arquivo grande demais' }\n" +
+	"        $text = [IO.StreamReader]::new($file, $latin, $false).ReadToEnd()\n" +
+	"    } finally { $file.Dispose() }\n" +
+	"    $block = [regex]::Match($text, '(?m)^[^\\n]*# devstack:(?s:.*# devstack:)?[^\\n]*').Value\n" +
+	"    if ($block.Length -gt 131072) { throw 'bloco grande demais' }\n" +
+	"    return [Convert]::ToBase64String($latin.GetBytes($block))\n" +
+	"}\n" +
+	"\n" +
+	"$doc = [ordered]@{\n" +
+	"    now = [DateTime]::UtcNow.ToString(\"yyyy-MM-dd'T'HH:mm:ss'Z'\", [Globalization.CultureInfo]::InvariantCulture)\n" +
+	"    sid = Get-Part { [Security.Principal.WindowsIdentity]::GetCurrent().User.Value }\n" +
+	"    sync = Get-Part { Get-Text 'sync' }\n" +
+	"    status = Get-Part { Get-Text 'status' }\n" +
+	"    setup = Get-Part { Get-Text 'setup' }\n" +
+	"    roots = Get-Part { Get-Roots }\n" +
+	"    hosts = Get-Part { Get-Block }\n" +
+	"}\n" +
+	"# Os bytes vao direto: trocar a codificacao do console mudaria o da pessoa.\n" +
+	"$bytes = [Text.Encoding]::UTF8.GetBytes(\"`n#devstack-leitura-1#\" + (ConvertTo-Json -InputObject $doc -Compress) + \"`r`n\")\n" +
+	"$out = [Console]::OpenStandardOutput()\n" +
+	"$out.Write($bytes, 0, $bytes.Length)\n" +
+	"$out.Flush()\n"

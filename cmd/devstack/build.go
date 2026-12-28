@@ -9,6 +9,7 @@ import (
 	"github.com/henryavila/dev-stack/internal/host"
 	"github.com/henryavila/dev-stack/internal/host/real"
 	"github.com/henryavila/dev-stack/internal/platform/linux"
+	"github.com/henryavila/dev-stack/internal/platform/wsl"
 	"github.com/henryavila/dev-stack/internal/provider"
 	"github.com/henryavila/dev-stack/internal/provider/ca"
 	pkg "github.com/henryavila/dev-stack/internal/provider/package"
@@ -30,16 +31,53 @@ type adapter struct {
 	observations []domain.Observation
 	read         func(host.ReadPorts) host.ReadPlatform
 	write        func(host.Ports) host.Platform
+	windows      *windowsSide // nil fora do WSL
+}
+
+// windowsSide é o adaptador wsl, montado sobre o linux do adapter (ADR 0029).
+type windowsSide struct {
+	exec  *windowsExec
+	read  func(host.ReadPlatform, host.ReadPorts) host.ReadPlatform
+	write func(host.Platform, host.Ports) host.Platform
 }
 
 // platformAdapter pergunta à sonda de cada adaptador e devolve o do host; nil é
-// plataforma não suportada. O linux atende também o WSL enquanto o adaptador
-// wsl, que vem antes dele (ADR 0023), não existe.
+// plataforma não suportada. O wsl vem antes: o kernel dele também é Linux. O Mac
+// fica sem adaptador: o macos.New recusaria uma operação por vez, e o comando
+// tem de parar antes de qualquer efeito (ADR 0009, D05-87).
 func platformAdapter(ro host.ReadFS, goos string) *adapter {
 	if !linux.Probe(ro, goos) {
 		return nil
 	}
-	return &adapter{observations: linux.Observations(), read: linux.NewRead, write: linux.New}
+	ad := &adapter{observations: linux.Observations(), read: linux.NewRead, write: linux.New}
+	if wsl.Probe(ro) {
+		ad.windows = &windowsSide{exec: newWindowsExec(wsl.Observations()), read: wsl.NewRead, write: wsl.New}
+	}
+	return ad
+}
+
+// readPlatform monta a porta que observa. O exec dela não é o de provider nenhum.
+func (ad *adapter) readPlatform(base host.ReadPorts, run *real.Exec) host.ReadPlatform {
+	base.Exec = real.NewReadExec(run, ad.observations)
+	p := ad.read(base)
+	if ad.windows != nil {
+		base.Exec = ad.windows.exec
+		p = ad.windows.read(p, base)
+	}
+	return p
+}
+
+// writePorts completa rw com a Platform. No WSL, todo comando dos Appliers faz
+// esquecer o que se leu do Windows.
+func (ad *adapter) writePorts(rw host.Ports) host.Ports {
+	if ad.windows != nil {
+		rw.Exec = forgetful{rw.Exec, ad.windows.exec}
+	}
+	rw.Platform = ad.write(rw)
+	if ad.windows != nil {
+		rw.Platform = ad.windows.write(rw.Platform, rw)
+	}
+	return rw
 }
 
 // unsupported fica no lugar do comando que precisa do adaptador quando não há
@@ -72,9 +110,7 @@ func buildInfo() app.BuildInfo {
 // a observar roda.
 func observers(fs []factory, base host.ReadPorts, run *real.Exec, ad *adapter) map[domain.ResourceKind]provider.Observer {
 	if ad != nil {
-		own := base
-		own.Exec = real.NewReadExec(run, ad.observations)
-		base.Platform = ad.read(own)
+		base.Platform = ad.readPlatform(base, run)
 	}
 	out := make(map[domain.ResourceKind]provider.Observer, len(fs))
 	for _, f := range fs {
@@ -89,7 +125,7 @@ func observers(fs []factory, base host.ReadPorts, run *real.Exec, ad *adapter) m
 // appliers monta um Applier por tipo, com as portas que escrevem.
 func appliers(fs []factory, rw host.Ports, ad *adapter) map[domain.ResourceKind]provider.Applier {
 	if ad != nil {
-		rw.Platform = ad.write(rw)
+		rw = ad.writePorts(rw)
 	}
 	out := make(map[domain.ResourceKind]provider.Applier, len(fs))
 	for _, f := range fs {
