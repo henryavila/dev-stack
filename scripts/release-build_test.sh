@@ -42,9 +42,20 @@ build() { # <tag> <pasta>
   capture bash "$CLONE/scripts/release-build.sh" "$@"
 }
 
-# Saiu <código>, a pasta de saída não existe e o stderr traz <trecho>.
+# Saiu <código>, sem a pasta de saída nem temporário ao lado dela, e o stderr
+# traz <trecho>.
 refused() { # <código> <trecho>
-  [[ "$STATUS" -eq "$1" && "$ERR" == *"$2"* && ! -e "$WORK/nada" ]]
+  local -a left=("$WORK"/.release-build.*)
+  [[ "$STATUS" -eq "$1" && "$ERR" == *"$2"* && ! -e "$WORK/nada" && ! -e "${left[0]}" ]]
+}
+
+# Põe na frente do PATH do release-build.sh um <programa> que roda <código sh>.
+build_with() { # <programa> <código sh>
+  rm -rf -- "$WORK/troca"
+  mkdir "$WORK/troca"
+  printf '#!/bin/sh\n%s\n' "$2" > "$WORK/troca/$1"
+  chmod 755 "$WORK/troca/$1"
+  capture env "PATH=$WORK/troca:$PATH" bash "$CLONE/scripts/release-build.sh" "$TAG" "$WORK/nada"
 }
 
 case_seis_arquivos() {
@@ -122,11 +133,47 @@ case_prova_real() {
   [[ "$STATUS" -eq 0 && "$OUT" == *"$TAG instala"* ]]
 }
 
-# Outro clone, em outra pasta, dá os mesmos bytes.
+# Outro clone, em outra pasta, com outro ambiente e outro umask, dá os mesmos
+# bytes e os mesmos modos.
 case_reproduzivel() {
   new_clone outro-caminho && git -C "$CLONE" tag "$TAG" || return 1
-  build "$TAG" "$WORK/de-novo"
-  [[ "$STATUS" -eq 0 ]] && diff -r "$RELEASES/$TAG" "$WORK/de-novo" > /dev/null
+  capture env GOAMD64=v3 GOFLAGS=-tags=x bash -c 'umask 077; exec bash "$@"' _ \
+    "$CLONE/scripts/release-build.sh" "$TAG" "$WORK/de-novo"
+  [[ "$STATUS" -eq 0 ]] && same_as_release "$WORK/de-novo"
+}
+
+same_as_release() { # <pasta>
+  diff -r "$RELEASES/$TAG" "$1" > /dev/null &&
+    [[ "$(cd -- "$RELEASES/$TAG" && stat -c '%a %n' -- *)" == "$(cd -- "$1" && stat -c '%a %n' -- *)" ]]
+}
+
+# O que o git status não mostra não entra: um .go em .git/info/exclude e a
+# mudança num arquivo marcado como assume-unchanged.
+case_arquivo_ignorado() {
+  new_clone ignorado && git -C "$CLONE" tag "$TAG" || return 1
+  mkdir -p "$CLONE/.git/info"
+  echo /cmd/devstack/extra.go >> "$CLONE/.git/info/exclude"
+  printf 'package main\n\nfunc init() { println("extra") }\n' > "$CLONE/cmd/devstack/extra.go"
+  git -C "$CLONE" update-index --assume-unchanged bootstrap.sh preflight/fetch.sh
+  echo "# extra" >> "$CLONE/bootstrap.sh"
+  echo "# extra" >> "$CLONE/preflight/fetch.sh"
+  [[ -z "$(git -C "$CLONE" status --porcelain)" ]] || return 1
+  build "$TAG" "$WORK/sem-ignorado"
+  [[ "$STATUS" -eq 0 ]] && same_as_release "$WORK/sem-ignorado"
+}
+
+# A pasta pronta é montada ao lado do destino e renomeada uma vez; a falha no
+# meio, ou na renomeação, não deixa nada.
+case_saida_inteira() {
+  new_clone inteira && git -C "$CLONE" tag "$TAG" || return 1
+  build_with mv "echo \"\$*\" >> $WORK/mv.log; exit 1"
+  refused 1 "não deu para gravar" || return 1
+  [[ "$(< "$WORK/mv.log")" =~ ^-T\ --\ "$WORK"/\.release-build\.[A-Za-z0-9]+\ "$WORK/nada"$ ]] || return 1
+  # O sha256sum com nomes é o do SHA256SUMS, o último passo.
+  build_with sha256sum "[ \$# -eq 0 ] && exec $(type -P sha256sum); echo parcial; exit 1"
+  refused 1 SHA256SUMS || return 1
+  build "$TAG" "$WORK/sem-pasta/saida"
+  [[ "$STATUS" -eq 2 && ! -e "$WORK/sem-pasta" ]]
 }
 
 case_tag_ruim() {
@@ -229,7 +276,9 @@ case_bootstrap_preenchido; report "bootstrap.sh com só as três linhas trocadas
 case_bootstrap_instala; report "bootstrap.sh gerado instala por file://" $?
 case_fetch_baixa; report "fetch.sh gerado baixa as duas arquiteturas" $?
 case_prova_real; report "release-prova.sh aceita a release gerada" $?
-case_reproduzivel; report "duas execuções em pastas diferentes dão os mesmos arquivos" $?
+case_reproduzivel; report "duas execuções com pasta, ambiente e umask diferentes dão os mesmos arquivos" $?
+case_arquivo_ignorado; report "arquivo que o git status não mostra não entra" $?
+case_saida_inteira; report "falha no meio não deixa a pasta de saída" $?
 case_tag_ruim; report "tag fora de vN.N.N ou uso errado: 2" $?
 case_tag_fora_do_lugar; report "tag ausente, em outro commit ou fora da main: 2" $?
 case_arvore_suja; report "árvore suja ou pasta que já existe: 2" $?

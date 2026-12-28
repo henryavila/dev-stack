@@ -4,19 +4,32 @@
 #                  pasta pronta vira artefato desta execução.
 #   publicar       o único job com contents: write. Não faz checkout nem roda
 #                  código do repositório: confere o artefato e a tag e cria a
-#                  release. Release que já existe é erro; nada é sobrescrito.
-#   release-prova  roda o bootstrap.sh publicado num container limpo. Só avisa:
-#                  quem apaga uma release quebrada é o operador.
+#                  release. Release que já existe é erro; nada é sobrescrito. Só
+#                  a maior versão vira a "latest", de onde sai o bootstrap.sh.
+#   release-prova  roda o bootstrap.sh publicado num container limpo, em x86_64
+#                  e, no release-prova-arm64, em arm64. Só avisa: quem apaga uma
+#                  release quebrada é o operador.
+#
+# O scripts/release-workflow_test.sh compara o job publicar inteiro, e só lê YAML
+# em bloco com valor simples.
 #
 # O nome da tag chega ao shell só por env:, e cada job o valida antes de usar.
 name: release
 
 on:
   push:
-    tags: ['v*']
+    tags:
+      - v*
 
 permissions:
   contents: read
+
+# Uma release de cada vez, em fila: duas ao mesmo tempo decidiriam a latest sem
+# ver uma à outra.
+concurrency:
+  group: release
+  queue: max
+  cancel-in-progress: false
 
 jobs:
   build:
@@ -53,7 +66,7 @@ jobs:
 
   publicar:
     name: publicar
-    needs: [build]
+    needs: build
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
@@ -63,8 +76,8 @@ jobs:
         with:
           name: release-${{ github.run_id }}
           path: release
-      # A tag pode ter mudado de lugar durante o build: ela tem de apontar
-      # ainda para o commit compilado.
+      # Antes de criar: o SHA256SUMS cita cada arquivo que sobe, a tag ainda
+      # aponta para o commit compilado, e a lista de releases dá para ler.
       - name: criar a release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -72,21 +85,33 @@ jobs:
           COMMIT: ${{ needs.build.outputs.commit }}
         run: |
           set -euo pipefail
-          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "tag fora da forma v1.2.3" >&2; exit 2; }
+          form='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+          [[ "$TAG" =~ $form ]] || { echo "tag fora da forma v1.2.3" >&2; exit 2; }
           [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "commit do build ausente" >&2; exit 2; }
+          cd release
+          files=(devstack-linux-amd64 devstack-linux-arm64 bootstrap.sh fetch.sh)
+          [[ ! -f install-wsl.ps1 ]] || files+=(install-wsl.ps1)
+          listed="$(cut -c 67- SHA256SUMS)"
+          [[ "$listed" == "$(printf '%s\n' "${files[@]}")" ]] || { echo "o SHA256SUMS não cita exatamente os arquivos da release" >&2; exit 1; }
+          sha256sum --check --strict SHA256SUMS
           now="$(gh api "repos/$GITHUB_REPOSITORY/commits/tags/$TAG" --jq .sha)"
           [[ "$now" == "$COMMIT" ]] || { echo "a tag $TAG mudou de commit durante o build" >&2; exit 1; }
-          cd release
-          sha256sum --check --strict SHA256SUMS
-          files=(devstack-linux-amd64 devstack-linux-arm64 SHA256SUMS bootstrap.sh fetch.sh)
-          [[ ! -f install-wsl.ps1 ]] || files+=(install-wsl.ps1)
-          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title "$TAG" \
+          published="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | select((.draft or .prerelease) | not) | .tag_name')"
+          latest=true
+          while IFS= read -r other; do
+            [[ -n "$other" ]] || continue
+            [[ "$other" =~ $form ]] || { echo "release com tag fora da forma v1.2.3; não sei comparar: $other" >&2; exit 1; }
+            [[ "$other" != "$TAG" ]] || { echo "a release $TAG já existe" >&2; exit 1; }
+            highest="$(printf '%s\n' "$TAG" "$other" | LC_ALL=C sort -V | tail -n 1)"
+            [[ "$highest" == "$TAG" ]] || latest=false
+          done <<< "$published"
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag "--latest=$latest" --title "$TAG" \
             --notes "Instalar: curl -fsSL https://github.com/$GITHUB_REPOSITORY/releases/latest/download/bootstrap.sh | bash" \
-            "${files[@]}"
+            SHA256SUMS "${files[@]}"
 
   release-prova:
     name: release-prova
-    needs: [publicar]
+    needs: publicar
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:
@@ -97,6 +122,25 @@ jobs:
     steps:
       - run: apt-get update && apt-get install -y --no-install-recommends curl ca-certificates
       # Sem git no container, a action baixa o commit pela API.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: provar a release
+        env:
+          TAG: ${{ github.ref_name }}
+        run: bash scripts/release-prova.sh "https://github.com/$GITHUB_REPOSITORY/releases/download" "$TAG"
+
+  # Igual ao release-prova, noutro runner: é a única execução do binário arm64.
+  release-prova-arm64:
+    name: release-prova-arm64
+    needs: publicar
+    runs-on: ubuntu-26.04-arm
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    container: ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
+    steps:
+      - run: apt-get update && apt-get install -y --no-install-recommends curl ca-certificates
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
