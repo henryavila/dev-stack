@@ -159,17 +159,24 @@ func (p *platform) install(ctx context.Context, name string) error {
 		"apt-get", "install", "-y", "--no-install-recommends",
 		"-o", "Dpkg::Options::=--force-confdef", "-o", "Dpkg::Options::=--force-confold", "--", name)
 	res, err := p.exec.Run(ctx, call)
-	if err != nil || res.Code != 100 || !strings.Contains("\n"+string(res.Stderr), "\nE: dpkg was interrupted") {
+	// Só a recusa do apt fecha o stderr com a frase: a dita por um pacote vem antes
+	// de um "E: Sub-process".
+	said := strings.Split(strings.TrimSpace(string(res.Stderr)), "\n")
+	if err != nil || res.Code != 100 || !strings.HasPrefix(said[len(said)-1], "E: dpkg was interrupted") {
 		return failure(what, call, res, err)
 	}
 	// O apt recusa tudo até o dpkg acabar o que parou no meio: uma vez só, com as
 	// opções de cima, porque o pacote pode ser da pessoa (ADR 0028, item 2).
-	if _, err := p.run(ctx, what+": o dpkg parou no meio de outra instalação: consertar o dpkg",
-		root(aptLimit, "DEBIAN_FRONTEND=noninteractive", "dpkg", "--force-confdef", "--force-confold", "--configure", "-a")); err != nil {
-		return fmt.Errorf("%w; rode sudo dpkg --configure -a e repita", err)
-	}
+	fix := root(aptLimit, "DEBIAN_FRONTEND=noninteractive", "dpkg", "--force-confdef", "--force-confold", "--configure", "-a")
+	done := "o dpkg foi consertado, e o pacote não entrou"
+	res, err = p.exec.Run(ctx, fix)
+	if bad := failure(what+": o dpkg parou no meio de outra instalação: consertar o dpkg", fix, res, err); bad != nil {
+		if done = bad.Error() + "; rode sudo dpkg --configure -a e repita"; err != nil {
+			return fmt.Errorf("%w; rode sudo dpkg --configure -a e repita", bad)
+		}
+	} // o código de erro pode ser de um pacote que só a repetição completa
 	if _, err := p.run(ctx, what, call); err != nil {
-		return partial("o dpkg foi consertado, e o pacote não entrou", err)
+		return partial(done, err)
 	}
 	return nil
 }

@@ -20,7 +20,7 @@ const (
 	program      = "mise"
 	lookLimit    = time.Minute
 	fetchLimit   = 10 * time.Minute // de todas as tentativas juntas
-	fetches      = 3                // o --retry do curl juntaria no stdout o pedaço e o pacote inteiro
+	fetches      = 3                // o --retry do curl só repete o 429 e o 5xx, e não a conexão que cai
 	installLimit = 15 * time.Minute
 	maxPackage   = 150_000_000 // teto do pacote baixado, que hoje tem 70 MB
 )
@@ -175,10 +175,15 @@ func (d driver) download(ctx context.Context) ([]byte, error) {
 		return nil, err
 	}
 	end := time.Now().Add(fetchLimit)
-	argv := []string{"curl", "-fsSL", "--proto", "=https", "--max-filesize", fmt.Sprint(maxPackage), d.rel.url}
+	argv := []string{"curl", "-fsSL", "--retry", "2", "--proto", "=https", "--max-filesize", fmt.Sprint(maxPackage), d.rel.url}
 	pkg, err := d.output(ctx, host.Call{Limit: fetchLimit, Argv: argv})
-	for n := 1; n < fetches && err != nil && ctx.Err() == nil; n++ {
-		pkg, err = d.output(ctx, host.Call{Limit: max(time.Until(end), 1), Argv: argv})
+	for n := 1; n < fetches && err != nil && !strings.Contains(err.Error(), d.rel.url+": código 22:"); n++ {
+		rest, stop := context.WithTimeout(ctx, min(2*time.Second, time.Until(end)))
+		<-rest.Done()
+		stop()
+		if left := time.Until(end); left > 0 && ctx.Err() == nil {
+			pkg, err = d.output(ctx, host.Call{Limit: left, Argv: argv})
+		}
 	}
 	if err != nil {
 		return nil, err

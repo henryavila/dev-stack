@@ -74,10 +74,8 @@ func (o observer) Observe(ctx context.Context, r domain.Resource) (domain.State,
 	if err := o.runs(ctx, best); err != nil {
 		return domain.State{}, err
 	}
-	for _, f := range rcs {
-		if f.next != f.text {
-			return differs(attrShell, "sem o bloco do mise em "+f.path), nil
-		}
+	if len(rcs) != 0 {
+		return differs(attrShell, "sem o bloco do mise em "+rcs[0].path), nil
 	}
 	return domain.State{Exists: true, Spec: maps.Clone(r.Spec)}, nil
 }
@@ -107,9 +105,8 @@ func (a applier) Apply(ctx context.Context, act domain.Action) error {
 		return nil
 	case domain.EffectCreate, domain.EffectRewrite:
 		return a.settle(ctx, want)
-	default:
-		return fmt.Errorf("o provider tool não aplica o efeito %q", act.Effect)
 	}
+	return fmt.Errorf("o provider tool não aplica o efeito %q", act.Effect)
 }
 
 // settle recusa o arquivo do shell antes de baixar. Ele muda por último, e é
