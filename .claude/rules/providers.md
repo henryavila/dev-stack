@@ -31,6 +31,8 @@ Vale ao escrever ou mudar tipo de `domain`, provider, adaptador de plataforma, p
 | Passe segredo como `Secret`, nunca como `string`, e nunca o formate | [0004](../../docs/adr/0004-tipo-secret.md) |
 | Entregue `Secret` ao cliente por stdin ou arquivo 0600, nunca por argv | [0004](../../docs/adr/0004-tipo-secret.md) |
 | Não deixe valor de segredo chegar a log, erro, stdout, stderr ou JSON | [0004](../../docs/adr/0004-tipo-secret.md) |
+| Provider fala com apt, systemd, nginx do sistema, hosts e CA só pela porta `Platform`; root só por `Call.Root` | [0028](../../docs/adr/0028-plataforma-linux-e-providers-do-m1.md) |
+| `Observe` responde nos termos do pedido: versão na faixa devolve o `min` e o `below` pedidos | [0026](../../docs/adr/0026-nucleo-do-m1.md), [0028](../../docs/adr/0028-plataforma-linux-e-providers-do-m1.md) |
 
 ## Antes de mudar
 

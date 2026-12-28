@@ -30,6 +30,7 @@ Vale ao criar ou mudar qualquer código Go de `internal/` ou `cmd/`.
 | Remova só o que a devstack criou, com plano, `--apply` e contagem de referências | [0010](../../docs/adr/0010-execucao-install-remove-ensure.md) |
 | Teste a remoção de todo provider que cria, ou declare que ele não remove | [0010](../../docs/adr/0010-execucao-install-remove-ensure.md) |
 | No núcleo do M1, exporte só os nomes que os ADRs 0023 e 0026 listam; nome novo pede ADR | [0026](../../docs/adr/0026-nucleo-do-m1.md) |
+| Método novo em `Platform` pede ADR | [0028](../../docs/adr/0028-plataforma-linux-e-providers-do-m1.md) |
 
 ## Antes de mudar
 

@@ -40,3 +40,4 @@ Registro das decisões de arquitetura e de processo da devstack. Cada ADR vale s
 | [0025](0025-harness-do-e2e.md) | Harness do e2e | Proposto | `testing` |
 | [0026](0026-nucleo-do-m1.md) | Núcleo do M1 | Proposto | `architecture`, `config-state`, `testing` |
 | [0027](0027-verificador-de-consumidor.md) | Verificador de consumidor | Proposto | `gate`, `testing` |
+| [0028](0028-plataforma-linux-e-providers-do-m1.md) | Plataforma `linux` e providers do M1 | Proposto | `providers`, `architecture`, `testing` |
