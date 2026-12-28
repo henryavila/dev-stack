@@ -20,7 +20,7 @@ func observe(ctx context.Context, d ReadDeps, r domain.Resource) (domain.State, 
 	if !ok {
 		return domain.State{}, noProvider(r.Kind)
 	}
-	got, err := o.Observe(ctx, r)
+	got, err := o.Observe(ctx, private(r))
 	switch {
 	case ctx.Err() != nil && err != nil:
 		return domain.State{}, fmt.Errorf("interrompido: %w", err)
@@ -28,6 +28,13 @@ func observe(ctx context.Context, d ReadDeps, r domain.Resource) (domain.State, 
 		return domain.State{}, errors.New("interrompido")
 	}
 	return got, err
+}
+
+// private devolve o recurso com uma cópia do Spec: o que o provider fizer com
+// ela não muda o pedido, que serve à comparação.
+func private(r domain.Resource) domain.Resource {
+	r.Spec = maps.Clone(r.Spec)
+	return r
 }
 
 func noProvider(k domain.ResourceKind) error {

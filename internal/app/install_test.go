@@ -35,11 +35,22 @@ func refOf(id string) domain.Ref {
 // register grava o projeto direto no estado.
 func (w world) register(id, at string) {
 	w.t.Helper()
+	w.registerAt(id, "", at)
+}
+
+// registerAt grava uma worktree por pasta, com a pasta git comum dada.
+func (w world) registerAt(id, common string, dirs ...string) {
+	w.t.Helper()
 	session, err := w.store(w.disk).Lock(context.Background(), domain.CommandProjectAdd)
 	if err != nil {
 		w.t.Fatal(err)
 	}
-	if err := errors.Join(session.AddProject(state.Project{ID: id, Dir: at}), session.Close()); err != nil {
+	for _, at := range dirs {
+		if err := session.AddProject(state.Project{ID: id, Dir: at, CommonDir: common}); err != nil {
+			w.t.Fatal(err)
+		}
+	}
+	if err := session.Close(); err != nil {
 		w.t.Fatal(err)
 	}
 }
@@ -129,7 +140,8 @@ func TestInstallAplica(t *testing.T) {
 	changed(t, got[2], "false")
 	changed(t, got[3], "true")
 	sameCalls(t, m.calls, "observe "+acl, "create "+acl, "observe "+acl, "observe "+zip,
-		"observe "+node, "rewrite "+node, "observe "+node)
+		"observe "+node, "rewrite "+node, "observe "+node,
+		"observe "+acl, "observe "+zip, "observe "+node) // a conferência do fim
 	w.origins(acl+"=created", zip+"=adopted", node+"=adopted")
 
 	// Repetido, não há nada a fazer, e a origem não muda.
@@ -139,9 +151,8 @@ func TestInstallAplica(t *testing.T) {
 	for _, it := range again[1:] {
 		changed(t, it, "false")
 	}
-	if slices.ContainsFunc(m.calls, func(c string) bool { return !strings.HasPrefix(c, "observe ") }) {
-		t.Errorf("aplicou de novo: %q", m.calls)
-	}
+	// O plano e o laço; sem mudança, não há conferência no fim.
+	sameCalls(t, m.calls, "observe "+acl, "observe "+zip, "observe "+node, "observe "+acl, "observe "+zip, "observe "+node)
 	w.origins(acl+"=created", zip+"=adopted", node+"=adopted")
 }
 
@@ -231,9 +242,10 @@ func TestInstallNaoAplica(t *testing.T) {
 			w.put(dir, map[string]string{mainFile: strings.Replace(threeTOML, "fixture-a", "fixture-z", 1)})
 		}, []wanted{failed(projectFile, "fixture-z", "fixture-a")}},
 		{"todos_os_projetos_ruins", func(w world, _ *machine) {
-			w.register("fixture-b", "/sumiu")
+			w.put("/q", nil)
+			w.register("fixture-b", "/q")
 			w.put(dir, map[string]string{mainFile: valid + "nada = 1\n"})
-		}, []wanted{failed(projectFile, "linha 4"), unverified("project/fixture-b/"+itemFile, "/sumiu não existe")}},
+		}, []wanted{failed(projectFile, "linha 4"), failed("project/fixture-b/"+itemFile, "o arquivo não existe")}},
 		{"so_o_primeiro_ruim", func(w world, _ *machine) {
 			w.put(dir, map[string]string{mainFile: valid + "nada = 1\n"})
 			w.put("/q", map[string]string{mainFile: other})
@@ -334,17 +346,6 @@ func TestInstallTravaOcupada(t *testing.T) {
 func TestInstallSegundaWorktree(t *testing.T) {
 	w := newWorld(t, map[string]string{mainFile: valid})
 	w.put("/wt", map[string]string{mainFile: threeTOML})
-	session, err := w.store(w.disk).Lock(context.Background(), domain.CommandProjectAdd)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, at := range []string{dir, "/wt"} {
-		if err := session.AddProject(state.Project{ID: "fixture-a", Dir: at, CommonDir: "/p/.git"}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := session.Close(); err != nil {
-		t.Fatal(err)
-	}
+	w.registerAt("fixture-a", "/p/.git", dir, "/wt")
 	check(t, w.install(context.Background(), newMachine(), w.disk), planned("nada a fazer"))
 }

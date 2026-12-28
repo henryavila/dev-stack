@@ -209,3 +209,23 @@ func TestSoOInstallMontaApplier(t *testing.T) {
 		}
 	}
 }
+
+// slowWriter demora a escrever.
+type slowWriter struct{ bytes.Buffer }
+
+func (w *slowWriter) Write(p []byte) (int, error) {
+	time.Sleep(100 * time.Millisecond)
+	return w.Buffer.Write(p)
+}
+
+// O processo não termina antes de o aviso de interrupção sair inteiro.
+func TestInstallEsperaOAviso(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	var errb slowWriter
+	wait := onInterrupt(ctx, command{applies: true}, func() {}, &errb)
+	cancel()
+	wait()
+	if !strings.Contains(errb.String(), "esperando a ação") {
+		t.Errorf("stderr = %q, quer o aviso", errb.String())
+	}
+}

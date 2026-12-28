@@ -21,6 +21,7 @@ type machine struct {
 	onApply   func(ctx context.Context, a domain.Action) error // roda antes de mudar o mapa
 	applied   func(r domain.Ref)                               // roda depois de mudar o mapa
 	inert     bool                                             // o Apply não muda nada
+	spoil     func(spec map[string]string)                     // estraga o Spec recebido, no fim de cada chamada
 }
 
 func newMachine() *machine { return &machine{has: map[domain.Ref]domain.State{}} }
@@ -34,6 +35,9 @@ type machineObserver struct{ m *machine }
 
 func (o machineObserver) Observe(ctx context.Context, r domain.Resource) (domain.State, error) {
 	o.m.calls = append(o.m.calls, "observe "+r.Ref().String())
+	if o.m.spoil != nil {
+		defer o.m.spoil(r.Spec)
+	}
 	if o.m.onObserve != nil {
 		if err := o.m.onObserve(ctx, r.Ref()); err != nil {
 			return domain.State{}, err
@@ -46,6 +50,9 @@ type machineApplier struct{ m *machine }
 
 func (p machineApplier) Apply(ctx context.Context, a domain.Action) error {
 	p.m.calls = append(p.m.calls, string(a.Effect)+" "+a.Resource.Ref().String())
+	if p.m.spoil != nil {
+		defer p.m.spoil(a.Resource.Spec)
+	}
 	if p.m.onApply != nil {
 		if err := p.m.onApply(ctx, a); err != nil {
 			return err

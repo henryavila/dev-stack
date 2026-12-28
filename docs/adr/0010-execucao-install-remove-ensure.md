@@ -24,6 +24,8 @@ O uninstall do mesh não funciona e dá muito erro. A revisão do escopo achou q
 
 **Falha no meio.**
 - A ação N falha: o plano para ali. Não há rollback nem compensação. **Implementado (M1-11):** cada recurso que sobrou sai `skip` com o motivo (`TestInstallParaNoMeio`), e o estado gravado leva o `install` seguinte ao mesmo fim em cada ponto de queda (`TestInstallMorreNaAcao`, `TestInstallEstadoQueFalha`, `TestInstallFimQueFalha`).
+- **Conferência no fim** (decisão do orquestrador no M1-11, a confirmar no aceite deste ADR): aplicar um recurso pode desfazer outro que já saiu `ok`. Se alguma ação foi aplicada, o `install` observa todos os recursos de novo depois do último e antes do `Finish`. O que deixou de estar como o pedido sai `fail`, com o id `confere/<recurso>`; o que não deu para observar sai `unverified`. Nos dois casos o `Finish` não é chamado. Sem ação aplicada, não há segunda observação. **Implementado (M1-11)** (`TestInstallConfereNoFim`).
+- **Pasta de projeto que não existe mais** (decisão do orquestrador no M1-11, a confirmar no aceite deste ADR): o projeto é pulado com um item `warn`, e os outros seguem; se todos sumiram, o resultado é o do registro vazio. Pasta sem permissão ou ilegível, e `devstack.toml` ausente numa pasta que existe, continuam impedindo o `install`. **Implementado (M1-11)** (`TestInstallPastaQueSumiu`).
 - O journal diz o que foi feito. O próximo `install` recalcula o plano a partir do **observado**, não do journal.
 - Ação `destructive` nunca roda sozinha numa retomada: o plano recalculado não a aplica sem o pedido explícito de quem roda.
 

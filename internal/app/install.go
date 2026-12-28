@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"strconv"
 	"strings"
 
@@ -23,6 +24,7 @@ type installer struct {
 	d       Deps
 	session *state.Session
 	emit    func(domain.Event)
+	changed bool // alguma ação foi aplicada
 }
 
 // Install leva o host ao que todos os projetos registrados pedem, pelo laço do
@@ -34,8 +36,8 @@ func Install(ctx context.Context, d Deps, emit func(domain.Event)) {
 		emitItem(emit, stateFailure(id, err))
 		return
 	}
-	in := installer{d: d, session: session, emit: emit}
-	if want, ok := in.desired(); ok && in.preview(ctx, want) && in.converge(ctx, want) {
+	in := &installer{d: d, session: session, emit: emit}
+	if want, ok := in.desired(); ok && in.preview(ctx, want) && in.converge(ctx, want) && in.confirm(ctx, want) {
 		if err := session.Finish(); err != nil {
 			emitItem(emit, domain.Item{ID: id, State: domain.ItemUnverified,
 				Detail: fmt.Sprintf("tudo foi aplicado, mas o journal não foi encerrado: %v", err)})
@@ -49,7 +51,7 @@ func Install(ctx context.Context, d Deps, emit func(domain.Event)) {
 
 // desired une os pedidos dos projetos registrados, na ordem de aplicar (passo
 // 2). Falso: não há o que instalar, ou algum projeto não serve.
-func (in installer) desired() ([]domain.Resource, bool) {
+func (in *installer) desired() ([]domain.Resource, bool) {
 	id := string(domain.CommandInstall)
 	projects, err := in.d.Store.Projects()
 	if err != nil {
@@ -64,7 +66,8 @@ func (in installer) desired() ([]domain.Resource, bool) {
 	seen, ok := map[string]bool{}, true
 	for _, p := range projects {
 		// Só o primeiro registro de cada ID conta (ADR 0026, item 6).
-		if seen[p.ID] {
+		// escolha do executor: o primeiro cuja pasta ainda existe.
+		if seen[p.ID] || in.gone(p) {
 			continue
 		}
 		seen[p.ID] = true
@@ -74,13 +77,33 @@ func (in installer) desired() ([]domain.Resource, bool) {
 	if !ok {
 		return nil, false
 	}
+	if len(seen) == 0 {
+		emitItem(in.emit, domain.Item{
+			ID: id, State: domain.ItemSkip, Detail: "nenhum projeto registrado existe mais",
+		})
+		return nil, false
+	}
 	want, conflicts := resolve.Merge(reqs)
 	emitConflicts(conflicts, in.emit)
 	return plan.Order(want), len(conflicts) == 0
 }
 
+// gone avisa que a pasta do projeto não existe mais; ele é pulado, e os outros
+// seguem. Qualquer outro erro da pasta é do load, que bloqueia.
+func (in *installer) gone(p state.Project) bool {
+	if _, err := in.d.FS.Stat(p.Dir); !errors.Is(err, fs.ErrNotExist) {
+		return false
+	}
+	emitItem(in.emit, domain.Item{
+		ID: "project/" + p.ID, State: domain.ItemWarn, Label: p.ID + " em " + p.Dir,
+		Detail: "a pasta " + p.Dir + " não existe mais; o projeto foi pulado",
+		Hint:   "se o disco não está montado ou a pasta mudou de lugar, devolva-a a esse caminho",
+	})
+	return true
+}
+
 // load lê um projeto registrado. Os itens dizem de qual projeto são.
-func (in installer) load(p state.Project) ([]domain.Requirement, bool) {
+func (in *installer) load(p state.Project) ([]domain.Requirement, bool) {
 	emit := func(e domain.Event) {
 		e.Item.Label = p.ID + " em " + p.Dir + ": " + e.Item.ID
 		e.Item.ID = "project/" + p.ID + "/" + e.Item.ID
@@ -102,7 +125,7 @@ func (in installer) load(p state.Project) ([]domain.Requirement, bool) {
 
 // preview observa tudo e mostra o plano antes de qualquer mudança (passo 3).
 // Falso: algum recurso não pôde ser observado, e nada é aplicado.
-func (in installer) preview(ctx context.Context, want []domain.Resource) bool {
+func (in *installer) preview(ctx context.Context, want []domain.Resource) bool {
 	got := make(map[domain.Ref]domain.State, len(want))
 	failed := map[domain.Ref]error{}
 	var first domain.Ref
@@ -168,7 +191,7 @@ func skipped(r domain.Resource, stop domain.Ref) domain.Item {
 
 // converge leva um recurso por vez ao pedido e para no primeiro que não ficou
 // ok; os que sobram saem skip (passos 4 a 6).
-func (in installer) converge(ctx context.Context, want []domain.Resource) bool {
+func (in *installer) converge(ctx context.Context, want []domain.Resource) bool {
 	for i, r := range want {
 		it := in.settle(ctx, r)
 		emitItem(in.emit, it)
@@ -183,9 +206,30 @@ func (in installer) converge(ctx context.Context, want []domain.Resource) bool {
 	return true
 }
 
+// confirm observa todos de novo quando algo mudou: aplicar um recurso pode
+// desfazer outro que já saiu ok (ADR 0010). Falso: a operação não terminou.
+func (in *installer) confirm(ctx context.Context, want []domain.Resource) bool {
+	if !in.changed {
+		return true
+	}
+	ok := true
+	for _, r := range want {
+		it := checkResource(ctx, in.d.ReadDeps, r)
+		if it.State == domain.ItemOK {
+			continue
+		}
+		ok, it.ID = false, "confere/"+it.ID
+		if it.State == domain.ItemFail {
+			it.Detail = "estava certo e deixou de estar depois das outras ações: " + it.Detail
+		}
+		emitItem(in.emit, it)
+	}
+	return ok
+}
+
 // settle observa o recurso e decide: adotar o que já está como o pedido, ou
 // aplicar (passo 4).
-func (in installer) settle(ctx context.Context, r domain.Resource) domain.Item {
+func (in *installer) settle(ctx context.Context, r domain.Resource) domain.Item {
 	it := domain.Item{ID: r.Ref().String(), State: domain.ItemUnverified}
 	got, err := observe(ctx, in.d.ReadDeps, r)
 	if err != nil {
@@ -206,7 +250,7 @@ func (in installer) settle(ctx context.Context, r domain.Resource) domain.Item {
 
 // apply roda uma ação entre o Begin e o Done e só diz ok depois de observar de
 // novo (passo 5).
-func (in installer) apply(ctx context.Context, a domain.Action) domain.Item {
+func (in *installer) apply(ctx context.Context, a domain.Action) domain.Item {
 	it := domain.Item{ID: a.Resource.Ref().String(), State: domain.ItemUnverified}
 	if err := allow(domain.CommandInstall, a); err != nil {
 		it.State, it.Detail = domain.ItemFail, err.Error()
@@ -217,7 +261,9 @@ func (in installer) apply(ctx context.Context, a domain.Action) domain.Item {
 		it.Detail = fmt.Sprintf("nada foi aplicado: o estado não foi gravado: %v", err)
 		return it
 	}
-	applyErr := in.d.Appliers[a.Resource.Kind].Apply(ctx, a)
+	in.changed = true
+	given := domain.Action{Effect: a.Effect, Resource: private(a.Resource)}
+	applyErr := in.d.Appliers[a.Resource.Kind].Apply(ctx, given)
 	doneErr := in.session.Done(id, applyErr)
 	if applyErr != nil {
 		return applyFailure(it, ctx.Err() != nil, a, applyErr, doneErr)
