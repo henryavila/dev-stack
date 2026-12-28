@@ -74,19 +74,31 @@ Os campos de `sites`, `workers` e `vault` acima são os que o escopo já fixa. O
 - **Comando que atualiza os locks** (decidido pelo operador em 2026-12-22, D05-59): `devstack update`. Ele resolve de novo as versões e grava os locks; não aplica nada no host.
 - **Efeito do step** (consequência do D05-44, [ADR 0003](0003-efeitos-executor-so-leitura-e-sandbox.md)): cada item de `steps` declara em `effects` os efeitos além de `read`; sem declaração, o `step run` recusa.
 
-Desta lista, **implementado** no cartão M1-05 (`internal/config`): schema ou chave desconhecidos são erro, com o caminho da chave e a linha, e `project.devstack` é lida como faixa. A biblioteca aceita `ID` no lugar de `id`; o `config` recusa e diz a forma certa. Prova: `TestLoadProblems` e `TestLoadExample`. O resto da lista, inclusive aplicar o perfil e o `disable`: **ainda não implementado (D12)**.
+Desta lista, **implementado** no cartão M1-05 (`internal/config`): schema ou chave desconhecidos são erro, com o caminho da chave e a linha, e `project.devstack` é lida como faixa. A biblioteca aceita `ID` no lugar de `id`; o `config` recusa e diz a forma certa. Prova: `TestLoadProblems` e `TestLoadExample`. O resto da lista, menos os perfis (abaixo): **ainda não implementado (D12)**.
 
 **Limites e recusas do `config`** (decididos pelo orquestrador na revisão do M1-05, 2026-12-27; **implementado**):
 - **Tamanho:** `devstack.toml` acima de 64 KiB é erro, antes de decodificar. Prova: `TestLoadSizeLimit`.
-- **Chaves desconhecidas:** saem uma a uma até 100; depois, um problema a mais diz quantas ficaram de fora e a partir de que linha. A biblioteca gasta o quadrado do número delas. Prova: `TestLoadManyUnknown`.
+- **Chaves desconhecidas:** saem uma a uma até 100; depois, um problema a mais diz quantas ficaram de fora e a partir de que linha. Acima de 100, as que têm o mesmo pai desconhecido viram uma linha só, sem conta; as de caixa errada não passam pelo limite nem entram na conta. A biblioteca gasta o quadrado do número delas. Prova: `TestLoadManyUnknown`.
 - **Nome em `apt`:** casa `^[a-z0-9][a-z0-9+.-]*[a-z0-9+]$`. O apt lê `nginx-` como remover e `nginx=1` como versão. O padrão não basta: se o pacote não existe, o apt lê o `+` do fim como instalar (`nginx+` instala o `nginx`) e o ponto como expressão regular (`libc6.dev` casa `libc6-dev`), e há pacote real com os dois. O provider de `package` tem de conferir que o nome exato existe antes de instalar. Prova: `TestLoadAptName`.
 - **`sites.<nome>.root`:** recusa caractere de controle e `;`, `{`, `}`, `$`, `"`, `'`, `\`, `#` e crase, que têm sentido na configuração do nginx. O provider de `site` continua obrigado a escapar o que grava. Prova: `TestLoadRootChars`.
+
+**Perfis de projeto no `config`** (**implementado**, cartão M1-06):
+- A base e o perfil pedido são fundidos e validados uma vez só; a chave e a linha do erro, e o `Requirement.Key`, apontam para onde a coisa está escrita (`profiles.dev.apt`). Perfil que não existe é erro que lista os que existem. Prova: `TestLoadProfileMerge` e `TestLoadProfileProblems`.
+- O `disable` inválido e o `prod` com `inherit = true` são erro em qualquer perfil do arquivo, pedido ou não. O `disable` aceita também o nome de seção ainda não suportada, como `workers`. Prova: `TestLoadProfileProblems` e `TestLoadProfileMerge`.
+- Com `inherit = false` ou `runtimes` no `disable`, o perfil não lê as fontes de versão. Prova: `TestLoadProfileSources`.
+
+**Fontes de versão do node no `config`** (**implementado**, cartão M1-06; [ADR 0026](0026-nucleo-do-m1.md), item 4):
+- **Ordem no mesmo nível** (escolha do executor): `mise.toml`, `.tool-versions`, `.nvmrc`, `package.json`. O pedido leva a faixa da primeira, com o nome do arquivo em `Requirement.Key`; duas legíveis que não se cruzam são erro. Prova: `TestLoadSourcePairs`.
+- **Com `runtimes.node` no TOML:** é aviso a fonte que não se lê e a que não contém toda a faixa do TOML. Prova: `TestLoadSourceTOML` e `TestLoadSourceUnreadable`.
+- **Fonte que não se lê** (`lts/*`, `latest`, `||`, arquivo inválido, mais de uma versão): erro quando é a primeira, aviso quando não é. Prova: `TestLoadSourceUnreadable` e `TestLoadSourceShapes`.
+- **Espaço depois de `>=`, `>`, `<=`, `<`, `^` e `~`** é tirado nas fontes, e só nelas. Prova: `TestLoadSourceSpaces`.
+- **Tamanho:** 64 KiB por fonte; 1 MiB no `package.json` (escolha do executor). Prova: `TestLoadSourceSize`.
 
 ## Como é verificado
 
 - **Pureza do `config`:** o `depguard` do `.golangci.yml` (regra `pure`) já recusa import de `config` fora de `domain`.
 - **Cobertura ≥ 90% em `config` e `resolve`:** o `scripts/check-coverage.sh` já mede `internal/config`, `internal/resolve` e `internal/plan` (ADR 0015).
-- **Precedência, faixa e perfis:** testes de tabela e golden no `config` e no `resolve` ([0012](0012-estrategia-de-testes.md)), no D12.
+- **Precedência, faixa e perfis:** testes de tabela no `config` (`source_test.go`, `profile_test.go`) e no `resolve` ([0012](0012-estrategia-de-testes.md)).
 - **Schema gerado:** o passo da CI que compara o schema versionado com o gerado ainda não existe; nasce no D12 com o `config`.
 - **Seleção por pasta e faixa da Sury:** a prova A3 (M3).
 - **Mudança de formato:** mudar o `devstack.toml`, o `profile.toml` ou um lock exige atualizar este ADR e a regra `config-state` no mesmo commit (`keeping-rules-current`, item 2).

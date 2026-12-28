@@ -39,9 +39,14 @@ type Problem struct {
 	Warn               bool // aviso não reprova
 }
 
-// Files devolve os caminhos que o app tenta ler, em ordem.
+// Files devolve os caminhos que o app tenta ler, em ordem: o do projeto e as
+// fontes de versão, da maior precedência para a menor.
 func Files() []string {
-	return []string{mainFile}
+	out := []string{mainFile}
+	for _, r := range readers() {
+		out = append(out, r.file)
+	}
+	return out
 }
 
 // Load lê o projeto. Com algum problema que não é aviso, o Project vem zerado.
@@ -60,24 +65,29 @@ func Load(in Input) (Project, []Problem) {
 		return Project{}, c.problems
 	}
 	p := c.project(doc, in)
-	if len(c.problems) == 0 {
-		return p, nil
-	}
+	order := Files()
 	slices.SortStableFunc(c.problems, func(a, b Problem) int {
-		return cmp.Compare(a.Line, b.Line)
+		return cmp.Or(
+			cmp.Compare(slices.Index(order, a.File), slices.Index(order, b.File)),
+			cmp.Compare(a.Line, b.Line))
 	})
-	return Project{}, c.problems
+	if slices.ContainsFunc(c.problems, func(g Problem) bool { return !g.Warn }) {
+		return Project{}, c.problems
+	}
+	return p, c.problems
 }
 
-// checker junta os problemas de um arquivo.
+// checker junta os problemas do projeto. O idx é o do devstack.toml.
 type checker struct {
+	layers
 	idx      index
 	problems []Problem
 }
 
-// add registra um problema na chave path, na linha dela ou, se ela falta, na
-// da tabela que a devia ter.
+// add registra um problema na chave path, onde ela está escrita: na linha
+// dela ou, se ela falta, na da tabela que a devia ter.
 func (c *checker) add(path []string, format string, args ...any) {
+	path = c.where(path)
 	c.addAt(c.idx.line(path), path, format, args...)
 }
 

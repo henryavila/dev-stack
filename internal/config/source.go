@@ -1,0 +1,277 @@
+package config
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/pelletier/go-toml/v2"
+
+	"github.com/henryavila/dev-stack/internal/domain"
+)
+
+const (
+	miseFile    = "mise.toml"
+	toolsFile   = ".tool-versions"
+	nvmrcFile   = ".nvmrc"
+	packageFile = "package.json"
+	// escolha do executor: o package.json real pode ser grande; o ADR não dá
+	// limite.
+	maxPackage = 1024 * 1024
+	maxValue   = 100 // faixa de node maior que isto não é faixa
+)
+
+// source é o que um arquivo de versão diz do node.
+type source struct {
+	file, text string
+	span       domain.Range
+	err        error // o arquivo não dá para ler
+}
+
+// reader tira de um arquivo o texto da faixa de node; falso quando o arquivo
+// não fala de node.
+type reader struct {
+	file string
+	read func([]byte) (string, bool, error)
+}
+
+// readers são as fontes, da maior precedência para a menor.
+//
+// escolha do executor: o ADR 0007 não ordena as fontes do mesmo nível. O
+// mise.toml vence o .tool-versions, como no mise, e o .nvmrc, que fixa a
+// versão, vence o engines do package.json, que diz o que o projeto aceita.
+func readers() []reader {
+	return []reader{
+		{miseFile, readMise}, {toolsFile, readToolVersions},
+		{nvmrcFile, readNvmrc}, {packageFile, readPackage},
+	}
+}
+
+// readSources lê as fontes que falam de node, na ordem da precedência.
+func readSources(files map[string][]byte) []source {
+	var out []source
+	for _, r := range readers() {
+		data, ok := files[r.file]
+		if !ok {
+			continue
+		}
+		s := source{file: r.file}
+		limit, found := maxFile, true
+		if r.file == packageFile {
+			limit = maxPackage
+		}
+		if len(data) > limit {
+			s.err = fmt.Errorf("o arquivo tem %d bytes; o limite é %d", len(data), limit)
+		} else {
+			s.text, found, s.err = r.read(bytes.TrimPrefix(data, []byte("\ufeff")))
+			if found && s.err == nil {
+				s.span, s.err = foreignRange(s.text)
+			}
+		}
+		if found || s.err != nil {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// foreignRange lê a faixa escrita por outra ferramenta, que aceita espaço
+// depois do operador (">= 22").
+func foreignRange(text string) (domain.Range, error) {
+	if len(text) > maxValue {
+		return domain.Range{}, fmt.Errorf("a faixa %q... tem %d bytes; fixe a versão no TOML", text[:maxValue], len(text))
+	}
+	s := regexp.MustCompile(`(>=|<=|>|<|\^|~)\s+`).ReplaceAllString(strings.TrimSpace(text), "$1")
+	if s == "" {
+		return domain.Range{}, fmt.Errorf("faixa vazia %q; fixe a versão no TOML", text)
+	}
+	r, err := domain.ParseRange(s)
+	if err != nil {
+		return domain.Range{}, fmt.Errorf("não dá para ler %q: %w", text, err)
+	}
+	return r, nil
+}
+
+// lines devolve as linhas com conteúdo, sem o comentário.
+func lines(data []byte) []string {
+	var out []string
+	for l := range strings.SplitSeq(string(data), "\n") {
+		l, _, _ = strings.Cut(l, "#")
+		if l = strings.TrimSpace(l); l != "" {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+func severalVersions() error {
+	return errors.New("mais de uma versão de node; fixe a versão no TOML")
+}
+
+func readNvmrc(data []byte) (string, bool, error) {
+	switch l := lines(data); len(l) {
+	case 0:
+		return "", true, nil // o foreignRange recusa o vazio
+	case 1:
+		return l[0], true, nil
+	default:
+		return "", true, severalVersions()
+	}
+}
+
+// readToolVersions lê a linha "node X" ou "nodejs X", o nome do asdf.
+func readToolVersions(data []byte) (string, bool, error) {
+	var versions []string
+	found := 0
+	for _, l := range lines(data) {
+		f := strings.Fields(l)
+		if f[0] == "node" || f[0] == "nodejs" {
+			found++
+			versions = append(versions, f[1:]...)
+		}
+	}
+	// escolha do executor: várias versões são uma lista de reserva, e não há
+	// como traduzi-la numa faixa.
+	if found > 1 || len(versions) > 1 {
+		return "", true, severalVersions()
+	}
+	return strings.Join(versions, ""), found == 1, nil
+}
+
+func readMise(data []byte) (string, bool, error) {
+	var doc struct {
+		Tools map[string]any `toml:"tools"`
+	}
+	if err := toml.Unmarshal(data, &doc); err != nil {
+		return "", false, fmt.Errorf("TOML inválido: %w", err)
+	}
+	var found []any
+	for _, name := range []string{"node", "nodejs"} {
+		if v, ok := doc.Tools[name]; ok {
+			found = append(found, v)
+		}
+	}
+	switch len(found) {
+	case 0:
+		return "", false, nil
+	case 1:
+		text, err := miseVersion(found[0])
+		return text, true, err
+	default:
+		return "", true, severalVersions()
+	}
+}
+
+// miseVersion aceita "22", {version = "22"} e a lista de um.
+func miseVersion(v any) (string, error) {
+	if list, ok := v.([]any); ok {
+		if len(list) != 1 {
+			return "", severalVersions()
+		}
+		v = list[0]
+	}
+	if table, ok := v.(map[string]any); ok {
+		v = table["version"]
+	}
+	text, ok := v.(string)
+	if !ok {
+		return "", errors.New("a versão de node tem de ser um texto")
+	}
+	return text, nil
+}
+
+func readPackage(data []byte) (string, bool, error) {
+	var doc map[string]json.RawMessage
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return "", false, fmt.Errorf("JSON inválido: %w", err)
+	}
+	var engines map[string]json.RawMessage
+	if raw, ok := doc["engines"]; ok {
+		if err := json.Unmarshal(raw, &engines); err != nil {
+			return "", true, errors.New("engines tem de ser um objeto")
+		}
+	}
+	raw, ok := engines["node"]
+	if !ok {
+		return "", false, nil
+	}
+	var text *string
+	if err := json.Unmarshal(raw, &text); err != nil || text == nil {
+		return "", true, errors.New("engines.node tem de ser um texto")
+	}
+	return *text, true, nil
+}
+
+// sourceProblem registra um problema da fonte s.
+func (c *checker) sourceProblem(s source, warn bool, format string, args ...any) {
+	c.problems = append(c.problems, Problem{File: s.file, Message: fmt.Sprintf(format, args...), Warn: warn})
+}
+
+// againstTOML avisa as fontes que não se leem ou que recusam alguma versão que
+// o TOML aceita; o TOML vence.
+//
+// escolha do executor: o ADR diz "a que diverge é aviso"; diverge é não conter
+// a faixa do TOML, escrita em text no arquivo from.
+func (c *checker) againstTOML(sources []source, from, text string, want domain.Range) {
+	for _, s := range sources {
+		switch {
+		case s.err != nil:
+			c.sourceProblem(s, true, "%s: %v; vale o %q do %s", s.file, s.err, text, from)
+		case !within(want, s.span):
+			c.sourceProblem(s, true, "o %s pede node %q e o %s pede %q; vale o %s",
+				from, text, s.file, s.text, from)
+		}
+	}
+}
+
+// within diz se toda versão de inner cabe em outer.
+func within(inner, outer domain.Range) bool {
+	common, ok := inner.Intersect(outer)
+	if !ok {
+		return false
+	}
+	low, below := inner.Bounds()
+	commonLow, commonBelow := common.Bounds()
+	return sameVersion(low, commonLow) && sameVersion(below, commonBelow)
+}
+
+// sameVersion compara dois lados de faixa: "22" é "22.0", e "" só é "".
+func sameVersion(a, b string) bool {
+	va, errA := domain.ParseVersion(a)
+	vb, errB := domain.ParseVersion(b)
+	if errA != nil || errB != nil {
+		return a == b
+	}
+	return va.Compare(vb) == 0
+}
+
+// fromSources escolhe entre as fontes, sem valor no TOML: falso quando não há
+// pedido a fazer.
+func (c *checker) fromSources(sources []source) (source, bool) {
+	if len(sources) == 0 {
+		return source{}, false
+	}
+	chosen := sources[0]
+	if chosen.err != nil {
+		c.sourceProblem(chosen, false, "%s: %v", chosen.file, chosen.err)
+	}
+	for _, s := range sources[1:] {
+		if s.err != nil {
+			c.sourceProblem(s, true, "%s: %v; vale o %s", s.file, s.err, chosen.file)
+		}
+	}
+	readable := slices.DeleteFunc(slices.Clone(sources), func(s source) bool { return s.err != nil })
+	for i, a := range readable {
+		for _, b := range readable[i+1:] {
+			if _, ok := a.span.Intersect(b.span); !ok {
+				c.sourceProblem(a, false, "o %s pede node %q e o %s pede %q: as faixas não se cruzam; fixe runtimes.node no %s",
+					a.file, a.text, b.file, b.text, mainFile)
+			}
+		}
+	}
+	return chosen, chosen.err == nil
+}

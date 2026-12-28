@@ -60,7 +60,8 @@ func mustLoad(t *testing.T, text string) config.Project {
 }
 
 func TestFiles(t *testing.T) {
-	if got := config.Files(); !slices.Equal(got, []string{file}) {
+	want := []string{file, "mise.toml", ".tool-versions", ".nvmrc", "package.json"}
+	if got := config.Files(); !slices.Equal(got, want) {
 		t.Fatalf("Files() = %q", got)
 	}
 }
@@ -177,21 +178,5 @@ func TestLoadFileMissing(t *testing.T) {
 	}
 	if !reflect.DeepEqual(p, config.Project{}) {
 		t.Errorf("projeto = %+v, quero o zero", p)
-	}
-}
-
-// TestLoadProfiles: o perfil é lido e conferido na forma, mas ainda não se
-// aplica; pedir um não devolve a base calado.
-func TestLoadProfiles(t *testing.T) {
-	text := head + "[profiles.dev]\ninherit = true\ndisable = [\"sites\"]\napt = [\"zip\"]\n" +
-		"[profiles.dev.services.redis]\nmax = \"8\"\n"
-	if p := mustLoad(t, text); len(p.Requirements) != 0 {
-		t.Fatalf("pedidos = %+v, quero nenhum", p.Requirements)
-	}
-	_, problems := config.Load(config.Input{
-		Dir: "/srv/a", Profile: "dev", Files: map[string][]byte{file: []byte(text)},
-	})
-	if len(problems) != 1 || problems[0].Key != "profiles.dev" || problems[0].Line != 4 {
-		t.Fatalf("problemas = %+v", problems)
 	}
 }
