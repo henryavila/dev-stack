@@ -115,10 +115,11 @@ read_body() {
 }
 
 # Junta em $work/cases as linhas "caso" de uma saída do e2e. Linha fora do
-# formato, de outro ambiente ou repetida não veio da suíte.
-collect() { # <linux ou wsl> <ambiente da suíte>
+# formato, de outro ambiente ou com nome repetido, também entre os ambientes da
+# mesma saída, não veio da suíte.
+collect() { # <linux ou wsl> <ambientes da suíte, separados por |>
   local file="$artifacts/casos-$1-$GITHUB_RUN_ID/casos-$1.txt" line name
-  local case_re="^caso $2/([A-Za-z0-9_.-]+) consumidores=[a-z0-9-]+(,[a-z0-9-]+)*\$"
+  local case_re="^caso ($2)/([A-Za-z0-9_.-]+) consumidores=[a-z0-9-]+(,[a-z0-9-]+)*\$"
   local -A passed=()
   [[ -f "$file" && ! -L "$file" && -r "$file" && -s "$file" ]] ||
     incomplete "falta a saída do e2e-$1 desta execução (casos-$1-$GITHUB_RUN_ID/casos-$1.txt)"
@@ -126,7 +127,7 @@ collect() { # <linux ou wsl> <ambiente da suíte>
   while IFS= read -r line || [[ -n "$line" ]]; do
     [[ "$line" == 'caso '* ]] || continue
     [[ "$line" =~ $case_re ]] || incomplete "linha de caso inválida na saída do e2e-$1: $(show "$line")"
-    name=${BASH_REMATCH[1]}
+    name=${BASH_REMATCH[2]}
     [[ -z "${passed[$name]:-}" ]] || incomplete "caso repetido na saída do e2e-$1: $(show "$name")"
     passed["$name"]=1 total=$((total + 1))
     printf '%s\n' "$line" >> "$work/cases"
@@ -147,7 +148,7 @@ main() {
   : > "$work/cases"
   read_event
   check_checkout
-  collect linux container
+  collect linux 'container|container-dono'
   collect wsl wsl
   [[ "$total" -gt 0 ]] || incomplete "a lista de casos do e2e está vazia: nenhum caso que passou cita consumidor"
   read_body

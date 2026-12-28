@@ -77,6 +77,7 @@ func windowsCases(half string) []e2eCase {
 		{name: "partida", run: caseStart},
 		{name: "textos_no_51", run: caseParse},
 		{name: "a1_m1", run: caseWindowsSite, consumers: []string{"app-a-site"}},
+		{name: "bootstrap_sha_trocado", run: caseBootstrapSHA},
 		{name: "sem_terminal", run: caseNoTerminal},
 		{name: "sem_interop", run: caseNoInterop},
 		{name: "direitos", run: caseRights},

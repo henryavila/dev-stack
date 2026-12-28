@@ -22,7 +22,9 @@ jobs:
   e2e-linux:
     name: e2e-linux
     runs-on: ubuntu-26.04
-    timeout-minutes: 20
+    # As três rodadas da suíte têm 52 min de prazo somados; o resto é o preparo
+    # e folga. O e2e-bootstrap_test.sh confere a soma. O comum são uns 10 min.
+    timeout-minutes: 65
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

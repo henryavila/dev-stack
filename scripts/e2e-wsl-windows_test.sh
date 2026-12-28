@@ -144,6 +144,7 @@ case_preparo() {
   log_has "-u root -- bash -s -- $NAME antes /" || return 1
   cmp "$STATE/prepare" "$REPO/e2e/windows/prepare.sh" || return 1
   [[ -x "$STATE/share/devstack" && -x "$STATE/share/suite.test" ]] || return 1
+  cmp "$STATE/share/bootstrap.sh" "$ROOT/bootstrap.sh" || return 1
   diff -r "$STATE/share/scripts" "$scripts" || return 1
   diff -r "$STATE/share/fixture" "$fixture" || return 1
   closed="$(find "$STATE/share" \( -not -perm -o=r -o -type d -not -perm -o=x \) -print)" || return 1

@@ -354,7 +354,7 @@ case_dica_de_formato() {
   run_check
   expect 1 'nenhum par' 'primeira coluna' 'sem lista nem negrito' \
     "'Consumidor: <id>'" "'Prova: <ambiente>/<caso>'" \
-    'Consumidor: app-a-redis' 'Prova: container/redis_responde' || return 1
+    'Consumidor: app-a-redis' 'Prova: container-dono/redis_responde' || return 1
   body 'Consumidor: app-a-redis'
   run_check
   expect 1 'Consumidor sem Prova' 'primeira coluna'

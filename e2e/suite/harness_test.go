@@ -14,16 +14,33 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 )
 
 const (
-	// O job e2e-linux tem 20 min (.github/workflows/e2e.yml): sobram 8 para as
-	// ferramentas, a imagem, a compilação e a rodada sem sudo, que leva segundos.
+	// O job e2e-linux (.github/workflows/e2e.yml) cobre a soma das três rodadas do
+	// container, mais o preparo: o e2e-bootstrap_test.sh confere. Medido em
+	// 2026-12-28, com o apt lento: 8 min a dos casos do dono, dos quais 4 só no
+	// primeiro install, e 1,6 min a do bootstrap.
 	suiteLimit = 12 * time.Minute
-	caseLimit  = 10 * time.Minute
+	donoLimit  = 20 * time.Minute
+	caseLimit  = 10 * time.Minute // o de um caso que não diz o seu
+
+	// A rodada do bootstrap cabe os prazos dos casos dela, somados, e cada um cabe
+	// o que espera: o caso que estoura falha com o nome dele, e não vira pânico da
+	// suíte inteira (TestRoundLimits).
+	bootstrapLimit    = 20 * time.Minute
+	bootstrapSiteWait = 14 * time.Minute
+	bootstrapSHAWait  = 5 * time.Minute
+
+	// As duas rodadas do container-dono, cada uma num container novo.
+	roundEnv       = "DEVSTACK_E2E_ROUND"
+	roundCases     = "casos"
+	roundBootstrap = "bootstrap"
 )
 
 type suiteEnv struct {
@@ -31,15 +48,19 @@ type suiteEnv struct {
 	sha256      string
 	environment string
 	diskFull    string
-	half        string // só no windows: a metade antes ou depois do wsl --shutdown
+	part        string // qual parte dos casos: no windows, a metade; no container-dono, a rodada
+	bootstrap   string // o bootstrap.sh do PR, que fica ao lado do binário
+	login       bool   // depois do bootstrap: o devstack é o do PATH de um shell novo
 }
 
 // envSpec é o que muda de um ambiente para o outro.
 type envSpec struct {
-	cases    func(half string) []e2eCase
+	cases    func(part string) []e2eCase
 	lock     func() error // antes de tudo; nil onde nada muda a máquina
-	limit    func(half string) time.Duration
-	diskFull bool // a DEVSTACK_E2E_DISK_FULL é obrigatória
+	limit    func(part string) time.Duration
+	diskFull bool     // a DEVSTACK_E2E_DISK_FULL é obrigatória
+	partEnv  string   // a variável que diz a parte, onde há mais de uma
+	parts    []string // os valores dela
 }
 
 // specFor devolve false para um ambiente que não existe.
@@ -52,10 +73,12 @@ func specFor(environment string) (envSpec, bool) {
 		}
 	}
 	spec, ok := map[string]envSpec{
-		"container":      inside(containerCases),
-		"container-dono": inside(containerDonoCases),
-		"wsl":            inside(wslCases),
-		"windows":        {cases: windowsCases, lock: windowsLock, limit: windowsLimit},
+		"container": inside(containerCases),
+		"container-dono": {cases: containerDonoCases, limit: containerDonoLimit, diskFull: true,
+			partEnv: roundEnv, parts: []string{roundCases, roundBootstrap}},
+		"wsl": inside(wslCases),
+		"windows": {cases: windowsCases, lock: windowsLock, limit: windowsLimit,
+			partEnv: halfEnv, parts: []string{halfBefore, halfAfter}},
 	}[environment]
 	return spec, ok
 }
@@ -77,7 +100,7 @@ func TestMain(m *testing.M) {
 	// em vários casos. O prazo de cada caso é o do caseRunner.
 	flag.Parse()
 	spec, _ := specFor(env.environment) // o checkEnv já recusou o que não existe
-	limit := spec.limit(env.half)
+	limit := spec.limit(env.part)
 	if err := flag.Set("test.timeout", limit.String()); err != nil {
 		fmt.Fprintf(os.Stderr, "e2e/suite: %v\n", err)
 		os.Exit(2)
@@ -99,7 +122,10 @@ func checkEnv() (suiteEnv, error) {
 		sha256:      os.Getenv("DEVSTACK_SHA256"),
 		environment: os.Getenv("DEVSTACK_E2E_ENV"),
 		diskFull:    os.Getenv("DEVSTACK_E2E_DISK_FULL"),
-		half:        os.Getenv(halfEnv),
+	}
+	env.bootstrap = filepath.Join(filepath.Dir(env.binary), "bootstrap.sh")
+	if spec.partEnv != "" {
+		env.part = os.Getenv(spec.partEnv)
 	}
 	if env.binary == "" {
 		return suiteEnv{}, errors.New("variável obrigatória vazia: DEVSTACK_BINARY")
@@ -115,6 +141,9 @@ func checkEnv() (suiteEnv, error) {
 	}
 	if env.diskFull == "" && spec.diskFull {
 		return suiteEnv{}, errors.New("variável obrigatória vazia: DEVSTACK_E2E_DISK_FULL")
+	}
+	if spec.partEnv != "" && !slices.Contains(spec.parts, env.part) {
+		return suiteEnv{}, fmt.Errorf("%s inválida: %q, quer uma de %q", spec.partEnv, env.part, spec.parts)
 	}
 	got, err := fileSHA256(env.binary)
 	if err != nil {
@@ -140,7 +169,7 @@ func casesFor(env suiteEnv) []e2eCase {
 	if !ok {
 		return nil
 	}
-	return spec.cases(env.half)
+	return spec.cases(env.part)
 }
 
 func runCmd(t *testing.T, name string, args ...string) (int, string, string) {

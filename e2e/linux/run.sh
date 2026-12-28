@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Cria o container Linux do e2e, copia o binário, o teste compilado e a
-# fixture, roda a suíte como devstack (sem sudo) e depois como dono (com sudo),
-# e destrói o container (ADR 0025; ADR 0028, item 4).
-# Código, o pior das duas rodadas: 0 passou; 1 um caso falhou; 2 o ambiente não
+# Cria o container Linux do e2e, copia o binário, o bootstrap.sh, o teste
+# compilado e a fixture, roda a suíte como devstack (sem sudo) e depois como
+# dono (com sudo), e destrói o container. O caminho do bootstrap é uma terceira
+# rodada, do dono, num container novo só para ela (ADR 0025; ADR 0028, item 4).
+# Código, o pior das três rodadas: 0 passou; 1 um caso falhou; 2 o ambiente não
 # subiu ou nada rodou.
 set -euo pipefail
 unset CDPATH
@@ -16,6 +17,8 @@ go="$E2E_GO"
 disk_full=/mnt/e2e-disk-full
 bin_path=/opt/e2e/devstack
 test_path=/opt/e2e/suite.test
+# Ao lado do binário, onde a suíte o procura.
+bootstrap_path=/opt/e2e/bootstrap.sh
 fixture_dir="$script_dir/../suite/testdata/fixture"
 # Na pasta do dono, onde a suíte a procura: o projeto de uma pessoa mora no HOME.
 fixture_path=/home/dono/fixture
@@ -81,6 +84,7 @@ start_container() {
     --tmpfs "$disk_full:rw,size=64k,mode=1777" "$image" > /dev/null || return 1
   podman cp "$work/devstack" "$name:$bin_path" > /dev/null || return 1
   podman cp "$work/suite.test" "$name:$test_path" > /dev/null || return 1
+  podman cp "$E2E_ROOT/bootstrap.sh" "$name:$bootstrap_path" > /dev/null || return 1
 }
 
 diagnose() { # <unit opcional>
@@ -162,7 +166,7 @@ wait_user_manager() { # <usuário>
   return 1
 }
 
-run_suite() { # <usuário> <ambiente>
+run_suite() { # <usuário> <ambiente> <rodada, só no container-dono>
   local status=0
   e2e_binary_sha || return 2
   local env_args=(
@@ -174,6 +178,9 @@ run_suite() { # <usuário> <ambiente>
     --env "DEVSTACK_E2E_ENV=$2"
     --env "DEVSTACK_E2E_DISK_FULL=$disk_full"
   )
+  if [[ -n "${3:-}" ]]; then
+    env_args+=(--env "DEVSTACK_E2E_ROUND=$3")
+  fi
   podman exec -u "$1" -w "/home/$1" "${env_args[@]}" \
     "$name" "$test_path" -test.v || status=$?
   if [[ "$status" -eq 0 ]]; then
@@ -202,38 +209,49 @@ network_up() {
 # Os casos do dono baixam pacotes. Sem rede eles falhariam por fora do produto:
 # é 2, e não 1. A conferência se repete depois de uma falha, porque a rede pode
 # ter caído no meio.
-run_dono() {
+run_dono() { # <rodada>
   local status=0
   network_up || return 2
-  run_round dono container-dono || status=$?
+  run_round dono container-dono "$1" || status=$?
   if [[ "$status" -eq 1 ]] && ! network_up; then
     return 2
   fi
   return "$status"
 }
 
-run_round() { # <usuário> <ambiente>
+run_round() { # <usuário> <ambiente> [<rodada>]
   prepare_user "$1" || return 2
-  run_suite "$1" "$2"
+  run_suite "$1" "$2" "${3:-}"
+}
+
+# Um container do zero, com tudo no lugar.
+new_container() {
+  start_container || die "o container não subiu"
+  wait_systemd || die "o systemd não subiu"
+  podman exec "$name" chmod 0755 "$bin_path" "$test_path" "$bootstrap_path" > /dev/null || die "não ajustou os binários"
+  copy_fixture || die "não copiou a fixture"
 }
 
 main() {
-  local status second
+  local status round code
   new_name || die "não gerou nome aleatório"
   build_binaries || die "não construiu os binários"
   build_image || die "a imagem não construiu"
-  start_container || die "o container não subiu"
-  wait_systemd || die "o systemd não subiu"
-  podman exec "$name" chmod 0755 "$bin_path" "$test_path" > /dev/null || die "não ajustou os binários"
-  copy_fixture || die "não copiou a fixture"
+  new_container
   status=0
   run_round devstack container || status=$?
-  # A segunda roda mesmo se a primeira falhou.
-  second=0
-  run_dono || second=$?
-  if ((second > status)); then
-    status=$second
-  fi
+  # Cada uma roda mesmo se a anterior falhou.
+  for round in casos bootstrap; do
+    if [[ "$round" == bootstrap ]]; then
+      podman rm -f "$name" > /dev/null || die "não destruiu o container das primeiras rodadas"
+      new_container
+    fi
+    code=0
+    run_dono "$round" || code=$?
+    if ((code > status)); then
+      status=$code
+    fi
+  done
   e2e_report_status "$status"
 }
 

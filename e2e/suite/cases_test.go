@@ -22,6 +22,14 @@ type e2eCase struct {
 	name      string
 	run       func(t *testing.T, env suiteEnv)
 	consumers []string
+	limit     time.Duration // zero é o caseLimit
+}
+
+func (c e2eCase) deadline() time.Duration {
+	if c.limit > 0 {
+		return c.limit
+	}
+	return caseLimit
 }
 
 // caseEnv diz ao processo filho qual caso rodar.
@@ -83,7 +91,7 @@ func runCases(t *testing.T, r caseRunner, environment string, cases []e2eCase) {
 	}
 	for _, c := range cases {
 		counts := false
-		t.Run(c.name, func(t *testing.T) { counts = r.run(t, c.name) })
+		t.Run(c.name, func(t *testing.T) { counts = r.run(t, c.name, c.deadline()) })
 		if !counts || len(c.consumers) == 0 {
 			continue
 		}
@@ -97,9 +105,9 @@ func runCases(t *testing.T, r caseRunner, environment string, cases []e2eCase) {
 // run diz se o caso prova algo. O filho só sai com 0 depois das limpezas, sem
 // falha nem pânico: o -test.paniconexit0 troca o os.Exit(0) no meio do caso por
 // pânico. O pulado também sai com 0, e aparece na saída, mesmo num subteste.
-func (r caseRunner) run(t *testing.T, name string) bool {
+func (r caseRunner) run(t *testing.T, name string, limit time.Duration) bool {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), caseLimit)
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.v", "-test.paniconexit0", "-test.run=^"+r.child+"$")
 	// O SIGQUIT faz o filho mostrar onde estava parado.
