@@ -10,13 +10,15 @@ PID="" ASSET=""
 
 # Troca o arquivo da origem por um FIFO, começa a baixar em segundo plano e
 # escreve um pedaço (maior que o buffer do curl, menor que o do FIFO): volta com o fetch.sh no meio do download, com o FIFO
-# aberto no descritor 9.
+# aberto no descritor 9. HUP, INT, QUIT e TERM voltam ao padrão: o & sem job
+# control ignora o INT e o QUIT, o nohup ignora o HUP, e o bash não põe trap em
+# sinal que já nasce ignorado.
 start_stuck() {
   ASSET="$ORIGIN/$VERSION/devstack-$PLATFORM"
   mv "$ASSET" "$WORK/inteiro"
   mkfifo "$ASSET"
-  env -i PATH="$BIN:$PATH" "${ENVS[@]}" "$FETCH" --project "$PROJECT" \
-    --base-url "file://$ORIGIN" > "$WORK/out" 2> "$WORK/err" &
+  env --default-signal=HUP,INT,QUIT,TERM -i PATH="$BIN:$PATH" "${ENVS[@]}" "$FETCH" \
+    --project "$PROJECT" --base-url "file://$ORIGIN" > "$WORK/out" 2> "$WORK/err" &
   PID=$!
   exec 9<> "$ASSET"
   printf '%020000d' 0 >&9
@@ -83,28 +85,39 @@ case_odd_leftovers() {
   served && [[ -e "$WORK/alvo" && "$(listing)" == "devstack .devstack.tmp.pasta" ]]
 }
 
+ended() {
+  ! kill -0 "$PID" 2> /dev/null
+}
+
 # Sinal no meio: sai na hora, com o código do sinal, sem temporário, sem o curl
-# e sem o cache adulterado que já estava lá.
+# e sem o cache adulterado que já estava lá. O próprio teste ignora HUP, INT e
+# QUIT, o pior que quem roda o gate pode entregar (nohup, &).
 case_signals() {
   local pair child
+  trap '' HUP INT QUIT
   for pair in TERM:143 INT:130 HUP:129 QUIT:131; do
     new_case
     publish v0.1.0 binario
     mkdir -p "$CACHE"
     printf 'adulterado\n' > "$CACHE/devstack"
-    # O interativo (set -m) deixa o SIGINT valer em segundo plano.
-    set -m
     start_stuck || return 1
-    set +m
     child="$(ps -o pid= --ppid "$PID")"
     child="${child//[[:space:]]/}"
     [[ -n "$child" ]] || return 1
     kill -"${pair%%:*}" "$PID"
+    if ! wait_for ended; then
+      echo "  o fetch.sh não saiu em 10 s depois do ${pair%%:*}"
+      kill -KILL "$PID"
+      collect
+      release_origin
+      return 1
+    fi
     collect
     [[ "$STATUS" -eq "${pair#*:}" && ! -s "$WORK/out" && -z "$(listing)" ]] || return 1
     ! kill -0 "$child" 2> /dev/null || return 1
     release_origin
   done
+  trap - HUP INT QUIT
 }
 
 # O órfão do SIGKILL não segura o stdout: quem lê "$(fetch.sh)" não trava.
