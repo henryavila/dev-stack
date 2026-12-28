@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/henryavila/dev-stack/internal/domain"
@@ -20,17 +22,18 @@ func ProjectAdd(ctx context.Context, d ReadDeps, dir string, emit func(domain.Ev
 		return
 	}
 	id := "project/" + p.ID
-	common, err := commonDir(ctx, d.Git, dir)
+	common, err := commonDir(ctx, d, dir)
 	if err != nil {
 		emitItem(emit, domain.Item{ID: id, State: domain.ItemUnverified, Detail: err.Error()})
 		return
 	}
 	entry := state.Project{ID: p.ID, Dir: dir, CommonDir: common}
-	if err := register(ctx, d.Store, entry); err != nil {
+	kept, err := register(ctx, d.Store, entry)
+	if err != nil {
 		emitItem(emit, registerFailure(id, err))
 		return
 	}
-	emitItem(emit, projectItem(entry))
+	emitItem(emit, projectItem(kept))
 }
 
 // ProjectList emite um item por projeto registrado. Não escreve nada.
@@ -58,13 +61,30 @@ func projectItem(p state.Project) domain.Item {
 	}
 }
 
-// register grava o projeto com a trava.
-func register(ctx context.Context, store *state.Store, p state.Project) error {
+// register grava o projeto com a trava e devolve o registro da pasta, que pode
+// não ser o pedido: repetir a pasta não muda o que havia.
+func register(ctx context.Context, store *state.Store, p state.Project) (state.Project, error) {
 	session, err := store.Lock(ctx, domain.CommandProjectAdd)
 	if err != nil {
-		return err
+		return state.Project{}, err
 	}
-	return errors.Join(session.AddProject(p), session.Close())
+	var kept state.Project
+	if err = session.AddProject(p); err == nil {
+		kept, err = registered(store, p.Dir)
+	}
+	return kept, errors.Join(err, session.Close())
+}
+
+func registered(store *state.Store, dir string) (state.Project, error) {
+	all, err := store.Projects()
+	if err != nil {
+		return state.Project{}, err
+	}
+	i := slices.IndexFunc(all, func(p state.Project) bool { return p.Dir == dir })
+	if i < 0 {
+		return state.Project{}, fmt.Errorf("o registro de %s não está no estado depois de gravado", dir)
+	}
+	return all[i], nil
 }
 
 // registerFailure separa a recusa, que foi verificada, da falha do estado.
@@ -82,9 +102,9 @@ func registerFailure(id string, err error) domain.Item {
 
 // commonDir devolve a pasta git comum; "" fora do git. Qualquer outra recusa do
 // git é erro: registrar "" sem saber recusaria depois uma worktree.
-func commonDir(ctx context.Context, git host.ReadExec, dir string) (string, error) {
+func commonDir(ctx context.Context, d ReadDeps, dir string) (string, error) {
 	argv := append([]string{"git"}, gitCommonDir()...)
-	res, err := git.Observe(ctx, host.Call{Argv: argv, Dir: dir, Limit: gitLimit})
+	res, err := d.Git.Observe(ctx, host.Call{Argv: argv, Dir: dir, Limit: gitLimit})
 	if err != nil {
 		return "", fmt.Errorf("git rev-parse: %w", err)
 	}
@@ -92,7 +112,7 @@ func commonDir(ctx context.Context, git host.ReadExec, dir string) (string, erro
 		message := strings.TrimSpace(string(res.Stderr))
 		// A mensagem é em inglês: o cmd põe LC_ALL=C.UTF-8 no ambiente.
 		if strings.Contains(message, "not a git repository (or any") {
-			return "", nil
+			return "", outsideGit(d.FS, dir, message)
 		}
 		return "", fmt.Errorf("git rev-parse saiu %d: %s", res.Code, message)
 	}
@@ -103,4 +123,21 @@ func commonDir(ctx context.Context, git host.ReadExec, dir string) (string, erro
 		return "", fmt.Errorf("git rev-parse respondeu %q; é preciso o git 2.31 ou mais novo", out)
 	}
 	return out, nil
+}
+
+// outsideGit confirma o "não é repositório": com um .git à vista, na pasta ou
+// acima, o repositório está ilegível ou quebrado.
+func outsideGit(fsys host.ReadFS, dir, message string) error {
+	for at := dir; ; at = filepath.Dir(at) {
+		_, err := fsys.Stat(filepath.Join(at, ".git"))
+		switch {
+		case err == nil:
+			return fmt.Errorf("há um .git em %s, mas o git diz: %s", at, message)
+		case !errors.Is(err, fs.ErrNotExist):
+			return fmt.Errorf("%w; o git diz: %s", err, message)
+		}
+		if at == filepath.Dir(at) {
+			return nil
+		}
+	}
 }

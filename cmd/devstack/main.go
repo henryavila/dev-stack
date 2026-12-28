@@ -48,11 +48,17 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) (c
 		_, _ = fmt.Fprintf(stderr, "devstack: %s\n", escape(err.Error()))
 		return domain.ExitIncomplete
 	}
-	return execute(c, inv, stdout, stderr)
+	// O git roda noutro grupo: o Ctrl-C do terminal não chega a ele. O primeiro
+	// sinal cancela o contexto, e o Exec o encerra; o AfterFunc devolve o
+	// comportamento padrão, e o segundo sinal encerra o devstack na hora.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	context.AfterFunc(ctx, stop)
+	return execute(ctx, c, inv, stdout, stderr)
 }
 
 // execute roda o comando e fecha a saída.
-func execute(c command, inv invocation, stdout, stderr io.Writer) domain.ExitCode {
+func execute(ctx context.Context, c command, inv invocation, stdout, stderr io.Writer) domain.ExitCode {
 	var out *cli.Output
 	var emit func(domain.Event)
 	if inv.asJSON {
@@ -62,7 +68,17 @@ func execute(c command, inv invocation, stdout, stderr io.Writer) domain.ExitCod
 		out = cli.NewText(stdout, c.name)
 		emit = visible(out.Emit)
 	}
-	c.run(context.Background(), inv, emit)
+	unverified := false
+	c.run(ctx, inv, func(e domain.Event) {
+		unverified = unverified || e.Item.State == domain.ItemUnverified
+		emit(e)
+	})
+	// Um comando interrompido nunca sai 0, mesmo que tenha chegado ao fim.
+	if ctx.Err() != nil && !unverified {
+		emit(domain.Event{Kind: domain.EventItem, Item: domain.Item{
+			ID: string(c.name), State: domain.ItemUnverified, Detail: "interrompido por um sinal",
+		}})
+	}
 	code, err := out.Close()
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "devstack: %v\n", err)

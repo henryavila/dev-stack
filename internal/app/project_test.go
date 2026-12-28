@@ -277,3 +277,86 @@ func TestProjectList(t *testing.T) {
 	}
 	check(t, list(w.deps()), wanted{"project list", domain.ItemUnverified, []string{"projects.json"}})
 }
+
+// O item diz o que ficou no registro: repetir a pasta não troca o CommonDir.
+func TestProjectAddRespondeComORegistro(t *testing.T) {
+	w := newWorld(t, map[string]string{mainFile: valid})
+	add(w.deps(noGit(dir)), dir)
+	got := add(w.deps(git(dir, 0, "/p/.git\n", "")), dir)
+	check(t, got, wanted{"project/fixture-a", domain.ItemOK, nil})
+	projects, err := w.store(w.disk).Projects()
+	if err != nil || len(projects) != 1 {
+		t.Fatal(projects, err)
+	}
+	if got[0].Data["common_dir"] != projects[0].CommonDir {
+		t.Errorf("common_dir do item = %q, o registro tem %q", got[0].Data["common_dir"], projects[0].CommonDir)
+	}
+}
+
+// gitDirFS falha ao olhar qualquer .git.
+type gitDirFS struct{ host.ReadFS }
+
+func (f gitDirFS) Stat(path string) (fs.FileInfo, error) {
+	if strings.HasSuffix(path, "/.git") {
+		return nil, fs.ErrPermission
+	}
+	return f.ReadFS.Stat(path)
+}
+
+// Com um .git à vista, "não é repositório" é repositório ilegível ou quebrado.
+func TestProjectAddGitQuebradoNaoRegistra(t *testing.T) {
+	const at = "/repo/p"
+	cases := []struct {
+		name, gitDir string
+		wrap         func(host.ReadFS) host.ReadFS
+		detail       string
+	}{
+		{"na_pasta", at + "/.git", nil, "not a git repository"},
+		{"acima", "/repo/.git", nil, "not a git repository"},
+		{"na_raiz", "/.git", nil, "not a git repository"},
+		{"ilegivel", "", func(f host.ReadFS) host.ReadFS { return gitDirFS{f} }, "permission denied"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			w := newWorld(t, nil)
+			w.put(at, map[string]string{mainFile: valid})
+			if c.gitDir != "" {
+				if err := w.disk.MkdirAll(c.gitDir, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			d := w.deps(noGit(at))
+			if c.wrap != nil {
+				d.FS = c.wrap(d.FS)
+			}
+			check(t, add(d, at), wanted{"project/fixture-a", domain.ItemUnverified, []string{c.detail}})
+			if _, err := w.disk.Stat(stateRoot); err == nil {
+				t.Error("registrou")
+			}
+		})
+	}
+}
+
+// stuckLock toma a trava e falha ao soltar.
+type stuckLock struct{}
+
+func (stuckLock) TryAcquire(context.Context, domain.Command) (host.Lease, error) {
+	return stuckLock{}, nil
+}
+
+func (stuckLock) Release() error { return errors.New("a trava não soltou") }
+
+func TestProjectAddErroAoSoltarATrava(t *testing.T) {
+	w := newWorld(t, map[string]string{mainFile: valid})
+	d := w.deps(noGit(dir))
+	d.Store = state.New(stateRoot, w.disk, stuckLock{}, testkit.NewClock(time.Unix(1, 0)))
+	check(t, add(d, dir), wanted{"project/fixture-a", domain.ItemUnverified, []string{"não soltou"}})
+}
+
+// Um caminho que não foi resolvido pelo cmd não serve: o Join o mudaria pelo texto.
+func TestValidateCaminhoNaoResolvido(t *testing.T) {
+	w := newWorld(t, map[string]string{mainFile: valid})
+	for _, at := range []string{dir + "/.devstack/..", "."} {
+		check(t, validate(w.deps(), at), wanted{itemFile, domain.ItemUnverified, []string{at}})
+	}
+}

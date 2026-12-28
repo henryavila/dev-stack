@@ -81,19 +81,21 @@ func prepare(c command, inv *invocation, env environment) error {
 }
 
 // resolveDir devolve o caminho físico e absoluto: a mesma pasta, por atalho ou
-// com barra no fim, é um registro só. Pasta que não existe volta absoluta, para
-// o caso de uso dizê-lo.
-func resolveDir(dir string) (string, error) {
+// com barra no fim, é um registro só. O que o sistema não resolve volta como foi
+// digitado, para o caso de uso recusar: limpo pelo texto, "atalho/.." viraria
+// outra pasta.
+func resolveDir(typed string) (string, error) {
+	dir := typed
 	if !filepath.IsAbs(dir) {
 		wd, err := os.Getwd()
 		if err != nil {
 			return "", err
 		}
-		// Sem Clean: um ".." depois de um atalho é do destino dele.
+		// Sem Join, que limpa: um ".." depois de um atalho é do destino dele.
 		dir = wd + string(filepath.Separator) + dir
 	}
 	if physical, err := filepath.EvalSymlinks(dir); err == nil {
 		return physical, nil
 	}
-	return filepath.Clean(dir), nil
+	return typed, nil
 }

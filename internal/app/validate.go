@@ -74,6 +74,9 @@ func checkDir(fsys host.ReadFS, dir string) error {
 		return err
 	case !info.IsDir():
 		return fmt.Errorf("%s não é uma pasta", dir)
+	case !filepath.IsAbs(dir) || dir != filepath.Clean(dir):
+		// Os arquivos são achados por Join, que mudaria o caminho pelo texto.
+		return fmt.Errorf("o caminho %s não pôde ser resolvido", dir)
 	}
 	return nil
 }
