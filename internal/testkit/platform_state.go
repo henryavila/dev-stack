@@ -16,7 +16,7 @@ type platformState struct {
 	packages map[string]string // nome -> versão
 	running  map[string]bool   // serviço habilitado e de pé
 	sites    map[string]host.SiteFiles
-	ca       []byte // nil: nenhuma
+	ca       []byte // o certificado, em DER; nil: nenhuma
 	hosts    map[string]bool
 	open     map[string]bool // pasta que o servidor web atravessa
 	stale    bool            // as listas de pacotes estão vazias

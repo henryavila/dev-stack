@@ -36,6 +36,7 @@ O uninstall do mesh não funciona e dá muito erro. A revisão do escopo achou q
 | `create` com "antes" e "depois" | criado |
 | `create` com "antes" e sem "depois" (interrompido) | criado |
 | ação que falhou com `host.ErrNoRoot`: o comando não rodou (M1-LIMPEZA-3) | a de antes do `Begin`; sem nenhuma, fica sem |
+| ação que falhou com `domain.ErrNeedsUser`: só anda com a pessoa, e parte dela pode já ter sido feita (M1-33). O item sai `action` (`TestInstallParaNoMeio`, `TestOrigemDoQueEsperou`) | a de qualquer falha: `create` é criado, e o resto mantém a que tinha |
 | `start` ou `rewrite` interrompido | mantém a origem que o recurso já tinha |
 | recurso já igual ao desejado, sem entrada no journal | adotado |
 

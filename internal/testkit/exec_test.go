@@ -77,6 +77,39 @@ func TestExecForaDoRoteiro(t *testing.T) {
 	}
 }
 
+// O que o real faz com o código do timeout, com Env em root e com "=" no nome
+// (ADR 0026, item 3).
+func TestExecComoOReal(t *testing.T) {
+	root := call("prog")
+	root.Root = true
+	withEnv := root
+	withEnv.Env = []string{"A=1"}
+	killed := host.Result{Code: 124, Stdout: []byte("parte")}
+	for name, c := range map[string]struct {
+		call host.Call
+		res  host.Result
+		want host.Result
+		err  error
+		rest int
+	}{
+		"root no limite":     {root, killed, host.Result{}, host.ErrLimit, 0},
+		"124 sem root":       {call("prog"), killed, killed, nil, 0},
+		"root com Env":       {withEnv, host.Result{}, host.Result{}, errAny, 1},
+		"nome com = comum":   {call("a=b"), killed, killed, nil, 0},
+		"nome com = em root": {host.Call{Argv: []string{"a=b"}, Limit: time.Second, Root: true}, host.Result{}, host.Result{}, errAny, 1},
+	} {
+		e := NewExec([]Step{{Call: c.call, Result: c.res}})
+		res, err := e.Run(context.Background(), c.call)
+		if (err == nil) != (c.err == nil) || (!errors.Is(c.err, errAny) && !errors.Is(err, c.err)) ||
+			!reflect.DeepEqual(res, c.want) || len(e.Rest()) != c.rest {
+			t.Errorf("%s: %+v, %v, sobram %d", name, res, err, len(e.Rest()))
+		}
+	}
+}
+
+// errAny é qualquer erro.
+var errAny = errors.New("qualquer")
+
 func TestExecRecusaAntesDoRoteiro(t *testing.T) {
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()

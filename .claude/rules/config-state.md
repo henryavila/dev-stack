@@ -27,6 +27,7 @@ Vale ao mexer na leitura do `devstack.toml`, do catálogo e dos packs, na resolu
 | Só `state` escreve em `~/.local/state/devstack`, com escrita atômica; os outros usam a API dele | [0008](../../docs/adr/0008-estado-do-host.md) |
 | Identidade do projeto = pasta registrada + `project.id`, nunca o remoto | [0008](../../docs/adr/0008-estado-do-host.md) |
 | Journal antes e depois de cada ação; só `create` sem "depois" vira "criado" | [0008](../../docs/adr/0008-estado-do-host.md) |
+| Ação que falhou com `host.ErrNoRoot` não rodou: a origem volta à de antes do `Begin` | [0008](../../docs/adr/0008-estado-do-host.md) |
 | Recurso igual ao desejado sem journal é "adotado" e não sai sem flag e confirmação | [0008](../../docs/adr/0008-estado-do-host.md) |
 | Serviço único: interseção das faixas, versão gravada no lock do host, sem migrar dados | [0008](../../docs/adr/0008-estado-do-host.md) |
 | Escreva no estado só pela `Session`, que existe com a trava; `config` recebe bytes e não lê arquivo | [0026](../../docs/adr/0026-nucleo-do-m1.md) |
