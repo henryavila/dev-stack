@@ -38,7 +38,8 @@ func Install(ctx context.Context, d Deps, emit func(domain.Event)) {
 		return
 	}
 	in := &installer{d: d, session: session, emit: emit}
-	if want, ok := in.desired(); ok && in.preview(ctx, want) && in.converge(ctx, want) && in.confirm(ctx, want) {
+	want, ok := in.desired()
+	if ok && in.refresh(ctx, want) && in.preview(ctx, want) && in.converge(ctx, want) && in.confirm(ctx, want) {
 		if err := session.Finish(); err != nil {
 			emitItem(emit, domain.Item{ID: id, State: domain.ItemUnverified,
 				Detail: fmt.Sprintf("tudo foi aplicado, mas o journal não foi encerrado: %v", err)})
@@ -135,6 +136,36 @@ func (in *installer) load(p state.Project) ([]domain.Requirement, bool) {
 	return got.Requirements, ok
 }
 
+// refresh atualiza o clone de cada cofre pedido, uma vez por repositório e antes
+// de observar. Falso: algum não tem clone nenhum, e nada é aplicado; qualquer
+// outra falha só avisa, porque vale o clone que há (ADR 0031, item 5).
+func (in *installer) refresh(ctx context.Context, want []domain.Resource) bool {
+	var repos []string
+	for _, r := range want {
+		if r.Kind == domain.KindVaultItem && !slices.Contains(repos, r.Spec["repo"]) {
+			repos = append(repos, r.Spec["repo"])
+		}
+	}
+	ok := true
+	for _, repo := range repos {
+		err := in.d.Vault.Refresh(ctx, repo)
+		if err == nil {
+			continue
+		}
+		it := domain.Item{ID: "vault/" + repo, State: domain.ItemWarn, Detail: err.Error()}
+		switch {
+		case ctx.Err() != nil:
+			it.State, ok = domain.ItemUnverified, false
+		case errors.Is(err, fs.ErrNotExist):
+			it.State, ok = domain.ItemFail, false
+		case errors.Is(err, domain.ErrNeedsUser):
+			it.State, it.Hint = domain.ItemAction, "faça o que falta e rode devstack install de novo"
+		}
+		emitItem(in.emit, it)
+	}
+	return ok
+}
+
 // preview observa tudo e mostra o plano antes de qualquer mudança (passo 3).
 // Falso: algum recurso não pôde ser observado, e nada é aplicado.
 func (in *installer) preview(ctx context.Context, want []domain.Resource) bool {
@@ -207,7 +238,7 @@ func (in *installer) converge(ctx context.Context, want []domain.Resource) bool 
 	for i, r := range want {
 		it := in.settle(ctx, r)
 		emitItem(in.emit, it)
-		if it.State == domain.ItemOK {
+		if it.State == domain.ItemOK || it.State == domain.ItemWarn {
 			continue
 		}
 		for _, left := range want[i+1:] {
@@ -227,7 +258,8 @@ func (in *installer) confirm(ctx context.Context, want []domain.Resource) bool {
 	ok := true
 	for _, r := range want {
 		it := checkResource(ctx, in.d.ReadDeps, r)
-		if it.State == domain.ItemOK {
+		// O aviso não reprova: ou já saiu no laço, ou não é falha.
+		if it.State == domain.ItemOK || it.State == domain.ItemWarn {
 			continue
 		}
 		ok, it.ID = false, "confere/"+it.ID
@@ -257,7 +289,7 @@ func (in *installer) settle(ctx context.Context, r domain.Resource) domain.Item 
 		return it
 	}
 	it.State, it.Data = domain.ItemOK, map[string]string{"changed": "false"}
-	return it
+	return noted(it, got)
 }
 
 // apply roda uma ação entre o Begin e o Done e só diz ok depois de observar de
@@ -296,7 +328,7 @@ func (in *installer) apply(ctx context.Context, a domain.Action) domain.Item {
 	}
 	it.State, it.Detail = domain.ItemOK, "aplicado: "+string(a.Effect)
 	it.Data = map[string]string{"changed": "true"}
-	return it
+	return noted(it, got)
 }
 
 // applyFailure completa o item da ação que falhou. Interrompida, não se sabe o
@@ -310,6 +342,10 @@ func applyFailure(it domain.Item, interrupted bool, a domain.Action, applyErr, d
 		it.State, it.Hint = domain.ItemAction, "rode sudo -v e repita"
 	case errors.Is(applyErr, domain.ErrNeedsUser):
 		it.State, it.Hint = domain.ItemAction, "faça o que falta e rode devstack install de novo"
+		// No cofre, o que só a pessoa dá é a identidade (ADR 0031, item 5).
+		if a.Resource.Kind == domain.KindVaultItem {
+			it.Hint = "rode devstack identity import <arquivo> e depois devstack install"
+		}
 	default:
 		it.State = domain.ItemFail
 	}

@@ -39,3 +39,15 @@ type Vault interface {
 	// e o remoto divergiram; com outro, vale o clone que já existe.
 	Refresh(ctx context.Context, repo string) error
 }
+
+// Identity é a identidade do cofre desta máquina (ADR 0031, item 4). Nenhum
+// método devolve a chave privada, só a pública.
+type Identity interface {
+	// New cria a identidade: grava em out a cópia cifrada e só depois a da
+	// máquina. As duas senhas têm de ser iguais.
+	New(ctx context.Context, out string, pass, again domain.Secret) (public string, err error)
+	// Import abre o arquivo do New e grava a identidade na máquina.
+	Import(ctx context.Context, file string, pass domain.Secret) (public string, err error)
+	// Show dá a chave pública; sem identidade, o erro é fs.ErrNotExist.
+	Show(ctx context.Context) (public string, err error)
+}
