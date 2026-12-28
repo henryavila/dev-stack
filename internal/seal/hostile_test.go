@@ -10,7 +10,7 @@ import (
 	"github.com/henryavila/dev-stack/internal/seal"
 )
 
-// O conteúdo aberto pode ter sido escrito por qualquer pessoa da lista:
+// O conteúdo aberto pode ter sido escrito por quem só tem a lista pública:
 // cada JSON ruim é recusado, e o erro não mostra o valor (dado em base64 e
 // em texto).
 func TestDecryptHostileJSON(t *testing.T) {

@@ -171,8 +171,8 @@ func badSchema(what string, newer bool) error {
 	return fmt.Errorf("%s: schema ausente ou desconhecido: esta versão do devstack lê o %d", what, schemaVersion)
 }
 
-// checkItems confere os itens, venham de quem captura ou de um arquivo que
-// outra pessoa da lista cifrou.
+// checkItems confere os itens, venham de quem captura ou de um arquivo aberto,
+// que o age não diz quem cifrou.
 func checkItems(items []Item) error {
 	ids, owner := map[string]bool{}, map[string]string{}
 	for i, it := range items {

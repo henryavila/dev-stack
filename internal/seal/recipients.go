@@ -187,10 +187,13 @@ func readTOML(file, table string, b []byte, limit int, doc any) error {
 
 // parseTables lê uma tabela da lista por vez: o go-toml leva tempo ao quadrado
 // do número de chaves do texto que recebe, e o rotation.toml inteiro deixaria
-// um arquivo hostil prendê-lo.
+// um arquivo hostil prendê-lo. O que ela aceita o go-toml aceita inteiro e lê
+// igual: a chave da lista escrita de outro jeito antes da primeira [[…]] é erro,
+// porque a tabela seguinte tomaria o lugar dela calada.
 func parseTables(file, table string, b []byte) (map[string]any, error) {
 	raw := map[string]any{}
 	var rows []any
+	listed := false // já passou a primeira [[table]]
 	start, end, first, n, used := 0, 0, 1, 0, 0
 	parse := func() error {
 		part := map[string]any{}
@@ -213,6 +216,10 @@ func parseTables(file, table string, b []byte) (map[string]any, error) {
 			if err := parse(); err != nil {
 				return nil, err
 			}
+			if _, ok := raw[table]; ok && !listed {
+				return nil, fmt.Errorf("%s: linha %d: %s já apareceu antes, fora de [[%s]]", file, n+1, table, table)
+			}
+			listed = true
 			start, first, used = end, n+1, 0
 		}
 		n++

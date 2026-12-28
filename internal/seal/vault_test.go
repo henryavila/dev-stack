@@ -78,6 +78,8 @@ func TestVaultScope(t *testing.T) {
 	if items != nil {
 		t.Fatal("devolveu itens junto do erro")
 	}
+	_, err = seal.Decrypt(b, "Fixture-A", p.id)
+	wantErr(t, err, `é do escopo "fixture-a", e foi aberto como "Fixture-A"`)
 }
 
 // O JSON é o do ADR 0031, item 2, com os itens em ordem de id qualquer que
