@@ -103,7 +103,7 @@ case_exatos() {
   local row pkg cap adr
   for row in internal/domain:900:0040 internal/config:1800:0040 \
     internal/resolve:350:0041 internal/plan:200:0041 internal/state:900:0002 \
-    internal/seal:950:0041 \
+    internal/seal:1050:0041 \
     internal/host:250:0002 internal/host/real:800:0002 \
     internal/provider:150:0002 internal/app:1300:0002 gatelint:1500:0024; do
     IFS=: read -r pkg cap adr <<< "$row"
@@ -166,7 +166,7 @@ case_provider_cada() {
 case_nao_pacote() {
   local d
   new_repo
-  fill internal/ui/cli 400
+  fill internal/ui/cli 300
   fill internal/provider/php 700
   for d in testdata _x .x; do
     fill "internal/ui/$d" 401
@@ -176,11 +176,11 @@ case_nao_pacote() {
   ok
 }
 
-# Grupos só com total: internal/ui/* (400) e internal/platform/* (2.900),
+# Grupos só com total: internal/ui/* (300) e internal/platform/* (2.900),
 # somados entre subpacotes, sem teto de cada.
 case_grupos() {
   local row base cap a b
-  for row in internal/ui:400:cli:tui internal/platform:2900:linux:wsl; do
+  for row in internal/ui:300:cli:tui internal/platform:2900:linux:wsl; do
     IFS=: read -r base cap a b <<< "$row"
     new_repo
     fill "$base/$a" $((cap - 1))

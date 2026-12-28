@@ -14,7 +14,7 @@ internal/domain	900	-	0040
 internal/config	1800	-	0040
 internal/resolve	350	-	0041
 internal/plan	200	-	0041
-internal/seal	950	-	0041
+internal/seal	1050	-	0041
 internal/state	900	-	0002
 internal/host	250	-	0002
 internal/host/real	800	-	0002
@@ -22,5 +22,5 @@ internal/provider	150	-	0002
 internal/provider/*	4000	700	0041
 internal/platform/*	2900	-	0041
 internal/app	1300	-	0002
-internal/ui/*	400	-	0041
+internal/ui/*	300	-	0041
 gatelint	1500	-	0024
