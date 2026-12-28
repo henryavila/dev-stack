@@ -225,6 +225,11 @@ func (c *checker) root(root string, key []string) {
 		c.add(key, "%s tem caractere de controle", shown(root))
 	case strings.ContainsAny(root, rootRefused):
 		c.add(key, "%s tem caractere que não vale aqui: nenhum de %s", shown(root), rootRefused)
+	case slices.ContainsFunc(strings.Split(root, "/"), func(part string) bool {
+		// escolha do executor: "." e ".." são caminho, não nome de pasta.
+		return strings.HasPrefix(part, ".") && part != "." && part != ".."
+	}):
+		c.add(key, "%s passa por uma pasta oculta: nenhuma parte pode começar por ponto", shown(root))
 	}
 }
 

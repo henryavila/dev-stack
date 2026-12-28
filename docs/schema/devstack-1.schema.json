@@ -109,8 +109,8 @@
                   "type": "string"
                 },
                 "root": {
-                  "description": "Pasta relativa ao projeto. O schema só recusa o .. no começo; um .. no meio que saia do projeto também é erro.",
-                  "pattern": "^(\\.|\\.?[^./;{}$\"'\\\\#`\\x00-\\x1f\\x7f-\\x9f][^/;{}$\"'\\\\#`\\x00-\\x1f\\x7f-\\x9f]*|\\.\\.[^/;{}$\"'\\\\#`\\x00-\\x1f\\x7f-\\x9f]+)(/[^;{}$\"'\\\\#`\\x00-\\x1f\\x7f-\\x9f]*)?$",
+                  "description": "Pasta relativa ao projeto. Nenhuma pasta do caminho começa por ponto. O schema só recusa o .. no começo; um .. no meio que saia do projeto também é erro.",
+                  "pattern": "^(\\.|[^./;{}$\"'\\\\#`\\x00-\\x1f\\x7f-\\x9f][^/;{}$\"'\\\\#`\\x00-\\x1f\\x7f-\\x9f]*)(/(\\.\\.?|[^./;{}$\"'\\\\#`\\x00-\\x1f\\x7f-\\x9f][^/;{}$\"'\\\\#`\\x00-\\x1f\\x7f-\\x9f]*)?)*$",
                   "type": "string"
                 },
                 "template": {
@@ -231,8 +231,8 @@
                     "type": "string"
                   },
                   "root": {
-                    "description": "Pasta relativa ao projeto. O schema só recusa o .. no começo; um .. no meio que saia do projeto também é erro.",
-                    "pattern": "^(\\.|\\.?[^./;{}$\"'\\\\#`\\x00-\\x1f\\x7f-\\x9f][^/;{}$\"'\\\\#`\\x00-\\x1f\\x7f-\\x9f]*|\\.\\.[^/;{}$\"'\\\\#`\\x00-\\x1f\\x7f-\\x9f]+)(/[^;{}$\"'\\\\#`\\x00-\\x1f\\x7f-\\x9f]*)?$",
+                    "description": "Pasta relativa ao projeto. Nenhuma pasta do caminho começa por ponto. O schema só recusa o .. no começo; um .. no meio que saia do projeto também é erro.",
+                    "pattern": "^(\\.|[^./;{}$\"'\\\\#`\\x00-\\x1f\\x7f-\\x9f][^/;{}$\"'\\\\#`\\x00-\\x1f\\x7f-\\x9f]*)(/(\\.\\.?|[^./;{}$\"'\\\\#`\\x00-\\x1f\\x7f-\\x9f][^/;{}$\"'\\\\#`\\x00-\\x1f\\x7f-\\x9f]*)?)*$",
                     "type": "string"
                   },
                   "template": {
@@ -350,8 +350,8 @@
             "type": "string"
           },
           "root": {
-            "description": "Pasta relativa ao projeto. O schema só recusa o .. no começo; um .. no meio que saia do projeto também é erro.",
-            "pattern": "^(\\.|\\.?[^./;{}$\"'\\\\#`\\x00-\\x1f\\x7f-\\x9f][^/;{}$\"'\\\\#`\\x00-\\x1f\\x7f-\\x9f]*|\\.\\.[^/;{}$\"'\\\\#`\\x00-\\x1f\\x7f-\\x9f]+)(/[^;{}$\"'\\\\#`\\x00-\\x1f\\x7f-\\x9f]*)?$",
+            "description": "Pasta relativa ao projeto. Nenhuma pasta do caminho começa por ponto. O schema só recusa o .. no começo; um .. no meio que saia do projeto também é erro.",
+            "pattern": "^(\\.|[^./;{}$\"'\\\\#`\\x00-\\x1f\\x7f-\\x9f][^/;{}$\"'\\\\#`\\x00-\\x1f\\x7f-\\x9f]*)(/(\\.\\.?|[^./;{}$\"'\\\\#`\\x00-\\x1f\\x7f-\\x9f][^/;{}$\"'\\\\#`\\x00-\\x1f\\x7f-\\x9f]*)?)*$",
             "type": "string"
           },
           "template": {
