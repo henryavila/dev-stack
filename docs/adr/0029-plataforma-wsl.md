@@ -1,0 +1,80 @@
+# 0029. Adaptador `wsl`: partes do Windows
+
+- **Status:** Proposto (2026-12-23)
+- **Substitui:** nenhum. Cumpre a parte `wsl` do [ADR 0009](0009-contrato-de-plataforma.md).
+- **Origem:** escopo v2, D14; ADRs 0009, 0025 e 0028. Decidido pelo orquestrador em 2026-12-23, por delegação do operador.
+
+## Contexto
+
+O cadeado no Chrome e no Edge depende do Windows: a CA no repositório de raízes e o nome no arquivo hosts, que só um administrador muda. O motor antigo já teve uma falha grave aqui: a tarefa SYSTEM rodava um script de uma pasta que o usuário comum gravava. Qualquer programa do usuário virava administrador.
+
+## Decisão
+
+1. **Construção:** `wsl.New(linux host.Platform, p host.Ports) host.Platform`, `wsl.NewRead(linux host.ReadPlatform, p host.ReadPorts) host.ReadPlatform`, `wsl.Observations()` e `wsl.Probe(ro host.ReadFS) bool`. O `depguard` não deixa um adaptador importar outro, então o `linux` chega pela interface, montado no `cmd`. O que não é Windows vai a ele. O `Probe` lê `/proc/sys/kernel/osrelease` e procura `microsoft`, sem depender do interop.
+2. **O que o `install` muda no Windows:**
+
+   | Parte | Lugar | Quem grava |
+   |---|---|---|
+   | CA | `Cert:\LocalMachine\Root` | só o script elevado |
+   | Script aprovado, impressão da CA e log do registro | `%ProgramFiles%\devstack\` (`sync.ps1`, `ca.txt`, `setup.log`) | só o script elevado |
+   | Tarefa `devstack-sync` | Agendador, conta SYSTEM | só o script elevado |
+   | `status.json` e `sync.log` | a mesma pasta | a tarefa |
+   | Bloco do hosts | `%SystemRoot%\System32\drivers\etc\hosts`, entre `# devstack:begin` e `# devstack:end` | a tarefa |
+
+   A pasta fica em `Program Files` porque o usuário comum não cria nada lá. Em `ProgramData` ele criaria a pasta antes e impediria a instalação para sempre. Pasta que já existe com outro dono, com gravação de outra conta ou que é link é recusada, com o texto do que o administrador apaga.
+3. **A tarefa fica rodando e lê o pedido a cada 5 s.** Um usuário sem elevação não inicia uma tarefa da conta SYSTEM, então o devstack só grava um arquivo. Gatilho na inicialização, `-AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable`, sem limite de tempo, reinício 3 vezes a cada 1 min, `IgnoreNew`. Registrar de novo para a tarefa, espera sair de `Running` (30 s), registra e inicia. A cada volta ela renova o `heartbeat` do `status.json`: com mais de 60 s, a tarefa conta como parada.
+4. **Um UAC, na primeira vez.** O `install` eleva quando a tarefa está ausente ou parada, o hash do script aprovado difere do embutido no binário, ou a CA não está confiada. O que falta vai junto, numa elevação. Mudar um domínio depois não pede UAC.
+   - **Nada que o usuário comum grava roda elevado.** O comando elevado vai inteiro na linha de comando (`-EncodedCommand`), curto, com o caminho absoluto da pasta de pedidos e o SHA-256 do `sync.ps1` e da CA, calculados pelo devstack. Ele copia cada arquivo da pasta do usuário para memória, confere o hash e só então grava o que conferiu. O teto da linha é 32.000 caracteres, conferido por teste.
+   - A pasta de pedidos é resolvida **antes** de elevar, na conta da pessoa: o UAC pode ser aceito com a senha de outro administrador, e aí `%LOCALAPPDATA%` seria o dele. O caminho vai como argumento da tarefa.
+   - `-ExecutionPolicy Bypass` no comando elevado e na ação da tarefa: o Windows de uso pessoal vem com `Restricted`. Vale só para aquele processo.
+   - O resultado vem do `setup.log`, cuja última linha é `EXIT=<código> <id do pedido>`, nunca do código de saída do `Start-Process`. Log de outro pedido não conta.
+   - **Sem terminal, nunca eleva.** O item sai `action`, com o comando a rodar. Com terminal, a espera pela pessoa é de até 5 min; estourou ou recusou, `action`.
+   - CA renovada: o script tira a anterior pela impressão guardada em `ca.txt`, e só ela. Tirar só a CA e desfazer tudo são modos do mesmo comando elevado.
+5. **O pedido não é confiável.** Fica em `%LOCALAPPDATA%\devstack\hosts.txt`, que o usuário comum grava. A primeira linha é `devstack-1 <id do pedido>`, com o id novo a cada gravação (`[a-z0-9-]{1,64}`); as outras são nomes. A tarefa roda como SYSTEM e por isso:
+   - aceita só linhas que casam `\A[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*\.test\z`, com `-cmatch`, no máximo 200 nomes e 64 KiB; qualquer outra linha recusa o pedido inteiro. Sem nome nenhum, o bloco sai;
+   - o endereço é sempre `127.0.0.1`, escrito pelo script; o pedido não traz endereço;
+   - lê uma vez para a memória e não segue link: pedido, ou pasta dele, que é reparse point é recusado;
+   - **não instala CA.** O pedido não tem campo para isso. Se tivesse, um programa do usuário instalaria uma raiz confiável na máquina;
+   - no arquivo hosts, os marcadores são pareados com rigor: dois blocos, começo sem fim ou fim sem começo recusam, sem escrever. O que está fora do bloco fica byte a byte, na mesma codificação. Mudou: `ipconfig /flushdns`.
+   - O `status.json` sai em UTF-8 sem BOM, por temporário e troca, com `heartbeat`, `id`, `code` e `error`. O mesmo conteúdo com id novo é aplicado de novo. O `sync.log` gira em 1 MiB.
+6. **Interop:** `powershell.exe` por caminho absoluto, `/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe`, com `-NoProfile -NonInteractive -EncodedCommand`. O disco do Windows vem da montagem `drvfs` em `/proc/mounts`; se não é `C:` em `/mnt/c`, usa a que houver. No WSL 2 a montagem é do tipo `9p` com `aname=drvfs` nas opções; no WSL 1, do tipo `drvfs`: as duas valem.
+   - A pasta atual de toda chamada é o disco do Windows, e nenhum arquivo é entregue por `\\wsl.localhost`: o PowerShell trava lendo de lá. A saída é forçada para UTF-8, com o progresso calado, e a resposta vem depois de um marcador próprio.
+   - Texto de `.ps1` é só ASCII: o PowerShell 5.1 lê arquivo sem BOM como ANSI.
+   - **Sem interop** (binfmt `WSLInterop` ausente ou `powershell.exe` não roda): no `check`, os itens do Windows saem `unverified`; o `install` para antes de aplicar qualquer parte do Windows, com o motivo.
+7. **Rede:** o modo NAT padrão do WSL 2 já entrega `127.0.0.1:443` do Windows à distro. **Firewall e `.wslconfig` não são tocados** até um caso do e2e falhar sem eles. Estão no escopo (D14); se o A1-M1 passar no runner, o condutor leva a pergunta ao operador em vez de escrever código sem consumidor.
+8. **`Hosts` e `CATrusted`** no `wsl` só respondem sim se o Linux **e** o Windows estão certos. O lado Windows é lido do arquivo hosts de verdade, não do `status.json`.
+   - O WSL recria o `/etc/hosts` da distro a cada início, e o bloco some. Por isso, no lado Linux, um nome está certo quando **qualquer** linha o aponta para `127.0.0.1`; o `install` recoloca o bloco se faltar algum.
+   - `EditHosts` parte da união do bloco do Linux com o do Windows, então nenhum lado atrasado apaga o nome de outro projeto. O devstack não mexe no `/etc/wsl.conf`.
+9. **CA no Windows é observada pela impressão digital** em `Cert:\LocalMachine\Root`. Nunca por `certutil -store`, que sai 0 sem o certificado.
+10. **`macos`:** `macos.New() host.Platform`, em que todo método devolve `domain.ErrUnsupportedPlatform`.
+
+O PowerShell mora em `internal/platform/wsl/scripts/*.ps1` e entra no binário como constante gerada (`scripts_gen.go`, por um teste com `-update`): `//go:embed` pede variável de pacote, que o L-AP2a recusa.
+
+## Como entra
+
+Primeiro commit da `m1/d14`: este ADR, que também autoriza o cabeçalho de código gerado (R3), a linha no índice e linhas nas regras `architecture` e `testing`. As fixtures de Windows só rodam no runner (ADR 0025, item 9).
+
+## Como é verificado
+
+No runner `windows-2025`: `a1_m1` (cadeado visto do Windows, com `curl.exe` sem `-k` usando o repositório de raízes), `a2_shutdown` (depois de `wsl --shutdown`, abrir a distro basta para o site responder em 60 s), `pedido_hostil` (linha com `exemplo.com`, com endereço e com link: o hosts não muda), `script_trocado` (usuário sem administrador, criado pelo caso, não grava em `%ProgramFiles%\devstack`; arquivo da pasta do usuário trocado entre o preparo e a elevação é recusado), `usuario_comum_pede` (esse mesmo usuário muda um nome só gravando o pedido), `pedido_repetido` (bloco apagado à mão volta com o mesmo pedido e id novo), `sem_interop`. A suíte põe a política de execução em `Restricted` antes de começar. O `a2_shutdown` também pede o site de dentro da distro e roda o `check`.
+
+## Consequências
+
+- O UAC aparece uma vez por máquina e a cada versão que muda o script.
+- Uma tarefa do PowerShell fica viva o tempo todo, lendo um arquivo a cada 5 s. É o preço de nunca pedir UAC para mudar um domínio.
+- Uma distro por conta do Windows: duas distros com devstack têm CAs diferentes e pedem UAC uma depois da outra. Os nomes não se perdem, pela união do item 8.
+- O runner não tem prompt de UAC; o caminho real fica com a A7.
+- Um programa do usuário ainda pode apontar qualquer nome `.test` para a própria máquina. É o alcance aceito.
+
+## Alternativas descartadas
+
+- **CA em `CurrentUser\Root`:** abre uma caixa de confirmação a cada mudança e não vale para serviços.
+- **Tarefa que instala a CA pedida:** é a falha do motor antigo com outro nome.
+- **Tarefa sob demanda:** sem permissão própria, só um administrador a inicia. No runner, que é administrador, o e2e passaria e a máquina de uma pessoa falharia.
+- **Hash do script guardado ao lado dele, conferido pela tarefa:** quem troca um troca o outro; a proteção é a permissão da pasta.
+- **`generateHosts=false` no `/etc/wsl.conf`:** muda como a distro inteira resolve nome, por causa de um bloco.
+- **UAC a cada mudança de domínio:** as pessoas passam a aceitar sem ler.
+
+## Em aberto
+
+Nenhum item.
