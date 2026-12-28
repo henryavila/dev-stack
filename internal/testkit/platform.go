@@ -29,7 +29,8 @@ type Platform struct {
 	mu         sync.Mutex
 	state      platformState
 	candidates map[string]string // id do serviço -> versão no repositório; "" é nenhuma
-	fail       map[string]error  // método -> erro do próximo uso
+	fail       map[string]failure
+	calls      []string // métodos chamados, para o harness
 }
 
 var _ host.Platform = (*Platform)(nil)
@@ -43,7 +44,13 @@ func NewPlatform(id domain.PlatformID) *Platform {
 	for service, known := range knownServices() {
 		candidates[service] = known.version
 	}
-	return &Platform{id: id, state: newPlatformState(), candidates: candidates, fail: map[string]error{}}
+	return &Platform{id: id, state: newPlatformState(), candidates: candidates, fail: map[string]failure{}}
+}
+
+// failure é o erro de um método, depois de skip usos bons.
+type failure struct {
+	err  error
+	skip int
 }
 
 type knownService struct{ pkg, version string }
@@ -70,7 +77,7 @@ func (p *Platform) Fail(method string, err error) {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.fail[method] = err
+	p.fail[method] = failure{err: err}
 }
 
 // begin abre toda chamada, já com a trava. A cancelada não gasta o Fail.
@@ -78,9 +85,15 @@ func (p *Platform) begin(ctx context.Context, method string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	err := p.fail[method]
+	p.calls = append(p.calls, method)
+	f := p.fail[method]
+	if f.skip > 0 {
+		f.skip--
+		p.fail[method] = f
+		return nil
+	}
 	delete(p.fail, method)
-	return err
+	return f.err
 }
 
 func (p *Platform) ID() domain.PlatformID { return p.id }

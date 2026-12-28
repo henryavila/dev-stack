@@ -218,29 +218,21 @@ func TestObserveFalhaAntesDoCreate(t *testing.T) {
 }
 
 func TestObserveAntesDoCreateMudaFake(t *testing.T) {
-	sample := FixtureCase().Sample
-	w, err := newWorld(sample.Kind)
-	must(t, err)
-	start := w.snapshot()
-	ro, _ := w.ports(nil)
-	c := Case{
-		Describe: FixtureCase().Describe,
-		NewObserver: func(host.ReadPorts) provider.Observer {
-			return writingObserver{f: w.fs}
-		},
-		NewApplier: FixtureCase().NewApplier,
-		Sample:     sample,
+	var files host.FS
+	c := FixtureCase()
+	c.Prepare = func(_ context.Context, rw host.Ports) error {
+		files = rw.FS
+		return nil
 	}
+	c.NewObserver = func(host.ReadPorts) provider.Observer { return writingObserver{f: files} }
 	rec := &recTB{TB: t}
-	if checkObserve(rec, c, ro, w, start) {
-		t.Error("checkObserve aceitou Observe que mudou o fake")
-	}
-	if !rec.failed("Observe mudou o fake") {
+	Contract(rec, []Case{c}, pendingExceptFile())
+	if !rec.failed("file: Observe mudou o fake") {
 		t.Errorf("falhas = %q, sem %q", rec.msgs, "Observe mudou o fake")
 	}
 }
 
-type writingObserver struct{ f *FS }
+type writingObserver struct{ f host.FS }
 
 func (o writingObserver) Observe(_ context.Context, r domain.Resource) (domain.State, error) {
 	if err := putFile(o.f, r.Spec["path"], []byte("x")); err != nil {
@@ -300,13 +292,9 @@ func TestEffectZero(t *testing.T) {
 	f := &fake{removal: domain.RemovalTested}
 	rw := host.Ports{FS: NewFS(), Exec: NewExec(nil)}
 	ap := f.cs().NewApplier(rw)
-	rec := &recTB{TB: t}
-	sample := FixtureCase().Sample
-	if applyChecked(rec, ap, domain.Action{Resource: sample}, sample.Kind) {
-		t.Error("applyChecked aceitou ação com efeito zero")
-	}
-	if !rec.failed("ação inválida") {
-		t.Errorf("falhas = %q, sem ação inválida", rec.msgs)
+	err := applyValid(context.Background(), ap, domain.Action{Resource: FixtureCase().Sample})
+	if !errors.Is(err, domain.ErrInvalidEffect) {
+		t.Errorf("erro = %v, quer ErrInvalidEffect", err)
 	}
 	if f.applyCalls != 0 {
 		t.Errorf("Apply chamado %d vezes, quer 0", f.applyCalls)

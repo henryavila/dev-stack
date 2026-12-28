@@ -3,13 +3,15 @@ package testkit
 import (
 	"bytes"
 	"context"
+	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/tls"
 	"crypto/x509"
-	"crypto/x509/pkix"
 	"encoding/pem"
 	"errors"
+	"maps"
 	"math/big"
 	"reflect"
 	"slices"
@@ -24,19 +26,34 @@ import (
 // testCert gera um certificado autoassinado novo e a chave dele, em PEM.
 func testCert(t *testing.T) (cert, key []byte) {
 	t.Helper()
+	cert, key, err := issue(&x509.Certificate{NotAfter: time.Now().Add(time.Hour)}, nil, nil)
+	must(t, err)
+	return cert, key
+}
+
+// issue emite o certificado do modelo, assinado pela CA dada ou, sem ela, por
+// ele mesmo.
+func issue(tpl *x509.Certificate, caPEM, caKeyPEM []byte) (cert, key []byte, err error) {
 	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	must(t, err)
-	tpl := &x509.Certificate{
-		SerialNumber: big.NewInt(1),
-		Subject:      pkix.Name{CommonName: "teste"},
-		NotAfter:     time.Now().Add(time.Hour),
+	if err != nil {
+		return nil, nil, err
 	}
-	der, err := x509.CreateCertificate(rand.Reader, tpl, tpl, &priv.PublicKey, priv)
-	must(t, err)
+	tpl.SerialNumber = big.NewInt(1)
+	parent, signer := tpl, crypto.PrivateKey(priv)
+	if caPEM != nil {
+		pair, err := tls.X509KeyPair(caPEM, caKeyPEM)
+		if err != nil {
+			return nil, nil, err
+		}
+		parent, signer = pair.Leaf, pair.PrivateKey
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tpl, parent, &priv.PublicKey, signer)
+	if err != nil {
+		return nil, nil, err
+	}
 	keyDER, err := x509.MarshalPKCS8PrivateKey(priv)
-	must(t, err)
 	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}),
-		pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER})
+		pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}), err
 }
 
 // op é uma chamada à porta completa.
@@ -108,9 +125,7 @@ func TestPlatformFail(t *testing.T) {
 func platformWith(p *Platform) *Platform {
 	out := NewPlatform(p.ID())
 	out.state = p.snapshot()
-	for name, err := range p.fail {
-		out.Fail(name, err)
-	}
+	out.fail = maps.Clone(p.fail)
 	return out
 }
 

@@ -23,6 +23,7 @@ type Step struct {
 type Exec struct {
 	mu    sync.Mutex
 	steps []Step
+	stray []string // chamadas recusadas por não estarem no roteiro ou na declaração
 }
 
 var _ host.Exec = (*Exec)(nil)
@@ -47,6 +48,7 @@ func (e *Exec) Run(ctx context.Context, c host.Call) (host.Result, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if len(e.steps) == 0 || !sameCall(e.steps[0].Call, c) {
+		e.stray = append(e.stray, strings.Join(c.Argv, " "))
 		return host.Result{}, fmt.Errorf("testkit: chamada fora do roteiro: %q (dir %q, root %v)",
 			strings.Join(c.Argv, " "), c.Dir, c.Root)
 	}
@@ -80,25 +82,35 @@ type readExec struct {
 	decl []domain.Observation
 }
 
-// Observe recusa antes de olhar o roteiro, na ordem: sem limite, root, não
+func (r readExec) Observe(ctx context.Context, c host.Call) (host.Result, error) {
+	if err := r.check(c); err != nil {
+		r.exec.mu.Lock()
+		defer r.exec.mu.Unlock()
+		r.exec.stray = append(r.exec.stray, strings.Join(c.Argv, " "))
+		return host.Result{}, err
+	}
+	return r.exec.Run(ctx, c)
+}
+
+// check recusa antes de olhar o roteiro, na ordem: sem limite, root, não
 // declarado e acima do declarado.
 // escolha do executor: os ADRs não dizem a ordem entre as recusas.
-func (r readExec) Observe(ctx context.Context, c host.Call) (host.Result, error) {
+func (r readExec) check(c host.Call) error {
 	if c.Limit <= 0 {
-		return host.Result{}, host.ErrNoLimit
+		return host.ErrNoLimit
 	}
 	if c.Root {
-		return host.Result{}, host.ErrRootDenied
+		return host.ErrRootDenied
 	}
 	limit, ok := domain.Match(r.decl, c.Argv)
 	if !ok {
-		return host.Result{}, host.ErrUndeclared
+		return host.ErrUndeclared
 	}
 	if c.Limit > limit {
-		return host.Result{}, host.ErrOverLimit
+		return host.ErrOverLimit
 	}
 	if slices.ContainsFunc(c.Env, func(kv string) bool { return strings.HasPrefix(kv, "PATH=") }) {
-		return host.Result{}, fmt.Errorf("%w: Env troca o PATH", host.ErrUndeclared)
+		return fmt.Errorf("%w: Env troca o PATH", host.ErrUndeclared)
 	}
-	return r.exec.Run(ctx, c)
+	return nil
 }
