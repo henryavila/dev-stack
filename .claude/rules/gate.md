@@ -19,7 +19,7 @@ Vale ao mexer no gate, num verificador `check-*`, num hook, na CI, na configura�
 | Saia 0 sem achado, 1 com achado e 2 quando não conseguiu verificar; nunca troque 2 por 0 | [0014](../../docs/adr/0014-gate-unico-e-ferramentas-fixadas.md) |
 | Fixe toda ferramenta em `scripts/tools.versions`, com SHA-256; nada do `PATH` do sistema | [0014](../../docs/adr/0014-gate-unico-e-ferramentas-fixadas.md) |
 | No `tools.sh`, valide a declaração inteira antes de criar pasta ou baixar: linha de atribuição simples antes do `source`, formato de cada chave depois | [0014](../../docs/adr/0014-gate-unico-e-ferramentas-fixadas.md) |
-| Fixe a mesma imagem do runner (`runs-on`) no `ci.yml` e no `governance.yml`, nunca `-latest`; troque as duas juntas | [0014](../../docs/adr/0014-gate-unico-e-ferramentas-fixadas.md) |
+| Fixe a mesma imagem Ubuntu do runner (`runs-on`) no `ci.yml`, `governance.yml`, `release.yml`, `e2e.yml` e `sinais.yml`, nunca `-latest`; troque nos cinco juntos. O `gate_test.sh` confere o `ci.yml` e o `governance.yml`; o `release-workflow_test.sh`, os jobs `publicar`, `release-prova` e `release-prova-arm64`; a do job `build` do release, nenhum teste confere | [0014](../../docs/adr/0014-gate-unico-e-ferramentas-fixadas.md) |
 | Mantenha `go vet` e `golangci-lint` nos três GOOS e o `nolintlint` exigindo linter e motivo | [0014](../../docs/adr/0014-gate-unico-e-ferramentas-fixadas.md) |
 | Pacote Go novo só entra com o ADR e a linha em `scripts/gate-packages.txt` no mesmo commit | [0014](../../docs/adr/0014-gate-unico-e-ferramentas-fixadas.md) |
 | Os passos estáticos ("arquivos Go fora do build", `go vet`, `golangci-lint`, `gatelint` e "pacotes permitidos") rodam com `-tags=e2e` fixado pelo gate, ignorando o `GOFLAGS` do chamador; o `go test` roda sem a tag | [0025](../../docs/adr/0025-harness-do-e2e.md) |
@@ -43,10 +43,11 @@ Vale ao mexer no gate, num verificador `check-*`, num hook, na CI, na configura�
 | Importe `golang.org/x/tools` só no `gatelint`, e o `gatelint` sem o módulo do produto; negue o IO do host a `domain`, `plan` e `resolve` e, com teste, a `provider/**` e `platform/**`, casando o caminho exato (`pkg$`) | [0024](../../docs/adr/0024-analisador-proprio-do-gate.md) |
 | Ponha lint de shell no `scripts/check-shell-lints.sh`, com o programa awk em `scripts/shell-lints/`, sobre os mesmos arquivos do shellcheck do gate: sem `eval`, sem `grep -q` em pipe, sem `\| tee` e sem `grep` em script num `*_test.sh` | [0024](../../docs/adr/0024-analisador-proprio-do-gate.md) |
 | Ponha hook e script de entrada em 100755 e `*_testlib.sh` em 100644 | [0021](../../docs/adr/0021-modos-de-script-e-auxiliares-do-gate.md) |
-| Nas subpastas de `scripts/`, só as entradas da lista do `modes_test.sh` ficam em 100755; entrada nova muda a lista no mesmo commit | [0021](../../docs/adr/0021-modos-de-script-e-auxiliares-do-gate.md) |
+| Nas subpastas de `scripts/`, e fora dele em `bootstrap.sh` e `preflight/fetch.sh`, só as entradas das listas do `modes_test.sh` ficam em 100755; entrada nova muda a lista no mesmo commit | [0021](../../docs/adr/0021-modos-de-script-e-auxiliares-do-gate.md) |
 | Ponha auxiliar de verificador na subpasta dele, como dado ou biblioteca, e teste na raiz de `scripts/`; `*_test.sh` em subpasta é achado do gate | [0021](../../docs/adr/0021-modos-de-script-e-auxiliares-do-gate.md) |
 | PR de provider, plataforma, `catalog/` ou `packs/` traz `Consumidor:` e `Prova:` no corpo; `scripts/check-consumer.sh` confere | [0027](../../docs/adr/0027-verificador-de-consumidor.md) |
 | Commit que não é merge traz o trailer `Entrega: <id>` ou `Entrega: avulso`; o hook `commit-msg` e a CI conferem | [0030](../../docs/adr/0030-release-bootstrap-e-preflight.md) |
+| `scripts/sinais.sh` e `sinais.yml` não são gate: calculam os sinais de alerta toda semana e abrem issue; o workflow só fica vermelho com o código 2: sinal não medido ou issue que não abriu | [0030](../../docs/adr/0030-release-bootstrap-e-preflight.md) |
 
 ## Antes de mudar
 
