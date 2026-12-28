@@ -10,8 +10,9 @@
 #
 # Códigos:
 #   0  o caminho impresso tem o SHA-256 do lock;
-#   1  não há binário conferido: download que falhou, SHA-256 diferente, link
-#      simbólico no cache ou cache que não dá para gravar;
+#   1  não há binário conferido: download que falhou, SHA-256 diferente ou que
+#      não deu para calcular, link simbólico no cache, cache que não dá para
+#      gravar ou stdout que não aceita o caminho;
 #   2  não dá para começar: argumento, lock, plataforma, HOME ou ferramenta.
 #   Sinal: 128 mais o número dele.
 #
@@ -19,7 +20,6 @@
 # O SHA-256 é conferido a cada uso. O download vai para .devstack.tmp.* na mesma
 # pasta, e só depois de conferido ganha o bit de execução e o nome final.
 set -euo pipefail
-unset CDPATH
 export LC_ALL=C
 umask 077
 
@@ -31,10 +31,11 @@ STALE_SECONDS=3600
 
 project="" base_url=""
 version="" platform="" expected=""
-bin="" tmp="" tampered=0
+bin="" tmp="" tampered=0 actual=""
 
 say() {
-  printf 'fetch: %s\n' "$1" >&2
+  # Stderr cheio ou sem leitor não muda o código de saída.
+  printf 'fetch: %s\n' "$1" >&2 2> /dev/null || true
 }
 
 fail() { # <código> <mensagem>
@@ -74,9 +75,13 @@ need() { # <programa...>
 }
 
 # Escreve "<versão> <hash amd64> <hash arm64>", ou o motivo da recusa e sai 2.
-# As linhas que não são vazias têm de ser as seis da forma do ADR, na ordem dele:
-# comentário, CR, espaço a mais, repetição e outra seção caem todos aqui. O hash
-# é medido com length(): awk antigo não tem {64}.
+# n conta as seis linhas da forma do ADR, na ordem dele: antes da primeira seção
+# e dentro das duas, comentário, CR, espaço a mais e repetição são recusados.
+# Outra seção, com cabeçalho de nomes simples, só cabe entre partes completas (n
+# em 1, 3 ou 6) e é pulada até o próximo cabeçalho. Toda linha que começa com
+# "[", mesmo recuada, é tratada como cabeçalho, e o texto em várias linhas é
+# recusado: nada pulado esconde nem abre uma das duas. O hash é medido com
+# length(): awk antigo não tem {64}.
 parse_lock() {
   awk '
     function refuse(message) { print message; refused = 1; exit 2 }
@@ -84,8 +89,21 @@ parse_lock() {
     BEGIN {
       fixed[1] = "schema = 1"; fixed[2] = "[devstack]"; fixed[4] = "[devstack.sha256]"
       key[3] = "version"; key[5] = "linux-amd64"; key[6] = "linux-arm64"
+      name = "[A-Za-z0-9_-]+([.][A-Za-z0-9_-]+)*"
+      header = "^(\\[" name "\\]|\\[\\[" name "\\]\\])$"
     }
+    index($0, "\"\"\"") || index($0, "\047\047\047") { refuse_line("texto numa linha só") }
     $0 == "" { next }
+    n == 1 || n == 3 || n == 6 {
+      wanted = (n == 6) ? "" : fixed[n + 1]
+      if ($0 ~ /^[ \t\r\f\v]*\[/ && $0 != wanted) {
+        bare = $0; gsub(/[][]/, "", bare)
+        if ($0 !~ header || bare == "devstack" || bare == "devstack.sha256") refuse_line((n == 6 ? "o fim do arquivo" : wanted) " ou outra seção")
+        skipping = 1
+      }
+      if (skipping && $0 != wanted) next
+      skipping = 0
+    }
     { n++ }
     n > 6 { refuse_line("o fim do arquivo") }
     n in fixed {
@@ -161,15 +179,16 @@ sweep_stale() {
   done
 }
 
-file_hash() { # <arquivo>
-  local line
-  line="$(sha256sum 2> /dev/null < "$1")" || return 1
-  printf '%s' "${line%% *}"
-}
-
-matches() { # <arquivo>
-  local actual
-  actual="$(file_hash "$1" 2> /dev/null)" && [[ "$actual" == "$expected" ]]
+# Compara o arquivo com o hash do lock e deixa em $actual o que leu:
+#   0 igual, 1 diferente, 2 não deu para conferir. Diferente nunca é o palpite
+#   de quem não conseguiu ler.
+compare() { # <arquivo>
+  actual=""
+  [[ ! -L "$1" ]] || return 2
+  actual="$({ sha256sum < "$1"; } 2> /dev/null)" || return 2
+  actual="${actual%% *}"
+  [[ ${#actual} -eq 64 && ! "$actual" =~ [^0-9a-f] ]] || return 2
+  [[ "$actual" == "$expected" ]]
 }
 
 # Baixa para $tmp. O curl roda em segundo plano porque o bash só atende o sinal
@@ -189,38 +208,85 @@ download() {
 }
 
 fetch_binary() {
-  local dir="${bin%/*}" actual
+  local dir="${bin%/*}" status=0
   need curl
   tmp="$(mktemp "$dir/${TMP_PREFIX}XXXXXXXXXX")" || fail 1 "não deu para gravar em $dir"
   download || fail 1 "o download de $version para $platform falhou"
-  actual="$(file_hash "$tmp")" || fail 1 "não deu para ler o arquivo baixado"
-  [[ "$actual" == "$expected" ]] ||
-    fail 1 "SHA-256 do binário baixado é $actual, e o lock pede $expected"
-  chmod 700 -- "$tmp" || fail 1 "não deu para tornar executável o arquivo baixado"
+  compare "$tmp" || status=$?
+  case "$status" in
+    0) ;;
+    1) fail 1 "SHA-256 do binário baixado é $actual, e o lock pede $expected" ;;
+    *) fail 1 "não deu para conferir o SHA-256 do arquivo baixado" ;;
+  esac
+  # O caminho é absoluto: sem "--", que com POSIXLY_CORRECT viraria um arquivo.
+  chmod 700 "$tmp" || fail 1 "não deu para tornar executável o arquivo baixado"
   # -T: se virou pasta no meio, falha em vez de mover para dentro dela.
   mv -fT -- "$tmp" "$bin" || fail 1 "não deu para gravar $bin"
   tmp="" tampered=0
 }
 
-# Em toda saída, também por sinal: para o curl, apaga o temporário e o cache
-# adulterado. O adulterado só sai aqui, e conferido de novo, porque outra
-# execução pode já ter posto o binário certo no lugar.
+# Tira o adulterado do cache sem apagar pelo nome: outra execução pode já ter
+# posto o binário certo ali. Move para um temporário, confere o que de fato foi
+# movido e só apaga o que não bate; o certo, ou o que não deu para conferir,
+# volta. Resta uma janela: se o movido era o certo, o nome some entre o mv de ida
+# e o de volta, e quem já recebeu o caminho pode não achar o binário nesse
+# instante. Um SIGKILL nela deixa o arquivo como sobra, e a próxima execução
+# baixa de novo.
+discard_tampered() {
+  local aside status=0
+  [[ -f "$bin" && ! -L "$bin" ]] || return 0
+  aside="$(mktemp "${bin%/*}/${TMP_PREFIX}XXXXXXXXXX")" || return 0
+  if ! mv -fT -- "$bin" "$aside"; then
+    rm -f -- "$aside"
+    return 0
+  fi
+  compare "$aside" || status=$?
+  case "$status" in
+    0) mv -fT -- "$aside" "$bin" ;;
+    1) rm -f -- "$aside" ;;
+    # -n: não passa por cima do que outra execução tenha posto no meio.
+    *) mv -nT -- "$aside" "$bin" ;;
+  esac
+}
+
+# Em toda saída, também por sinal: para o curl, apaga o temporário e tira o
+# cache adulterado que não foi trocado.
 cleanup() {
   local status=$? job
-  trap '' HUP INT QUIT PIPE TERM
+  trap '' HUP INT QUIT TERM
   set +e
   for job in $(jobs -p); do
     kill -KILL "$job" 2> /dev/null
     wait "$job" 2> /dev/null
   done
   [[ -z "$tmp" ]] || rm -f -- "$tmp"
-  if [[ "$tampered" -eq 1 && ! -L "$bin" ]] && ! matches "$bin"; then
-    rm -f -- "$bin"
-  fi
+  [[ "$tampered" -eq 0 ]] || discard_tampered
   exit "$status"
 }
 
+# Entrega o cache válido (0) ou diz que é preciso baixar (1).
+use_cache() {
+  local status=0
+  [[ -e "$bin" ]] || return 1
+  compare "$bin" || status=$?
+  case "$status" in
+    0) [[ -x "$bin" ]] || chmod 700 "$bin" || fail 1 "não deu para tornar executável $bin" ;;
+    1)
+      tampered=1
+      say "cache adulterado, baixando de novo: $bin"
+      return 1
+      ;;
+    *)
+      # Sumiu no meio: outra execução o tirou para conferir.
+      [[ -e "$bin" ]] || return 1
+      fail 1 "não deu para conferir o SHA-256 de $bin; nada foi apagado"
+      ;;
+  esac
+}
+
 main() {
+  # Pipe sem leitor vira erro de escrita, que cada um trata.
+  trap '' PIPE
   # O stdout de verdade fica no 3; o que qualquer comando escrever vai ao stderr.
   exec 3>&1 1>&2
   parse_args "$@"
@@ -230,20 +296,11 @@ main() {
   trap 'exit 129' HUP
   trap 'exit 130' INT
   trap 'exit 131' QUIT
-  trap 'exit 141' PIPE
   trap 'exit 143' TERM
   prepare_cache
   sweep_stale
-  if [[ -e "$bin" ]] && matches "$bin"; then
-    [[ -x "$bin" ]] || chmod 700 -- "$bin" || fail 1 "não deu para tornar executável $bin"
-  else
-    if [[ -e "$bin" ]]; then
-      tampered=1
-      say "cache adulterado, baixando de novo: $bin"
-    fi
-    fetch_binary
-  fi
-  printf '%s\n' "$bin" >&3
+  use_cache || fetch_binary
+  printf '%s\n' "$bin" >&3 || fail 1 "não deu para escrever o caminho no stdout"
 }
 
 main "$@"

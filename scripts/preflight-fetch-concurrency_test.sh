@@ -87,7 +87,7 @@ case_odd_leftovers() {
 # e sem o cache adulterado que já estava lá.
 case_signals() {
   local pair child
-  for pair in TERM:143 INT:130 HUP:129 QUIT:131 PIPE:141; do
+  for pair in TERM:143 INT:130 HUP:129 QUIT:131; do
     new_case
     publish v0.1.0 binario
     mkdir -p "$CACHE"
@@ -173,10 +173,37 @@ case_keeps_repaired() {
   refused 1 download && [[ "$(listing)" == devstack && "$(<"$CACHE/devstack")" == binario ]]
 }
 
+# Outra execução põe o binário certo logo depois de esta conferir o adulterado,
+# na limpeza: o que se apaga é o que foi conferido, não o que está no nome.
+case_repaired_after_check() {
+  new_case
+  publish v0.1.0 binario
+  mkdir -p "$CACHE"
+  printf 'adulterado\n' > "$CACHE/devstack"
+  fake_sha256sum "[ \"\$n\" -ne 2 ] || cp '$ORIGIN/v0.1.0/devstack-$PLATFORM' '$CACHE/devstack'"
+  printf '#!/bin/sh\nexit 7\n' > "$BIN/curl"
+  chmod 755 "$BIN/curl"
+  run_fetch
+  refused 1 download && [[ "$(listing)" == devstack && "$(<"$CACHE/devstack")" == binario ]]
+}
+
+# Outra execução tira o binário do lugar enquanto esta o confere: vale como
+# cache vazio.
+case_vanished() {
+  new_case
+  publish v0.1.0 binario
+  run_fetch
+  fake_sha256sum "[ \"\$n\" -ne 1 ] || { rm '$CACHE/devstack'; exit 1; }"
+  run_fetch
+  served
+}
+
 case_sigkill; report "SIGKILL no meio: a próxima baixa, e a sobra velha some" $?
 case_odd_leftovers; report "sobra com data no futuro, link e pasta" $?
-case_signals; report "TERM, INT, HUP, QUIT e PIPE limpam tudo e param o curl" $?
+case_signals; report "TERM, INT, HUP e QUIT limpam tudo e param o curl" $?
 case_stdout_released; report "o curl órfão não segura o stdout" $?
 case_parallel; report "seis ao mesmo tempo, com cache vazio e adulterado" $?
 case_keeps_repaired; report "não apaga o binário que outra execução consertou" $?
+case_repaired_after_check; report "nem o que ela consertou depois da conferência" $?
+case_vanished; report "binário que some na conferência vale como cache vazio" $?
 finish

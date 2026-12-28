@@ -89,6 +89,20 @@ run_fetch() {
   run_args --project "$PROJECT" --base-url "file://$ORIGIN"
 }
 
+# sha256sum que faz a conta certa e depois roda <código sh>, com o número da
+# chamada em $n.
+fake_sha256sum() { # <código sh>
+  rm -f "$WORK/chamadas"
+  cat > "$BIN/sha256sum" << EOF
+#!/bin/sh
+echo >> '$WORK/chamadas'
+n=\$(wc -l < '$WORK/chamadas')
+$(type -P sha256sum)
+$1
+EOF
+  chmod 755 "$BIN/sha256sum"
+}
+
 # Os nomes na pasta do cache, com os ocultos, separados por espaço.
 listing() {
   local f names=()
