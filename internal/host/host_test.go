@@ -36,7 +36,7 @@ func fields(t reflect.Type) map[string]reflect.Type {
 // TestReadFSSemEscrita prova que ReadFS lê e não escreve (ADR 0003, item 6).
 func TestReadFSSemEscrita(t *testing.T) {
 	got := methods(reflect.TypeFor[host.ReadFS]())
-	want := []string{"ReadDir", "ReadFile", "Stat"}
+	want := []string{"Lstat", "ReadDir", "ReadFile", "Stat"}
 	if !slices.Equal(got, want) {
 		t.Errorf("ReadFS tem %q, quer %q", got, want)
 	}
@@ -45,7 +45,7 @@ func TestReadFSSemEscrita(t *testing.T) {
 // TestFSEstendeReadFS prova que FS é o ReadFS mais a escrita.
 func TestFSEstendeReadFS(t *testing.T) {
 	got := methods(reflect.TypeFor[host.FS]())
-	want := []string{"MkdirAll", "ReadDir", "ReadFile", "Remove", "Stat", "WriteFile"}
+	want := []string{"Lstat", "MkdirAll", "ReadDir", "ReadFile", "Remove", "Stat", "WriteFile"}
 	if !slices.Equal(got, want) {
 		t.Errorf("FS tem %q, quer %q", got, want)
 	}

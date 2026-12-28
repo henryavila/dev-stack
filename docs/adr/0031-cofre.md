@@ -171,6 +171,8 @@ type Draft interface{ Edit(ctx context.Context) error; Seal(ctx context.Context)
 
 `host` ganha `Prompt interface{ Secret(ctx, label) (domain.Secret, error); Confirm(ctx, text) (bool, error); Interactive() bool }` e `Call.TTY bool` (o processo herda o terminal; só o editor usa, com limite de 4 h). `host/real` lê de `/dev/tty`. `Ports` ganha `Prompt`; `ReadPorts`, não. `ReadFS` ganha `Lstat(path string) (fs.FileInfo, error)`: sem ela não há como recusar link no caminho. O `FS.WriteFile` real já grava em temporário na mesma pasta e renomeia; não escreva outro. O editor é o `$EDITOR` lido pelo `cmd`, com `nano` como padrão.
 
+**Leitura do terminal** (decidido pelo orquestrador no M2-03, a confirmar no aceite deste ADR). O `host/real` põe o terminal em modo cru (`golang.org/x/term`) e só lê quando o `select` diz que há o que ler, sem `term.ReadPassword` numa goroutine: depois de um cancelamento, nada fica lendo, e o que a pessoa digita em seguida não é consumido (`TestPromptCanceladoNaoComeOSeguinte`). O Ctrl-C e o Ctrl-D chegam como teclas e voltam como erro com `context.Canceled`, e o estado do terminal é devolvido em todo caminho (`TestPromptSemResposta`). Sinal que mate o processo no meio da pergunta deixa o terminal sem eco.
+
 ## Nomes exportados
 
 Além dos do item 7:
@@ -211,6 +213,9 @@ type Identity interface {
 	Import(ctx context.Context, file string, pass domain.Secret) (public string, err error)
 	Show(ctx context.Context) (public string, err error)
 }
+
+package real // internal/host/real
+func NewPrompt() host.Prompt
 
 package vault // internal/provider/vault
 func Describe() provider.Descriptor
