@@ -8,6 +8,10 @@
 # ficam em 100755; todo o resto (bibliotecas, programas awk, dados, inclusive
 # o que estiver dentro de scripts/hooks/<pasta>/) fica em 100644. Uma entrada
 # nova numa subpasta muda a lista no mesmo commit.
+# Fora de scripts/, só os scripts que a pessoa ou a CI baixa e roda
+# (ROOT_ENTRIES: bootstrap.sh e preflight/fetch.sh, ADR 0030) são conferidos:
+# 100755; o resto de preflight/ fica em 100644. Caminho que não existe no
+# índice não é achado.
 # Confere o repositório real e, para provar que a conferência acusa, um
 # repositório temporário com modos errados.
 # Uso: modes_test.sh [repositório]. Com o argumento, só confere esse
@@ -24,6 +28,7 @@ OUT=""
 STATUS=0
 FAILED=0
 AGENT_DISTRO_ENTRIES=(create.sh setup.sh verify.sh vsock-probe.sh)
+ROOT_ENTRIES=(bootstrap.sh preflight/fetch.sh)
 
 # shellcheck disable=SC2329 # chamada pelo trap
 cleanup() {
@@ -38,6 +43,9 @@ trap cleanup EXIT
 # quando ele está fora da regra.
 want_mode() { # <repositório> <caminho>
   local first="" entry
+  for entry in "${ROOT_ENTRIES[@]}"; do
+    [[ "$2" != "$entry" ]] || { echo 100755; return 0; }
+  done
   case "$2" in
     scripts/hooks/*/*) echo 100644; return 0 ;;
     scripts/hooks/*) echo 100755; return 0 ;;
@@ -51,7 +59,7 @@ want_mode() { # <repositório> <caminho>
       echo 100644
       return 0
       ;;
-    scripts/*/*) echo 100644; return 0 ;;
+    scripts/*/* | preflight/*) echo 100644; return 0 ;;
     scripts/*_testlib.sh) echo 100644; return 0 ;;
     scripts/*.sh) ;;
     *) return 0 ;;
@@ -73,7 +81,7 @@ check_modes() { # <repositório>
   local -a records=()
   # Roda dentro de $(...): o temporário é apagado aqui, não pelo trap.
   list="$(mktemp)" || return 2
-  if ! git -C "$1" ls-files -s -z -- scripts > "$list"; then
+  if ! git -C "$1" ls-files -s -z -- scripts bootstrap.sh preflight > "$list"; then
     rm -f -- "$list"
     return 2
   fi
@@ -158,6 +166,32 @@ case_subpastas() {
     { printf '  obtido: %q\n' "$OUT"; return 1; }
 }
 
+# Os scripts da instalação, fora de scripts/: sem o bit são achados, e o
+# auxiliar de preflight/ com o bit também. Sem os caminhos, nada a acusar.
+case_instalacao() {
+  local r f
+  r="$(mktemp -d)"
+  TMPDIRS+=("$r")
+  git -C "$r" init -q
+  mkdir -p "$r/preflight/sub"
+  for f in bootstrap.sh preflight/fetch.sh preflight/lib.sh preflight/sub/fetch.sh; do
+    printf '#!/usr/bin/env bash\nexit 0\n' > "$r/$f"
+  done
+  run_modes "$r"
+  [[ "$STATUS" -eq 0 && -z "$OUT" ]] || return 1
+  git -C "$r" add -A
+  git -C "$r" update-index --chmod=-x bootstrap.sh preflight/fetch.sh
+  git -C "$r" update-index --chmod=+x preflight/lib.sh preflight/sub/fetch.sh
+  run_modes "$r"
+  [[ "$STATUS" -eq 1 ]] || return 1
+  [[ "$OUT" == "bootstrap.sh: modo 100644, esperado 100755"$'\n'"preflight/fetch.sh: modo 100644, esperado 100755"$'\n'"preflight/lib.sh: modo 100755, esperado 100644"$'\n'"preflight/sub/fetch.sh: modo 100755, esperado 100644" ]] ||
+    { printf '  obtido: %q\n' "$OUT"; return 1; }
+  git -C "$r" update-index --chmod=+x bootstrap.sh preflight/fetch.sh
+  git -C "$r" update-index --chmod=-x preflight/lib.sh preflight/sub/fetch.sh
+  run_modes "$r"
+  [[ "$STATUS" -eq 0 ]]
+}
+
 # F03: script apagado com rm e ainda no índice. O pre-commit do repositório
 # temporário roda esta conferência nele, como o gate faz (sem o índice do
 # hook); o commit -a que apaga o script não pode travar.
@@ -189,6 +223,7 @@ fi
 case_repositorio; report "modos dos scripts do repositório" $?
 case_modos_errados; report "modo errado de script, biblioteca e hook é achado" $?
 case_subpastas; report "D05-23 lista de entradas nas subpastas" $?
+case_instalacao; report "modos do bootstrap.sh e do preflight/" $?
 case_rm_commit_a; report "F03 script apagado com rm não trava o commit -a" $?
 
 if [[ "$FAILED" -ne 0 ]]; then

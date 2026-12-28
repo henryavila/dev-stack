@@ -12,7 +12,7 @@ Este ADR registra, depois do fato, a convenção que `scripts/modes_test.sh` con
 
 ## Decisão
 
-**Modos no índice** (em `scripts/` e em `scripts/hooks/`; as outras subpastas seguem a lista de entradas do D05-23, abaixo):
+**Modos no índice** (em `scripts/`, em `scripts/hooks/` e nos scripts da instalação; as outras subpastas seguem a lista de entradas do D05-23, abaixo):
 
 | Arquivo | Modo | Por quê |
 |---|---|---|
@@ -20,6 +20,10 @@ Este ADR registra, depois do fato, a convenção que `scripts/modes_test.sh` con
 | `scripts/*.sh` com shebang (`#!` na primeira linha do blob do índice) | 100755 | roda direto: `bash scripts/x.sh` ou `./scripts/x.sh` |
 | `scripts/*_testlib.sh` | 100644 | biblioteca dos testes, carregada por `source` |
 | `scripts/*.sh` sem shebang | 100644 | não roda sozinho |
+| `bootstrap.sh` e `preflight/fetch.sh` | 100755 | a pessoa ou a CI os roda direto ([ADR 0030](0030-release-bootstrap-e-preflight.md)) |
+| o resto de `preflight/` | 100644 | dado ou biblioteca |
+
+As duas últimas linhas são a lista fechada `ROOT_ENTRIES` do `modes_test.sh` (M1-40), a única parte fora de `scripts/`. Caminho que não está no índice não é achado. Entrada nova fora de `scripts/` muda a lista e esta tabela no mesmo commit.
 
 O shebang é lido do blob do índice, como o modo: um script apagado da árvore e ainda no índice não trava o `commit -a`.
 
@@ -57,7 +61,7 @@ Nessas pastas, os `.sh`, `.awk`, `.txt` e `.tsv` estão em 100644. Os arquivos d
 
 ## Como é verificado
 
-`scripts/modes_test.sh`, rodado pelo gate como teste de scripts. Ele confere o repositório real e, para provar que acusa, um repositório temporário com script em 100644, biblioteca em 100755 e hook em 100644 (achados) e script certo, `.sh` sem shebang em 100644 e auxiliar de subpasta em 100644 (sem achado), e outro com a lista de entradas das subpastas (D05-23). Também prova que um script apagado com `rm` não trava o `commit -a`. O verificador de governança recusa hook que perde o bit de execução sem ADR (ADR 0017).
+`scripts/modes_test.sh`, rodado pelo gate como teste de scripts. Ele confere o repositório real e, para provar que acusa, um repositório temporário com script em 100644, biblioteca em 100755 e hook em 100644 (achados) e script certo, `.sh` sem shebang em 100644 e auxiliar de subpasta em 100644 (sem achado), outro com a lista de entradas das subpastas (D05-23) e outro com os scripts da instalação (sem o bit, e auxiliar de `preflight/` com o bit, são achados). Também prova que um script apagado com `rm` não trava o `commit -a`. O verificador de governança recusa hook que perde o bit de execução sem ADR (ADR 0017).
 
 ## Consequências
 
