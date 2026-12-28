@@ -97,6 +97,42 @@ jobs:
           if-no-files-found: error
           overwrite: true
 
+  # O windows/install-wsl.ps1 (ADR 0030, item 6), no Windows PowerShell 5.1, o
+  # da máquina zerada. A segunda execução sai 0 e não muda nada.
+  # escolha do executor: job próprio, porque no e2e-wsl o comando do run.sh é o
+  # último (ADR 0025, item 9; scripts/e2e-wsl-job_test.sh).
+  instalador-wsl:
+    name: instalador-wsl
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # O que o script vai ler, para o erro ser entendido sem repetir o job.
+      - name: mostrar conta, build e componentes
+        run: |
+          powershell.exe -NoProfile -Command {
+            Write-Host "conta: $([Security.Principal.WindowsIdentity]::GetCurrent().Name)"
+            Write-Host "console: $((Get-CimInstance Win32_ComputerSystem).UserName)"
+            Write-Host "build: $((Get-CimInstance Win32_OperatingSystem).BuildNumber)"
+            foreach ($name in 'VirtualMachinePlatform', 'Microsoft-Windows-Subsystem-Linux') {
+              Write-Host "$name = $((Get-WindowsOptionalFeature -Online -FeatureName $name).State)"
+            }
+            $msi = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Lxss\MSI' -ErrorAction SilentlyContinue
+            Write-Host "WSL MSI: $($msi.InstallLocation) $($msi.Version)"
+          }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: instalar e repetir sem mudança
+        run: |
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File windows\install-wsl.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $out = powershell.exe -NoProfile -ExecutionPolicy Bypass -File windows\install-wsl.ps1 | Out-String
+          $code = $LASTEXITCODE
+          Write-Host $out
+          if ($code -ne 0) { exit $code }
+          if ($out -notmatch '(?m)^nada mudou\s*$') { exit 1 }
+
   # O always() faz o job falhar, em vez de ser pulado, quando o e2e falha. O
   # que decide mora no scripts/consumer-job.sh. O download sem token só vê os
   # artefatos desta execução, e o checkout padrão é o merge do PR.
