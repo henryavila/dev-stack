@@ -39,7 +39,8 @@ type box struct {
 	tested  bool              // o nginx -t aprovou o disco como está
 	serving map[string]string // o que o nginx carregou
 	acl     string
-	dead    bool // o processo morreu: nada mais que ele peça acontece
+	stat    map[string]string // o que o stat diz de um caminho, fora do normal
+	dead    bool              // o processo morreu: nada mais que ele peça acontece
 }
 
 func newBox(t *testing.T) (*platform, *box) {
@@ -165,7 +166,7 @@ func (b *box) obey(argv []string, asRoot bool) host.Result {
 	case "ss":
 		return said(b.port)
 	case "stat":
-		return said(private)
+		return said(b.statAll(argv[4:]))
 	case "sha256sum":
 		sum := sha256.Sum256([]byte(b.read(last)))
 		return said(hex.EncodeToString(sum[:]) + "  " + last + "\n")
@@ -251,6 +252,25 @@ func (b *box) broken() string {
 		}
 	}
 	return ""
+}
+
+func (b *box) statAll(names []string) string {
+	var out string
+	for _, name := range names {
+		line := "regular file:644:0"
+		switch data, err := b.disk.ReadFile(name); {
+		case b.stat[name] != "":
+			line = b.stat[name]
+		case name == newDir:
+			line = "directory:700:0"
+		case err != nil:
+			line = "directory:755:0"
+		case len(data) == 0:
+			line = "regular empty file:644:0"
+		}
+		out += line + "\n"
+	}
+	return out
 }
 
 func pairs(cert, key string) bool {

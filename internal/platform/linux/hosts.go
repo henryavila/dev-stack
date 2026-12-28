@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"path"
 	"slices"
 	"strings"
 
@@ -275,9 +276,20 @@ func (p *platform) settleHosts(ctx context.Context, undo bool) error {
 	if err := errors.Join(errNow, errSaved, errNext); err != nil {
 		return fmt.Errorf("ler os nomes locais: %w", err)
 	}
-	switch {
-	case saved == nil && next == nil:
+	var copies []string
+	if saved != nil {
+		copies = append(copies, hostsSaved)
+	}
+	if next != nil {
+		copies = append(copies, hostsNext)
+	}
+	if len(copies) == 0 {
 		return nil
+	}
+	if err := p.checkHostsCopies(ctx, copies); err != nil {
+		return err
+	}
+	switch {
 	case saved == nil, bytes.Equal(now, saved), !undo && bytes.Equal(now, next):
 		return p.dropHostsCopies(ctx)
 	case !bytes.HasPrefix(saved, now) && !bytes.HasPrefix(next, now):
@@ -292,6 +304,26 @@ func (p *platform) settleHosts(ctx context.Context, undo bool) error {
 	}
 	if err := p.dropHostsCopies(ctx); err != nil {
 		return partial(hostsFile+" voltou ao conteúdo anterior", err)
+	}
+	return nil
+}
+
+// checkHostsCopies confere a pasta das cópias, como a writeRoot, e as que
+// existem: um link levaria outro arquivo ao /etc/hosts.
+func (p *platform) checkHostsCopies(ctx context.Context, copies []string) error {
+	what := "conferir as cópias de " + hostsFile
+	if err := p.rootDirs(ctx, what, path.Dir(hostsSaved)); err != nil {
+		return err
+	}
+	lines, err := p.statRoot(ctx, what, copies...)
+	if err != nil {
+		return err
+	}
+	for i, line := range lines {
+		if perm, ok := ownedByRoot(line, "regular file", "regular empty file"); !ok || perm&0o022 != 0 {
+			return fmt.Errorf("%s: %s tem de ser um arquivo comum de root, sem escrita para grupo ou outros, e é %q: "+
+				"confira o %s, apague a cópia e repita", what, copies[i], clean(line), hostsFile)
+		}
 	}
 	return nil
 }

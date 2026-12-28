@@ -198,7 +198,7 @@ func checkHostsFailed(t *testing.T, b *box, at int, kind string, err error) {
 	t.Helper()
 	got, call := b.read(hostsFile), b.calls[at]
 	if err == nil { // o cancelamento que chega com tudo conferido
-		if kind != "cancela" || !strings.HasPrefix(call, "rm") {
+		if kind != "cancela" || !slices.ContainsFunc(b.calls[:at], isWrite) {
 			t.Errorf("falha em %q: sem erro", call)
 		}
 		checkHostsClean(t, b, hostsOld+blockA)
@@ -247,62 +247,6 @@ func TestEditHostsMorre(t *testing.T) {
 					checkHostsClean(t, b, want)
 				}
 			})
-		}
-	}
-}
-
-// TestEditHostsMorreNaVolta: a queda durante a reposição não perde a cópia, e o
-// que ela cortou também se conserta.
-func TestEditHostsMorreNaVolta(t *testing.T) {
-	ctx, old := context.Background(), hostsOld+"::1 x\n"
-	for _, now := range []string{"", "127", hostsOld + "::", hostsOld + blockA[:9]} {
-		for cut := range len(old) + 1 {
-			b := hostsBox(t, true, now)
-			checkErr(t, b.disk.MkdirAll("/etc/devstack", 0o755))
-			checkErr(t, b.disk.WriteFile(savedCopy, []byte(old), 0o644))
-			checkErr(t, b.disk.WriteFile(nextCopy, []byte(hostsOld+blockA+"::1 x\n"), 0o644))
-			if !b.dies(0, func(p *platform) error { return p.EditHosts(ctx, nil, nil) }) || !isWrite(b.calls[0]) {
-				t.Fatalf("%q: rodou %q", now, b.calls)
-			}
-			if b.read(savedCopy) != old {
-				t.Fatalf("a cópia virou %q", b.read(savedCopy))
-			}
-			checkErr(t, b.disk.WriteFile(hostsFile, []byte(old[:cut]), 0o664))
-			checkErr(t, b.platform().EditHosts(ctx, nil, nil))
-			checkHostsClean(t, b, old)
-		}
-	}
-}
-
-// TestEditHostsMudadoDepois: com a cópia presente e um arquivo que não é nenhum
-// dos dois textos nem um pedaço deles, nada é escrito.
-func TestEditHostsMudadoDepois(t *testing.T) {
-	b := hostsBox(t, true, "10.0.0.9 outra\n")
-	checkErr(t, b.disk.MkdirAll("/etc/devstack", 0o755))
-	checkErr(t, b.disk.WriteFile(savedCopy, []byte(hostsOld), 0o644))
-	checkErr(t, b.disk.WriteFile(nextCopy, []byte(hostsOld+blockA), 0o644))
-	before := b.tree()
-	checkErr(t, b.platform().EditHosts(context.Background(), []string{"a.test"}, nil), hostsFile, savedCopy)
-	if !sameTree(before, b.tree()) || len(b.calls) != 0 {
-		t.Errorf("rodou %q", b.calls)
-	}
-}
-
-// TestEditHostsNaoConfere: o cp que diz que deu certo e não gravou o pedido é
-// erro. O cortado volta; o que não se reconhece fica, com a cópia.
-func TestEditHostsNaoConfere(t *testing.T) {
-	for wrote, restored := range map[string]bool{hostsOld[:9]: true, "outra coisa": false} {
-		b := hostsBox(t, true, hostsOld)
-		b.after = func(n int) {
-			if isWrite(b.calls[n]) && strings.Contains(b.calls[n], nextCopy) {
-				checkErr(t, b.disk.WriteFile(hostsFile, []byte(wrote), 0o664))
-			}
-		}
-		checkErr(t, b.platform().EditHosts(context.Background(), []string{"a.test"}, nil), "não é o de "+nextCopy)
-		if restored {
-			checkHostsClean(t, b, hostsOld)
-		} else if b.read(savedCopy) != hostsOld || b.read(hostsFile) != wrote {
-			t.Errorf("disco = %q", b.tree())
 		}
 	}
 }

@@ -36,9 +36,6 @@ func (s sitePaths) all() []string { return []string{s.conf, s.cert, s.key} }
 func (p *platform) sweepSite(ctx context.Context, what string, s sitePaths, last ...string) error {
 	var left []string
 	for _, name := range s.all() {
-		if err := p.dropTemp(name); err != nil {
-			return fmt.Errorf("%s: %w", what, err)
-		}
 		left = append(left, path.Join(newDir, stageName(name)), backupName(name))
 	}
 	return p.removeRoot(ctx, what, append(left, last...)...)
@@ -49,16 +46,15 @@ func (p *platform) sweepSite(ctx context.Context, what string, s sitePaths, last
 // ou um temporário.
 func (p *platform) sweepOld(ctx context.Context, what, id string) error {
 	s := pathsOf(id)
-	for _, name := range []string{s.pending, p.tempName(s.conf), p.tempName(s.cert), p.tempName(s.key)} {
-		there, err := p.exists(name)
-		if err != nil {
-			return fmt.Errorf("%s: %w", what, err)
-		}
-		if there {
-			return p.sweepSite(ctx, what, s)
-		}
+	dropped, errTemps := p.dropTemps()
+	pending, err := p.exists(s.pending)
+	if err := errors.Join(errTemps, err); err != nil {
+		return fmt.Errorf("%s: %w", what, err)
 	}
-	return nil
+	if !dropped && !pending {
+		return nil
+	}
+	return p.sweepSite(ctx, what, s)
 }
 
 // SitePaths não tem erro para devolver: vazio para o id inválido.

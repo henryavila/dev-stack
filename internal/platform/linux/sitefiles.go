@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/henryavila/dev-stack/internal/host"
@@ -43,7 +44,7 @@ func checkFiles(f host.SiteFiles) (host.SiteFiles, error) {
 	if len(certs) == 0 {
 		return f, errors.New("o certificado do site não é só certificados em PEM")
 	}
-	keys, keyPEM := pemBlocks(f.KeyPEM, "PRIVATE KEY")
+	keys, keyPEM := pemBlocks(f.KeyPEM, "PRIVATE KEY", "EC PRIVATE KEY", "RSA PRIVATE KEY")
 	if len(keys) != 1 {
 		return f, errors.New("a chave do site não é uma chave privada só, em PEM")
 	}
@@ -53,15 +54,15 @@ func checkFiles(f host.SiteFiles) (host.SiteFiles, error) {
 	return host.SiteFiles{Conf: f.Conf, CertPEM: certPEM, KeyPEM: keyPEM}, nil
 }
 
-// pemBlocks lê data, que tem de ser só blocos do tipo com esse fim, separados
+// pemBlocks lê data, que tem de ser só blocos desses tipos, separados
 // por espaço em branco, e a devolve reescrita a partir do que foi lido. nil é
 // qualquer outra coisa: o pem.Decode sozinho pula o texto de fora dos blocos e
 // o bloco quebrado, que iriam junto para o disco.
-func pemBlocks(data []byte, suffix string) (blocks []*pem.Block, clean []byte) {
+func pemBlocks(data []byte, kinds ...string) (blocks []*pem.Block, clean []byte) {
 	const begin = "-----BEGIN "
 	for rest := bytes.TrimSpace(data); len(rest) != 0; rest = bytes.TrimSpace(rest) {
 		block, after := pem.Decode(rest)
-		if block == nil || !strings.HasSuffix(block.Type, suffix) || len(block.Headers) != 0 {
+		if block == nil || !slices.Contains(kinds, block.Type) || len(block.Headers) != 0 {
 			return nil, nil
 		}
 		used := rest[:len(rest)-len(after)]

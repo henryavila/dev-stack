@@ -56,7 +56,10 @@ func (p *platform) writeRootBy(ctx context.Context, dest string, data []byte, mo
 	if err := p.fs.MkdirAll(path.Dir(tmp), 0o700); err != nil {
 		return fmt.Errorf("%s: %w", what, err)
 	}
-	defer func() { err = errors.Join(err, p.dropTemp(dest)) }()
+	defer func() {
+		_, dropErr := p.dropTemps()
+		err = errors.Join(err, dropErr)
+	}()
 	if err := p.fs.WriteFile(tmp, data, 0o600); err != nil {
 		return fmt.Errorf("%s: %w", what, err)
 	}
@@ -68,11 +71,13 @@ func (p *platform) writeRootBy(ctx context.Context, dest string, data []byte, mo
 	})
 }
 
+const stagePrefix = "root-"
+
 // stageName dá o nome da cópia de dest: único por destino e de tamanho fixo,
 // porque o caminho inteiro num nome só pode passar do limite de 255 bytes.
 func stageName(dest string) string {
 	sum := sha256.Sum256([]byte(dest))
-	return "root-" + hex.EncodeToString(sum[:16])
+	return stagePrefix + hex.EncodeToString(sum[:16])
 }
 
 // backupName é onde o conteúdo anterior de dest espera, também só para root.
@@ -80,12 +85,28 @@ func backupName(dest string) string { return path.Join(newDir, stageName(dest)+"
 
 func (p *platform) tempName(dest string) string { return path.Join(p.data, "tmp", stageName(dest)) }
 
-// dropTemp apaga o temporário de dest na pasta da pessoa.
-func (p *platform) dropTemp(dest string) error {
-	if err := p.fs.Remove(p.tempName(dest)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("apagar o temporário: %w", err)
+// dropTemps apaga todo temporário que sobrou na pasta da pessoa, e diz se havia
+// algum: os nossos e os do FS.WriteFile, que grava antes num arquivo oculto de
+// nome sorteado. Quem chama tem a trava do install: nenhum está em uso.
+// escolha do executor: vale todo arquivo oculto, porque o prefixo exato é do
+// host/real, e repeti-lo aqui seria uma segunda fonte.
+func (p *platform) dropTemps() (dropped bool, err error) {
+	dir := path.Dir(p.tempName(""))
+	entries, err := p.fs.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
 	}
-	return nil
+	if err != nil {
+		return false, fmt.Errorf("listar os temporários: %w", err)
+	}
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasPrefix(e.Name(), ".") && !strings.HasPrefix(e.Name(), stagePrefix) {
+			continue
+		}
+		dropped = true
+		err = errors.Join(err, p.fs.Remove(path.Join(dir, e.Name())))
+	}
+	return dropped, err
 }
 
 // rootDirs deixa prontas a newDir, já conferida, e a pasta do destino.
@@ -103,32 +124,40 @@ func (p *platform) rootDirs(ctx context.Context, what, dir string) error {
 // troca a de baixo por outra.
 func (p *platform) checkDirs(ctx context.Context, what string) error {
 	parent := path.Dir(newDir)
-	// O stat não segue link.
-	out, err := p.run(ctx, what, root(fileLimit, "stat", "-c", "%F:%a:%u", "--", parent, newDir))
+	lines, err := p.statRoot(ctx, what, parent, newDir)
 	if err != nil {
 		return err
 	}
-	lines := strings.Split(strings.TrimSpace(out), "\n")
-	if len(lines) != 2 {
-		return fmt.Errorf("%s: saída inesperada do stat: %q", what, clean(out))
-	}
-	if perm, ok := rootDir(lines[0]); !ok || perm&0o022 != 0 {
+	if perm, ok := ownedByRoot(lines[0], "directory"); !ok || perm&0o022 != 0 {
 		return fmt.Errorf("%s: %s tem de ser uma pasta de root, sem escrita para grupo ou outros, e é %q: "+
 			"rode sudo chown root:root %s e sudo chmod go-w %s, ou apague-a se não for uma pasta, e repita",
 			what, parent, clean(lines[0]), parent, parent)
 	}
-	if perm, ok := rootDir(lines[1]); !ok || perm != 0o700 {
+	if perm, ok := ownedByRoot(lines[1], "directory"); !ok || perm != 0o700 {
 		return fmt.Errorf("%s: %s tem de ser uma pasta de root com modo 0700, e é %q: rode sudo rm -rf %s e repita",
 			what, newDir, clean(lines[1]), newDir)
 	}
 	return nil
 }
 
-// rootDir lê uma linha tipo:modo:uid do stat. ok é ser pasta de verdade e de
-// root. O setgid, que a pasta herda da de cima, não entra em perm.
-func rootDir(line string) (perm fs.FileMode, ok bool) {
+// statRoot dá uma linha tipo:modo:uid por nome. O stat não segue link.
+func (p *platform) statRoot(ctx context.Context, what string, names ...string) ([]string, error) {
+	out, err := p.run(ctx, what, root(fileLimit, append([]string{"stat", "-c", "%F:%a:%u", "--"}, names...)...))
+	if err != nil {
+		return nil, err
+	}
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if len(lines) != len(names) {
+		return nil, fmt.Errorf("%s: saída inesperada do stat: %q", what, clean(out))
+	}
+	return lines, nil
+}
+
+// ownedByRoot lê uma linha do statRoot. ok é ser de root e de um dos tipos. O
+// setgid, que a pasta herda da de cima, não entra em perm.
+func ownedByRoot(line string, kinds ...string) (perm fs.FileMode, ok bool) {
 	parts := strings.Split(line, ":")
-	if len(parts) != 3 || parts[0] != "directory" || parts[2] != "0" {
+	if len(parts) != 3 || !slices.Contains(kinds, parts[0]) || parts[2] != "0" {
 		return 0, false
 	}
 	mode, err := strconv.ParseUint(parts[1], 8, 32)
