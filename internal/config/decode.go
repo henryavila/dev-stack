@@ -11,6 +11,9 @@ import (
 	"github.com/pelletier/go-toml/v2/unstable"
 )
 
+// maxUnknown é quantas chaves desconhecidas saem uma a uma.
+const maxUnknown = 100
+
 // document é o devstack.toml. Ponteiro onde importa saber se a chave veio.
 type document struct {
 	Schema  int64        `toml:"schema"`
@@ -83,18 +86,44 @@ func (c *checker) decode(data []byte) (document, bool) {
 		return document{}, false
 	}
 	var doc document
+	unknown, many := c.manyUnknown()
 	dec := toml.NewDecoder(bytes.NewReader(data))
-	dec.DisallowUnknownFields()
+	if !many {
+		dec.DisallowUnknownFields()
+	}
 	err := dec.Decode(&doc)
 	var strict *toml.StrictMissingError
 	if errors.As(err, &strict) {
-		c.unknownKeys(strict)
+		for i := range strict.Errors {
+			unknown = append(unknown, c.place(&strict.Errors[i]))
+		}
 	} else if err != nil {
 		c.decodeError(err, true)
 		return document{}, false
 	}
+	c.unknownKeys(unknown)
 	c.caseKeys()
 	return doc, true
+}
+
+// manyUnknown acha pelo índice as chaves desconhecidas e diz se passam de
+// maxUnknown. A biblioteca copia o arquivo inteiro para cada uma, e o tempo
+// cresce com o quadrado; acima do limite ela não as procura, e vale a lista
+// daqui, com o caminho cortado na primeira parte que o formato não tem.
+func (c *checker) manyUnknown() ([]place, bool) {
+	var out []place
+	for _, k := range c.idx.keys {
+		for i := range k.path {
+			if _, ok := typeAt(k.path[:i+1]); !ok {
+				out = append(out, place{k.line, k.path[:i+1]})
+				break
+			}
+		}
+	}
+	if len(out) <= maxUnknown {
+		return nil, false
+	}
+	return out, true
 }
 
 // decodeError registra o erro único do decodificador. Com typed, o texto já
@@ -115,8 +144,8 @@ func (c *checker) decodeError(err error, typed bool) {
 		return
 	}
 	for _, v := range c.idx.values {
-		if t, ok := typeAt(v.path); ok && !accepts(t, v.kind) {
-			at = place{v.line, v.key}
+		if wrong, ok := c.mismatch(v); ok {
+			at = wrong
 			break
 		}
 	}
@@ -129,6 +158,24 @@ func (c *checker) decodeError(err error, typed bool) {
 	c.addAt(at.line, at.path, "tipo errado: a chave pede %s", typeName(t))
 }
 
+// mismatch devolve a chave que v põe no tipo errado: a dele, ou a tabela que
+// está onde o formato tem um valor ou uma lista.
+func (c *checker) mismatch(v value) (place, bool) {
+	for i := 1; i < len(v.key); i++ {
+		if t, ok := typeAt(v.key[:i]); ok && !accepts(t, unstable.InlineTable) {
+			return place{c.idx.line(v.key[:i]), v.key[:i]}, true
+		}
+	}
+	t, ok := typeAt(v.key)
+	if ok && len(v.path) > len(v.key) { // elemento de lista
+		if t.Kind() != reflect.Slice {
+			return place{}, false // a lista já é o erro
+		}
+		t = t.Elem()
+	}
+	return place{v.line, v.key}, ok && !accepts(t, v.kind)
+}
+
 // place devolve o lugar de um erro da biblioteca. O caminho do índice vem
 // antes do dela, que em tabela inline e em chave repetida traz só o fim.
 func (c *checker) place(de *toml.DecodeError) place {
@@ -139,21 +186,30 @@ func (c *checker) place(de *toml.DecodeError) place {
 	return place{line, de.Key()}
 }
 
-// unknownKeys registra uma vez cada chave desconhecida e cada seção futura.
-func (c *checker) unknownKeys(strict *toml.StrictMissingError) {
+// unknownKeys registra uma vez cada chave desconhecida e cada seção futura;
+// depois de maxUnknown, só diz quantas ficaram de fora.
+func (c *checker) unknownKeys(places []place) {
 	seen := map[string]bool{}
-	for i := range strict.Errors {
-		at := c.place(&strict.Errors[i])
-		path := at.path
-		message := "chave desconhecida"
+	cut := 0 // linha da primeira que ficou de fora
+	for _, at := range places {
+		path, message := at.path, "chave desconhecida"
 		if n := futureSection(path); n > 0 {
 			path = path[:n]
 			message = "a seção " + path[n-1] + " ainda não é suportada nesta versão"
 		}
-		if name := keyName(path); !seen[name] {
-			seen[name] = true
-			c.addAt(at.line, path, "%s", message)
+		name := keyName(path)
+		if seen[name] {
+			continue
 		}
+		seen[name] = true
+		if len(seen) <= maxUnknown {
+			c.addAt(at.line, path, "%s", message)
+		} else if cut == 0 {
+			cut = at.line
+		}
+	}
+	if rest := len(seen) - maxUnknown; rest > 0 {
+		c.addAt(cut, nil, "mais %d chaves que esta versão não lê, a partir desta linha; corrija as anteriores e repita", rest)
 	}
 }
 
@@ -179,29 +235,25 @@ func (c *checker) caseKeys() {
 		if !ok || t.Kind() != reflect.Struct {
 			continue
 		}
-		if _, ok := field(t, path[last]); ok {
-			continue
-		}
-		for _, f := range reflect.VisibleFields(t) {
-			if name := f.Tag.Get("toml"); strings.EqualFold(name, path[last]) {
-				c.add(path, "chave desconhecida; escreva %q", name)
-			}
+		if _, name, ok := field(t, path[last]); ok && name != path[last] {
+			c.add(path, "chave desconhecida; escreva %q", name)
 		}
 	}
 }
 
 // typeAt devolve o tipo que o formato dá ao caminho; falso se ele não existe.
+// Como a biblioteca, aceita a chave com outra caixa, que o caseKeys recusa.
 func typeAt(path []string) (reflect.Type, bool) {
 	t := reflect.TypeFor[document]()
 	for _, p := range path {
 		switch t.Kind() {
 		case reflect.Struct:
-			f, ok := field(t, p)
+			f, _, ok := field(t, p)
 			if !ok {
 				return nil, false
 			}
 			t = f
-		case reflect.Map, reflect.Slice:
+		case reflect.Map:
 			t = t.Elem()
 		default:
 			return nil, false
@@ -210,17 +262,19 @@ func typeAt(path []string) (reflect.Type, bool) {
 	return t, true
 }
 
-// field devolve o tipo do campo de chave name, sem o ponteiro.
-func field(t reflect.Type, name string) (reflect.Type, bool) {
+// field devolve o tipo do campo de chave name, sem o ponteiro, e a chave como
+// o formato a escreve. Todas são minúsculas, e a comparação é a da biblioteca.
+func field(t reflect.Type, name string) (reflect.Type, string, bool) {
+	lower := strings.ToLower(name)
 	for _, f := range reflect.VisibleFields(t) {
-		if tag, ok := f.Tag.Lookup("toml"); ok && tag == name {
+		if tag, ok := f.Tag.Lookup("toml"); ok && tag == lower {
 			if f.Type.Kind() == reflect.Pointer {
-				return f.Type.Elem(), true
+				return f.Type.Elem(), tag, true
 			}
-			return f.Type, true
+			return f.Type, tag, true
 		}
 	}
-	return nil, false
+	return nil, "", false
 }
 
 // accepts diz se o valor do TOML serve para o tipo.

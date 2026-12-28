@@ -76,6 +76,12 @@ Os campos de `sites`, `workers` e `vault` acima são os que o escopo já fixa. O
 
 Desta lista, **implementado** no cartão M1-05 (`internal/config`): schema ou chave desconhecidos são erro, com o caminho da chave e a linha, e `project.devstack` é lida como faixa. A biblioteca aceita `ID` no lugar de `id`; o `config` recusa e diz a forma certa. Prova: `TestLoadProblems` e `TestLoadExample`. O resto da lista, inclusive aplicar o perfil e o `disable`: **ainda não implementado (D12)**.
 
+**Limites e recusas do `config`** (decididos pelo orquestrador na revisão do M1-05, 2026-12-27; **implementado**):
+- **Tamanho:** `devstack.toml` acima de 64 KiB é erro, antes de decodificar. Prova: `TestLoadSizeLimit`.
+- **Chaves desconhecidas:** saem uma a uma até 100; depois, um problema a mais diz quantas ficaram de fora e a partir de que linha. A biblioteca gasta o quadrado do número delas. Prova: `TestLoadManyUnknown`.
+- **Nome em `apt`:** casa `^[a-z0-9][a-z0-9+.-]*[a-z0-9+]$`. O apt lê `nginx-` como remover e `nginx=1` como versão. O padrão não basta: se o pacote não existe, o apt lê o `+` do fim como instalar (`nginx+` instala o `nginx`) e o ponto como expressão regular (`libc6.dev` casa `libc6-dev`), e há pacote real com os dois. O provider de `package` tem de conferir que o nome exato existe antes de instalar. Prova: `TestLoadAptName`.
+- **`sites.<nome>.root`:** recusa caractere de controle e `;`, `{`, `}`, `$`, `"`, `'`, `\`, `#` e crase, que têm sentido na configuração do nginx. O provider de `site` continua obrigado a escapar o que grava. Prova: `TestLoadRootChars`.
+
 ## Como é verificado
 
 - **Pureza do `config`:** o `depguard` do `.golangci.yml` (regra `pure`) já recusa import de `config` fora de `domain`.

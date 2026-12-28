@@ -14,6 +14,7 @@ import (
 const (
 	mainFile      = ".devstack/devstack.toml"
 	schemaVersion = 1
+	maxFile       = 64 * 1024 // ADR 0007: o custo da leitura tem teto
 )
 
 // Input é o que o app leu do projeto.
@@ -48,6 +49,10 @@ func Load(in Input) (Project, []Problem) {
 	data, ok := in.Files[mainFile]
 	if !ok {
 		return Project{}, []Problem{{File: mainFile, Message: "o arquivo não existe"}}
+	}
+	if len(data) > maxFile {
+		return Project{}, []Problem{{File: mainFile, Message: fmt.Sprintf(
+			"o arquivo tem %d bytes; o limite é %d (64 KiB)", len(data), maxFile)}}
 	}
 	c := &checker{idx: newIndex(data)}
 	doc, ok := c.decode(data)

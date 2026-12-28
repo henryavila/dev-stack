@@ -2,9 +2,12 @@ package config_test
 
 import (
 	"bytes"
+	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/henryavila/dev-stack/internal/config"
 )
@@ -29,6 +32,7 @@ func badTOML() []bad {
 		{"schema 2 para na hora", "x = 1\nschema = 2\n[project]\nid = 3\n", []problem{
 			{2, "schema", "versão de schema 2; esta versão do devstack lê a 1"},
 		}},
+		{"schema 0", "schema = 0\n", []problem{{1, "schema", "versão de schema 0"}}},
 		{"schema texto", "\nschema = \"1\"\n", []problem{{2, "schema", wrong}}},
 		{"schema que não cabe", "\nschema = 99999999999999999999\n", []problem{{2, "schema", "TOML inválido"}}},
 		{"schema tabela", "[schema]\n", []problem{{1, "schema", wrong}}},
@@ -37,23 +41,6 @@ func badTOML() []bad {
 		{"utf-8 ruim", head + "apt = [\"\xff\"]\n", []problem{{4, "", "TOML inválido"}}},
 		{"chave repetida", "schema = 1\n[project]\nid = \"a\"\nid = \"b\"\n", []problem{{4, "project.id", "TOML inválido"}}},
 		{"tabela repetida", head + "[project]\n", []problem{{4, "project", "TOML inválido"}}},
-		{"tipo errado", "schema = 1\n[project]\nid = 3\n", []problem{{3, "project.id", wrong + ": a chave pede um texto"}}},
-		{"tipo errado com CRLF", "schema = 1\r\n[project]\r\nid = 3\r\n", []problem{{3, "project.id", wrong}}},
-		{"tipo errado na lista", "schema = 1\napt = [\n\"a\",\n3]\n", []problem{{4, "apt", wrong + ": a chave pede uma lista de textos"}}},
-		{"lista dentro da lista", "schema = 1\n\napt = [[\"a\"]]\n", []problem{{3, "apt", wrong}}},
-		{"lista dentro da lista, longe da chave", "schema = 1\napt = [ # [\n\"a[\", # [\n\n[\"b\"]]\n", []problem{{5, "apt", wrong}}},
-		{"lista em tabela inline", "schema = 1\nsites = {app = {\naliases = [\n[\"a\"]]}}\n", []problem{{4, "sites.app.aliases", wrong}}},
-		{"lista no lugar de texto em tabela inline", "schema = 1\nservices = {redis = {\nstart = [1]}}\n", []problem{
-			{3, "services.redis.start", wrong + ": a chave pede um texto"},
-		}},
-		{"inherit texto", "schema = 1\n[profiles.dev]\ninherit = \"x\"\n", []problem{{3, "profiles.dev.inherit", wrong + ": a chave pede true ou false"}}},
-		{"tabela no lugar de texto", "schema = 1\n[project]\nid.x.y = 1\n", []problem{{3, "project.id", wrong + ": a chave pede um texto"}}},
-		{"repetida em tabela inline", "schema = 1\nsites = {app = {\nroot = \"a\",\nroot = \"b\"}}\n", []problem{{4, "sites.app.root", "TOML inválido"}}},
-		{"valor e tabela em tabela inline", "schema = 1\nx = {a = 1,\na.b = 2}\n", []problem{{3, "x.a.b", "TOML inválido"}}},
-		{"número que não cabe", head + "x = 99999999999999999999\n", []problem{{4, "project.x", "chave desconhecida"}}},
-		{"tipo errado em tabela inline", "schema = 1\nservices = {redis = {\nmin = 7}}\n", []problem{{3, "services.redis.min", wrong}}},
-		{"valor no lugar da tabela", "schema = 1\nsites = 3\n", []problem{{2, "sites", wrong + ": a chave pede uma tabela"}}},
-		{"lista de tabelas", "schema = 1\n[[sites.app]]\n", []problem{{2, "sites.app", wrong}}},
 		{"chaves desconhecidas", head + "nome = 1\n[sites]\n[foo]\nbar = 1\n[[foos]]\n[[foos]]\n", []problem{
 			{4, "project.nome", unknown}, {6, "foo", unknown}, {8, "foos", unknown},
 		}},
@@ -72,6 +59,42 @@ func badTOML() []bad {
 		{"seção futura pontilhada e no perfil", "schema = 1\nphp.a = 1\nphp.b = 2\n[project]\nid = \"a\"\n[profiles.dev.steps]\n", []problem{
 			{2, "php", future}, {6, "profiles.dev.steps", future},
 		}},
+	}
+}
+
+// badTypes são os valores de tipo errado e as repetições em tabela inline, em
+// que a biblioteca erra a linha ou a chave.
+func badTypes() []bad {
+	wrong := "tipo errado"
+	return []bad{
+		{"tipo errado", "schema = 1\n[project]\nid = 3\n", []problem{{3, "project.id", wrong + ": a chave pede um texto"}}},
+		{"tipo errado com CRLF", "schema = 1\r\n[project]\r\nid = 3\r\n", []problem{{3, "project.id", wrong}}},
+		{"tipo errado na lista", "schema = 1\napt = [\n\"a\",\n3]\n", []problem{{4, "apt", wrong + ": a chave pede uma lista de textos"}}},
+		{"lista dentro da lista", "schema = 1\n\napt = [[\"a\"]]\n", []problem{{3, "apt", wrong}}},
+		{"lista dentro da lista, longe da chave", "schema = 1\napt = [ # [\n\"a[\", # [\n\n[\"b\"]]\n", []problem{{5, "apt", wrong}}},
+		{"lista em tabela inline", "schema = 1\nsites = {app = {\naliases = [\n[\"a\"]]}}\n", []problem{{4, "sites.app.aliases", wrong}}},
+		{"lista no lugar de texto em tabela inline", "schema = 1\nservices = {redis = {\nstart = [1]}}\n", []problem{
+			{3, "services.redis.start", wrong + ": a chave pede um texto"},
+		}},
+		{"inherit texto", "schema = 1\n[profiles.dev]\ninherit = \"x\"\n", []problem{{3, "profiles.dev.inherit", wrong + ": a chave pede true ou false"}}},
+		{"tabela no lugar de lista", head + "\n[apt]\n# x\npackages = [\"acl\"]\n", []problem{{5, "apt", wrong + ": a chave pede uma lista de textos"}}},
+		{"tabela vazia no lugar de lista", head + "[apt]\n", []problem{{4, "apt", wrong + ": a chave pede uma lista de textos"}}},
+		{"lista de tabelas no lugar de lista", head + "[[apt]]\nx = 1\n", []problem{{4, "apt", wrong + ": a chave pede uma lista de textos"}}},
+		{"pontilhada no lugar de texto, em tabela inline", "schema = 1\nproject = {\nid.x = 1}\n", []problem{{3, "project.id", wrong + ": a chave pede um texto"}}},
+		{"subtabela vazia de lista", head + "[apt.x]\n", []problem{{4, "apt", wrong + ": a chave pede uma lista de textos"}}},
+		{"caixa e tipo errados no project", "schema = 1\n[project]\nID = 3\n", []problem{{3, "project.ID", wrong + ": a chave pede um texto"}}},
+		{"caixa e tipo errados na raiz", "schema = 1\nApt = 3\n", []problem{{2, "Apt", wrong + ": a chave pede uma lista de textos"}}},
+		{"caixa e tipo errados no serviço", head + "[services.redis]\nMin = 7\n", []problem{{5, "services.redis.Min", wrong + ": a chave pede um texto"}}},
+		{"caixa errada na tabela e na chave", "schema = 1\n[Project]\nID = \"a\"\n", []problem{
+			{2, "Project", "escreva \"project\""}, {3, "Project.ID", "escreva \"id\""},
+		}},
+		{"tabela no lugar de texto", "schema = 1\n[project]\nid.x.y = 1\n", []problem{{3, "project.id", wrong + ": a chave pede um texto"}}},
+		{"repetida em tabela inline", "schema = 1\nsites = {app = {\nroot = \"a\",\nroot = \"b\"}}\n", []problem{{4, "sites.app.root", "TOML inválido"}}},
+		{"valor e tabela em tabela inline", "schema = 1\nx = {a = 1,\na.b = 2}\n", []problem{{3, "x.a.b", "TOML inválido"}}},
+		{"número que não cabe", head + "x = 99999999999999999999\n", []problem{{4, "project.x", "chave desconhecida"}}},
+		{"tipo errado em tabela inline", "schema = 1\nservices = {redis = {\nmin = 7}}\n", []problem{{3, "services.redis.min", wrong}}},
+		{"valor no lugar da tabela", "schema = 1\nsites = 3\n", []problem{{2, "sites", wrong + ": a chave pede uma tabela"}}},
+		{"lista de tabelas", "schema = 1\n[[sites.app]]\n", []problem{{2, "sites.app", wrong}}},
 	}
 }
 
@@ -114,9 +137,15 @@ func badValues() []bad {
 		}},
 		{"domínio fora de .test", site("domain", `"a.com"`), []problem{{5, "sites.app.domain", "não casa"}}},
 		{"domínio com injeção", site("domain", `"a.test\n"`), []problem{{5, "sites.app.domain", "não casa"}}},
+		{"domínio curinga", site("domain", `"*.a.test"`), []problem{{5, "sites.app.domain", "não casa"}}},
+		{"domínio com ; no primeiro rótulo", site("domain", `"a;b.test"`), []problem{{5, "sites.app.domain", "não casa"}}},
+		{"domínio com rótulo vazio", site("domain", `"a..test"`), []problem{{5, "sites.app.domain", "não casa"}}},
+		{"rótulo do meio começa com hífen", site("domain", `"a.-b.test"`), []problem{{5, "sites.app.domain", "não casa"}}},
+		{"rótulo do meio termina com hífen", site("domain", `"a.b-.test"`), []problem{{5, "sites.app.domain", "não casa"}}},
 		{"alias ruim", site("https", "\"off\"\naliases = [\n\"b.test\",\n\"B.test\"]"), []problem{{11, "sites.app.aliases", "não casa"}}},
 		{"root sai do projeto", site("root", `"../x"`), []problem{{6, "sites.app.root", "sai do projeto"}}},
 		{"root sai por dentro", site("root", `"a/../../x"`), []problem{{6, "sites.app.root", "sai do projeto"}}},
+		{"root pai", site("root", `".."`), []problem{{6, "sites.app.root", "sai do projeto"}}},
 		{"root absoluto", site("root", `"/x"`), []problem{{6, "sites.app.root", "relativo"}}},
 		{"root vazio", site("root", `""`), []problem{{6, "sites.app.root", "vazio"}}},
 		{"root com controle", site("root", `"a\u0000"`), []problem{{6, "sites.app.root", "controle"}}},
@@ -129,7 +158,7 @@ func badValues() []bad {
 }
 
 func TestLoadProblems(t *testing.T) {
-	for _, c := range append(badTOML(), badValues()...) {
+	for _, c := range slices.Concat(badTOML(), badTypes(), badValues()) {
 		t.Run(c.name, func(t *testing.T) {
 			p, got := load(c.text)
 			if !reflect.DeepEqual(p, config.Project{}) {
@@ -155,7 +184,7 @@ func TestLoadDeep(t *testing.T) {
 		"pontilhada":                   strings.Repeat("a.", 20000) + "a = 1\n",
 		"inline":                       "a = " + strings.Repeat("{a = ", 9000) + "1" + strings.Repeat("}", 9000) + "\n",
 		"lista":                        "apt = " + strings.Repeat("[", 9000) + strings.Repeat("]", 9000) + "\n",
-		"além do limite da biblioteca": "a = " + strings.Repeat("[", 200000),
+		"além do limite da biblioteca": "a = " + strings.Repeat("[", 60000),
 	}
 	for name, text := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -170,9 +199,92 @@ func TestLoadDeep(t *testing.T) {
 	}
 }
 
+// TestLoadAptName: o apt lê "nome-" como remover, "nome=1" como versão,
+// "nome/x" e "nome:x" como origem, "nome^" como tarefa e curinga como busca.
+func TestLoadAptName(t *testing.T) {
+	names := func(n string) string { return "schema = 1\n\napt = ['" + n + "']\n[project]\nid = \"a\"\n" }
+	for _, n := range []string{"g++", "libstdc++6", "libc6-dev", "python3.12", "memtest86+", "7zip", "gh"} {
+		if p := mustLoad(t, names(n)); p.Requirements[0].Resource.ID != n {
+			t.Errorf("pacote = %+v, quero %q", p.Requirements, n)
+		}
+	}
+	for _, n := range []string{
+		"nginx-", "-nginx", "-y", "--", "g++-", "nginx=1", "nginx=", "nginx/stable", "./x.deb", "nginx:i386",
+		"nginx*", "ngin?", "nginx^", "^nginx", "a b", "nginx ", " nginx", "+a", ".a", "a.", "Nginx", "a", "",
+	} {
+		_, got := load(names(n))
+		if len(got) != 1 || got[0].Line != 3 || got[0].Key != "apt" || !strings.Contains(got[0].Message, "nome de pacote") {
+			t.Errorf("apt = [%q]: problemas = %+v", n, got)
+		}
+	}
+}
+
+// TestLoadRootChars: o que tem sentido na configuração do nginx não passa.
+func TestLoadRootChars(t *testing.T) {
+	for _, ch := range []string{";", "{", "}", "$", "\"", "'", "\\", "#", "`"} {
+		root := strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace("pub" + ch + "lic")
+		_, got := load(siteHead + "domain = \"a.test\"\ntemplate = \"static\"\n\nroot = \"" + root + "\"\n")
+		if len(got) != 1 || got[0].Line != 8 || got[0].Key != "sites.app.root" || !strings.Contains(got[0].Message, "caractere") {
+			t.Errorf("root com %s: problemas = %+v", ch, got)
+		}
+	}
+}
+
+func TestLoadSizeLimit(t *testing.T) {
+	const limit = 64 * 1024
+	fits := head + "#" + strings.Repeat("x", limit-len(head)-1)
+	mustLoad(t, fits)
+	_, got := load(fits + "x")
+	if len(got) != 1 || got[0].File != file || !strings.Contains(got[0].Message, "65537 bytes; o limite é 65536") {
+		t.Fatalf("problemas = %+v", got)
+	}
+}
+
+// TestLoadManyUnknown: a biblioteca gasta o quadrado do número de chaves
+// desconhecidas. Com muitas, saem as primeiras e a conta das outras, e os
+// outros erros continuam a sair.
+func TestLoadManyUnknown(t *testing.T) {
+	lines := func(format string, n int) string {
+		var b strings.Builder
+		for i := range n {
+			fmt.Fprintf(&b, format+"\n", i)
+		}
+		return b.String()
+	}
+	cases := []struct {
+		name, text string
+		problems   int // sem contar o do project.id
+		rest       string
+	}{
+		{"no limite", lines("x%d = 1", 100), 100, ""},
+		{"uma a mais", lines("x%d = 1", 101), 101, "mais 1 chaves"},
+		{"chaves", lines("x%d=1", 7000), 101, "mais 6900 chaves"},
+		{"tabelas", lines("[x%d]", 7000), 101, "mais 6900 chaves"},
+		{"seção futura por último", lines("x%d = 1", 200) + "[php]\nx = 1\n", 101, "mais 101 chaves"},
+		{"tabela repetida", lines("[[x]] #%d", 5000), 1, ""},
+		{"subtabelas de uma só", lines("[x.a%d]", 5000), 1, ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			start := time.Now()
+			_, got := load("schema = 1\nproject.id = \"A\"\n" + c.text)
+			if d := time.Since(start); d > 2*time.Second {
+				t.Errorf("levou %v", d)
+			}
+			if len(got) != c.problems+1 || got[0].Key != "project.id" || got[1].Line != 3 {
+				t.Fatalf("problemas = %d, os primeiros %+v", len(got), got[:min(len(got), 3)])
+			}
+			last := got[len(got)-1]
+			if c.rest != "" && (last.Line != 103 || !strings.Contains(last.Message, c.rest)) {
+				t.Errorf("último = %+v, quero %q na linha 103", last, c.rest)
+			}
+		})
+	}
+}
+
 func FuzzLoad(f *testing.F) {
 	f.Add([]byte(example))
-	for _, c := range append(badTOML(), badValues()...) {
+	for _, c := range slices.Concat(badTOML(), badTypes(), badValues()) {
 		f.Add([]byte(c.text))
 	}
 	f.Fuzz(func(t *testing.T, data []byte) {

@@ -14,9 +14,10 @@ import (
 const (
 	idPattern     = `^[a-z][a-z0-9-]{0,39}$`
 	domainPattern = `^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*\.test$`
-	aptPattern    = `^[a-z0-9][a-z0-9+.-]+$`
+	aptPattern    = `^[a-z0-9][a-z0-9+.-]*[a-z0-9+]$`
 	runStarted    = "started"
 	httpsDefault  = "redirect"
+	rootRefused   = ";{}$\"'\\#`" // têm sentido na configuração do nginx
 )
 
 // project valida o documento inteiro e monta o projeto. O resultado só vale se
@@ -49,8 +50,9 @@ func (c *checker) apt(names []string) []domain.Requirement {
 	key := []string{"apt"}
 	valid := regexp.MustCompile(aptPattern)
 	for i, n := range names {
-		// escolha do executor: a regra de nome do Debian. O nome vira argumento
-		// do apt, e "-y" ou "x=1" passaria como opção ou versão.
+		// escolha do executor: a regra de nome do Debian, sem "-" nem "." no
+		// fim. O nome vira argumento do apt: "-y" seria opção, "x=1" versão e
+		// "x-" remover o pacote (ADR 0007).
 		if !valid.MatchString(n) {
 			c.addAt(c.idx.line(element(key, i)), key, "%q não é um nome de pacote", n)
 		}
@@ -196,6 +198,8 @@ func (c *checker) root(root string, key []string) {
 	case strings.ContainsFunc(root, unicode.IsControl):
 		// escolha do executor: quebra de linha e NUL não chegam ao nginx.
 		c.add(key, "%q tem caractere de controle", root)
+	case strings.ContainsAny(root, rootRefused):
+		c.add(key, "%q tem caractere que não vale aqui: nenhum de %s", root, rootRefused)
 	}
 }
 

@@ -24,6 +24,7 @@ type index struct {
 	paths  [][]string            // cada chave uma vez, na ordem do arquivo
 	lines  map[string]int        // keyName do caminho -> linha da primeira vez
 	at     map[position][]string // onde começa a chave -> caminho
+	keys   []place               // cada tabela e cada chave com valor, repetida ou não
 	values []value               // na ordem do arquivo
 	dups   map[position]place    // início da expressão -> chave repetida dentro dela
 }
@@ -94,6 +95,7 @@ func (b *indexer) key(table []string, n *unstable.Node) (path []string, first po
 		}
 	}
 	b.at[first] = path
+	b.keys = append(b.keys, place{first.line, path})
 	return path, first, end
 }
 
