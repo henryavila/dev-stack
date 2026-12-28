@@ -25,7 +25,7 @@ O devstack segue o ciclo desejado → observado → plano → aplicar. Duas cois
    | `rewrite` | muda um recurso que já existe | `ALTER USER` quando a senha do banco diverge |
    | `destructive` | remove recurso ou dado | remoção do que o devstack criou |
 
-   **Valor zero inválido** (decidido pelo operador em 2026-12-15, D05-38): o valor zero de `Effect` não é nenhum dos cinco, e o executor recusa a `Action` que o tem. Uma `Action` montada como literal sem `Effect` não passa. **Implementado no D06:** `domain.Effect` tem base `string` e os cinco valores; `Effect.Valid` é falso para `""`, e `Action.Validate` recusa a ação com o efeito zero com `ErrInvalidEffect` ([ADR 0023](0023-esqueleto-do-d06-assinaturas-go.md)). Quem chama `Validate` antes de todo `Apply` são o harness do `testkit` (D06-KIT) e o executor (D12).
+   **Valor zero inválido** (decidido pelo operador em 2026-12-15, D05-38): o valor zero de `Effect` não é nenhum dos cinco, e o executor recusa a `Action` que o tem. Uma `Action` montada como literal sem `Effect` não passa. **Implementado no D06:** `domain.Effect` tem base `string` e os cinco valores; `Effect.Valid` é falso para `""`, e `Action.Validate` recusa a ação com o efeito zero com `ErrInvalidEffect` ([ADR 0023](0023-esqueleto-do-d06-assinaturas-go.md)). Quem chama `Validate` antes de todo `Apply` são o harness do `testkit` (D06-KIT) e o executor, que é o `install` de `internal/app` (M1-11).
 
 2. `Apply` só é chamado pelo executor. O executor recebe o conjunto de efeitos que o comando permite e recusa a ação com efeito fora dele. O escopo fixa o conjunto só para o `doctor --fix` (item 3) e para o `check` (itens 5 e 6); os outros comandos estão na tabela "Efeitos permitidos por comando", abaixo.
 3. `doctor --fix` só aplica `start`. Nunca aplica `create`, `rewrite` nem `destructive`. Ampliar esse conjunto exige ADR novo.
@@ -33,9 +33,9 @@ O devstack segue o ciclo desejado → observado → plano → aplicar. Duas cois
 
 **Executor só leitura**
 
-5. `check` e o preflight de prod usam o `ReadOnlyExecutor`. Ele não aplica **por tipo**: não tem método que aplique, e o erro aparece na compilação, não em tempo de execução.
+5. `check` e o preflight de prod usam o `ReadOnlyExecutor`. Ele não aplica **por tipo**: não tem método que aplique, e o erro aparece na compilação, não em tempo de execução. **Implementado no `check` (M1-11):** `app.Check` recebe `app.ReadDeps`, que só guarda `Observer`, e o `cmd` não monta `Applier` para ele; `TestCheck` roda com um disco que acusa qualquer escrita e sem o estado. O preflight de prod chega no M4.
 6. No `check` e em prod, os providers recebem só portas de leitura: o FS sem método de escrita e um `Exec` restrito aos comandos de observação que cada provider declara.
-   - **Formato da declaração** (decidido pelo operador em 2026-12-15, D05-36): cada provider declara uma lista de programas e de prefixos de argumentos, entregue no construtor do `Exec` só leitura. É um formato só, para todos os providers (AP-4). **Implementado no D06:** `domain.Observation` e `domain.Match` (D06-DOM) e a porta `host.ReadExec`, que recusa o comando fora da declaração com `host.ErrUndeclared`; o comportamento é provado pelo fake do `testkit` (D06-KIT) e, no real, no D12.
+   - **Formato da declaração** (decidido pelo operador em 2026-12-15, D05-36): cada provider declara uma lista de programas e de prefixos de argumentos, entregue no construtor do `Exec` só leitura. É um formato só, para todos os providers (AP-4). **Implementado no D06:** `domain.Observation` e `domain.Match` (D06-DOM) e a porta `host.ReadExec`, que recusa o comando fora da declaração com `host.ErrUndeclared`; o comportamento é provado pelo fake do `testkit` (D06-KIT) e pelo `host/real`. O `cmd` monta o `ReadExec` de cada provider com a declaração do próprio descritor (M1-11, `TestObservers`).
    - **`Observe` só com portas de leitura em todos os comandos** (decidido pelo operador em 2026-12-15, D05-37): a interface de provider entrega ao `Observe` só portas de leitura também no `install`, no `ensure` e nos outros comandos que aplicam, não só no `check` e em prod. **Implementado no D06:** `provider.Observer` só tem `Observe`, e o construtor `NewObserver(host.ReadPorts)` de cada provider não recebe porta de escrita (ADR 0023); conferido por `TestReadFSSemEscrita`, `TestReadExecSemRun` e `TestObserverSemApply`.
 
 **Código do projeto** (`step.check` e o `doctor` do projeto)
@@ -69,7 +69,7 @@ O devstack segue o ciclo desejado → observado → plano → aplicar. Duas cois
   - **Windows:** no WSL, o `.exe` não roda de dentro, porque o socket do interop fica no `/run`, que a sandbox esconde. O e2e no WSL confere.
   - **Terminal:** não se usa `--new-session`. O kernel dos três ambientes já nega o TIOCSTI (`dev.tty.legacy_tiocsti=0`).
 - **`bwrap` usável** (decidido pelo operador em 2026-12-22, D05-81): antes do código do projeto, o devstack roda `bwrap <as mesmas opções> true`. Se falhar, vale o item 10. Só achar o binário não basta: no D04 o `bwrap` instalado falhou com `setting up uid map: Permission denied`. O custo medido é de 3 a 10 ms por `check`. **Ainda não implementado (M3: é lá que chegam o `step.check` e o `doctor`, os primeiros que o usam).**
-- **Efeitos permitidos por comando** (decidido pelo operador em 2026-12-22, D05-44). **Ainda não implementado (D12):**
+- **Efeitos permitidos por comando** (decidido pelo operador em 2026-12-22, D05-44). **Implementado (M1-11)** para `check` e `install`, em `internal/app`: o `install` confere a ação antes do `Begin`, e a recusada sai `fail` sem entrar no journal (`TestEfeitosPorComando`, `TestInstallRecusaEfeitoForaDoConjunto`). Os outros comandos entram na função com o cartão de cada um. No M1 o `install` não aplica `destructive` de jeito nenhum:
 
   | Comando | Efeitos permitidos | Observação |
   |---|---|---|
@@ -91,7 +91,8 @@ O devstack segue o ciclo desejado → observado → plano → aplicar. Duas cois
 | Estado do host igual antes e depois do `check` | A11: parte 1 (providers do M1), parte 2 (`step.check` e `doctor` no `bwrap`, sem `bwrap` sai 2) e parte 3 (`check --profile=prod` não roda código do projeto) | M1, M3 e M4 |
 | `destructive` não roda sozinho na retomada | A18 | M1 |
 | `bwrap` funciona no container do e2e | hello do D07 (sem `bwrap`, o hello falha) | D07 |
-| Efeitos permitidos do `doctor --fix` | revisão de outra família; teste do executor no D12 | D12 |
+| Efeitos permitidos do `check` e do `install` | `TestEfeitosPorComando`, em `internal/app` | existe desde o M1-11 |
+| Efeitos permitidos do `doctor --fix` | revisão de outra família; a linha dele no teste acima | M3 |
 
 ## Consequências
 

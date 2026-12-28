@@ -37,13 +37,13 @@ type envelope struct {
 
 func containerCases() []e2eCase {
 	return []e2eCase{
-		{"version_json", caseVersionJSON},
-		{"comando_desconhecido", caseUnknownCommand},
-		{"fixture_real_fs", caseFixtureRealFS},
-		{"writefile_disco_cheio", caseWriteFileDiskFull},
-		{"unit_de_usuario", caseUserUnit},
-		{"bwrap", caseBwrap},
-		{"sudo_negado", caseSudoDenied},
+		{name: "version_json", run: caseVersionJSON},
+		{name: "comando_desconhecido", run: caseUnknownCommand},
+		{name: "fixture_real_fs", run: caseFixtureRealFS},
+		{name: "writefile_disco_cheio", run: caseWriteFileDiskFull},
+		{name: "unit_de_usuario", run: caseUserUnit},
+		{name: "bwrap", run: caseBwrap},
+		{name: "sudo_negado", run: caseSudoDenied},
 	}
 }
 

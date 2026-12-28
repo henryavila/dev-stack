@@ -1,6 +1,7 @@
 package config_test
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"unicode"
@@ -27,6 +28,75 @@ func TestLoadTOMLErrorText(t *testing.T) {
 		_, got := load(c.text)
 		if len(got) != 1 || !strings.Contains(got[0].Message, c.want) || !tame(got[0].Message) {
 			t.Errorf("%s: problemas = %#v, quero %q", name, got, c.want)
+		}
+	}
+}
+
+// Cada faixa de controle de direção do texto sai escapada no erro de TOML.
+func TestLoadTOMLErrorBidi(t *testing.T) {
+	for _, r := range "\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069" {
+		key := fmt.Sprintf("\"a\\u%04x\" = 1\n", r)
+		_, got := load(head + key + key)
+		want := fmt.Sprintf(`a\u%04x is already defined`, r)
+		if len(got) != 1 || !strings.Contains(got[0].Message, want) || !tame(got[0].Message) {
+			t.Errorf("U+%04X: problemas = %#v, quero %q", r, got, want)
+		}
+	}
+}
+
+// O valor citado do devstack.toml é cortado em 100 bytes, sem partir um
+// caractere; o motivo sai inteiro.
+func TestLoadCitaCortado(t *testing.T) {
+	long := strings.Repeat("a", 5000)
+	nines := strings.Repeat("9", 5000)
+	accented := "a" + strings.Repeat("é", 2500)
+	site := func(key, value string) string {
+		lines := map[string]string{"domain": `"a.test"`, "root": `"."`, "template": `"static"`}
+		lines[key] = value
+		out := minimal + "[sites.a]\n"
+		for k, v := range lines {
+			out += k + " = " + v + "\n"
+		}
+		return out
+	}
+	q := func(v string) string { return `"` + v + `"` }
+	redis := minimal + "[services.redis]\nmin = "
+	for name, c := range map[string]struct{ text, reason string }{
+		"apt":            {"apt = [" + q(long+" ") + "]\n" + minimal, "não é um nome de pacote"},
+		"acentos":        {"apt = [" + q(accented) + "]\n" + minimal, "não é um nome de pacote"},
+		"project.id":     {"schema = 1\n[project]\nid = " + q(long), "não casa com"},
+		"devstack":       {minimal + "devstack = " + q(long), "não é um número de até 9 dígitos; fixe a versão no TOML"},
+		"node":           {minimal + "[runtimes]\nnode = " + q(">="+long), "fixe a versão no TOML"},
+		"min":            {redis + q(long), "não é um número de até 9 dígitos"},
+		"max":            {redis + "\"7\"\nmax = " + q(nines), "não é um número de até 9 dígitos"},
+		"aspas no valor": {redis + q(long+`\"`+long), "não é um número de até 9 dígitos"},
+		"start":          {redis + "\"7\"\nstart = " + q(long), "só aceita boot"},
+		"domain":         {site("domain", q(long)), `\.test$`},
+		"alias":          {site("aliases", "["+q(long)+"]"), `\.test$`},
+		"template":       {site("template", q(long)), "só aceita static"},
+		"https":          {site("https", q(long)), "só aceita redirect, both ou off"},
+		"root absoluto":  {site("root", q("/"+long)), "tem de ser relativo à pasta do projeto"},
+		"root fora":      {site("root", q("../"+long)), "sai do projeto"},
+		"root controle":  {site("root", q(long+`\n`)), "tem caractere de controle"},
+		"root recusado":  {site("root", q(long+";")), "tem caractere que não vale aqui: nenhum de " + ";{}$\"'\\#`"},
+		"disable":        {minimal + "[profiles.dev]\ndisable = [" + q(long) + "]\n", "não é uma seção; são: apt, runtimes"},
+	} {
+		_, got := load(c.text)
+		if len(got) != 1 || !tame(got[0].Message) {
+			t.Errorf("%s: problemas = %.2000v", name, got)
+			continue
+		}
+		m := got[0].Message
+		if len(m) > 600 || !strings.Contains(m, `..."`) || !strings.Contains(m, c.reason) || strings.Contains(m, `\xc3`) {
+			t.Errorf("%s: %d bytes: %.700q", name, len(m), m)
+		}
+	}
+	// O aviso da fonte que diverge, ou que não se lê, também cita o TOML cortado.
+	text := minimal + "[runtimes]\nnode = \">=22" + strings.Repeat(" ", 5000) + "<23\"\n"
+	for _, nvmrc := range []string{"20\n", "latest\n"} {
+		_, got := loadFiles(text, "", map[string][]byte{".nvmrc": []byte(nvmrc)})
+		if len(got) != 1 || len(got[0].Message) > 600 || !strings.Contains(got[0].Message, `..." `) {
+			t.Errorf("%q: aviso = %.700v", nvmrc, got)
 		}
 	}
 }

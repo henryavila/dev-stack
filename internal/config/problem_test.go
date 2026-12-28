@@ -76,6 +76,7 @@ func badTypes() []bad {
 		{"lista no lugar de texto em tabela inline", "schema = 1\nservices = {redis = {\nstart = [1]}}\n", []problem{
 			{3, "services.redis.start", wrong + ": a chave pede um texto"},
 		}},
+		{"true ou false certo antes do erro", "schema = 1\n[profiles.dev]\ninherit = false\napt = \"x\"\n", []problem{{4, "profiles.dev.apt", wrong + ": a chave pede uma lista de textos"}}},
 		{"inherit texto", "schema = 1\n[profiles.dev]\ninherit = \"x\"\n", []problem{{3, "profiles.dev.inherit", wrong + ": a chave pede true ou false"}}},
 		{"tabela no lugar de lista", head + "\n[apt]\n# x\npackages = [\"acl\"]\n", []problem{{5, "apt", wrong + ": a chave pede uma lista de textos"}}},
 		{"tabela vazia no lugar de lista", head + "[apt]\n", []problem{{4, "apt", wrong + ": a chave pede uma lista de textos"}}},

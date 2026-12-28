@@ -20,7 +20,12 @@ func main() {
 	os.Exit(int(run(os.Args[1:], os.Getenv, os.Stdout, os.Stderr)))
 }
 
-func run(args []string, getenv func(string) string, stdout, stderr io.Writer) (code domain.ExitCode) {
+func run(args []string, getenv func(string) string, stdout, stderr io.Writer) domain.ExitCode {
+	return runWith(providers(), args, getenv, stdout, stderr)
+}
+
+// runWith recebe o registro de providers: os testes passam os deles.
+func runWith(fs []factory, args []string, getenv func(string) string, stdout, stderr io.Writer) (code domain.ExitCode) {
 	defer func() {
 		if r := recover(); r != nil {
 			_, _ = fmt.Fprintf(stderr, "devstack: erro inesperado: %v\n", r)
@@ -44,17 +49,51 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) (c
 		usage(stderr)
 		return domain.ExitIncomplete
 	}
-	if err := prepare(c, &inv, readEnvironment(getenv)); err != nil {
+	if err := prepare(c, fs, &inv, readEnvironment(getenv)); err != nil {
 		_, _ = fmt.Fprintf(stderr, "devstack: %s\n", escape(err.Error()))
 		return domain.ExitIncomplete
 	}
-	// O git roda noutro grupo: o Ctrl-C do terminal não chega a ele. O primeiro
-	// sinal cancela o contexto, e o Exec o encerra; o AfterFunc devolve o
-	// comportamento padrão, e o segundo sinal encerra o devstack na hora.
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	// Os processos rodam noutro grupo: o Ctrl-C do terminal não chega a eles. O
+	// primeiro sinal cancela o contexto, e o Exec os encerra.
+	ctx, stop := signal.NotifyContext(context.Background(), interrupts()...)
 	defer stop()
-	context.AfterFunc(ctx, stop)
+	defer onInterrupt(ctx, c, stop, stderr)()
 	return execute(ctx, c, inv, stdout, stderr)
+}
+
+// interrupts são os sinais que cancelam o comando, também o do terminal que
+// fechou. O que o pai mandou ignorar ("comando &" num script, nohup) fica de
+// fora: o Notify o religaria.
+func interrupts() []os.Signal {
+	out := []os.Signal{syscall.SIGTERM}
+	for _, sig := range []os.Signal{os.Interrupt, syscall.SIGHUP} {
+		if !signal.Ignored(sig) {
+			out = append(out, sig)
+		}
+	}
+	return out
+}
+
+// onInterrupt diz o que fazer no primeiro sinal; a função devolvida espera o
+// aviso sair. No comando que só lê, o segundo sinal encerra o devstack na hora.
+// No que aplica, não: morrer soltaria a trava com a ação ainda mudando o host.
+// escolha do executor: ali, só o SIGKILL e o SIGQUIT o encerram antes.
+func onInterrupt(ctx context.Context, c command, stop func(), stderr io.Writer) (wait func()) {
+	if !c.applies {
+		context.AfterFunc(ctx, stop)
+		return func() {}
+	}
+	warned := make(chan struct{})
+	forget := context.AfterFunc(ctx, func() {
+		defer close(warned)
+		_, _ = fmt.Fprintln(stderr, "devstack: interrompido; esperando a ação em andamento terminar "+
+			"(um comando de root pode ir até o limite dele)")
+	})
+	return func() {
+		if !forget() {
+			<-warned
+		}
+	}
 }
 
 // execute roda o comando e fecha a saída.
@@ -82,6 +121,11 @@ func execute(ctx context.Context, c command, inv invocation, stdout, stderr io.W
 	code, err := out.Close()
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "devstack: %v\n", err)
+		return domain.ExitIncomplete
+	}
+	// Com --json, quem escreve é o Close, e o sinal pode chegar durante ele.
+	if ctx.Err() != nil && code == domain.ExitOK {
+		_, _ = fmt.Fprintln(stderr, "devstack: interrompido por um sinal")
 		return domain.ExitIncomplete
 	}
 	return code

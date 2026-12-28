@@ -157,7 +157,8 @@ func (c *checker) decodeError(err error, typed bool) {
 		at.path = at.path[:len(at.path)-1]
 		t, ok = typeAt(at.path)
 	}
-	c.addAt(at.line, at.path, "tipo errado: a chave pede %s", typeName(t))
+	_, name := shape(t)
+	c.addAt(at.line, at.path, "tipo errado: a chave pede %s", name)
 }
 
 // escaped tira o controle e a inversão de texto crus do motivo do erro.
@@ -286,32 +287,22 @@ func field(t reflect.Type, name string) (reflect.Type, string, bool) {
 
 // accepts diz se o valor do TOML serve para o tipo.
 func accepts(t reflect.Type, kind unstable.Kind) bool {
-	switch t.Kind() {
-	case reflect.String:
-		return kind == unstable.String
-	case reflect.Bool:
-		return kind == unstable.Bool
-	case reflect.Int64:
-		return kind == unstable.Integer
-	case reflect.Slice:
-		return kind == unstable.Array
-	default:
-		return kind == unstable.InlineTable
-	}
+	want, _ := shape(t)
+	return kind == want
 }
 
-// typeName é o tipo na mensagem.
-func typeName(t reflect.Type) string {
+// shape é o valor do TOML que o tipo pede e o nome dele na mensagem.
+func shape(t reflect.Type) (unstable.Kind, string) {
 	switch t.Kind() {
 	case reflect.String:
-		return "um texto"
+		return unstable.String, "um texto"
 	case reflect.Bool:
-		return "true ou false"
-	case reflect.Slice:
-		return "uma lista de textos"
+		return unstable.Bool, "true ou false"
 	case reflect.Int64:
-		return "um número inteiro"
+		return unstable.Integer, "um número inteiro"
+	case reflect.Slice:
+		return unstable.Array, "uma lista de textos"
 	default:
-		return "uma tabela"
+		return unstable.InlineTable, "uma tabela"
 	}
 }

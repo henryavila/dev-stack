@@ -99,8 +99,9 @@ func (s *Session) refuseOpen(r domain.Ref) error {
 
 // AddProject registra o projeto. Repetir a mesma pasta com o mesmo ID não faz
 // nada, salvo atualizar uma pasta git comum nova; com ID novo, troca o registro
-// dela; o mesmo ID em outra pasta só
-// passa se for worktree do mesmo repositório.
+// dela. O mesmo ID em outra pasta que não existe mais é trocado; na que existe,
+// só passa se for worktree do mesmo repositório, ou se o .git dela aponta hoje
+// para ele (principal movido), e então o registro dela recebe a pasta git nova.
 func (s *Session) AddProject(p Project) error {
 	if err := errors.Join(s.check(), p.validate()); err != nil {
 		return err
@@ -109,7 +110,7 @@ func (s *Session) AddProject(p Project) error {
 	if p.CommonDir != "" {
 		p.CommonDir = filepath.Clean(p.CommonDir)
 	}
-	all, changed, err := register(s.projects, p)
+	all, changed, err := register(s.projects, p, s.store.gone, s.store.linked)
 	if err != nil || !changed {
 		return err
 	}
@@ -147,7 +148,8 @@ func (s *Session) Begin(a domain.Action) (int, error) {
 }
 
 // Done grava o fim da ação: a origem primeiro, depois o journal. applyErr
-// diferente de nil conta como interrompida: pode ter feito parte.
+// diferente de nil conta como interrompida: pode ter feito parte. Com
+// host.ErrNoRoot o comando não rodou, e a origem fica como antes do Begin.
 func (s *Session) Done(id int, applyErr error) error {
 	if err := s.check(); err != nil {
 		return err
@@ -157,8 +159,11 @@ func (s *Session) Done(id int, applyErr error) error {
 		return fmt.Errorf("journal: nenhuma ação aberta com id %d", id)
 	}
 	e := s.journal[i]
-	all := maps.Clone(s.origins)
-	all[e.ref()] = settle(s.origins, e, applyErr == nil)
+	all := s.origins
+	if !errors.Is(applyErr, host.ErrNoRoot) {
+		all = maps.Clone(s.origins)
+		all[e.ref()] = settle(s.origins, e, applyErr == nil)
+	}
 	e.Stage, e.Ended = stageDone, s.store.clock.Now().UTC()
 	if applyErr != nil {
 		e.Stage = stageFailed
