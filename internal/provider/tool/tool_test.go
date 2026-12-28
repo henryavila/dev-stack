@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/henryavila/dev-stack/internal/domain"
@@ -18,7 +19,7 @@ import (
 const (
 	askVersion = "mise --version"
 	list       = "mise ls --installed --json node"
-	curl       = "curl -fsSL --proto =https --max-filesize 150000000 https://exemplo.test/mise.tar.gz"
+	curl       = "curl -fsSL --retry 2 --proto =https --max-filesize 150000000 https://exemplo.test/mise.tar.gz"
 	install22  = "mise install node@22"
 )
 
@@ -304,7 +305,7 @@ func TestPacoteRecusado(t *testing.T) {
 			}
 			before := b.files()
 			c.do(b)
-			refused(t, b.apply(node22()), c.want)
+			synctest.Test(t, func(t *testing.T) { refused(t, b.apply(node22()), c.want) }) // a espera entre as tentativas
 			if after := b.files(); !slices.Equal(before, after) || b.writes != nil {
 				t.Errorf("%s: mudou %q: %q", name, b.writes, after)
 			}
