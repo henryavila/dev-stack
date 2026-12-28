@@ -27,6 +27,10 @@ func (f *FS) ReadFile(path string) ([]byte, error) {
 	return os.ReadFile(path)
 }
 
+func (f *FS) Lstat(path string) (fs.FileInfo, error) {
+	return os.Lstat(path)
+}
+
 // ReadDir devolve as entradas ordenadas por nome, como o os.ReadDir.
 func (f *FS) ReadDir(path string) ([]fs.DirEntry, error) {
 	return os.ReadDir(path)
@@ -88,6 +92,8 @@ type readOnly struct {
 }
 
 func (r readOnly) Stat(path string) (fs.FileInfo, error) { return r.f.Stat(path) }
+
+func (r readOnly) Lstat(path string) (fs.FileInfo, error) { return r.f.Lstat(path) }
 
 func (r readOnly) ReadFile(path string) ([]byte, error) { return r.f.ReadFile(path) }
 

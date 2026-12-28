@@ -10,6 +10,8 @@ type ReadFS interface {
 	ReadFile(path string) ([]byte, error)
 	// ReadDir devolve as entradas da pasta, ordenadas por nome.
 	ReadDir(path string) ([]fs.DirEntry, error)
+	// Lstat é o Stat que não segue o link do fim do caminho (ADR 0031, item 8).
+	Lstat(path string) (fs.FileInfo, error)
 }
 
 // FS lê e escreve.

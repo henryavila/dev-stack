@@ -92,7 +92,7 @@ func (w world) ports(decl []domain.Observation, exec *Exec) (host.ReadPorts, hos
 	}
 	rw := host.Ports{
 		FS: w.fs, Exec: exec, Platform: w.platform,
-		Clock: w.clock, Data: worldData, Home: worldHome,
+		Clock: w.clock, Data: worldData, Home: worldHome, Prompt: NewPrompt(),
 	}
 	return ro, rw
 }

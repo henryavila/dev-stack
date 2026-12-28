@@ -18,6 +18,10 @@ type State struct {
 	Spec   map[string]string // os atributos do Resource, como estão no host
 }
 
+// SpecNote é a chave do State.Spec com o texto do provider; com ela, o app
+// emite o item como warn em vez de ok (ADR 0031, item 5).
+const SpecNote = "note"
+
 // Action é uma ação do plano (ADR 0001; ADR 0003, item 1).
 type Action struct {
 	Effect   Effect

@@ -21,4 +21,5 @@ type Ports struct {
 	Clock    Clock
 	Data     string // como em ReadPorts
 	Home     string // como em ReadPorts
+	Prompt   Prompt // só o Apply fala com a pessoa (ADR 0031, item 8)
 }

@@ -102,9 +102,9 @@ copy_check() {
 case_exatos() {
   local row pkg cap adr
   for row in internal/domain:900:0040 internal/config:1910:0041 \
-    internal/resolve:240:0041 internal/plan:200:0041 internal/state:900:0002 \
+    internal/resolve:240:0041 internal/plan:140:0041 internal/state:900:0002 \
     internal/seal:1050:0041 \
-    internal/host:250:0002 internal/host/real:800:0002 \
+    internal/host:250:0002 internal/host/real:940:0041 \
     internal/provider:150:0002 internal/app:1300:0002 gatelint:1500:0024; do
     IFS=: read -r pkg cap adr <<< "$row"
     new_repo
@@ -122,7 +122,7 @@ case_exatos() {
 # contam.
 case_exato_isolado() {
   new_repo
-  fill internal/plan 200
+  fill internal/plan 140
   fill internal/plan/sub 400
   fill internal/plan/testdata 400
   fill internal 400
@@ -166,7 +166,7 @@ case_provider_cada() {
 case_nao_pacote() {
   local d
   new_repo
-  fill internal/ui/cli 300
+  fill internal/ui/cli 220
   fill internal/provider/php 700
   for d in testdata _x .x; do
     fill "internal/ui/$d" 401
@@ -176,11 +176,11 @@ case_nao_pacote() {
   ok
 }
 
-# Grupos só com total: internal/ui/* (300) e internal/platform/* (2.900),
+# Grupos só com total: internal/ui/* (220) e internal/platform/* (2.900),
 # somados entre subpacotes, sem teto de cada.
 case_grupos() {
   local row base cap a b
-  for row in internal/ui:300:cli:tui internal/platform:2900:linux:wsl; do
+  for row in internal/ui:220:cli:tui internal/platform:2900:linux:wsl; do
     IFS=: read -r base cap a b <<< "$row"
     new_repo
     fill "$base/$a" $((cap - 1))
@@ -197,11 +197,11 @@ case_grupos() {
 # linha com /*, em ordem de nome.
 case_varios() {
   new_repo
-  fill internal/plan 201
+  fill internal/plan 141
   fill internal/provider/php 701
   fill internal/provider/tool 701
   run_check
-  expect 1 "internal/plan: 201 linhas de Go (teto 200, ADR 0041)"$'\n'"internal/provider/php: 701 linhas de Go (teto 700, ADR 0041)"$'\n'"internal/provider/tool: 701 linhas de Go (teto 700, ADR 0041)"$'\n'"total: 3 achado(s)"
+  expect 1 "internal/plan: 141 linhas de Go (teto 140, ADR 0041)"$'\n'"internal/provider/php: 701 linhas de Go (teto 700, ADR 0041)"$'\n'"internal/provider/tool: 701 linhas de Go (teto 700, ADR 0041)"$'\n'"total: 3 achado(s)"
 }
 
 # A tabela vem de scripts/limits/ceilings.tsv: a última linha vale sem \n, e

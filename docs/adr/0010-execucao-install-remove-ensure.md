@@ -46,6 +46,10 @@ O uninstall do mesh não funciona e dá muito erro. A revisão do escopo achou q
   - **Limite aceito:** o SIGTERM vai ao grupo, mas o SIGKILL do `--kill-after` pode não alcançar um neto que ignora o SIGTERM, e ele sobrevive ao limite. Com o `timeout` do GNU, acontece quando o comando morre no SIGTERM e o neto não; com o do uutils, sempre.
   - **Cancelamento:** o `Run` só volta quando o comando tiver terminado, porque quem chamou soltaria a trava com ele ainda mudando o host. O teto é o limite da chamada mais 10 segundos, contados do começo, e nunca menos que os 11 segundos dos sinais; se ele passar e o processo estiver vivo, o erro diz isso com o pid (`TestSinalRecusado`).
   - **Comando que não rodou:** o `timeout` diz isso com 125, 126 ou 127, e os três voltam como erro, com o código e o stderr no `Result`. Um comando de root que saia por conta própria com um deles também é lido como erro (`TestExecRootNaoRodou`).
+- **Chamada com terminal** (`host.Call.TTY`, [ADR 0031](0031-cofre.md), item 8). O processo tem de ficar no grupo do terminal para ler dele, e por isso não ganha grupo próprio.
+  - **Limite aceito:** no limite ou no cancelamento, o SIGTERM e o SIGKILL vão só ao processo, e um neto dele pode sobreviver.
+  - **Limite aceito:** programa que toma o primeiro plano do terminal e é encerrado no limite não o devolve, e a pergunta seguinte fica sem terminal.
+  - **Implementado no M2-03,** em `internal/host/real`: os três fluxos ligados a `/dev/tty`, sem captura da saída, e o estado do terminal devolvido no fim (`TestExecTTY`); o encerramento no limite (`TestExecTTYLimite`); `Stdin`, `Root`, a porta de leitura e a máquina sem terminal recusados antes de rodar (`TestExecTTYRecusa`).
 
 **Remoção** (o comando `remove` chega no M4; `project remove` também):
 1. Só remove o que a devstack criou, registrado no estado do host com a origem e o hash do que foi escrito.
