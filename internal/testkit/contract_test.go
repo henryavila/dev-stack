@@ -38,6 +38,7 @@ type fake struct {
 	removal                  domain.Removal
 	obs                      []domain.Observation
 	readWrites               bool
+	readMkdirs               bool
 	createNoop               bool
 	removeNoop               bool
 	observeFails             bool
@@ -94,7 +95,7 @@ func (f *fake) Observe(_ context.Context, r domain.Resource) (domain.State, erro
 		return domain.State{}, err
 	}
 	if f.observeWritesAfterCreate && f.created {
-		if err := f.rw.FS.WriteFile("devstack-fixture/extra.txt", []byte("x"), 0o644); err != nil {
+		if err := putFile(f.rw.FS, "devstack-fixture/extra.txt", []byte("x")); err != nil {
 			return domain.State{}, err
 		}
 	}
@@ -109,8 +110,11 @@ func (f *fake) Apply(_ context.Context, a domain.Action) error {
 	path := a.Resource.Spec["path"]
 	switch a.Effect {
 	case domain.EffectRead:
+		if f.readMkdirs {
+			return f.rw.FS.MkdirAll("devstack-fixture", 0o755)
+		}
 		if f.readWrites {
-			return f.rw.FS.WriteFile("devstack-fixture/read.txt", []byte("x"), 0o644)
+			return putFile(f.rw.FS, "devstack-fixture/read.txt", []byte("x"))
 		}
 		return nil
 	case domain.EffectCreate, domain.EffectRewrite:
@@ -118,7 +122,7 @@ func (f *fake) Apply(_ context.Context, a domain.Action) error {
 			return nil
 		}
 		f.created = true
-		return f.rw.FS.WriteFile(path, []byte(a.Resource.Spec["content"]), 0o644)
+		return putFile(f.rw.FS, path, []byte(a.Resource.Spec["content"]))
 	case domain.EffectDestructive:
 		if f.removeNoop {
 			return nil
@@ -211,7 +215,7 @@ func TestObserveAntesDoCreateMudaFake(t *testing.T) {
 	f := NewFS()
 	sample := FixtureCase().Sample
 	start := f.snapshot()
-	ro := host.ReadPorts{FS: f.ReadOnly(), Exec: readExec{}}
+	ro := host.ReadPorts{FS: f.ReadOnly(), Exec: NewExec(nil).Read(nil)}
 	c := Case{
 		Describe: FixtureCase().Describe,
 		NewObserver: func(host.ReadPorts) provider.Observer {
@@ -232,7 +236,7 @@ func TestObserveAntesDoCreateMudaFake(t *testing.T) {
 type writingObserver struct{ f *FS }
 
 func (o writingObserver) Observe(_ context.Context, r domain.Resource) (domain.State, error) {
-	if err := o.f.WriteFile(r.Spec["path"], []byte("x"), 0o644); err != nil {
+	if err := putFile(o.f, r.Spec["path"], []byte("x")); err != nil {
 		return domain.State{}, err
 	}
 	return domain.State{}, nil
@@ -287,7 +291,7 @@ func TestDeclaracaoValida(t *testing.T) {
 
 func TestEffectZero(t *testing.T) {
 	f := &fake{removal: domain.RemovalTested}
-	rw := host.Ports{FS: NewFS(), Exec: refuseExec{}}
+	rw := host.Ports{FS: NewFS(), Exec: NewExec(nil)}
 	ap := f.cs().NewApplier(rw)
 	rec := &recTB{TB: t}
 	sample := FixtureCase().Sample
@@ -349,4 +353,16 @@ func wrongSampleKindCase() Case {
 	var zero domain.ResourceKind
 	c.Sample.Kind = zero
 	return c
+}
+
+// TestPastasNoContrato prova o que o harness vê das pastas: read que cria
+// pasta muda o fake, e a remoção pode deixar para trás a pasta que o create
+// criou.
+func TestPastasNoContrato(t *testing.T) {
+	f := &fake{removal: domain.RemovalTested, readMkdirs: true}
+	rec := &recTB{TB: t}
+	Contract(rec, []Case{f.cs()}, pendingExceptFile())
+	if !rec.failed("ação read mudou o fake") {
+		t.Errorf("falhas = %q, quer ação read mudou o fake", rec.msgs)
+	}
 }

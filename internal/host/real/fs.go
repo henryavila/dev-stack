@@ -27,6 +27,16 @@ func (f *FS) ReadFile(path string) ([]byte, error) {
 	return os.ReadFile(path)
 }
 
+// ReadDir devolve as entradas ordenadas por nome, como o os.ReadDir.
+func (f *FS) ReadDir(path string) ([]fs.DirEntry, error) {
+	return os.ReadDir(path)
+}
+
+// MkdirAll aplica perm só ao que cria, e a umask do processo tira bits dela.
+func (f *FS) MkdirAll(path string, perm fs.FileMode) error {
+	return os.MkdirAll(path, perm)
+}
+
 func (f *FS) Remove(path string) error {
 	return os.Remove(path)
 }
@@ -80,3 +90,5 @@ type readOnly struct {
 func (r readOnly) Stat(path string) (fs.FileInfo, error) { return r.f.Stat(path) }
 
 func (r readOnly) ReadFile(path string) ([]byte, error) { return r.f.ReadFile(path) }
+
+func (r readOnly) ReadDir(path string) ([]fs.DirEntry, error) { return r.f.ReadDir(path) }

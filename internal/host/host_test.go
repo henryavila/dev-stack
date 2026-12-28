@@ -5,9 +5,11 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/henryavila/dev-stack/internal/domain"
 	"github.com/henryavila/dev-stack/internal/host"
 )
 
@@ -34,7 +36,7 @@ func fields(t reflect.Type) map[string]reflect.Type {
 // TestReadFSSemEscrita prova que ReadFS lê e não escreve (ADR 0003, item 6).
 func TestReadFSSemEscrita(t *testing.T) {
 	got := methods(reflect.TypeFor[host.ReadFS]())
-	want := []string{"ReadFile", "Stat"}
+	want := []string{"ReadDir", "ReadFile", "Stat"}
 	if !slices.Equal(got, want) {
 		t.Errorf("ReadFS tem %q, quer %q", got, want)
 	}
@@ -43,7 +45,7 @@ func TestReadFSSemEscrita(t *testing.T) {
 // TestFSEstendeReadFS prova que FS é o ReadFS mais a escrita.
 func TestFSEstendeReadFS(t *testing.T) {
 	got := methods(reflect.TypeFor[host.FS]())
-	want := []string{"ReadFile", "Remove", "Stat", "WriteFile"}
+	want := []string{"MkdirAll", "ReadDir", "ReadFile", "Remove", "Stat", "WriteFile"}
 	if !slices.Equal(got, want) {
 		t.Errorf("FS tem %q, quer %q", got, want)
 	}
@@ -87,8 +89,8 @@ func TestPortasPorFase(t *testing.T) {
 	}
 }
 
-// TestCallResult prova que toda chamada carrega o limite, e só ele além do
-// argv (D05-68), e que o resultado traz o código e as duas saídas.
+// TestCallResult prova os campos exatos de Call e de Result (D05-68; ADR 0026,
+// item 2): toda chamada carrega o limite, e o resultado, o código e as saídas.
 func TestCallResult(t *testing.T) {
 	cases := []struct {
 		name string
@@ -101,6 +103,10 @@ func TestCallResult(t *testing.T) {
 			want: map[string]reflect.Type{
 				"Argv":  reflect.TypeFor[[]string](),
 				"Limit": reflect.TypeFor[time.Duration](),
+				"Dir":   reflect.TypeFor[string](),
+				"Env":   reflect.TypeFor[[]string](),
+				"Stdin": reflect.TypeFor[[]byte](),
+				"Root":  reflect.TypeFor[bool](),
 			},
 		},
 		{
@@ -122,7 +128,7 @@ func TestCallResult(t *testing.T) {
 	}
 }
 
-// TestErros prova que os quatro erros das portas são distintos e
+// TestErros prova que os erros das portas são distintos e
 // reconhecíveis por errors.Is.
 func TestErros(t *testing.T) {
 	all := []struct {
@@ -133,6 +139,8 @@ func TestErros(t *testing.T) {
 		{"ErrUndeclared", host.ErrUndeclared},
 		{"ErrOverLimit", host.ErrOverLimit},
 		{"ErrLimit", host.ErrLimit},
+		{"ErrRootDenied", host.ErrRootDenied},
+		{"ErrNoRoot", host.ErrNoRoot},
 	}
 	for i, a := range all {
 		if a.err == nil {
@@ -147,5 +155,38 @@ func TestErros(t *testing.T) {
 				t.Errorf("%s casa com %s", a.name, b.name)
 			}
 		}
+	}
+}
+
+// TestClockLock prova os métodos exatos de Clock, Lock e Lease (ADR 0026,
+// item 2): não há Acquire com espera nem Join.
+func TestClockLock(t *testing.T) {
+	cases := []struct {
+		name string
+		typ  reflect.Type
+		want []string
+	}{
+		{"Clock", reflect.TypeFor[host.Clock](), []string{"Now"}},
+		{"Lock", reflect.TypeFor[host.Lock](), []string{"TryAcquire"}},
+		{"Lease", reflect.TypeFor[host.Lease](), []string{"Release"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := methods(tc.typ); !slices.Equal(got, tc.want) {
+				t.Errorf("%s tem %q, quer %q", tc.name, got, tc.want)
+			}
+		})
+	}
+}
+
+// TestBusyError prova que a trava ocupada é reconhecível e diz o dono.
+func TestBusyError(t *testing.T) {
+	err := fmt.Errorf("x: %w", &host.BusyError{Holder: domain.CommandInstall})
+	var busy *host.BusyError
+	if !errors.As(err, &busy) || busy.Holder != domain.CommandInstall {
+		t.Fatalf("errors.As = %+v", busy)
+	}
+	if !strings.Contains(busy.Error(), string(domain.CommandInstall)) {
+		t.Errorf("mensagem %q não diz o dono", busy.Error())
 	}
 }

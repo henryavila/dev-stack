@@ -31,6 +31,9 @@ func TestFS(t *testing.T) {
 
 func fsWriteReadOverwrite(t *testing.T, f *FS) {
 	t.Helper()
+	if err := f.MkdirAll("dir", 0o755); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
 	mustWrite(t, f, "dir/a.txt", "um", 0o640)
 	checkContent(t, f, "dir/a.txt", "um")
 	mustWrite(t, f, "dir/a.txt", "dois", 0o600)
@@ -129,6 +132,7 @@ func TestEqual(t *testing.T) {
 		{"conteudo_diferente", a, map[string]file{"a.txt": {data: []byte("y"), perm: 0o644}}, false},
 		{"permissao_diferente", a, map[string]file{"a.txt": {data: []byte("x"), perm: 0o600}}, false},
 		{"arquivo_a_mais", a, withB, false},
+		{"pasta_no_lugar_de_arquivo", a, map[string]file{"a.txt": {data: []byte("x"), perm: 0o644, dir: true}}, false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -143,6 +147,9 @@ func TestReadOnlyNaoEFS(t *testing.T) {
 	f := NewFS()
 	ro := f.ReadOnly()
 	useReadFS(ro)
+	if entries, err := ro.ReadDir("."); err != nil || len(entries) != 0 {
+		t.Errorf("ReadDir = %v, %v", entries, err)
+	}
 	if _, ok := ro.(host.FS); ok {
 		t.Error("ReadOnly devolveu um tipo que implementa host.FS")
 	}

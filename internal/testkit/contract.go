@@ -101,8 +101,9 @@ func runCase(t testing.TB, c Case) {
 	d := c.Describe()
 	f := NewFS()
 	start := f.snapshot()
-	ro := host.ReadPorts{FS: f.ReadOnly(), Exec: readExec{decl: d.Observations}}
-	rw := host.Ports{FS: f, Exec: refuseExec{}}
+	// Roteiro vazio: todo comando declarado dá erro, e nenhum roda.
+	ro := host.ReadPorts{FS: f.ReadOnly(), Exec: NewExec(nil).Read(d.Observations)}
+	rw := host.Ports{FS: f, Exec: NewExec(nil)}
 	if !checkDescriptor(t, d) {
 		return
 	}
@@ -196,7 +197,9 @@ func checkRemoval(t testing.TB, c Case, ro host.ReadPorts, rw host.Ports, f *FS,
 	if !applyChecked(t, c.NewApplier(rw), a, c.Sample.Kind) {
 		return
 	}
-	if !equal(f.snapshot(), start) {
+	// Só os arquivos: a pasta que o create criou pode ficar.
+	// escolha do executor: o ADR 0026 não diz como o harness trata pastas.
+	if !equal(filesOnly(f.snapshot()), filesOnly(start)) {
 		t.Errorf("contrato: %s: remoção não voltou o fake ao começo", c.Sample.Kind)
 		return
 	}
