@@ -292,9 +292,9 @@ func TestCapturaRemotoAndou(t *testing.T) {
 }
 
 // Quem segue a instrução do push recusado não perde nem a edição daqui nem a de lá:
-// o commit que ficou de fora deixa a dúvida, que sem terminal recusa e com o sim vai.
+// o registro de antes vale inteiro, e só a chave que os dois mudaram para a captura.
 func TestCapturaRemotoAndouAteOFim(t *testing.T) {
-	for theirs, want := range map[string]string{"A=1\nB=3\n": "A=2\nB=3\n", "A=3\nB=1\n": "A=2\nB=1\n"} {
+	for theirs, want := range map[string]string{"A=1\nB=3\n": "A=2\nB=3\n", "A=3\nB=1\n": ""} {
 		c := newCaptor(t, "A=1\nB=1\n")
 		putFile(t, c.dir+"/.env", "A=2\nB=1\n")
 		v := c.vault(testkit.NewPrompt("s"))
@@ -320,11 +320,10 @@ func TestCapturaRemotoAndouAteOFim(t *testing.T) {
 			t.Fatalf("o apply perdeu a edição: %q", got)
 		}
 		_, err = c.capture(t, c.vault(testkit.NewPrompt()), true)
-		fails(t, err, "env: A: o cofre já tem outro valor", "--force --item env")
-		if got := c.published(t); got != theirs {
-			t.Errorf("sem terminal, cofre = %q", got)
-		}
-		if _, err := c.capture(t, v, true); err != nil {
+		if want == "" {
+			want = theirs
+			fails(t, err, "A mudou aqui e também no cofre", "vault edit", "--force")
+		} else if err != nil {
 			t.Fatal(err)
 		}
 		if got := c.published(t); got != want || !strings.Contains(fileText(t, c.dir+"/.env"), "A=2\n") {

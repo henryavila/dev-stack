@@ -81,6 +81,6 @@ func vaultCase() testkit.Case {
 				rw.FS.WriteFile(rw.Data+"/identity.txt", []byte(id.String()), 0o600),
 			)
 		},
-		Script: testkit.Script{Create: []testkit.Step{ignored, sent}, Present: []testkit.Step{ignored}},
+		Script: testkit.Script{Create: []testkit.Step{sent, ignored}, Present: []testkit.Step{ignored}},
 	}
 }

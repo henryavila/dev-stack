@@ -20,6 +20,15 @@ type book struct {
 	*vaultdisk.Book
 	dir string
 	mac domain.Secret // vazia: nada foi aplicado ainda
+	// O SHA-256 do <escopo>.age do clone e, se o remoto não o tem, o nome dele no git.
+	sealed, blob string
+}
+
+// at é o registro de um destino visto do cofre daqui, e put grava o que veio dele.
+func (b *book) at(a ask, rel string) vaultdisk.Record { return b.Targets[a.id(rel)].At(b.sealed) }
+
+func (b *book) put(a ask, rel string, next vaultdisk.Record) {
+	b.Targets[a.id(rel)] = b.Targets[a.id(rel)].Put(vaultdisk.Pending{From: a.from, Sealed: b.sealed, Blob: b.blob, Record: next})
 }
 
 func (r reader) readBook() (*book, error) {

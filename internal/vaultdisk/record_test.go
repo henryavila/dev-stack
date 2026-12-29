@@ -68,15 +68,15 @@ func TestBase(t *testing.T) {
 	}{
 		{"terminou", applied("1", ""), nil, "9", "1"},
 		{"apagado depois de terminar", applied("1", ""), nil, "", "1"},
-		{"não enviado, e editado", applied("1", "2"), nil, "9", ""},
-		{"não enviado, e igual", applied("1", "2"), nil, "2", ""},
-		{"não enviado, e de volta ao aplicado", applied("1", "2"), nil, "1", "1"},
+		{"não aceito, e editado", applied("1", "2"), nil, "9", ""},
+		{"não aceito, e igual", applied("1", "2"), nil, "2", ""},
+		{"não aceito, e de volta ao aplicado", applied("1", "2"), nil, "1", "1"},
 		{"o Next está no disco", applied("1", ""), applied("2", ""), "2", "2"},
 		{"o Next não chegou", applied("1", ""), applied("2", ""), "1", "1"},
 		{"o Next pode ter chegado", applied("1", ""), applied("2", ""), "9", ""},
 		{"ausente com o mesmo valor no Next", applied("1", ""), applied("1", ""), "", ""},
 		{"editado com o mesmo valor no Next", applied("1", ""), applied("1", ""), "9", "1"},
-		{"o Next não enviado está no disco", applied("1", ""), applied("", "2"), "2", ""},
+		{"o Next não aceito está no disco", applied("1", ""), applied("", "2"), "2", ""},
 		{"só o Next, ausente", nil, applied("2", ""), "", ""},
 	} {
 		if got := (Record{Applied: c.applied, Next: c.next}).base("A", c.mine); got != c.want {
@@ -85,24 +85,20 @@ func TestBase(t *testing.T) {
 	}
 }
 
-// Learn aprende só o que é igual, e só por certo o que foi enviado.
+// Learn aprende só o que é igual.
 func TestLearn(t *testing.T) {
 	v := Version{From: "x", Sealed: "2"}
 	r := Record{From: "x", Applied: &Version{From: "x", Sealed: "1", Marks: marks{"A": "1", "B": "1"}}}
 	have, want := marks{"A": "2", "B": "9"}, marks{"A": "2", "B": "3"}
-	for _, sent := range []bool{true, false} {
-		got := r.Learn(v, have, want, sent)
-		if got.base("A", "2") == "2" != sent || got.Applied.full()["A"] != "2" || got.Applied.Sealed != "1" ||
-			got.base("B", "9") != "1" || got.Gone["B"] != "3" {
-			t.Errorf("parte, enviado %v: %+v", sent, got.Applied)
-		}
-		got = r.Learn(v, want, want, sent)
-		if got.base("B", "3") == "3" != sent || got.Applied.Sealed != "2" || got.base("B", "9") == "3" != sent {
-			t.Errorf("tudo, enviado %v: %+v", sent, got.Applied)
-		}
+	got := r.Learn(v, have, want)
+	if got.base("A", "9") != "2" || got.Applied.Sealed != "1" || got.base("B", "9") != "1" || got.Gone["B"] != "3" {
+		t.Errorf("parte: %+v", got)
+	}
+	if got = r.Learn(v, want, want); got.Applied.Sealed != "2" || got.base("B", "9") != "3" {
+		t.Errorf("tudo: %+v", got.Applied)
 	}
 	// A chave que o cofre deixou de ter não impede o resto de estar em dia.
-	if got := r.Learn(v, marks{"A": "2", "B": "1"}, marks{"A": "2"}, true); got.Applied.Sealed != "2" || got.Gone["B"] != "1" || got.Applied.Marks["B"] != "" {
+	if got := r.Learn(v, marks{"A": "2", "B": "1"}, marks{"A": "2"}); got.Applied.Sealed != "2" || got.Gone["B"] != "1" || got.Applied.Marks["B"] != "" {
 		t.Errorf("com chave retirada: %+v", got)
 	}
 	if r.Applied.Marks["A"] != "1" || r.Applied.Keep != nil {
@@ -112,6 +108,19 @@ func TestLearn(t *testing.T) {
 	left := Record{Next: &Version{From: "x", Marks: marks{"A": "2"}}}.Left("x")
 	if got := left.Choose(marks{"A": "2"}, nil, nil); left.Known() || !slices.Equal(got.Gone, []string{"A"}) {
 		t.Errorf("só a intenção, retirada: %+v, %+v", left, got)
+	}
+}
+
+// A pendência só é vista do cofre dela, e o resto do registro não muda por causa dela.
+func TestPending(t *testing.T) {
+	was := Record{From: "x", Gone: marks{"B": "1"}, Applied: &Version{From: "x", Sealed: "1", Marks: marks{"A": "1"}}}
+	next := was.At("2").Left("x")
+	got := was.Put(Pending{From: "x", Sealed: "2", Blob: "b", Record: next})
+	if !reflect.DeepEqual(got.At("2"), next) || !reflect.DeepEqual(got.At("1"), was) || !got.Known() {
+		t.Errorf("pendente = %+v", got)
+	}
+	if got = got.Put(Pending{From: "x", Sealed: "2", Record: next}); !reflect.DeepEqual(got, next) {
+		t.Errorf("enviado = %+v", got)
 	}
 }
 

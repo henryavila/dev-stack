@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"path"
+	"strings"
 
 	"github.com/henryavila/dev-stack/internal/domain"
 	"github.com/henryavila/dev-stack/internal/host"
@@ -37,7 +38,46 @@ func NewVault(rw host.Ports, editor []string) provider.Vault {
 // há ali é de um processo morto.
 func (v *vault) Refresh(ctx context.Context, repo string) error {
 	swept := v.sweepDrafts()
-	return errors.Join(v.git.Refresh(ctx, repo), swept)
+	return errors.Join(v.git.Refresh(ctx, repo), swept, v.settled(ctx, repo))
+}
+
+// settled resolve as pendências do repositório. O cofre que o remoto tem, ou já teve,
+// passa a valer no registro; o que ainda espera no clone fica; o resto nunca chegou.
+func (v *vault) settled(ctx context.Context, repo string) error {
+	clone, err := vaultgit.Dir(v.data, repo)
+	if err == nil {
+		_, err = v.fs.Lstat(clone)
+	}
+	if err != nil {
+		return nil // sem clone não há como saber, e o Refresh do git já o disse
+	}
+	b, err := v.readBook()
+	if err != nil {
+		return err
+	}
+	for id, rec := range b.Targets {
+		if rec.Pending == nil {
+			continue
+		}
+		scope, ours := strings.CutPrefix(rec.Pending.From, path.Base(clone)+"#")
+		if !ours {
+			continue
+		}
+		there, err := vaultgit.Arrived(ctx, v.run, clone, rec.Pending.Blob)
+		src, unread := vaultgit.Read(v.fs, v.data, repo, scope)
+		switch {
+		case err != nil || unread != nil:
+			return errors.Join(err, unread)
+		case there:
+			b.Targets[id] = rec.Pending.Record
+		case src.Sum != rec.Pending.Sealed:
+			b.Targets[id] = rec.At("")
+		}
+		if err := b.Save(v.rw); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // recipients é a lista do cofre. Quem pode gravar no repositório pode pôr nela uma
@@ -101,8 +141,8 @@ func (v *vault) Publish(ctx context.Context, repo, message string, push bool) er
 		return vaultgit.Uncommitted(clone, v.wrote)
 	}
 	if len(v.wrote) != 0 {
-		// Antes do commit: quem morre depois dele já lembra o que o cofre teve. Sem a
-		// identidade não há como comparar; o envio não depende disso.
+		// A pendência vem antes do commit: quem morre depois dele, e envia à mão, não perde
+		// o que o cofre teve. Sem a identidade não há como comparar; o envio não depende disso.
 		if err := v.adopt(ctx); err != nil && !errors.Is(err, domain.ErrNeedsUser) {
 			return errors.Join(fmt.Errorf("o registro desta máquina não foi gravado: %w", err), vaultgit.Uncommitted(clone, v.wrote))
 		}

@@ -1,6 +1,8 @@
 package vault
 
 import (
+	"crypto/sha256"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -26,8 +28,19 @@ func (b *box) git(c host.Call) host.Result {
 		out = "x"
 	case slices.Contains(c.Argv, "rev-list"):
 		out = "0"
+	case slices.Contains(c.Argv, "cat-file"):
+		out = b.theirs
+	case slices.Contains(c.Argv, "hash-object"):
+		out = b.blob()
+	case slices.Contains(c.Argv, "log") && slices.ContainsFunc(b.sent, func(blob string) bool { return slices.Contains(c.Argv, "--find-object="+blob) }):
+		out = "x"
 	}
 	return host.Result{Stdout: []byte(out)}
+}
+
+// blob é o nome, no git, do <escopo>.age do clone.
+func (b *box) blob() string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(b.text(b.clone()+"/fixture-a.age"))))
 }
 
 func (b *box) clone() string {
@@ -122,17 +135,30 @@ edit | vazio | v2 | pergunta | pergunta | pergunta | atrasado
 edit | vazio | - | pergunta | pergunta | pergunta | não há
 não enviado | v1 | v1 | nada | nada | nada | nada
 não enviado | v1 | v2 | pergunta | pergunta | pergunta | pergunta
-não enviado | v1 | - | só aqui | só aqui | só aqui | só aqui
+não enviado | v1 | - | vai | vai | vai | vai
 não enviado | v2 | v2 | nada | nada | nada | nada
 não enviado | meu | v1 | pergunta | pergunta | pergunta | pergunta
 não enviado | meu | v2 | pergunta | pergunta | pergunta | pergunta
-não enviado | meu | - | pergunta | pergunta | pergunta | pergunta
-não enviado | - | v1 | pergunta | atrasado | pergunta | atrasado
-não enviado | - | v2 | pergunta | atrasado | pergunta | atrasado
+não enviado | meu | - | vai | vai | vai | vai
+não enviado | - | v1 | atrasado | atrasado | atrasado | atrasado
+não enviado | - | v2 | atrasado | atrasado | atrasado | atrasado
 não enviado | - | - | nada | não há | nada | não há
 não enviado | vazio | v1 | pergunta | pergunta | pergunta | atrasado
 não enviado | vazio | v2 | pergunta | pergunta | pergunta | atrasado
-não enviado | vazio | - | pergunta | pergunta | pergunta | não há
+não enviado | vazio | - | pergunta | vai | vai | não há
+enviado à mão | v1 | v1 | nada | nada | nada | nada
+enviado à mão | v1 | v2 | atrasado | atrasado | atrasado | atrasado
+enviado à mão | v1 | - | só aqui | só aqui | só aqui | só aqui
+enviado à mão | v2 | v2 | nada | nada | nada | nada
+enviado à mão | meu | v1 | vai | vai | vai | vai
+enviado à mão | meu | v2 | conflito | conflito | conflito | conflito
+enviado à mão | meu | - | pergunta | pergunta | pergunta | pergunta
+enviado à mão | - | v1 | vai | atrasado | vai | atrasado
+enviado à mão | - | v2 | conflito | atrasado | atrasado | atrasado
+enviado à mão | - | - | nada | não há | nada | não há
+enviado à mão | vazio | v1 | pergunta | pergunta | pergunta | atrasado
+enviado à mão | vazio | v2 | conflito | conflito | conflito | atrasado
+enviado à mão | vazio | - | pergunta | pergunta | pergunta | não há
 reposição falhou | v1 | v1 | nada | nada | nada | nada
 reposição falhou | v1 | v2 | atrasado | atrasado | atrasado | atrasado
 reposição falhou | v1 | - | só aqui | só aqui | só aqui | só aqui
@@ -205,7 +231,7 @@ func (row way) check(t *testing.T, kind string) {
 		t.Fatalf("sem terminal: %s, quer %s", got, row.want)
 	}
 	mine := strings.TrimSuffix(row.here, "vazio")
-	if kind == kindEnv && row.here == "vazio" && row.last != "aplicado" && row.last != "não enviado" {
+	if kind == kindEnv && row.here == "vazio" && row.last != "aplicado" && row.last != "enviado à mão" {
 		mine = row.there // o K que nunca foi daqui fica; quem sai é o Z
 	}
 	if row.want == "vai" && c.stored() != mine {

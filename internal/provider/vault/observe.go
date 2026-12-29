@@ -108,6 +108,7 @@ func (o observer) see(a ask) (view, error) {
 	if err != nil {
 		return view{}, err
 	}
+	b.sealed = src.Sum
 	var v view
 	known := b.files(a)
 	for _, rel := range known {
@@ -150,7 +151,7 @@ func (o observer) see(a ask) (view, error) {
 // registro: o disco tem os da pessoa, e o cofre só abre com a identidade.
 func (b *book) files(a ask) []string {
 	if a.kind != kindGlob {
-		if b.Targets[a.id(a.rel)].Known() {
+		if b.at(a, a.rel).Known() {
 			return []string{a.rel}
 		}
 		return nil
@@ -159,7 +160,7 @@ func (b *book) files(a ask) []string {
 	var out []string
 	for _, id := range slices.Sorted(maps.Keys(b.Targets)) {
 		name, ok := strings.CutPrefix(id, a.id(folder)+"/")
-		if ok && a.matches(name) && b.Targets[id].Known() {
+		if ok && a.matches(name) && b.Targets[id].At(b.sealed).Known() {
 			out = append(out, folder+name)
 		}
 	}
@@ -169,7 +170,7 @@ func (b *book) files(a ask) []string {
 // judge compara um destino com o que foi aplicado nele. O que não se consegue ler
 // foi mexido pela pessoa: é nota, e não erro, que pararia o install inteiro.
 func (v *view) judge(a ask, b *book, src vaultgit.Source, rel string, now dest) {
-	rec := b.Targets[a.id(rel)]
+	rec := b.at(a, rel)
 	base, diff, err := a.matched(b.mac, rec, rel, now.data)
 	// O que nunca foi aplicado com certeza é da pessoa: o cofre novo não o troca.
 	held := a.kind != kindEnv && base != nil && len(base.Keep) != 0 && src.Why == "" && base.Sealed != src.Sum
@@ -195,9 +196,10 @@ func (v *view) judge(a ask, b *book, src vaultgit.Source, rel string, now dest) 
 	if rec.Next != nil || src.Why == "" && base.Sealed != src.Sum || base.Except != strings.Join(a.except, " ") {
 		v.stale = true
 	}
-	if len(base.Keep) != 0 {
-		v.note("%s: o commit do cofre com o valor daqui não tinha sido enviado, e o destino não acompanha o cofre: depois do envio, rode devstack vault apply",
-			strings.Join(slices.Sorted(maps.Keys(base.Keep)), ", "))
+	if b.Targets[a.id(rel)].Pending != nil && src.Why == "" && base.Sealed == src.Sum {
+		v.note("o commit do cofre com o valor daqui não tinha sido enviado, e ainda não conta como aplicado: rode git push em %q e devstack vault apply", src.Dir)
+	} else if len(base.Keep) != 0 {
+		v.note("%s: o destino não acompanha o cofre: rode devstack vault apply", strings.Join(slices.Sorted(maps.Keys(base.Keep)), ", "))
 	}
 	if src.Why == "" && slices.Contains(rec.Past, src.Sum) {
 		v.note("o cofre voltou a uma versão antiga, que já tinha sido trocada nesta máquina")

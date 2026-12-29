@@ -2,8 +2,11 @@ package vault
 
 import (
 	"cmp"
+	"crypto/sha256"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/henryavila/dev-stack/internal/domain"
@@ -43,6 +46,9 @@ type remote struct {
 	text string
 	n    int
 	ever map[unit]map[string]bool
+	now  values
+	turn map[unit]int // o n em que cada unidade mudou
+	sent []string     // cada texto que ele já teve, na ordem
 }
 
 // machine é uma máquina e o clone dela.
@@ -53,15 +59,23 @@ type machine struct {
 	head  string // o último commit do clone
 	upN   int
 	ahead bool
-	known map[unit]map[string]bool // o que veio do remoto e esteve no destino
+	seen  map[unit]map[string]bool // o que esteve igual no destino e no clone
 	left  map[unit]bool            // a pessoa apagou, e nenhuma aplicação tentou repor
 	done  map[unit]bool            // o apply a pôs no registro, e o cofre ainda a tem
+	laid  map[unit]int             // a volta do remoto em que o apply a pôs aqui
+	gone  map[unit]int             // idem, e a pessoa a apagou depois
 	at    string                   // morre ao gravar este arquivo
 	saves int                      // gravações do registro
 }
 
 func (f *remote) publish(text string, all values) {
-	f.text, f.n = text, f.n+1
+	f.text, f.n, f.sent = text, f.n+1, append(f.sent, text)
+	for _, u := range units() {
+		if f.now[u] != all[u] {
+			f.turn[u] = f.n
+		}
+	}
+	f.now = maps.Clone(all)
 	for u, v := range all {
 		if f.ever[u] == nil {
 			f.ever[u] = map[string]bool{}
@@ -143,6 +157,14 @@ func (m *machine) answer(argv []string) host.Result {
 		return host.Result{Stdout: []byte("# branch.ab +0 -0\n")}
 	case has(" status ") && m.text(age) != m.head:
 		return host.Result{Stdout: []byte(" M fixture-a.age")}
+	case has("hash-object"):
+		return host.Result{Stdout: []byte(m.blob())}
+	case has("--find-object") && slices.ContainsFunc(m.far.sent[:m.upN], func(text string) bool {
+		return has(fmt.Sprintf("%x", sha256.Sum256([]byte(text))))
+	}):
+		return host.Result{Stdout: []byte("x")}
+	case has("@{upstream}:"):
+		return host.Result{Stdout: []byte(m.far.sent[m.upN-1])}
 	case has("--left-right"):
 		return host.Result{Stdout: []byte("1\t1")}
 	case has("rev-list") && m.ahead:
@@ -157,6 +179,19 @@ func (m *machine) answer(argv []string) host.Result {
 		return host.Result{Stdout: []byte("main")}
 	}
 	return host.Result{}
+}
+
+// waits diz se o clone tem o que o remoto não tem.
+func (m *machine) waits() bool { return m.ahead || m.text(m.clone()+"/fixture-a.age") != m.head }
+
+// erase é a pessoa que apaga.
+func (m *machine) erase(u unit) {
+	had := m.disk()[u]
+	m.left[u] = m.left[u] || had != ""
+	if had != "" && m.laid[u] == m.far.turn[u] && had == m.far.now[u] {
+		m.gone[u] = m.laid[u]
+	}
+	m.write(u, "")
 }
 
 // write põe um valor novo da pessoa no destino; "" apaga.
@@ -191,7 +226,15 @@ func resources(url string) []domain.Resource {
 	return out
 }
 
-// learn anota o que esta máquina aplicou: está no destino, no clone e no remoto.
+// known são os valores que esta máquina aplicou: estiveram no destino e no clone, e o
+// remoto os teve, ainda que depois.
+func (m *machine) known(u unit) map[string]bool {
+	out := maps.Clone(m.seen[u])
+	maps.DeleteFunc(out, func(v string, _ bool) bool { return !m.far.ever[u][v] })
+	return out
+}
+
+// learn anota o que está igual no destino e no clone.
 func (m *machine) learn() {
 	text := m.text(m.clone() + "/fixture-a.age")
 	if strings.HasPrefix(text, "<") {
@@ -202,11 +245,11 @@ func (m *machine) learn() {
 		m.done[u] = m.done[u] && in[u] != ""
 	}
 	for u, v := range m.disk() {
-		if v != "" && in[u] == v && m.far.ever[u][v] {
-			if m.known[u] == nil {
-				m.known[u] = map[string]bool{}
+		if v != "" && in[u] == v {
+			if m.seen[u] == nil {
+				m.seen[u] = map[string]bool{}
 			}
-			m.known[u][v] = true
+			m.seen[u][v] = true
 		}
 	}
 }

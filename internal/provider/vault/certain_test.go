@@ -83,16 +83,16 @@ func (b *box) copied() string { return (&machine{box: b}).copies() }
 func TestInstallDestinoDaPessoa(t *testing.T) {
 	for _, kind := range []string{kindFile, kindGlob, kindJSON} {
 		c := newCell(t, kind)
-		c.there("meu")
-		sent := c.ahead
-		c.ahead = ""
-		c.ok(c.applied(false))
-		c.ahead = sent
+		c.there("v1")
+		c.ok(c.MkdirAll(project+"/certs", 0o700))
+		c.here("meu")
+		c.ok(c.applied(false)) // o registro sabe do v1, e que ele não foi aceito
+		c.here("v1")
 		c.there("v2")
 		c.want(c.r, "rewrite")
 		c.ok(c.apply(c.r))
 		c.want(c.r, "ok, …")
-		if !strings.Contains(c.text(c.dest()), "meu") {
+		if !strings.Contains(c.text(c.dest()), "v1") {
 			t.Errorf("%s: %q", kind, c.text(c.dest()))
 		}
 	}

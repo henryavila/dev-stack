@@ -193,7 +193,7 @@ func TestCommitEPush(t *testing.T) {
 
 // Ausente, link e pasta são ditos sem erro; o que se lê vem com o SHA-256.
 // Enviado é sem commit por enviar e sem mudança no arquivo; na dúvida, não.
-func TestSent(t *testing.T) {
+func TestUnsent(t *testing.T) {
 	for text, want := range map[string]bool{
 		"# branch.oid a\n# branch.upstream origin/main\n# branch.ab +0 -0": true,
 		"# branch.ab +0 -3":                  true, // só atrasado
@@ -203,14 +203,37 @@ func TestSent(t *testing.T) {
 		"# branch.ab +0 -0\n? x.age":         false,
 		"":                                   false,
 	} {
-		_, a, dir := newGit(t, true, map[string]host.Result{"status": says(text)})
-		if got, err := Sent(t.Context(), a.Run, dir, "x.age"); err != nil || got != want || !a.limit {
+		_, a, dir := newGit(t, true, map[string]host.Result{"status": says(text), "hash-object": says("abc\n")})
+		if got, err := Unsent(t.Context(), a.Run, dir, "x.age"); err != nil || got != map[bool]string{false: "abc"}[want] || !a.limit {
 			t.Errorf("%q: %v, %v, %v", text, got, err, a.limit)
 		}
 	}
-	_, a, dir := newGit(t, true, map[string]host.Result{"status": code(128)})
-	if got, err := Sent(t.Context(), a.Run, dir, "x.age"); err == nil || got {
-		t.Errorf("git que falhou: %v, %v", got, err)
+	for _, bad := range []map[string]host.Result{{"status": code(128)}, {"status": says(""), "hash-object": code(128)}, {"status": says("")}} {
+		_, a, dir := newGit(t, true, bad)
+		if got, err := Unsent(t.Context(), a.Run, dir, "x.age"); err == nil || got != "" {
+			t.Errorf("git que falhou: %q, %v", got, err)
+		}
+	}
+}
+
+// O que o remoto teve e o que ele tem saem do clone, sem rede; git que falha é erro.
+func TestArrived(t *testing.T) {
+	for want, res := range map[bool]host.Result{true: says("oid"), false: {}} {
+		_, a, dir := newGit(t, true, map[string]host.Result{"log": res})
+		if got, err := Arrived(t.Context(), a.Run, dir, "abc"); err != nil || got != want || !a.limit {
+			t.Errorf("chegou = %v, %v, quer %v", got, err, want)
+		}
+	}
+	_, a, dir := newGit(t, true, map[string]host.Result{"log": code(128), "cat-file": code(128)})
+	if _, err := Arrived(t.Context(), a.Run, dir, "abc"); err == nil {
+		t.Error("o git log que falhou passou")
+	}
+	if _, err := Upstream(t.Context(), a.Run, "/data", repo, "e"); err == nil {
+		t.Error("o ramo sem remoto passou")
+	}
+	_, a, dir = newGit(t, true, map[string]host.Result{"cat-file": says("cifrado")})
+	if got, err := Upstream(t.Context(), a.Run, "/data", repo, "e"); err != nil || string(got.Sealed) != "cifrado\n" || got.Dir != dir || len(got.Sum) != 64 {
+		t.Errorf("remoto = %+v, %v", got, err)
 	}
 }
 

@@ -57,24 +57,58 @@ func Read(fsys host.ReadFS, data, repo, scope string) (Source, error) {
 	if errors.Is(err, ErrNotFile) {
 		return Source{Why: err.Error() + ": conserte-o no repositório do cofre"}, nil
 	}
-	sum := sha256.Sum256(sealed)
-	return Source{Sealed: sealed, Dir: dir, Sum: hex.EncodeToString(sum[:])}, err
+	return source(sealed, dir), err
 }
 
-// Sent diz se o que o clone tem em name veio de um commit que o remoto tem: não há
-// commit por enviar, nem mudança fora de um commit.
-func Sent(ctx context.Context, run func(context.Context, host.Call) (host.Result, error), dir, name string) (bool, error) {
-	args := gitArgs("status", "--porcelain=v2", "--branch", "--untracked-files=all", "--", name)
-	res, err := run(ctx, host.Call{Argv: args, Dir: dir, Env: gitEnv(path.Dir(dir)), Limit: cloneLimit})
-	if err == nil && res.Code != 0 {
-		err = fmt.Errorf("git status saiu com código %d em %q", res.Code, dir)
+func source(sealed []byte, dir string) Source {
+	sum := sha256.Sum256(sealed)
+	return Source{Sealed: sealed, Dir: dir, Sum: hex.EncodeToString(sum[:])}
+}
+
+// Upstream é o Read do que o remoto tem, pelo que o clone sabe dele.
+func Upstream(ctx context.Context, run runner, data, repo, scope string) (Source, error) {
+	dir, err := Dir(path.Clean(data), repo)
+	if err != nil {
+		return Source{}, err
 	}
+	out, err := query(ctx, run, dir, "cat-file", "blob", "@{upstream}:"+scope+".age")
+	return source([]byte(out), dir), err
+}
+
+type runner = func(context.Context, host.Call) (host.Result, error)
+
+// Unsent é o nome, no git, do que o clone tem em name, se o remoto não o tem: há commit
+// por enviar, ou mudança fora de um commit. Enviado, é "".
+func Unsent(ctx context.Context, run runner, dir, name string) (string, error) {
+	out, err := query(ctx, run, dir, "status", "--porcelain=v2", "--branch", "--untracked-files=all", "--", name)
 	sent := false
-	for line := range strings.Lines(string(res.Stdout)) {
-		if !strings.HasPrefix(line, "# ") {
-			return false, err // name mudou
+	for line := range strings.Lines(out) {
+		if !strings.HasPrefix(line, "# ") { // name mudou
+			sent = false
+			break
 		}
 		sent = sent || strings.HasPrefix(line, "# branch.ab +0 ")
 	}
-	return sent, err
+	if err != nil || sent {
+		return "", err
+	}
+	blob, err := query(ctx, run, dir, "hash-object", "--", name)
+	if err == nil && blob == "" {
+		err = fmt.Errorf("git hash-object não respondeu em %q", dir)
+	}
+	return strings.TrimSpace(blob), err
+}
+
+// Arrived diz se o remoto tem, ou já teve, o blob, pelo que o clone sabe dele.
+func Arrived(ctx context.Context, run runner, dir, blob string) (bool, error) {
+	out, err := query(ctx, run, dir, "log", "-1", "--format=%H", "--find-object="+blob, "--remotes=origin")
+	return out != "", err
+}
+
+func query(ctx context.Context, run runner, dir string, args ...string) (string, error) {
+	res, err := run(ctx, host.Call{Argv: gitArgs(args...), Dir: dir, Env: gitEnv(path.Dir(dir)), Limit: cloneLimit})
+	if err == nil && res.Code != 0 {
+		err = fmt.Errorf("git %s saiu com código %d em %q", args[0], res.Code, dir)
+	}
+	return string(res.Stdout), err
 }

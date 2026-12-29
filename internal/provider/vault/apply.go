@@ -56,7 +56,7 @@ func (p applier) write(ctx context.Context, a ask) ([]vaultdisk.Change, error) {
 	if err := vaultdisk.Sweep(p.rw, a.base, path.Dir(a.rel)); err != nil {
 		return nil, err
 	}
-	src, files, b, err := p.load(a)
+	src, files, b, err := p.load(ctx, a)
 	if err != nil {
 		return nil, err
 	}
@@ -86,15 +86,11 @@ func (p applier) write(ctx context.Context, a ask) ([]vaultdisk.Change, error) {
 	if err := p.backup(a, jobs); err != nil {
 		return edits, fmt.Errorf("nada foi gravado: a cópia do que você editou falhou: %w", err)
 	}
-	sent, err := vaultgit.Sent(ctx, p.run, src.Dir, a.scope+".age")
-	if err == nil {
-		err = p.commit(ctx, a, b, a.version(src.Sum), sent, jobs, edited)
-	}
-	return edits, cmp.Or(err, refused)
+	return edits, cmp.Or(p.commit(ctx, a, b, a.version(src.Sum), jobs, edited), refused)
 }
 
 // load abre o item e o registro, com a chave das impressões pronta.
-func (p applier) load(a ask) (vaultgit.Source, []seal.File, *book, error) {
+func (p applier) load(ctx context.Context, a ask) (vaultgit.Source, []seal.File, *book, error) {
 	src, err := p.source(a)
 	if err != nil {
 		return src, nil, nil, err
@@ -106,6 +102,10 @@ func (p applier) load(a ask) (vaultgit.Source, []seal.File, *book, error) {
 	b, err := p.readBook()
 	if err == nil {
 		err = cmp.Or(vaultdisk.Sweep(p.rw, b.dir, "."), b.ensureKey(p.rw))
+	}
+	if err == nil {
+		b.sealed = src.Sum
+		b.blob, err = vaultgit.Unsent(ctx, p.run, src.Dir, a.scope+".age")
 	}
 	return src, files, b, err
 }
@@ -148,7 +148,7 @@ const errEdited vaultdisk.Refusal = "o destino foi editado à mão, e nada foi g
 // prepare calcula o destino novo. O editado volta com errEdited e as impressões
 // do que o cofre pede.
 func (p applier) prepare(a ask, b *book, rel string, f seal.File) (job, error) {
-	j := job{rel: rel, rec: b.Targets[a.id(rel)]}
+	j := job{rel: rel, rec: b.at(a, rel)}
 	var err error
 	if j.old, err = p.read(a, rel); err != nil {
 		return j, err
@@ -236,12 +236,14 @@ func (a ask) version(sum string) vaultdisk.Version {
 // commit grava o registro com o que vai ser aplicado, os destinos e o registro de
 // novo. Uma queda em qualquer ponto deixa cada destino numa das duas versões que o
 // registro conhece, e o Observe seguinte pede para terminar.
-func (p applier) commit(ctx context.Context, a ask, b *book, v vaultdisk.Version, sent bool, jobs []job, edited []string) error {
+func (p applier) commit(ctx context.Context, a ask, b *book, v vaultdisk.Version, jobs []job, edited []string) error {
+	t := p.theirs(ctx, a, b)
 	for _, j := range jobs {
 		if j.write {
-			next := j.rec.Version(v, j.was, j.have, j.want, sent)
+			next := j.rec.Version(v, j.was, j.have, j.want)
 			j.rec.Next = &next
-			b.Targets[a.id(j.rel)] = j.rec
+			b.put(a, j.rel, j.rec)
+			t.note(a, b, j, false, false)
 		}
 	}
 	if err := b.Save(p.rw); err != nil {
@@ -269,15 +271,64 @@ func (p applier) commit(ctx context.Context, a ask, b *book, v vaultdisk.Version
 		mine := slices.Contains(edited, j.rel)
 		if mine && j.rec.Known() { // fica com o registro dele e com o cofre que já foi visto
 			j.rec.Seen = v.Sealed
-			b.Targets[a.id(j.rel)] = j.rec
-			continue
+			b.put(a, j.rel, j.rec)
+		} else {
+			b.put(a, j.rel, j.rec.Done(j.rec.Version(v, j.was, j.have, j.want)))
 		}
-		b.Targets[a.id(j.rel)] = j.rec.Done(j.rec.Version(v, j.was, j.have, j.want, sent))
+		t.note(a, b, j, true, mine)
 	}
 	for _, rel := range gone { // saiu do cofre: o arquivo passa a ser da pessoa
-		b.Targets[a.id(rel)] = b.Targets[a.id(rel)].Left(a.from)
+		b.put(a, rel, b.at(a, rel).Left(a.from))
 	}
 	return b.Save(p.rw)
+}
+
+// theirs é o cofre que o remoto tem, quando o do clone é um commit não enviado: want são
+// as impressões do item, por arquivo.
+type theirs struct {
+	v    vaultdisk.Version
+	want map[string]map[string]string
+}
+
+// theirs não falha: o que não se lê de lá fica no registro como estava.
+func (p applier) theirs(ctx context.Context, a ask, b *book) theirs {
+	t := theirs{want: map[string]map[string]string{}}
+	if b.blob == "" {
+		return t
+	}
+	src, err := vaultgit.Upstream(ctx, p.run, p.data, a.repo, a.scope)
+	if err != nil {
+		return t
+	}
+	t.v = a.version(src.Sum)
+	files, _ := p.open(a, src)
+	for _, f := range files {
+		rel := strings.TrimPrefix(f.Path, "~/")
+		if want, err := a.kept(b.mac, f.Data, rel); err == nil {
+			t.want[rel] = want
+		}
+	}
+	return t
+}
+
+// note anota fora da pendência o que o destino vai ter, ou ficou tendo, igual ao cofre do
+// remoto: isso foi aplicado, chegue ou não o commit daqui. mine é o que a pessoa editou.
+func (t theirs) note(a ask, b *book, j job, done, mine bool) {
+	want := t.want[j.rel]
+	if want == nil {
+		return
+	}
+	rec := b.Targets[a.id(j.rel)]
+	next := rec.At("").Learn(t.v, j.have, want)
+	if !done { // o destino ainda não mudou: é só a intenção
+		will := next.Applied
+		next = rec.At("")
+		next.Next = will
+	} else if !mine {
+		next.Next = nil
+	}
+	next.Pending = rec.Pending
+	b.Targets[a.id(j.rel)] = next
 }
 
 // replace confere o destino de novo, com o caminho inteiro, e só então o troca.

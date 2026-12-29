@@ -265,19 +265,32 @@ type Draft interface{ Edit(ctx context.Context) ([]VaultDiff, error); Seal(ctx c
 | `edit` sem mudança | vazio | `v1` | pergunta | pergunta | pergunta | atrasado |
 | `edit` sem mudança | vazio | `v2` | pergunta | pergunta | pergunta | atrasado |
 | `edit` sem mudança | vazio | - | pergunta | pergunta | pergunta | não há |
-| commit não enviado | `v1` | `v1` | nada | nada | nada | nada |
-| commit não enviado | `v1` | `v2` | pergunta | pergunta | pergunta | pergunta |
-| commit não enviado | `v1` | - | só aqui | só aqui | só aqui | só aqui |
-| commit não enviado | `v2` | `v2` | nada | nada | nada | nada |
-| commit não enviado | `meu` | `v1` | pergunta | pergunta | pergunta | pergunta |
-| commit não enviado | `meu` | `v2` | pergunta | pergunta | pergunta | pergunta |
-| commit não enviado | `meu` | - | pergunta | pergunta | pergunta | pergunta |
-| commit não enviado | - | `v1` | pergunta | atrasado | pergunta | atrasado |
-| commit não enviado | - | `v2` | pergunta | atrasado | pergunta | atrasado |
-| commit não enviado | - | - | nada | não há | nada | não há |
-| commit não enviado | vazio | `v1` | pergunta | pergunta | pergunta | atrasado |
-| commit não enviado | vazio | `v2` | pergunta | pergunta | pergunta | atrasado |
-| commit não enviado | vazio | - | pergunta | pergunta | pergunta | não há |
+| commit que não chegou ao remoto | `v1` | `v1` | nada | nada | nada | nada |
+| commit que não chegou ao remoto | `v1` | `v2` | pergunta | pergunta | pergunta | pergunta |
+| commit que não chegou ao remoto | `v1` | - | vai | vai | vai | vai |
+| commit que não chegou ao remoto | `v2` | `v2` | nada | nada | nada | nada |
+| commit que não chegou ao remoto | `meu` | `v1` | pergunta | pergunta | pergunta | pergunta |
+| commit que não chegou ao remoto | `meu` | `v2` | pergunta | pergunta | pergunta | pergunta |
+| commit que não chegou ao remoto | `meu` | - | vai | vai | vai | vai |
+| commit que não chegou ao remoto | - | `v1` | atrasado | atrasado | atrasado | atrasado |
+| commit que não chegou ao remoto | - | `v2` | atrasado | atrasado | atrasado | atrasado |
+| commit que não chegou ao remoto | - | - | nada | não há | nada | não há |
+| commit que não chegou ao remoto | vazio | `v1` | pergunta | pergunta | pergunta | atrasado |
+| commit que não chegou ao remoto | vazio | `v2` | pergunta | pergunta | pergunta | atrasado |
+| commit que não chegou ao remoto | vazio | - | pergunta | vai | vai | não há |
+| commit enviado à mão depois | `v1` | `v1` | nada | nada | nada | nada |
+| commit enviado à mão depois | `v1` | `v2` | atrasado | atrasado | atrasado | atrasado |
+| commit enviado à mão depois | `v1` | - | só aqui | só aqui | só aqui | só aqui |
+| commit enviado à mão depois | `v2` | `v2` | nada | nada | nada | nada |
+| commit enviado à mão depois | `meu` | `v1` | vai | vai | vai | vai |
+| commit enviado à mão depois | `meu` | `v2` | conflito | conflito | conflito | conflito |
+| commit enviado à mão depois | `meu` | - | pergunta | pergunta | pergunta | pergunta |
+| commit enviado à mão depois | - | `v1` | vai | atrasado | vai | atrasado |
+| commit enviado à mão depois | - | `v2` | conflito | atrasado | atrasado | atrasado |
+| commit enviado à mão depois | - | - | nada | não há | nada | não há |
+| commit enviado à mão depois | vazio | `v1` | pergunta | pergunta | pergunta | atrasado |
+| commit enviado à mão depois | vazio | `v2` | conflito | conflito | conflito | atrasado |
+| commit enviado à mão depois | vazio | - | pergunta | pergunta | pergunta | não há |
 | reposição que falhou | `v1` | `v1` | nada | nada | nada | nada |
 | reposição que falhou | `v1` | `v2` | atrasado | atrasado | atrasado | atrasado |
 | reposição que falhou | `v1` | - | só aqui | só aqui | só aqui | só aqui |
@@ -320,7 +333,8 @@ type Draft interface{ Edit(ctx context.Context) ([]VaultDiff, error); Seal(ctx c
 | gravou e caiu, na primeira vez | vazio | `v2` | atrasado | pergunta | pergunta | atrasado |
 | gravou e caiu, na primeira vez | vazio | - | atrasado | pergunta | pergunta | não há |
 
-- **Commit não enviado:** o `apply` gravou o valor de um commit que só existe neste clone. O remoto pode nunca o ter: a pessoa move o clone, e o valor passa a ser só dela. Enviado é o que o `git status` diz: sem commit por enviar e sem mudança no `<escopo>.age`; sem ramo remoto, não. O `apply` seguinte não o troca (`TestApplyDeCommitNaoEnviado`, `TestApplyDepoisDeMoverOClone`). O `Observe` não roda esse `git`: depois de um envio à mão, o destino só volta a acompanhar o cofre quando um `apply` ou uma captura o acha igual, e até lá a `note` diz isso. Antes disso, editar, voltar ao valor anterior ou apagar a chave pergunta, mesmo que o cofre não tenha mudado, e a pergunta diz que o destino mudou depois de aplicado (`TestVoltaDepoisDoEnvioAMao`). A lembrança do valor é gravada antes do commit.
+- **Commit que ainda não chegou ao remoto** não muda o registro. O que a captura leva, inclusive o que a pessoa apagou, e o que um `apply` grava de um commit que só este clone tem ficam numa **pendência** à parte, escrita antes do commit, com o SHA-256 do `<escopo>.age` e o nome dele no git. Ela passa a valer como aplicada quando o remoto tem, ou já teve, aquele arquivo: no envio que deu certo ou no `Refresh` seguinte, também se outra pessoa já o trocou (`TestCaiuEEnviouAMao`). É descartada quando o clone já não o tem e o remoto nunca o teve: o commit falhou, foi desfeito, ou o clone foi movido. Aí vale o registro de antes, inteiro: o que a pessoa apagou continua apagado (`TestApagadoSemChegarAoRemoto`), e o que só esteve naquele commit é novo, e não retirado (`TestNovoSemChegarAoRemoto`). O destino fica com o que a pessoa pôs (`TestApplyDeCommitNaoEnviado`, `TestApplyDepoisDeMoverOClone`).
+- **Enquanto a pendência espera,** o clone é visto com ela, e a `note` diz que falta o envio. Enviado é o que o `git status` diz: sem commit por enviar e sem mudança no `<escopo>.age`; sem ramo remoto, não. O `apply` anota fora da pendência só o que ficou igual ao cofre que o remoto já tem: isso foi aplicado de qualquer jeito. Depois do envio à mão, voltar ao valor de antes ou apagar a chave é mudança daqui, como em toda chave aplicada (`TestVoltaDepoisDoEnvioAMao`).
 - **Reposição que falhou:** a pessoa apagou a unidade, o `apply` ia repô-la e morreu. O destino ausente com a intenção pendente não é "apagado".
 - **Gravou e caiu:** o destino foi trocado e o registro ainda tem a intenção. Cada chave é comparada com ela: a que é igual foi aplicada, e a que a pessoa editou depois é dúvida. Na primeira vez, só a intenção está no registro, e a retirada também a lembra (`TestRetiradaDepoisDoApply`).
 - **Retirado do cofre por outra pessoa** são as linhas com `-` no cofre. O registro guarda a impressão do que saiu, também depois de um `apply`: o mesmo valor não volta sozinho, e um valor novo pergunta (`TestCapturaRetirada`, `TestCapturaGlobRetirado`).
@@ -334,11 +348,11 @@ type Draft interface{ Edit(ctx context.Context) ([]VaultDiff, error); Seal(ctx c
 - **Outro repositório ou escopo** não tem base aqui: é como nunca aplicado (`TestCapturaDeOutroCofre`). O repositório é comparado pela pasta do clone: `dono/nome` e a URL são o mesmo.
 - **Item renomeado:** a captura só recusa o destino que esta máquina aplicou com o nome antigo, se o cofre ainda tem o item com esse nome e o `devstack.toml` não o declara. O registro guarda o nome, no caminho completo do destino. Sem esse registro, segue como item novo (`TestItemRenomeado`).
 - **Outro projeto no mesmo escopo** não é item renomeado. O formato do cofre não guarda o mesmo `path` em dois itens de um escopo, salvo no `json`: a captura recusa antes do editor, diz o item que já o tem e manda pôr outro `scope`. Dois `glob` com arquivos de nomes diferentes cabem (`TestDoisProjetosNoEscopo`).
-- **Sequências sorteadas** (`TestSequenciasSorteadas`): duas máquinas, um cofre, os quatro tipos e quedas em ponto sorteado, com semente fixa, que sai na falha. Conferem que o `apply` sem `--force` não destrói edição, que a captura sem terminal não troca nem tira o que não foi aplicado aqui, que o retirado não volta sem pergunta, que um projeto não muda o item do outro, que o renomeado é recusado e que a diferença sempre aparece.
+- **Sequências sorteadas** (`TestSequenciasSorteadas`): duas máquinas, um cofre, os quatro tipos e quedas em ponto sorteado, com semente fixa, que sai na falha. Conferem que o `apply` sem `--force` não destrói edição, que a captura sem terminal não troca nem tira o que não foi aplicado aqui, que o retirado não volta sem pergunta, que o apagado pela pessoa não volta sem `--force` enquanto o cofre não o muda, que "retirada do cofre" só sai para o que o remoto já teve, que um projeto não muda o item do outro, que o renomeado é recusado e que a diferença sempre aparece.
 
 - **Rascunho:** `Data/tmp/vault-<aleatório>/`, 0700, com um arquivo por item (uma pasta por `glob`), e no `json` só o valor da `key`. Sai inteira, com o que o editor deixar, no sucesso, no erro e no sinal. A de um processo morto sai no `Refresh` seguinte, com a trava, sem seguir link (`TestBinarioVaultEditor`, `TestBinarioVaultRascunho`). Texto que não se lê volta ao editor, se a pessoa quiser (`TestBinarioVaultEditorDeNovo`). Arquivo que não é texto não abre no editor. **Limite aceito:** o histórico que o editor guarda fora da pasta (`~/.viminfo`) é dele.
-- **O clone nunca é desfeito nem refeito:** sem `user.name` ou `user.email`, com mudança sem commit no `<escopo>.age` ou no `recipients.toml`, ou com commit sem envio, a captura para antes de gravar e diz a pasta e o comando (`TestCapturaParaAntes`, `TestBinarioVaultSemCommit`). O commit leva só os arquivos que o comando gravou (`TestCapturaIndiceDaPessoa`). O push nunca é forçado: se o remoto andou, o commit fica no clone, e o erro diz o caminho sem perda: mover a pasta do clone, `vault apply`, que clona de novo e não troca o editado, e repetir a captura num terminal, que pergunta pela chave do commit que ficou de fora (`TestCapturaRemotoAndou`, `TestCapturaRemotoAndouAteOFim`).
-- **Destino capturado** só conta como aplicado depois do push (`TestCapturaRegistra`). O commit sem envio já deixa a lembrança do valor, para uma retirada seguinte.
+- **O clone nunca é desfeito nem refeito:** sem `user.name` ou `user.email`, com mudança sem commit no `<escopo>.age` ou no `recipients.toml`, ou com commit sem envio, a captura para antes de gravar e diz a pasta e o comando (`TestCapturaParaAntes`, `TestBinarioVaultSemCommit`). O commit leva só os arquivos que o comando gravou (`TestCapturaIndiceDaPessoa`). O push nunca é forçado: se o remoto andou, o commit fica no clone, e o erro diz o caminho sem perda: mover a pasta do clone, `vault apply`, que clona de novo e não troca o editado, e repetir a captura, que só para na chave que os dois mudaram (`TestCapturaRemotoAndou`, `TestCapturaRemotoAndouAteOFim`).
+- **Destino capturado** só conta como aplicado depois que o commit chega ao remoto (`TestCapturaRegistra`); até lá é a pendência.
 - **Repositório vazio** é o cofre que vai nascer: a pessoa cria o `recipients.toml` no clone, e a primeira captura o leva no mesmo commit (`TestCapturaPrimeiroCofre`).
 - **Pessoa nova** aparece com o nome e a impressão curta do `identity import`, porque a chave tem 1.959 caracteres. As aceitas ficam em `people` do `applied.json`, por clone (`TestCapturaPessoaNova`, `TestPessoaQueSai`). A pergunta diz se quem entra, ou sai, é a chave de recuperação (`TestPerguntaDaRecuperacao`). A lista é conferida antes de abrir o editor e de novo antes de cifrar: um não depois do editor jogaria fora o que a pessoa digitou (`TestPessoasAntesDoEditor`). Sem terminal, é recusa.
 - **Sem terminal,** o `capture` não abre editor, e sem `--commit` nada é gravado; `--push` exige `--commit`; o `edit` recusa (`TestBinarioVaultSemTerminal`).

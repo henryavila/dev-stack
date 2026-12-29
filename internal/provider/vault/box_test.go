@@ -40,6 +40,8 @@ type box struct {
 	mode    fs.FileMode                     // o que o disco sem permissão dá a tudo
 	names   []string                        // o que cada mudança mudou
 	ahead   string                          // a linha do git status que diz o que falta enviar
+	theirs  string                          // o <escopo>.age do remoto, com commit por enviar
+	sent    []string                        // os blobs que o remoto já teve
 	id      domain.Secret
 	to      []seal.Recipient
 }

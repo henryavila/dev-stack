@@ -9,6 +9,7 @@ import (
 	"github.com/henryavila/dev-stack/internal/domain"
 	"github.com/henryavila/dev-stack/internal/host"
 	"github.com/henryavila/dev-stack/internal/seal"
+	"github.com/henryavila/dev-stack/internal/vaultdisk"
 )
 
 // inProject2 é o mesmo destino, em outro projeto do mesmo escopo.
@@ -69,37 +70,28 @@ func TestDoisProjetosNoEscopo(t *testing.T) {
 	}
 }
 
-// Depois de um envio à mão, voltar ao valor de antes ou apagar a chave é mudança daqui, e
-// a pergunta não diz que o valor do cofre nunca foi aplicado.
+// Depois de um envio à mão, a pendência vale como aplicada: voltar ao valor de antes ou
+// apagar a chave é mudança daqui, também se veio antes do envio.
 func TestVoltaDepoisDoEnvioAMao(t *testing.T) {
 	for _, kind := range kinds() {
 		for _, here := range []string{"v1", "outro", ""} {
-			start := func() cell {
-				c := newCell(t, kind)
-				c.last("aplicado")
-				sent := c.ahead
-				c.ahead = "# branch.ab +1 -0\n"
-				c.there("meu")
-				c.ok(c.applied(false))
-				c.ahead = sent
-				c.here(here)
-				return c
-			}
-			c := start()
-			want := "pergunta"
+			c := newCell(t, kind)
+			c.last("aplicado")
+			sent := c.ahead
+			c.ahead = "# branch.ab +1 -0\n"
+			c.there("meu")
+			c.ok(c.applied(false))
+			c.here(here)
+			c.ahead, c.sent = sent, []string{c.blob()}
+			want := "vai"
 			if here == "" && (kind == kindFile || kind == kindJSON) {
 				want = "atrasado" // sem o arquivo, o item não sai do cofre
 			}
 			if got := c.capture(); got != want {
 				t.Errorf("%s, aqui %q: %s, quer %s", kind, here, got, want)
 			}
-			if want != "pergunta" {
-				continue
-			}
-			d, _ := c.begin(c.person(), project)
-			refused(t, d.Seal(t.Context()), "mudou depois que esta máquina aplicou")
-			if c = start(); c.capture("s") != "vai" || c.stored() != here {
-				t.Errorf("%s, aqui %q: com um sim, cofre = %q", kind, here, c.stored())
+			if want == "vai" && c.stored() != here {
+				t.Errorf("%s, aqui %q: cofre = %q", kind, here, c.stored())
 			}
 		}
 	}
@@ -130,8 +122,7 @@ func TestRetiradaAceitaNaoEEdicao(t *testing.T) {
 	}
 }
 
-// A lembrança do que vai ao cofre é gravada antes do commit: quem morre depois dele, e
-// envia à mão, não traz de volta o que outra pessoa retirar.
+// A pendência é gravada antes do commit, e o resto do registro não muda com ela.
 func TestRegistroAntesDoCommit(t *testing.T) {
 	for _, kind := range kinds() {
 		c := newCell(t, kind)
@@ -141,7 +132,11 @@ func TestRegistroAntesDoCommit(t *testing.T) {
 		seen, commits := false, 0
 		c.fake = func(argv []string) host.Result {
 			if slices.Contains(argv, "commit") {
-				seen, commits = c.record().Known(), commits+1
+				rec := c.record()
+				seen, commits = !rec.Known() && rec.Gone == nil && rec.Pending != nil && rec.Pending.Blob == c.blob(), commits+1
+			}
+			if commits == 0 && slices.Contains(argv, "--porcelain=v2") {
+				return host.Result{} // o arquivo mudou, e o commit ainda não há
 			}
 			fake := c.fake
 			defer func() { c.fake = fake }()
@@ -151,5 +146,68 @@ func TestRegistroAntesDoCommit(t *testing.T) {
 		if got := c.capture(); got != "vai" || commits != 1 || !seen {
 			t.Errorf("%s: %s, %d commits, registrado antes %v", kind, got, commits, seen)
 		}
+	}
+}
+
+// O valor do remoto que um apply gravou com um commit por enviar foi aplicado, ainda que o
+// commit se perca, e também se o apply morreu antes do fim.
+func TestAplicadoComCommitQueSePerde(t *testing.T) {
+	for _, kind := range kinds() {
+		start := func(z string) (cell, func()) {
+			c := newCell(t, kind)
+			c.there("v1")
+			c.theirs, c.ahead = c.text(c.clone()+"/fixture-a.age"), "# branch.ab +1 -0\n"
+			c.there("v1") // o mesmo valor, noutro commit
+			if kind == kindEnv {
+				c.vault("item", kindEnv, ".env", "Z="+z+"\nK=v1\n")
+			}
+			c.interrupted("gravou", false)
+			return c, func() { c.ahead, c.theirs = "# branch.ab +0 -0\n", "" }
+		}
+		c, lost := start("0")
+		lost()
+		c.there("")
+		if got := c.capture(); got != "só aqui" {
+			t.Errorf("%s: retirado: %s", kind, got)
+		}
+		if kind != kindEnv && kind != kindGlob {
+			continue
+		}
+		c, lost = start("9")   // e com outra chave, que se perde
+		c.ok(c.applied(false)) // termina
+		c.here("")
+		lost()
+		c.there("v1")
+		if got := c.capture(); got != "vai" || c.stored() != "" {
+			t.Errorf("%s: apagado: %s, cofre = %q", kind, got, c.stored())
+		}
+	}
+}
+
+// O Refresh deixa a pendência que o clone ainda tem, larga a que ele perdeu e faz valer a
+// que o remoto teve.
+func TestRefreshResolveAPendencia(t *testing.T) {
+	c := newCell(t, kindFile)
+	c.ahead = "# branch.ab +1 -0\n"
+	c.there("v1")
+	c.ok(c.applied(false))
+	refresh := func() vaultdisk.Record {
+		c.ok(c.person().Refresh(t.Context(), repo))
+		return c.record()
+	}
+	waits := refresh()
+	if waits.Pending == nil || waits.Known() {
+		t.Errorf("no clone: %+v", waits)
+	}
+	c.sent = []string{c.blob()}
+	c.there("v2")
+	if got := refresh(); got.Pending != nil || got.Applied == nil || got.Applied.Sealed != waits.Pending.Sealed {
+		t.Errorf("no remoto: %+v", got)
+	}
+	c.there("v1")
+	c.ok(c.applied(false))
+	c.there("v2")
+	if got := refresh(); got.Pending != nil || got.Applied == nil || got.Applied.Sealed != waits.Pending.Sealed {
+		t.Errorf("perdida: %+v", got)
 	}
 }

@@ -210,8 +210,12 @@ func TestApplyDepoisDeMoverOClone(t *testing.T) {
 	}
 	for range 2 {
 		apply()
-		if got := fileText(t, c.dir+"/.env"); got != "A=meu\nB=3\n" {
+		if got := fileText(t, c.dir+"/.env"); got != "A=meu\n" {
 			t.Errorf("destino = %q", got)
 		}
+	}
+	// O registro de antes vale inteiro: a edição é daqui, e o B é de lá.
+	if diff, err := c.capture(t, c.vault(testkit.NewPrompt()), true); err != nil || diff != "A: mudou" || c.published(t) != "A=meu\nB=3\n" {
+		t.Errorf("captura: %q, %v, %q", diff, err, c.published(t))
 	}
 }

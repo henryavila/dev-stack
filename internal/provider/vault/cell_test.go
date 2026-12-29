@@ -30,6 +30,7 @@ func newCell(t *testing.T, kind string) cell {
 	list, err := seal.FormatRecipients(c.to)
 	c.ok(err)
 	c.put(c.clone()+"/recipients.toml", string(list))
+	c.ok(c.MkdirAll(c.clone()+"/.git", 0o700))
 	_, err = c.person("s").(*vault).recipients(t.Context(), c.clone()) // a pessoa já é conhecida
 	c.ok(err)
 	return c
@@ -122,7 +123,7 @@ func (c cell) last(name string) {
 		c.there("v1")
 		c.ok(apply(false))
 		return
-	case "não enviado", "reposição falhou", "gravou e caiu", "primeira caiu":
+	case "não enviado", "enviado à mão", "reposição falhou", "gravou e caiu", "primeira caiu":
 		c.unsure(name)
 		return
 	}
@@ -158,28 +159,20 @@ func (c cell) last(name string) {
 }
 
 func (c cell) applied(force bool) error {
-	_, err := c.person().Apply(c.t.Context(), ref(project, c.r), "", force)
+	v := c.person()
+	c.ok(v.Refresh(c.t.Context(), repo))
+	_, err := v.Apply(c.t.Context(), ref(project, c.r), "", force)
 	return err
 }
 
-// unsure são as aplicações sem certeza: a de um commit que o remoto não tem, a que
+// unsure são as aplicações sem certeza: a de um commit que só depois chega ao remoto, ou
+// que nunca chega, a que
 // morreu antes de repor o que a pessoa apagou, e a que gravou e morreu antes do registro,
 // também na primeira vez, em que só a intenção está nele.
 func (c cell) unsure(name string) {
 	c.t.Helper()
-	die := func(force bool, at func(name string) bool) {
-		c.before = func(name string) {
-			if at(name) {
-				c.dead = 1
-			}
-		}
-		if err := c.applied(force); !errors.Is(err, errDead) {
-			c.t.Fatalf("%s: não morreu: %v", name, err)
-		}
-		c.dead, c.before = 0, func(string) {}
-	}
 	switch name {
-	case "não enviado":
+	case "não enviado", "enviado à mão":
 		if c.kind == kindEnv || c.kind == kindGlob {
 			c.there("")
 			c.ok(c.applied(false))
@@ -189,23 +182,39 @@ func (c cell) unsure(name string) {
 		c.ahead = "# branch.ab +1 -0\n"
 		c.ok(c.applied(false))
 		c.ahead = sent
+		if name == "enviado à mão" {
+			c.sent = append(c.sent, c.blob())
+		}
 	case "reposição falhou":
 		c.there("v1")
 		c.ok(c.applied(false))
 		c.here("")
-		die(c.kind == kindEnv, func(name string) bool { return name == c.dest() })
+		c.interrupted(name, c.kind == kindEnv)
 	case "gravou e caiu", "primeira caiu":
 		if name == "gravou e caiu" {
 			c.there("v0")
 			c.ok(c.applied(false))
 		}
 		c.there("v1")
-		wrote := false
-		die(false, func(name string) bool {
-			wrote = wrote || name == c.dest()
-			return wrote && name != c.dest()
-		})
+		c.interrupted(name, false)
 	}
+}
+
+// interrupted é o apply que morre: na "reposição falhou", ao gravar o destino; nas outras,
+// logo depois.
+func (c cell) interrupted(name string, force bool) {
+	c.t.Helper()
+	wrote := false
+	c.before = func(file string) {
+		if file == c.dest() == (name == "reposição falhou") && (wrote || file == c.dest()) {
+			c.dead = 1
+		}
+		wrote = wrote || file == c.dest()
+	}
+	if err := c.applied(force); !errors.Is(err, errDead) {
+		c.t.Fatalf("%s: não morreu: %v", name, err)
+	}
+	c.dead, c.before = 0, func(string) {}
 }
 
 // changes diz se a diferença muda o cofre.
@@ -218,6 +227,7 @@ func (c cell) capture(answers ...string) string {
 	c.t.Helper()
 	before := c.text(c.clone() + "/fixture-a.age")
 	v := c.person(answers...)
+	c.ok(v.Refresh(c.t.Context(), repo))
 	d, diff, err := v.Capture(c.t.Context(), ref(project, c.r))
 	same := func(what string) string {
 		if c.text(c.clone()+"/fixture-a.age") != before {

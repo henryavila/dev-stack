@@ -11,10 +11,8 @@ import (
 const maxPast = 50 // escolha do executor: versões antigas do cofre lembradas
 
 // Version é um estado de um destino: o SHA-256 do cofre, as chaves de except e uma
-// impressão por chave. Marks é só o que foi aplicado com certeza: veio de um commit que
-// o remoto tem, e a gravação terminou ou o destino o mostra. Keep é o que o cofre daqui
-// tem de diferente disso: o valor de um commit não enviado, que está no destino e por
-// isso em Here, ou o que a pessoa não aceitou.
+// impressão por chave. Marks é só o que foi aplicado com certeza: a gravação terminou, ou
+// o destino o mostra. Keep é o que o cofre tem de diferente disso, e a pessoa não aceitou.
 type Version struct {
 	Item   string            `json:"item,omitempty"`
 	From   string            `json:"from"` // o repositório e o escopo
@@ -22,7 +20,6 @@ type Version struct {
 	Except string            `json:"except,omitempty"`
 	Marks  map[string]string `json:"marks"`
 	Keep   map[string]string `json:"keep,omitempty"`
-	Here   []string          `json:"here,omitempty"`
 }
 
 // full são as impressões da versão: com Keep, vale o dele.
@@ -45,6 +42,34 @@ type Record struct {
 	Gone    map[string]string `json:"gone,omitempty"` // a impressão do que o cofre deixou de ter
 	From    string            `json:"from,omitempty"` // o cofre do Gone
 	Mode    fs.FileMode       `json:"mode,omitempty"` // o que ficou, num disco que não guarda o 0600
+	Pending *Pending          `json:"pending,omitempty"`
+}
+
+// Pending é o registro que passa a valer se o remoto tiver o cofre Sealed, que só este
+// clone tem. Blob é o nome dele no git. Até lá, nada do resto do registro muda.
+type Pending struct {
+	From   string `json:"from"`
+	Sealed string `json:"sealed"`
+	Blob   string `json:"blob"`
+	Record Record `json:"record"`
+}
+
+// At é o registro visto do cofre sealed: com a pendência, se for o dela.
+func (r Record) At(sealed string) Record {
+	if r.Pending != nil && r.Pending.Sealed == sealed {
+		return r.Pending.Record
+	}
+	r.Pending = nil
+	return r
+}
+
+// Put troca o registro pelo de p, que veio do At. Se o remoto não tem o Blob, p espera.
+func (r Record) Put(p Pending) Record {
+	if p.Blob == "" {
+		return p.Record
+	}
+	r.Pending = &p
+	return r
 }
 
 // In é o que o registro sabe do destino num cofre: o que veio de outro não diz o que
@@ -81,17 +106,6 @@ func (r Record) Keys() []string {
 	return slices.AppendSeq(slices.Collect(maps.Keys(r.Applied.full())), maps.Keys(r.Next.full()))
 }
 
-// moved diz se o destino deixou de ter o valor de um commit não enviado: até voltar ao
-// aplicado antes, ou apagar a chave, é mudança da pessoa.
-func (r Record) moved(key, mine string) bool {
-	return r.Applied != nil && slices.Contains(r.Applied.Here, key) && mine != r.Applied.Keep[key]
-}
-
-// Had diz se este destino já teve o valor mark, que o cofre tem.
-func (r Record) Had(key, mark string) bool {
-	return r.Applied != nil && (r.Applied.Marks[key] == mark || r.moved(key, "") && r.Applied.Keep[key] == mark)
-}
-
 // base é o valor de uma chave que esta máquina aplicou com certeza, sabendo o que o
 // destino tem agora; "" é a dúvida. É a regra única do ADR 0031, item 7.
 func (r Record) base(key, mine string) string {
@@ -100,13 +114,11 @@ func (r Record) base(key, mine string) string {
 		old, kept = r.Applied.Marks[key], r.Applied.Keep[key]
 	}
 	switch {
-	case r.moved(key, mine):
-		return ""
 	case mine == old:
 		return old
 	case mine != "" && next != "" && mine == r.Next.Marks[key]:
 		return mine
-	case kept != "": // pode ter sido enviado à mão, e outra pessoa pode tê-lo trocado
+	case kept != "": // a pessoa já não tinha aceitado o do cofre
 		return ""
 	case next != "" && (mine == "" || next != old): // pode ter chegado ao disco, ou não
 		return ""
@@ -115,13 +127,13 @@ func (r Record) base(key, mine string) string {
 }
 
 // Version é a de Sealed depois que o destino, que tinha was, passou a ter have. want é o
-// que o cofre pede, e sent diz se o remoto o tem.
-func (r Record) Version(v Version, was, have, want map[string]string, sent bool) Version {
+// que o cofre pede.
+func (r Record) Version(v Version, was, have, want map[string]string) Version {
 	r = r.In(v.From)
-	v.Marks, v.Keep, v.Here = map[string]string{}, map[string]string{}, nil
+	v.Marks, v.Keep = map[string]string{}, map[string]string{}
 	for k, w := range want {
 		old := r.base(k, was[k])
-		if have[k] == w && sent {
+		if have[k] == w {
 			old = w
 		}
 		if old != "" {
@@ -129,12 +141,8 @@ func (r Record) Version(v Version, was, have, want map[string]string, sent bool)
 		}
 		if old != w {
 			v.Keep[k] = w
-			if have[k] == w {
-				v.Here = append(v.Here, k)
-			}
 		}
 	}
-	slices.Sort(v.Here)
 	return v
 }
 
@@ -156,7 +164,6 @@ func (r Record) Retire(from string, want map[string]string) Record {
 				delete(v.Keep, k)
 			}
 		}
-		v.Here = slices.DeleteFunc(slices.Clone(v.Here), func(k string) bool { return want[k] == "" })
 		*p = &v
 	}
 	r.Gone, r.From = gone, from
@@ -166,10 +173,10 @@ func (r Record) Retire(from string, want map[string]string) Record {
 // Learn anota o que o destino, em que nada foi gravado, tem igual ao que o cofre pede.
 // Se só uma parte das chaves é igual, a versão aplicada continua a mesma; do que é
 // diferente, fica só a lembrança de que o cofre o teve.
-func (r Record) Learn(v Version, have, want map[string]string, sent bool) Record {
+func (r Record) Learn(v Version, have, want map[string]string) Record {
 	here := maps.Clone(have)
 	maps.DeleteFunc(here, func(k, _ string) bool { return want[k] == "" })
-	next := r.Version(v, here, here, want, sent)
+	next := r.Version(v, here, here, want)
 	if len(Compare(want, here)) == 0 {
 		return r.Done(next)
 	}
@@ -186,13 +193,7 @@ func (r Record) Learn(v Version, have, want map[string]string, sent bool) Record
 		}
 		equal = true
 		delete(part.Keep, k)
-		part.Here = slices.DeleteFunc(slices.Clone(part.Here), func(h string) bool { return h == k })
-		if sent {
-			part.Marks[k] = w
-		} else if part.Marks[k] != w {
-			part.Keep[k] = w
-			part.Here = append(part.Here, k)
-		}
+		part.Marks[k] = w
 	}
 	if equal {
 		r.Applied = &part
@@ -277,7 +278,7 @@ func (r Record) Choose(have, want map[string]string, except []string) Choice {
 		case mine == theirs:
 		case theirs == "":
 			c.only(k, mine, r.seen())
-		case slices.Contains(except, k) || mine == old && !r.moved(k, mine):
+		case slices.Contains(except, k) || mine == old:
 			c.Theirs = append(c.Theirs, k)
 		case old == "":
 			c.Doubt = append(c.Doubt, k)

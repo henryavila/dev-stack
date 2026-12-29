@@ -59,6 +59,7 @@ func (v *vault) gather(ctx context.Context, ref provider.VaultRef) (*draft, erro
 	if err != nil {
 		return nil, err
 	}
+	b.sealed = d.src.Sum
 	for _, r := range ref.Items {
 		p := part{mac: b.mac}
 		if p.ask, err = v.parse(r); err == nil {
@@ -88,7 +89,7 @@ func (v *vault) gather(ctx context.Context, ref provider.VaultRef) (*draft, erro
 // tem: a captura faria um segundo item, e o valor de um deles ficaria velho.
 func (d *draft) renamed(p part, b *book, all []domain.Resource) error {
 	for _, rel := range b.files(p.ask) {
-		rec := b.Targets[p.id(rel)].In(p.from)
+		rec := b.at(p.ask, rel).In(p.from)
 		for _, was := range []*vaultdisk.Version{rec.Applied, rec.Next} {
 			if was == nil || was.Item == p.item || slices.ContainsFunc(all, func(r domain.Resource) bool {
 				other, err := d.v.parse(r)
@@ -194,8 +195,7 @@ func (p *part) pick(b *book, rel string, now dest, kept *domain.Secret) (*domain
 	if err != nil {
 		return nil, err
 	}
-	rec := b.Targets[p.id(rel)].In(p.from)
-	c := rec.Choose(have, want, p.except)
+	c := b.at(p.ask, rel).In(p.from).Choose(have, want, p.except)
 	maps.Copy(p.here, have)
 	if p.back { // a pessoa já respondeu que volta
 		c.Gone = nil
@@ -205,7 +205,7 @@ func (p *part) pick(b *book, rel string, now dest, kept *domain.Secret) (*domain
 			"ou devstack vault apply --force para ficar com o de lá", strings.Join(c.Clash, ", "))
 	}
 	p.gone = append(p.gone, c.Gone...)
-	p.unsure(rec, c.Doubt, want)
+	p.note(c.Doubt, unsure)
 	p.note(c.Back, removed)
 	if len(have) == 0 {
 		p.note(c.Out, "o destino ficou vazio, e a chave sairia do cofre")
@@ -219,22 +219,15 @@ func (p *part) pick(b *book, rel string, now dest, kept *domain.Secret) (*domain
 	return &mine, nil
 }
 
-// removed é a dúvida que o apply --force não resolve: o cofre não tem o que gravar.
-const removed = "foi retirada do cofre, e o valor daqui é outro"
+const (
+	unsure = "o cofre já tem outro valor, e não é certo de quem é a mudança"
+	// A dúvida que o apply --force não resolve: o cofre não tem o que gravar.
+	removed = "foi retirada do cofre, e o valor daqui é outro"
+)
 
 func (p *part) note(keys []string, why string) {
 	for _, k := range keys {
 		p.doubt[k] = why
-	}
-}
-
-// unsure são as dúvidas em que o cofre tem outro valor.
-func (p *part) unsure(rec vaultdisk.Record, keys []string, want map[string]string) {
-	for _, k := range keys {
-		p.doubt[k] = "o cofre já tem outro valor, e não é certo que esta máquina o tenha aplicado"
-		if rec.Had(k, want[k]) {
-			p.doubt[k] = "mudou depois que esta máquina aplicou o valor do cofre"
-		}
 	}
 }
 
@@ -279,31 +272,26 @@ func (p *part) missing(b *book, rel string, kept *domain.Secret) (*domain.Secret
 	if err != nil {
 		return kept, err
 	}
-	rec := b.Targets[p.id(rel)].In(p.from)
-	c := rec.Choose(nil, want, nil)
-	p.unsure(rec, c.Doubt, want)
+	c := b.at(p.ask, rel).In(p.from).Choose(nil, want, nil)
+	p.note(c.Doubt, unsure)
 	if len(c.Out)+len(c.Doubt) == 0 {
 		return kept, nil
 	}
 	return nil, nil
 }
 
-// adopt anota no registro o que o destino tem igual ao cofre daqui. Antes do push, só
-// como visto: descartado o commit local, a edição da pessoa pareceria versão velha.
+// adopt anota no registro o que o destino tem igual ao cofre daqui; antes do envio, só
+// na pendência.
 func (v *vault) adopt(ctx context.Context) error {
 	for _, r := range v.items {
 		a, err := v.parse(r)
 		if err != nil {
 			return err
 		}
-		src, files, b, err := v.load(a)
+		src, files, b, err := v.load(ctx, a)
 		if src.None || errors.Is(err, errNoItem) {
 			continue // tudo o que há no destino foi retirado do cofre
 		}
-		if err != nil {
-			return err
-		}
-		sent, err := vaultgit.Sent(ctx, v.run, src.Dir, a.scope+".age")
 		if err != nil {
 			return err
 		}
@@ -313,11 +301,11 @@ func (v *vault) adopt(ctx context.Context) error {
 			left = slices.DeleteFunc(left, func(name string) bool { return name == rel })
 			j, err := v.prepare(a, b, rel, f)
 			if (err == nil || errors.Is(err, errEdited)) && j.old.present {
-				b.Targets[a.id(rel)] = b.Targets[a.id(rel)].Learn(a.version(src.Sum), j.was, j.want, sent)
+				b.put(a, rel, b.at(a, rel).Learn(a.version(src.Sum), j.was, j.want))
 			}
 		}
 		for _, rel := range left {
-			b.Targets[a.id(rel)] = b.Targets[a.id(rel)].Left(a.from)
+			b.put(a, rel, b.at(a, rel).Left(a.from))
 		}
 		if err := b.Save(v.rw); err != nil {
 			return err
