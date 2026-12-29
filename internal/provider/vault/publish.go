@@ -43,7 +43,7 @@ func (v *vault) Refresh(ctx context.Context, repo string) error {
 }
 
 // settled resolve as pendências do repositório: a que chegou ao remoto passa a valer, a que
-// se perdeu sai, e a que ainda pode chegar fica.
+// se perdeu sai, e a que ainda pode chegar fica, se nenhuma mais nova do destino chegou.
 func (v *vault) settled(ctx context.Context, repo string) error {
 	clone, err := vaultgit.Dir(v.data, repo)
 	if err == nil {
@@ -65,6 +65,9 @@ func (v *vault) settled(ctx context.Context, repo string) error {
 			fate, err := vaultgit.Fate(ctx, v.run, v.fs, clone, scope+".age", vaultgit.Blob{ID: p.Blob, Base: p.Base})
 			if err == nil && fate != vaultgit.Waits {
 				rec := b.Targets[id]
+				if fate == vaultgit.Arrived {
+					rec = since(rec, p.Sealed)
+				}
 				valid := map[vaultgit.State]string{vaultgit.Arrived: p.Sealed}[fate]
 				b.Targets[id] = rec.Put(vaultdisk.Pending{Sealed: p.Sealed, Record: rec.At(valid)})
 				err = b.Save(v.rw)

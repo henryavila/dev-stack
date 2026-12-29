@@ -109,10 +109,14 @@ func (p part) sides() (old, now map[string]string, err error) {
 	return old, now, nil
 }
 
-// diff é o que muda no cofre, só com nome de chave.
+// diff é o que muda no cofre, só com nome de chave. Todo conteúdo que vai para lá passa
+// por aqui, antes de qualquer gravação: é onde a chave privada de uma pessoa é recusada.
 func (d *draft) diff() ([]provider.VaultDiff, error) {
 	var out []provider.VaultDiff
 	for _, p := range d.parts {
+		if err := p.private(); err != nil {
+			return nil, err
+		}
 		old, now, err := p.sides()
 		if err != nil {
 			return nil, err
@@ -162,7 +166,8 @@ func (d *draft) Edit(ctx context.Context) ([]provider.VaultDiff, error) {
 	if _, err := d.v.recipients(ctx, d.clone); err != nil {
 		return nil, err
 	}
-	for {
+	for start := d.parts; ; {
+		d.parts = slices.Clone(start) // o arquivo tirado numa volta pode estar de novo na outra
 		res, err := d.v.exec.Run(ctx, host.Call{Argv: argv, Dir: d.dir, Limit: editorLimit, TTY: true})
 		if err == nil && res.Code != 0 {
 			err = fmt.Errorf("saiu com código %d", res.Code)
@@ -181,16 +186,21 @@ func (d *draft) Edit(ctx context.Context) ([]provider.VaultDiff, error) {
 	}
 }
 
-// reload lê o rascunho de volta.
+// reload lê o rascunho de volta. Num glob, o arquivo apagado sai do cofre, e também o
+// esvaziado que tem nome de chave: é a saída de quem já a tem lá.
 func (d *draft) reload() ([]provider.VaultDiff, error) {
 	for i := range d.parts {
-		now := slices.Clone(d.parts[i].now) // o old pode ser o mesmo slice
-		for j := range now {
-			data, err := d.read(d.file(i, j))
+		var now []seal.File
+		for j, f := range d.parts[i].now {
+			var err error
+			f.Data, err = d.read(d.file(i, j))
+			if d.parts[i].kind == kindGlob && (errors.Is(err, fs.ErrNotExist) || err == nil && len(f.Data.Reveal()) == 0 && privateName(fold(path.Base(f.Path)))) {
+				continue
+			}
 			if err != nil {
 				return nil, err
 			}
-			now[j].Data = data
+			now = append(now, f)
 		}
 		d.parts[i].now = now
 	}

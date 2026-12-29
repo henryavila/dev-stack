@@ -32,12 +32,39 @@ func (b *book) at(a ask, rel string) vaultdisk.Record { return b.Targets[a.id(re
 
 // waits diz se há pendência com o cofre daqui.
 func (b *book) waits(a ask, rel string) bool {
-	return slices.ContainsFunc(b.Targets[a.id(rel)].Pending, func(p vaultdisk.Pending) bool { return p.Sealed == b.sealed })
+	return place(b.Targets[a.id(rel)], b.sealed) >= 0
 }
 
 func (b *book) put(a ask, rel string, next vaultdisk.Record) {
-	b.Targets[a.id(rel)] = b.Targets[a.id(rel)].Put(vaultdisk.Pending{From: a.from, Sealed: b.sealed,
+	rec := b.Targets[a.id(rel)]
+	if b.blob.ID == "" { // o remoto o tem: se esperava, chegou
+		rec = since(rec, b.sealed)
+	}
+	b.Targets[a.id(rel)] = rec.Put(vaultdisk.Pending{From: a.from, Sealed: b.sealed,
 		Blob: b.blob.ID, Base: b.blob.Base, Record: next})
+}
+
+// shows diz às pendências o que o destino tem igual ao cofre do remoto: é o aplicado por
+// último, e a proposta que ainda entrar não o faz parecer edição.
+func (b *book) shows(a ask, rel string, have, want map[string]string) {
+	for _, p := range b.Targets[a.id(rel)].Pending {
+		for k, m := range want {
+			if v := p.Record.Applied; b.blob.ID == "" && v != nil && v.Marks[k] != "" && have[k] == m {
+				v.Marks[k] = m
+			}
+		}
+	}
+}
+
+func place(rec vaultdisk.Record, sealed string) int {
+	return slices.IndexFunc(rec.Pending, func(p vaultdisk.Pending) bool { return p.Sealed == sealed })
+}
+
+// since descarta as pendências mais velhas que a de sealed, que chegou: o que elas dizem do
+// destino é de antes dela, também se o remoto as recebe depois.
+func since(rec vaultdisk.Record, sealed string) vaultdisk.Record {
+	rec.Pending = rec.Pending[max(place(rec, sealed), 0):]
+	return rec
 }
 
 func (r reader) readBook() (*book, error) {

@@ -71,7 +71,7 @@ func Sweep(fsys host.FS, base, folder string) error
 | `next` | a intenção, gravada antes da renomeação; sozinha, não diz que algo foi aplicado |
 | `gone`, `from` | a impressão do que o cofre deixou de ter, e de qual repositório e escopo |
 | `past`, `seen` | os cofres já trocados, e aquele em que um destino inteiro foi achado editado |
-| `pending` | uma lista, na ordem em que nasceram. Cada uma é o registro que passa a valer se o ramo do cofre tiver o arquivo que só este clone tem: de qual repositório e escopo, o SHA-256 dele, o nome no git (`blob`), o commit do ramo quando ela nasceu (`base`, ausente com o remoto vazio) e o registro inteiro. Nada fora dela muda por causa desse cofre |
+| `pending` | uma lista, na ordem em que nasceram; a que chega descarta as anteriores. Cada uma é o registro que passa a valer se o ramo do cofre tiver o arquivo que só este clone tem: de qual repositório e escopo, o SHA-256 dele, o nome no git (`blob`), o commit do ramo quando ela nasceu (`base`, ausente com o remoto vazio) e o registro inteiro. Nada fora dela muda por causa desse cofre |
 | `mode` | a permissão que ficou, num disco que não guarda o 0600 |
 
 `people` tem, por clone, o SHA-256 da chave, o nome e se é a de recuperação: sem o nome, não há como dizer quem saiu.
@@ -92,10 +92,10 @@ O `vaultgit` ganhou, com `run` do tipo `func(context.Context, host.Call) (host.R
 |---|---|---|---|
 | `vaultdisk` | 640 | - | 640 |
 | `vaultgit` | 390 | 300 | 390 |
-| `provider/vault` | 2.287 | 2.200 | 2.350 |
-| `provider/*`, sem o `vault` | 2.221 | 4.200 | 3.320 |
+| `provider/vault` | 2.287 | 2.200 | 2.500 |
+| `provider/*`, sem o `vault` | 2.221 | 4.200 | 3.170 |
 
-As 880 linhas vêm de `provider/*`, o grupo com mais linhas livres. A soma da tabela continua 21.000, igual ao teto total.
+As 1.030 linhas vêm de `provider/*`, o grupo com mais linhas livres. O M2-07 pôs 2.350 e 3.320; o M2-CHAVES passou 150 linhas de `provider/*` para o `provider/vault`, para a recusa de chave pessoal e o M2-08. A soma da tabela continua 21.000, igual ao teto total.
 
 ## Como entra
 
@@ -104,14 +104,14 @@ Um commit só, com a correção do M2-07: este ADR, a linha no índice, as notas
 ## Como é verificado
 
 - `scripts/depguard_test.sh`: o grafo permitido passa; o `vaultdisk` que importa `seal`, `domain`, `provider`, `vaultgit` ou `os/exec` falha, e o `vaultdisk` importado por `app`, `cmd`, outro provider, `platform`, `seal`, `vaultgit` e `e2e/suite` falha (regras `vaultdisk`, `ports` e `vaultdisk-importers`).
-- `scripts/check-limits-go_test.sh`: o `vaultdisk` passa em 640 e falha em 641; `provider/*` passa em 3.320 e falha em 3.321.
+- `scripts/check-limits-go_test.sh`: o `vaultdisk` passa em 640 e falha em 641; `provider/*` passa em 3.170 e falha em 3.171.
 - `internal/vaultdisk` tem testes próprios; a tabela do ADR 0031, item 7, é o `TestCapturaTabela`, em `provider/vault`.
 
 ## Consequências
 
 - O `vaultdisk` e o `vaultgit` ficam no teto: o próximo campo do registro pede linhas.
-- O `provider/vault` fica com 63 linhas para os verbos de recipients e o `rotated` (M2-08), que estimava 130: a guarda do `~/` fora de projeto e a limpeza do rascunho saíram do `vaultdisk` para ele, e o resto é a pendência. O que faltar é decisão da abertura do M2-08.
-- `provider/*` fica com 1.099 linhas livres para o M3 ao M5, contra as 2.200 do orçamento do ADR 0043: faltam 1.101. O M3 traz o `php` e os serviços; o teto volta à mesa na abertura dele.
+- O `provider/vault` mede 2.390 depois do M2-CHAVES e fica com 110 linhas para os verbos de recipients e o `rotated` (M2-08), que estimava 130: a guarda do `~/` fora de projeto e a limpeza do rascunho saíram do `vaultdisk` para ele, e o resto é a pendência. Se faltar, é decisão da abertura do M2-08.
+- `provider/*` fica com 949 linhas livres para o M3 ao M5, contra as 2.200 do orçamento do ADR 0043: faltam 1.251. O M3 traz o `php` e os serviços; o teto volta à mesa na abertura dele.
 
 ## Alternativas recusadas
 

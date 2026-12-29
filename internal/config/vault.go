@@ -131,8 +131,7 @@ func (c *checker) vaultItem(name string, t vaultItemTable) (vaultItem, bool) {
 		if bad != "" {
 			c.add(sub(key, "path"), "%s %s", shown(p), bad)
 		}
-		// O ToUpper antes junta o que só ele iguala, como o ſ e o s.
-		it.path, it.folded = clean, strings.ToLower(strings.ToUpper(clean))
+		it.path, it.folded = clean, foldPath(clean)
 	}
 	if known {
 		c.vaultKey(&it, t.Key, sub(key, "key"))
@@ -221,12 +220,44 @@ func vaultPath(kind, p string) (clean, bad string) {
 		bad = "tem de ter * no último segmento, e só nele"
 	case kind == kindGlob && strings.ContainsAny(clean, "?[]"):
 		bad = "tem ?, [ ou ]: glob só aceita *"
+	default:
+		bad = personal(clean)
 	}
 	if home {
 		clean = homeDir + clean
 	}
 	return clean, bad
 }
+
+// personal diz por que o arquivo é a chave ou a credencial de uma pessoa, ou a CA desta
+// máquina: nada disso entra no cofre (ADR 0031, item 3). O que tem outro nome o provider
+// confere pelo conteúdo.
+func personal(clean string) string {
+	const only = ", que é só de uma pessoa e nunca entra no cofre: tire o item e, se ela já está lá, troque-a por outra e refaça o arquivo do escopo (ADR 0031, item 3)"
+	parts := strings.Split(foldPath(clean), "/")
+	name := parts[len(parts)-1]
+	has := func(want string) bool { return slices.Contains(parts, want) }
+	switch {
+	case has(".ssh"), has(".gnupg"), has(".claude"):
+		return "passa por .ssh, .gnupg ou .claude, onde fica chave ou credencial" + only
+	case strings.HasPrefix(name, ".") && shareName(name, ".credentials.json"): // como no shell, o * não casa nome oculto
+		return "é, ou pode casar com, a credencial do Claude (.credentials.json)" + only
+	case privateName(name):
+		return "tem nome de chave privada SSH" + only + ", ou, se o arquivo é outra coisa, dê outro nome a ele"
+	case strings.HasSuffix("/"+path.Dir(foldPath(clean)), "/devstack/ca") && (shareName(name, "*.key") || shareName(name, "*.pem")):
+		return "é a chave da CA do devstack, que é só desta máquina e nunca entra no cofre: tire o item, e cada máquina cria a sua"
+	}
+	return ""
+}
+
+// privateName diz se name, sem a caixa, é o de uma chave privada SSH. O provider/vault não
+// pode importar daqui e tem a mesma regra: o TestNomeDeChaveNosDois confere as duas.
+func privateName(name string) bool {
+	return !strings.HasSuffix(name, ".pub") && regexp.MustCompile(`(?s)^id_([^.]*|(rsa|dsa|ecdsa|ed25519|xmss).*)$`).MatchString(name)
+}
+
+// foldPath tira a caixa. O ToUpper antes junta o que só ele iguala, como o ſ e o s.
+func foldPath(p string) string { return strings.ToLower(strings.ToUpper(p)) }
 
 // clashes diz se os dois itens escrevem no mesmo destino, ou um dentro do
 // outro, num disco que não diferencia a caixa. Dois json dividem o arquivo, cada
