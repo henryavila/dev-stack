@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/henryavila/dev-stack/internal/domain"
+	"github.com/henryavila/dev-stack/internal/provider"
 	"github.com/henryavila/dev-stack/internal/testkit"
 )
 
@@ -292,4 +293,47 @@ func TestPropostaVelhaDepoisDeIgualAoCofre(t *testing.T) {
 			f.env(t, "A=1\nK=2\n")
 		})
 	}
+}
+
+// A chave N que nasceu no ramo do cofre depois da proposta, e que o destino já tem, foi
+// aplicada: se a proposta entra sem ela, a captura não a devolve ao cofre.
+func TestPropostaSemAChaveNova(t *testing.T) {
+	for name, env := range map[string]string{"posta à mão": "A=1\nK=2\nN=5\n", "posta pelo apply": "A=1\nK=2\n"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := &fate{target: newTarget(t, "env-file"), t: t}
+			f.clone = f.captor.clone(t)
+			f.put(t, "2")
+			f.keeps(t, "K: nova")
+			f.git("push -q origin HEAD:refs/heads/proposta", back)
+			f.steps(t, f.work, "fetch -q origin", "checkout -q -B main origin/main")
+			f.publish(t, "A=1\nN=5\n")
+			putFile(t, f.dir+"/.env", env)
+			f.applies(t)
+			f.env(t, "A=1\nK=2\nN=5\n")
+			f.steps(t, f.work, "checkout -q origin/proposta -- "+sealedFile, "commit -qm proposta", "push -q origin main")
+			f.says(t, "N: "+provider.OnlyHere)
+		})
+	}
+}
+
+// A chave que veio de outro cofre no mesmo destino nunca esteve neste: a proposta que entra
+// sem ela não a faz parecer retirada.
+func TestPropostaNaoConheceAChaveDeOutroCofre(t *testing.T) {
+	c := newTarget(t, "env-file")
+	other, clone := c, c.clone(t)
+	other.origin = c.root + "/outro.git"
+	other.repo = "file://" + other.origin
+	c.git(t, c.root, "clone", "-q", "--bare", c.origin, other.origin)
+	other.ref.Repo, other.ref.Items = other.repo, []domain.Resource{envItem(c.dir, other.repo)}
+	c.put(t, "2")
+	c.keeps(t, "K: nova")
+	c.steps(t, clone, "push -q origin HEAD:refs/heads/proposta", back)
+	c.git(t, c.work, "remote", "set-url", "origin", other.origin)
+	c.steps(t, c.work, "fetch -q origin", "checkout -q -B main origin/main")
+	c.publish(t, "A=1\nN=5\n")
+	putFile(t, c.dir+"/.env", "A=1\nN=5\n")
+	other.sends(t, "") // só vê que é igual
+	c.steps(t, clone, "push -q origin origin/proposta:main")
+	c.says(t, "K: saiu, N: nova")
 }

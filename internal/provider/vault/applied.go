@@ -45,11 +45,12 @@ func (b *book) put(a ask, rel string, next vaultdisk.Record) {
 }
 
 // shows diz às pendências o que o destino tem igual ao cofre do remoto: é o aplicado por
-// último, e a proposta que ainda entrar não o faz parecer edição.
+// último, e a proposta que ainda entrar não o faz parecer edição. A chave que ela não conhece
+// só conta se é do mesmo cofre: o dela nunca teve a de outro.
 func (b *book) shows(a ask, rel string, have, want map[string]string) {
 	for _, p := range b.Targets[a.id(rel)].Pending {
 		for k, m := range want {
-			if v := p.Record.Applied; b.blob.ID == "" && v != nil && v.Marks[k] != "" && have[k] == m {
+			if v := p.Record.Applied; b.blob.ID == "" && v != nil && (v.Marks[k] != "" || p.From == a.from) && have[k] == m {
 				v.Marks[k] = m
 			}
 		}
