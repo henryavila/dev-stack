@@ -24,6 +24,7 @@ type killPlan struct {
 	kill  func(pid int, sig syscall.Signal) error
 	grace time.Duration // entre o SIGTERM e o SIGKILL
 	wait  time.Duration // depois do SIGKILL, até desistir
+	alone bool          // o processo não lidera grupo: o sinal vai só a ele
 }
 
 func defaultPlan() killPlan {
@@ -35,11 +36,14 @@ func runProc(ctx context.Context, cmd *exec.Cmd, limit time.Duration, hold bool)
 }
 
 // run roda cmd em grupo próprio, que o Ctrl+C do terminal não alcança, e devolve o
-// código de saída. Com hold, a chamada de root, nenhum sinal sai. Só esta goroutine
-// manda sinal e recolhe o processo, nesta ordem: até o cmd.Wait, o líder, mesmo
-// morto, segura o pid, e o sinal não alcança um grupo alheio.
+// código de saída. Com SysProcAttr já posto (TTY), não cria grupo: o limite encerra
+// só o processo, e um neto pode sobreviver. Com hold, a chamada de root, nenhum
+// sinal sai. Só esta goroutine manda sinal e recolhe o processo, nesta ordem: até o
+// cmd.Wait, o líder, mesmo morto, segura o pid, e o sinal não alcança um grupo alheio.
 func (k killPlan) run(ctx context.Context, cmd *exec.Cmd, limit time.Duration, hold bool) (int, error) {
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if k.alone = cmd.SysProcAttr != nil; !k.alone {
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	}
 	cmd.WaitDelay = waitDelay
 	ceiling := time.Now().Add(limit)
 	if err := cmd.Start(); err != nil {
@@ -100,10 +104,13 @@ func settle(cmd *exec.Cmd, exited <-chan struct{}, wait time.Duration, cause err
 	}
 }
 
-// signalGroup manda sig ao grupo que pid lidera. O erro não muda o que fazer:
-// quem confere o fim é o settle.
+// signalGroup manda sig ao grupo que pid lidera ou, com alone, só a ele. O
+// erro não muda o que fazer: quem confere o fim é o settle.
 func (k killPlan) signalGroup(pid int, sig syscall.Signal) {
 	if target, ok := groupTarget(pid); ok {
+		if k.alone {
+			target = pid
+		}
 		_ = k.kill(target, sig)
 	}
 }

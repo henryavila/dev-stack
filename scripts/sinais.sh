@@ -37,7 +37,7 @@ squash conta como um commit; o rebase, pela data nova. Clone raso não é medido
                         verde no head (>= 1)
   crescimento           linhas somadas menos apagadas na main nos 7 dias
                         (> 5000), ou o Go de internal/ no HEAD sem teste,
-                        testkit e gerado (> 15000)
+                        testkit e gerado (> 26000)
   estrutura-sem-adr     entradas na main (first-parent) de 30 dias que o
                         check-governance.sh recusa por estrutura sem ADR (>= 1)
   commits-num-dia       dia do committer, com commit que entrou nos 7 dias, com

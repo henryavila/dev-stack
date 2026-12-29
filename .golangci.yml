@@ -98,6 +98,72 @@ linters:
             - github.com/henryavila/dev-stack/internal/plan/
             - github.com/henryavila/dev-stack/internal/testkit$
             - github.com/henryavila/dev-stack/internal/testkit/
+        # O formato do cofre (ADR 0031): importa só domain.
+        seal:
+          list-mode: lax
+          files:
+            - "**/internal/seal/**"
+            - "!$test"
+          deny: *module
+          allow:
+            - github.com/henryavila/dev-stack/internal/domain$
+            - github.com/henryavila/dev-stack/internal/domain/
+        seal-test:
+          list-mode: lax
+          files:
+            - "**/internal/seal/**_test.go"
+          deny: *module
+          allow:
+            - github.com/henryavila/dev-stack/internal/domain$
+            - github.com/henryavila/dev-stack/internal/domain/
+            - github.com/henryavila/dev-stack/internal/seal$
+            - github.com/henryavila/dev-stack/internal/seal/
+            - github.com/henryavila/dev-stack/internal/testkit$
+            - github.com/henryavila/dev-stack/internal/testkit/
+        # O clone do cofre (ADR 0044): importa só domain e host.
+        vaultgit:
+          list-mode: lax
+          files:
+            - "**/internal/vaultgit/**"
+            - "!$test"
+          deny: *module
+          allow:
+            - github.com/henryavila/dev-stack/internal/domain$
+            - github.com/henryavila/dev-stack/internal/domain/
+            - github.com/henryavila/dev-stack/internal/host$
+        vaultgit-test:
+          list-mode: lax
+          files:
+            - "**/internal/vaultgit/**_test.go"
+          deny: *module
+          allow:
+            - github.com/henryavila/dev-stack/internal/domain$
+            - github.com/henryavila/dev-stack/internal/domain/
+            - github.com/henryavila/dev-stack/internal/host$
+            - github.com/henryavila/dev-stack/internal/vaultgit$
+            - github.com/henryavila/dev-stack/internal/vaultgit/
+            - github.com/henryavila/dev-stack/internal/testkit$
+            - github.com/henryavila/dev-stack/internal/testkit/
+        # O disco do cofre (ADR 0046): importa só host.
+        vaultdisk:
+          list-mode: lax
+          files:
+            - "**/internal/vaultdisk/**"
+            - "!$test"
+          deny: *module
+          allow:
+            - github.com/henryavila/dev-stack/internal/host$
+        vaultdisk-test:
+          list-mode: lax
+          files:
+            - "**/internal/vaultdisk/**_test.go"
+          deny: *module
+          allow:
+            - github.com/henryavila/dev-stack/internal/host$
+            - github.com/henryavila/dev-stack/internal/vaultdisk$
+            - github.com/henryavila/dev-stack/internal/vaultdisk/
+            - github.com/henryavila/dev-stack/internal/testkit$
+            - github.com/henryavila/dev-stack/internal/testkit/
         # Interfaces de host: a raiz e todo subpacote que não seja real.
         host:
           list-mode: lax
@@ -204,6 +270,10 @@ linters:
             - github.com/henryavila/dev-stack/internal/domain/
             - github.com/henryavila/dev-stack/internal/host$
             - github.com/henryavila/dev-stack/internal/provider$
+            # Só o provider/vault: as regras *-importers negam aos outros.
+            - github.com/henryavila/dev-stack/internal/seal$
+            - github.com/henryavila/dev-stack/internal/vaultgit$
+            - github.com/henryavila/dev-stack/internal/vaultdisk$
         adapters-test:
           list-mode: lax
           files:
@@ -216,6 +286,10 @@ linters:
             - github.com/henryavila/dev-stack/internal/host$
             - github.com/henryavila/dev-stack/internal/provider$
             - github.com/henryavila/dev-stack/internal/provider/
+            # Só o provider/vault: as regras *-importers negam aos outros.
+            - github.com/henryavila/dev-stack/internal/seal$
+            - github.com/henryavila/dev-stack/internal/vaultgit$
+            - github.com/henryavila/dev-stack/internal/vaultdisk$
             - github.com/henryavila/dev-stack/internal/platform$
             - github.com/henryavila/dev-stack/internal/platform/
             - github.com/henryavila/dev-stack/internal/testkit$
@@ -339,15 +413,47 @@ linters:
           deny:
             - pkg: github.com/henryavila/dev-stack/internal/testkit
               desc: testkit é importado só por _test.go
+        # O formato do cofre é importado só por internal/provider/vault (ADR
+        # 0031, item 1) e pelos próprios testes.
+        seal-importers:
+          list-mode: lax
+          files:
+            - "$all"
+            - "!**/internal/seal/**"
+            - "!**/internal/provider/vault/**"
+          deny:
+            - pkg: github.com/henryavila/dev-stack/internal/seal
+              desc: seal é importado só por provider/vault
+        # O clone do cofre também (ADR 0044).
+        vaultgit-importers:
+          list-mode: lax
+          files:
+            - "$all"
+            - "!**/internal/vaultgit/**"
+            - "!**/internal/provider/vault/**"
+          deny:
+            - pkg: github.com/henryavila/dev-stack/internal/vaultgit
+              desc: vaultgit é importado só por provider/vault
+        # O registro e os caminhos do cofre também (ADR 0046).
+        vaultdisk-importers:
+          list-mode: lax
+          files:
+            - "$all"
+            - "!**/internal/vaultdisk/**"
+            - "!**/internal/provider/vault/**"
+          deny:
+            - pkg: github.com/henryavila/dev-stack/internal/vaultdisk
+              desc: vaultdisk é importado só por provider/vault
         # Pureza (D05-29; ADR 0023, regra 4): a lista de negação, que casa o
         # caminho exato (pkg$) e traz com barra (pkg/) só as árvores de IO.
-        # Vale em domain, plan e resolve, no código que não é teste.
+        # Vale em domain, plan, resolve e seal, no código que não é teste.
         purity:
           list-mode: lax
           files:
             - "**/internal/domain/**"
             - "**/internal/plan/**"
             - "**/internal/resolve/**"
+            - "**/internal/seal/**"
             - "!$test"
           deny: &hostio
             - pkg: os$
@@ -380,6 +486,8 @@ linters:
               desc: IO do host fora da porta (ADR 0023, regra 4)
             - pkg: golang.org/x/sys/unix$
               desc: IO do host fora da porta (ADR 0023, regra 4)
+            - pkg: golang.org/x/term$
+              desc: IO do host fora da porta (ADR 0001, D05-29)
             - pkg: golang.org/x/sys/windows$
               desc: IO do host fora da porta (ADR 0023, regra 4)
             - pkg: golang.org/x/sys/windows/
@@ -391,11 +499,13 @@ linters:
             - pkg: plugin$
               desc: IO do host fora da porta (ADR 0023, regra 4)
         # Efeito no host só pelas portas (ADR 0023, regra 6): a mesma lista em
-        # provider/** e platform/**, inclusive nos testes.
+        # provider/**, platform/**, vaultgit e vaultdisk, inclusive nos testes.
         ports:
           list-mode: lax
           files:
             - "**/internal/provider/**"
+            - "**/internal/vaultgit/**"
+            - "**/internal/vaultdisk/**"
             - "**/internal/platform/**"
           deny: *hostio
         # O gatelint não importa nada do módulo (ADR 0024, item 3).

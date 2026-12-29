@@ -40,8 +40,10 @@ func (c *checker) project(doc document, in Input) Project {
 		p.Devstack = c.parseRange(*d, []string{"project", "devstack"})
 	}
 	s := c.withProfile(doc, in.Profile)
+	vault, items := c.vault(s.Vault, p.ID, in.Dir)
+	p.Vault = vault
 	p.Requirements = slices.Concat(
-		c.apt(), c.runtimes(s.Runtimes, in.Files), c.services(s.Services), c.sites(s.Sites, in.Dir),
+		c.apt(), c.runtimes(s.Runtimes, in.Files), c.services(s.Services), c.sites(s.Sites, in.Dir), items,
 	)
 	for i := range p.Requirements {
 		p.Requirements[i].By = p.ID

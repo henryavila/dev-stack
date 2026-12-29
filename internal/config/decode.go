@@ -30,6 +30,7 @@ type sections struct {
 	Runtimes map[string]string       `toml:"runtimes"`
 	Services map[string]serviceTable `toml:"services"`
 	Sites    map[string]siteTable    `toml:"sites"`
+	Vault    *vaultTable             `toml:"vault"`
 }
 
 type projectTable struct {
@@ -60,7 +61,7 @@ type profileTable struct {
 
 // futureSections são as do ADR 0007 que esta versão ainda não lê.
 func futureSections() []string {
-	return []string{"php", "workers", "vault", "steps", "doctor"}
+	return []string{"php", "workers", "steps", "doctor"}
 }
 
 // decode lê o texto; falso quando não há o que validar: TOML inválido, schema

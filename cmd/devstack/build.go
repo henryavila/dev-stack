@@ -16,6 +16,7 @@ import (
 	"github.com/henryavila/dev-stack/internal/provider/service"
 	"github.com/henryavila/dev-stack/internal/provider/site"
 	"github.com/henryavila/dev-stack/internal/provider/tool"
+	"github.com/henryavila/dev-stack/internal/provider/vault"
 )
 
 // factory junta as três funções de um provider/* (escolha 1, opção B). Não exportado.
@@ -141,5 +142,6 @@ func providers() []factory {
 		{describe: ca.Describe, newObserver: ca.NewObserver, newApplier: ca.NewApplier},
 		{describe: site.Describe, newObserver: site.NewObserver, newApplier: site.NewApplier},
 		{describe: tool.Describe, newObserver: tool.NewObserver, newApplier: tool.NewApplier},
+		{describe: vault.Describe, newObserver: vault.NewObserver, newApplier: vault.NewApplier},
 	}
 }

@@ -36,7 +36,7 @@ func fields(t reflect.Type) map[string]reflect.Type {
 // TestReadFSSemEscrita prova que ReadFS lê e não escreve (ADR 0003, item 6).
 func TestReadFSSemEscrita(t *testing.T) {
 	got := methods(reflect.TypeFor[host.ReadFS]())
-	want := []string{"ReadDir", "ReadFile", "Stat"}
+	want := []string{"Lstat", "ReadDir", "ReadFile", "Stat"}
 	if !slices.Equal(got, want) {
 		t.Errorf("ReadFS tem %q, quer %q", got, want)
 	}
@@ -45,7 +45,7 @@ func TestReadFSSemEscrita(t *testing.T) {
 // TestFSEstendeReadFS prova que FS é o ReadFS mais a escrita.
 func TestFSEstendeReadFS(t *testing.T) {
 	got := methods(reflect.TypeFor[host.FS]())
-	want := []string{"MkdirAll", "ReadDir", "ReadFile", "Remove", "Stat", "WriteFile"}
+	want := []string{"Lstat", "MkdirAll", "ReadDir", "ReadFile", "Remove", "Stat", "WriteFile"}
 	if !slices.Equal(got, want) {
 		t.Errorf("FS tem %q, quer %q", got, want)
 	}
@@ -92,6 +92,7 @@ func TestPortasPorFase(t *testing.T) {
 		"Clock":    reflect.TypeFor[host.Clock](),
 		"Data":     reflect.TypeFor[string](),
 		"Home":     reflect.TypeFor[string](),
+		"Prompt":   reflect.TypeFor[host.Prompt](),
 	}; !reflect.DeepEqual(got, want) {
 		t.Errorf("Ports = %v, quer %v", got, want)
 	}
@@ -115,6 +116,7 @@ func TestCallResult(t *testing.T) {
 				"Env":   reflect.TypeFor[[]string](),
 				"Stdin": reflect.TypeFor[[]byte](),
 				"Root":  reflect.TypeFor[bool](),
+				"TTY":   reflect.TypeFor[bool](),
 			},
 		},
 		{
@@ -177,6 +179,7 @@ func TestClockLock(t *testing.T) {
 		{"Clock", reflect.TypeFor[host.Clock](), []string{"Now"}},
 		{"Lock", reflect.TypeFor[host.Lock](), []string{"TryAcquire"}},
 		{"Lease", reflect.TypeFor[host.Lease](), []string{"Release"}},
+		{"Prompt", reflect.TypeFor[host.Prompt](), []string{"Confirm", "Interactive", "Secret"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

@@ -2,6 +2,8 @@
 # configura a própria máquina (ADR 0028, item 4).
 # O policy-rc.d da imagem proíbe os pacotes de subir e parar serviços; numa
 # máquina de verdade ele não existe, e instalar o nginx já o sobe.
+# O age é o oficial, com o SHA-256 da release, na versão do go.mod: o do Ubuntu
+# 26.04 é o 1.2, que não cifra para a chave híbrida do cofre (ADR 0031, item 2).
 FROM ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
 ENV container=docker \
     DEBIAN_FRONTEND=noninteractive \
@@ -18,5 +20,15 @@ RUN apt-get update \
  && install -d -m 0755 /opt/e2e \
  && install -d -m 1777 /mnt/e2e-disk-full \
  && rm -f /usr/sbin/policy-rc.d
+RUN case "$(dpkg --print-architecture)" in \
+      amd64) arch=amd64 sha=63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd ;; \
+      arm64) arch=arm64 sha=2d6f8a8c3eb30f365103993601a71fce71e57eeccf6a4c43c42192f899eab436 ;; \
+      *) echo "sem age para esta arquitetura" >&2; exit 1 ;; \
+    esac \
+ && curl -fsSL --retry 3 --retry-all-errors -o /tmp/age.tar.gz \
+      "https://github.com/FiloSottile/age/releases/download/v1.4.0/age-v1.4.0-linux-$arch.tar.gz" \
+ && echo "$sha  /tmp/age.tar.gz" | sha256sum -c - \
+ && tar -xzf /tmp/age.tar.gz --no-same-owner --strip-components=1 -C /usr/local/bin age/age \
+ && rm /tmp/age.tar.gz
 STOPSIGNAL SIGRTMIN+3
 CMD ["/usr/lib/systemd/systemd"]

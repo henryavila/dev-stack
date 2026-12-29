@@ -74,6 +74,11 @@ func (g guardFS) Stat(name string) (fs.FileInfo, error) {
 	return info, cmp.Or(g.alive(), err)
 }
 
+func (g guardFS) Lstat(name string) (fs.FileInfo, error) {
+	info, err := g.b.disk.Lstat(name)
+	return info, cmp.Or(g.alive(), err)
+}
+
 func (g guardFS) ReadDir(name string) ([]fs.DirEntry, error) {
 	entries, err := g.b.disk.ReadDir(name)
 	return entries, cmp.Or(g.alive(), err)

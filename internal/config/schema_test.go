@@ -62,6 +62,21 @@ func words() map[string]keywords {
 			"O schema só recusa o .. no começo; um .. no meio que saia do projeto também é erro."},
 		"sites.*.template": {"enum": templates()},
 		"sites.*.https":    {"enum": httpsModes()},
+		"vault":            {"description": "repo é obrigatório na base, no prod e no perfil que não herda."},
+		"vault.repo": {"pattern": repoPattern, "description": "dono/nome (do GitHub, sem .git), https:// ou file:///, " +
+			"sem usuário nem senha."},
+		"vault.scope": {"pattern": `^[^/]+$`, "description": "O padrão é o project.id. Até 128 bytes, sem caractere invisível."},
+		"vault.items": {"description": "O nome do item tem até 128 bytes, sem barra nem caractere invisível. " +
+			"Cada destino tem um item só; dois json dividem o arquivo com chaves diferentes."},
+		"vault.items.*": {"description": "kind e path são obrigatórios na base, no prod e no perfil que não herda."},
+		"vault.items.*.kind": {"enum": vaultKinds(),
+			"description": "env-token, login e machines ainda não são suportados."},
+		"vault.items.*.path": {"minLength": 1, "description": "Relativo ao projeto; só json pode começar por ~/. " +
+			"Quem confere é o devstack validate: o que sai do projeto, passa por .git ou .devstack, " +
+			"tem # num json ou * fora do último segmento de um glob é erro."},
+		"vault.items.*.key":      {"minLength": 1, "description": "Chave do topo do arquivo: obrigatória em json, proibida nos outros."},
+		"vault.items.*.except":   {"description": "Chaves que outro dono escreve; só em env-file."},
+		"vault.items.*.except[]": {"pattern": envKeyPattern},
 		"profiles": {"description": "Um perfil não pode desligar em disable uma seção que ele mesmo declara. " +
 			"O perfil com inherit = false tem de declarar tudo que as tabelas dele pedem."},
 		"profiles.*.disable[]": {"enum": knownSections()},
@@ -93,6 +108,10 @@ func required(at string, full bool) []string {
 		return []string{"id"}
 	case full && at == "services.*":
 		return []string{"min"}
+	case full && at == "vault":
+		return []string{"repo"}
+	case full && at == "vault.items.*":
+		return []string{"kind", "path"}
 	case full && at == "sites.*":
 		return []string{"domain", "root", "template"}
 	}

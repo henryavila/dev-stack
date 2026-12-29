@@ -33,9 +33,8 @@ type config struct {
 }
 
 func defaultConfig() config {
-	// A lista do Reveal é vazia no D06 (D05-98): o primeiro ponto de
-	// entrega (M2) a acrescenta aqui.
-	return newConfig(modulePath, nil)
+	// Quem lê segredo (D05-98): o formato do cofre e o provider (ADR 0031).
+	return newConfig(modulePath, []string{"internal/seal", "internal/provider/vault"})
 }
 
 func newConfig(module string, revealDirs []string) config {

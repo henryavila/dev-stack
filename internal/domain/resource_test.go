@@ -43,3 +43,10 @@ func TestActionValidateAceitaValida(t *testing.T) {
 		}
 	}
 }
+
+// O SpecNote é a chave que o app lê do observado (ADR 0031, item 5).
+func TestSpecNote(t *testing.T) {
+	if domain.SpecNote != "note" {
+		t.Errorf("SpecNote = %q", domain.SpecNote)
+	}
+}

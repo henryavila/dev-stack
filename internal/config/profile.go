@@ -27,7 +27,7 @@ type item struct {
 
 // baseSections são as seções que esta versão lê, na base ou num perfil.
 func baseSections() []string {
-	return []string{"apt", "runtimes", "services", "sites"}
+	return []string{"apt", "runtimes", "services", "sites", "vault"}
 }
 
 // knownSections são as que o disable aceita.
@@ -100,6 +100,8 @@ func (s *sections) drop(name string) {
 		s.Services = nil
 	case "sites":
 		s.Sites = nil
+	case "vault":
+		s.Vault = nil
 	}
 }
 
@@ -108,6 +110,7 @@ func (s *sections) drop(name string) {
 func merge(base, over sections) sections {
 	out := sections{
 		Runtimes: map[string]string{}, Services: map[string]serviceTable{}, Sites: map[string]siteTable{},
+		Vault: mergeVault(base.Vault, over.Vault),
 	}
 	maps.Copy(out.Runtimes, base.Runtimes)
 	maps.Copy(out.Runtimes, over.Runtimes)

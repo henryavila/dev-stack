@@ -9,14 +9,14 @@
 #     não é medida (pediria um parser de awk);
 #   - hook bash (.sh ou shell sem .sh sob catalog/ ou packs/) com mais de
 #     150 linhas;
-#   - núcleo com mais de 15.000 linhas de Go: .go sob internal/, sem _test.go,
+#   - núcleo com mais de 26.000 linhas de Go: .go sob internal/, sem _test.go,
 #     sem internal/testkit/ e sem gerado;
 #   - pacote Go acima do teto de scripts/limits/ceilings.tsv (ADR 0002,
 #     D05-30; gatelint pelo ADR 0024), contado como o núcleo, por pasta
 #     exata; a linha com /* soma os subpacotes diretos (sem testdata/ e sem
-#     pasta que começa por _ ou ., como o Go) e pode conferir cada um. O
-#     formato está no cabeçalho da tabela; ausente, ilegível ou fora dele,
-#     sai 2.
+#     pasta que começa por _ ou ., como o Go) e pode conferir cada um; o
+#     subpacote com linha própria segue só ela (ADR 0042). O formato está no
+#     cabeçalho da tabela; ausente, ilegível ou fora dele, sai 2.
 #
 # Extensões: .go com caixa (o go só compila .go); .sh, .ps1, .psm1, .psd1 e
 # .awk em qualquer caixa. Como no shellcheck do gate.sh, todo arquivo sob
@@ -59,7 +59,7 @@ set -E # o trap ERR vale também dentro de funções e substituições
 unset CDPATH
 export LC_ALL=C
 
-readonly MAX_FILE=400 MAX_FUNC=60 MAX_HOOK=150 MAX_CORE=15000
+readonly MAX_FILE=400 MAX_FUNC=60 MAX_HOOK=150 MAX_CORE=26000
 
 # Programa awk: lê o `shfmt --to-json` (um membro por linha, indentado por
 # tab) e escreve F<linha><corpo><nome> por função acima do limite, em ordem
@@ -164,7 +164,7 @@ count=0
 core=0
 paths=()
 kinds=()
-declare -A pkg_lines=() # linhas de Go por pasta, como no núcleo
+declare -A pkg_lines=() own_row=() # linhas de Go por pasta; pasta com linha própria
 ceil_pat=() ceil_cap=() ceil_each=() ceil_adr=()
 
 finding() {
@@ -257,6 +257,7 @@ read_ceilings() {
       fail_closed "linha $n fora do formato em scripts/limits/ceilings.tsv"
     fi
     seen+="${line%%$'\t'*} "
+    [ -n "${BASH_REMATCH[3]}" ] || own_row[${BASH_REMATCH[1]}]=1
     ceil_pat+=("${BASH_REMATCH[1]}${BASH_REMATCH[3]}")
     ceil_cap+=("${BASH_REMATCH[4]}")
     ceil_each+=("${BASH_REMATCH[5]}")
@@ -274,9 +275,8 @@ over() {
   fi
 }
 
-# Confere cada linha da tabela, na ordem dela; os subpacotes de uma linha
-# com /* saem em ordem de nome. Como no Go, testdata/ e pasta que começa por
-# _ ou . não são pacote: ficam fora de pkgs.
+# Confere cada linha da tabela, na ordem dela; os subpacotes de uma linha com
+# /* saem em ordem de nome. testdata/, _* e .* não são pacote: fora de pkgs.
 check_ceilings() {
   local i base sum v p
   local -a pkgs=()
@@ -295,14 +295,15 @@ check_ceilings() {
     fi
     sum=0
     for p in "${pkgs[@]}"; do
-      [ "${p%/*}" = "$base" ] || continue
+      [ "${p%/*}" = "$base" ] && [ -z "${own_row[$p]:-}" ] || continue
       v="${pkg_lines[$p]}"
       sum=$((sum + v))
     done
     over "${ceil_pat[$i]}" "$sum" "${ceil_cap[$i]}" "${ceil_adr[$i]}"
     [ "${ceil_each[$i]}" != '-' ] || continue
     for p in "${pkgs[@]}"; do
-      [ "${p%/*}" != "$base" ] || over "$p" "${pkg_lines[$p]}" "${ceil_each[$i]}" "${ceil_adr[$i]}"
+      [ "${p%/*}" != "$base" ] || [ -n "${own_row[$p]:-}" ] ||
+        over "$p" "${pkg_lines[$p]}" "${ceil_each[$i]}" "${ceil_adr[$i]}"
     done
   done
 }

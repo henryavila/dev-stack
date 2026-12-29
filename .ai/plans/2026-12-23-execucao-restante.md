@@ -20,13 +20,13 @@ Se este plano contradiz um ADR, vale o ADR. Se dois ADRs se contradizem, o condu
 
 | Item | Estado em 2026-12-29 |
 |---|---|
-| M0 e M1 | código completo na `m1/d15`, com o gate e o e2e do container verdes; entram na `main` por um PR só |
-| M2 (cofre) | 8 de 12 cartões na `m2/d20`; o M2-07 (captura) está pronto fora dela, com perda de dado a corrigir |
-| M3 | 3 de 28 na `m3/d30`: catálogo, versão do PHP e o aviso no lugar do erro; falta trazer o fim do M1 |
+| M0 e M1 | na `main` (PR nº 2), com a release `v0.1.1` |
+| M2 (cofre) | escrito e auditado na `m2/d20`; falta a CI do PR |
+| M3 | em curso na `m3/d30` (PHP) e na `m3/d31` (serviços), as duas já com o M2 |
 | M4, M5 e M6 | desenhados, com cartões, sem código |
 | Do operador | seção 3 |
 
-Código do M2 e do M3 na `main`: nenhum. As duas branches são locais.
+Código do M2 e do M3 na `main`: nenhum. As branches são locais até o PR de cada marco.
 
 ## 2. Ordem
 

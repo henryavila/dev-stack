@@ -75,6 +75,16 @@ func checkResource(ctx context.Context, d ReadDeps, r domain.Resource) domain.It
 	}
 	if _, needed := plan.For(r, got); needed {
 		it.State, it.Detail = domain.ItemFail, difference(r, got)
+		return it
+	}
+	return noted(it, got)
+}
+
+// noted é o item do recurso que está como o pedido: o aviso do provider, se há
+// um, o faz warn (ADR 0031, item 5).
+func noted(it domain.Item, got domain.State) domain.Item {
+	if note := got.Spec[domain.SpecNote]; note != "" {
+		it.State, it.Detail = domain.ItemWarn, note
 	}
 	return it
 }

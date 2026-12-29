@@ -44,4 +44,10 @@ Registro das decisões de arquitetura e de processo da devstack. Cada ADR vale s
 | [0040](0040-tetos-por-pacote-medidos.md) | Tetos por pacote medidos no M1 | Proposto | `architecture` |
 | [0029](0029-plataforma-wsl.md) | Plataforma `wsl`: partes do Windows | Proposto | `architecture`, `testing` |
 | [0030](0030-release-bootstrap-e-preflight.md) | Release, bootstrap, preflight e trailer | Proposto | `gate`, `config-state` |
+| [0031](0031-cofre.md) | Cofre: formato, identidade, `apply` seguro e rotação | Proposto | `vault`, `providers`, `config-state` |
 | [0041](0041-tetos-redistribuidos.md) | Tetos redistribuídos para a plataforma e o cofre | Proposto | `architecture` |
+| [0042](0042-teto-proprio-do-vault.md) | Teto próprio para o provider do cofre | Proposto | `architecture`, `gate` |
+| [0043](0043-total-do-nucleo-e-tetos-ate-o-m5.md) | Total do núcleo e tetos por pacote até o M5 | Proposto | `architecture`, `gate` |
+| [0044](0044-pacote-vaultgit.md) | Pacote `vaultgit`: o clone do cofre | Proposto | `architecture` |
+| [0046](0046-pacote-vaultdisk.md) | Pacote `vaultdisk`: o registro e os caminhos do cofre | Aceito | `architecture` |
+| [0048](0048-total-do-nucleo-em-26000-e-tetos-ate-o-m5.md) | Total do núcleo em 26.000 e tetos por pacote até o M5 | Proposto | `architecture`, `gate` |
