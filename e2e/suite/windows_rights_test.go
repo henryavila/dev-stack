@@ -80,20 +80,22 @@ $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('Software\devstack')
 // caseTask responde: o que o Agendador guardou, o State é um tipo e não um texto
 // do idioma, qual é o identificador de "tarefa não encontrada", em quanto tempo
 // vem o primeiro heartbeat, a forma do status que o write.ps1 procura, e se o
-// Agendador reinicia a tarefa quando o PowerShell dela é morto.
+// gatilho de cada minuto traz a tarefa de volta quando o PowerShell dela é morto.
 func caseTask(t *testing.T, env suiteEnv) {
 	t.Helper()
 	needSite(t, env)
 	winLater(t, winWait, "tarefa de pé", startTaskBody, nil)
 	var got struct {
-		Restart, StateNumber               int
-		StateType, State, User, Every, Max string
-		Missing, Raw                       string
-		BeatMs                             int
+		StateNumber, BeatMs         int
+		StateType, State, User, Max string
+		Missing, Raw                string
+		Triggers                    []string
 	}
 	win(t, 90*time.Second, "tarefa", taskBody, nil, &got)
-	if got.Restart != 255 || got.Every != "PT1M" || got.Max != "PT0S" {
-		t.Errorf("reinício %d vezes a cada %s, com limite %s; quer 255, PT1M e PT0S", got.Restart, got.Every, got.Max)
+	// Repetição sem duração é sem fim.
+	slices.Sort(got.Triggers)
+	if want := []string{"MSFT_TaskBootTrigger||", "MSFT_TaskTimeTrigger|PT1M|"}; !slices.Equal(got.Triggers, want) || got.Max != "PT0S" {
+		t.Errorf("gatilhos %q, com limite %s; quer %q e PT0S", got.Triggers, got.Max, want)
 	}
 	if got.User != "SYSTEM" && got.User != "S-1-5-18" {
 		t.Errorf("a tarefa roda como %q, quer SYSTEM", got.User)
@@ -116,12 +118,13 @@ func caseTask(t *testing.T, env suiteEnv) {
 	}
 	win(t, 4*time.Minute, "matar o PowerShell da tarefa", killTaskBody, nil, &again)
 	if again.New == 0 || again.New == again.Old {
-		t.Errorf("o Agendador não reiniciou a tarefa em %d ms depois de o PowerShell dela morrer (último resultado %s)", again.Ms, again.Last)
+		t.Errorf("a tarefa não voltou em %d ms depois de o PowerShell dela morrer (último resultado %s)", again.Ms, again.Last)
 	}
 	unproved(t, "sair e entrar na sessão do Windows com a tarefa rodando", "o runner não tem sessão interativa; o usuario_comum_pede fecha e reabre o registro da pessoa, que é o que a tarefa vê")
 }
 
 const startTaskBody = `
+[void](Enable-ScheduledTask @task)
 if ((Get-ScheduledTask @task).State -ne 'Running') { Start-ScheduledTask @task }
 `
 
@@ -130,7 +133,11 @@ $now = Get-ScheduledTask @task
 $missing = 'nenhum'
 try { [void](Get-ScheduledTask -TaskName 'devstack-nao-existe' -TaskPath '\' -ErrorAction Stop) } catch { $missing = $_.FullyQualifiedErrorId }
 $info = [ordered]@{
-    restart = $now.Settings.RestartCount; every = [string]$now.Settings.RestartInterval
+    triggers = @($now.Triggers | ForEach-Object {
+        $every = ''
+        $for = ''
+        if ($null -ne $_.Repetition) { $every = $_.Repetition.Interval; $for = $_.Repetition.Duration }
+        '{0}|{1}|{2}' -f $_.CimClass.CimClassName, $every, $for })
     max = [string]$now.Settings.ExecutionTimeLimit; user = [string]$now.Principal.UserId
     state = $now.State.ToString(); statenumber = [int]$now.State; statetype = $now.State.GetType().FullName
     missing = $missing; raw = Get-Value 'status'; beatms = -1
@@ -160,7 +167,7 @@ if ($old -eq 0) { throw 'nao achei o PowerShell da tarefa' }
 Stop-Process -Id $old -Force
 $clock = [Diagnostics.Stopwatch]::StartNew()
 $new = 0
-while ($new -eq 0 -and $clock.ElapsedMilliseconds -lt 150000) {
+while ($new -eq 0 -and $clock.ElapsedMilliseconds -lt 120000) {
     [Threading.Thread]::Sleep(2000)
     $new = Find-Loop
     if ($new -eq $old) { $new = 0 }
@@ -181,6 +188,7 @@ type elevatedCall struct {
 	sid, mode, id       string
 	setup, sync, ca     string // os bytes gravados
 	setupHash, syncHash string // vazios: os dos scripts de verdade
+	caHash              string // vazio: o de ca, ou nenhum
 	verb                string // runas, como o produto; vazio lê a janela pelo stdout
 }
 
@@ -192,12 +200,11 @@ func (c elevatedCall) run(t *testing.T, what string) elevation {
 	if c.syncHash == "" {
 		c.syncHash = digest(script(t, "sync.ps1"))
 	}
-	caHash := ""
-	if c.ca != "" {
-		caHash = digest(c.ca)
+	if c.caHash == "" && c.ca != "" {
+		c.caHash = digest(c.ca)
 	}
 	line := `-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "` + script(t, "elevate.ps1") +
-		" '" + strings.Join([]string{c.sid, c.setupHash, c.mode, c.id, c.syncHash, caHash}, "' '") + `'"`
+		" '" + strings.Join([]string{c.sid, c.setupHash, c.mode, c.id, c.syncHash, c.caHash}, "' '") + `'"`
 	in := winData{"sid": c.sid, "line": line, "verb": c.verb}
 	for name, value := range map[string]string{"setup": c.setup, "sync": c.sync, "ca": c.ca} {
 		if value != "" {
@@ -282,12 +289,17 @@ func caseElevation(t *testing.T, env suiteEnv) {
 	// Com os maiores valores de cada campo. Se o runas cortasse a linha, o
 	// PowerShell pararia num erro de sintaxe, sem os 20 s da mensagem.
 	long := strings.Repeat("a", 64)
-	gone := elevatedCall{sid: "S-1-5-21" + strings.Repeat("-4294967295", 4), mode: "install", id: long, setupHash: long, syncHash: long}
+	gone := elevatedCall{sid: "S-1-5-21" + strings.Repeat("-4294967295", 4), mode: "install", id: long, setupHash: long, syncHash: long, caHash: long}
 	gone.verb = "runas"
 	far := gone.run(t, "linha mais longa, pelo runas")
 	far.refused(t, "linha mais longa", "")
-	if far.Chars < 1900 {
-		t.Errorf("a linha mais longa teve só %d caracteres", far.Chars)
+	// O tamanho sai do elevate.ps1 e dos maiores valores, como no
+	// TestComandoElevadoCabe do produto; 2.000 é o teto do ADR 0029, item 4.
+	want := len(`"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive`+
+		` -ExecutionPolicy Bypass -Command "`+script(t, "elevate.ps1")+` '' '' '' '' '' ''"`) +
+		len(gone.sid) + len(gone.mode) + 4*len(long)
+	if far.Chars != want || want > 2000 {
+		t.Errorf("a linha mais longa teve %d caracteres, quer %d, e o teto é 2000", far.Chars, want)
 	}
 	gone.verb = ""
 	gone.run(t, "chave ausente, com a janela lida").refused(t, "chave ausente", "chave ausente")

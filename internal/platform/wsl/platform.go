@@ -1,6 +1,7 @@
 package wsl
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -86,32 +87,29 @@ func (r *reader) CATrusted(ctx context.Context, certPEM []byte) (bool, error) {
 	return linux && trusted, err
 }
 
-// Hosts devolve os nomes do bloco do Windows que também estão certos no Linux.
+// Hosts devolve os nomes do Windows certos também no Linux, agora e no próximo início.
 func (r *reader) Hosts(ctx context.Context) ([]string, error) {
 	local, err := r.localNames(ctx)
 	if err != nil {
 		return nil, err
 	}
+	saved, errSaved := r.keeper()
 	win, err := r.look(ctx)
-	if err != nil {
+	if err = cmp.Or(errSaved, err); err != nil {
 		return nil, err
 	}
 	names, err := win.names()
-	if err != nil {
-		return nil, err
-	}
 	var out []string
 	for _, name := range names {
-		if slices.Contains(local, name) {
+		if slices.Contains(local, name) && (r.bare() || saved.keeps(name)) {
 			out = append(out, name)
 		}
 	}
-	return out, nil
+	return out, err
 }
 
 // localNames são os nomes certos no Linux: os do bloco e os de qualquer linha
-// que os aponte para cá. O WSL refaz o /etc/hosts a partir do hosts do Windows a
-// cada início: o bloco some, e os nomes voltam fora dele (ADR 0029, item 8).
+// que os aponte para cá, como as que o WSL às vezes copia (ADR 0029, item 8).
 func (r *reader) localNames(ctx context.Context) ([]string, error) {
 	names, err := r.ReadPlatform.Hosts(ctx)
 	if err != nil {

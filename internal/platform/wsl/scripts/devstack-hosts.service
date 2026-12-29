@@ -1,0 +1,11 @@
+# Do devstack (ADR 0029, item 8): sai quando o último site sai.
+[Unit]
+Description=Repõe no /etc/hosts os nomes do devstack que o WSL apaga a cada início
+Before=nginx.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh /etc/devstack/hosts.sh /etc/hosts /etc/devstack/hosts.bloco
+
+[Install]
+WantedBy=multi-user.target

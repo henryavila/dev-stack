@@ -123,6 +123,7 @@ function Wait-Task([bool]$Running) {
     for ($i = 0; $i -lt 60; $i++) {
         $now = Get-Task
         if (($null -ne $now -and $now.State -eq 'Running') -eq $Running) { return }
+        if (-not $Running) { Stop-ScheduledTask @task }
         [Threading.Thread]::Sleep(500)
     }
     throw 'a tarefa devstack-sync nao mudou de estado em 30 s'
@@ -131,21 +132,25 @@ function Wait-Task([bool]$Running) {
 # ErrorAction vai em cada um: o modulo nao ve o $ErrorActionPreference daqui.
 function Remove-Task {
     if ($null -eq (Get-Task)) { return }
-    Stop-ScheduledTask @task
+    # Desligada antes, o gatilho de cada minuto nao a traz de volta.
+    [void](Disable-ScheduledTask @task)
     Wait-Task $false
     Unregister-ScheduledTask @task -Confirm:$false
 }
 
 # Sem -Force: ele manteria a permissao de uma tarefa de mesmo nome que um
 # usuario comum criasse antes. A velha sai; se outra aparecer, isto falha.
+# O Agendador nao reinicia a tarefa que morreu. Quem a traz de volta e o gatilho
+# de cada minuto, sem fim; com ela viva, o IgnoreNew faz dele nada.
 function Install-Task {
     $line = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$dir\sync.ps1`" -Sid $Sid"
     $action = New-ScheduledTaskAction -Execute $shell -Argument $line -WorkingDirectory $system @stop
-    $trigger = New-ScheduledTaskTrigger -AtStartup @stop
+    $boot = New-ScheduledTaskTrigger -AtStartup @stop
+    $minute = New-ScheduledTaskTrigger -Once -At ([DateTime]::Now.AddMinutes(1)) -RepetitionInterval ([TimeSpan]::FromMinutes(1)) @stop
     $user = New-ScheduledTaskPrincipal -UserId 'S-1-5-18' -LogonType ServiceAccount -RunLevel Highest @stop
-    $set = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 255 -RestartInterval ([TimeSpan]::FromMinutes(1)) -MultipleInstances IgnoreNew @stop
+    $set = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew @stop
     Remove-Task
-    [void](Register-ScheduledTask @task -Action $action -Trigger $trigger -Principal $user -Settings $set)
+    [void](Register-ScheduledTask @task -Action $action -Trigger $boot, $minute -Principal $user -Settings $set)
     Start-ScheduledTask @task
     Wait-Task $true
     $log.Add('tarefa registrada')

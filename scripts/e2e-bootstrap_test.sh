@@ -15,7 +15,7 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 source "$SCRIPT_DIR/e2e-wsl_testlib.sh"
 
 HOSTED=(GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted)
-TESTS='^(TestNewcomer|TestNewcomerTerminal|TestNewcomerSHA|TestRoundLimits)$'
+TESTS='^(TestNewcomer|TestNewcomerTerminal|TestNewcomerSHA|TestRoundLimits|TestHostsRestore|TestHostsKeep)$'
 
 # A máquina: só o que a trava pede do runner, e o $WORK em /mnt/w, porque ele pode
 # morar numa das pastas que somem.
@@ -115,6 +115,19 @@ case_caminho() {
     { echo "  a suíte não começou com o ambiente vazio"; return 1; }
 }
 
+# O que roda como root no início do WSL (ADR 0029, item 8) é testado sobre
+# arquivos temporários. Sem os scripts na distro o teste passa sem rodar nada: por
+# isso a linha que diz de onde eles vieram é exigida.
+case_unit_dos_hosts() {
+  local name
+  run_new
+  [[ "$STATUS" -eq 0 ]] || { echo "  código $STATUS"; echo "$OUT"; return 1; }
+  passed TestHostsRestore TestHostsKeep || return 1
+  for name in TestHostsRestore TestHostsKeep; do
+    [[ "$OUT" == *"$name com os scripts de /opt/e2e/scripts"* ]] || { echo "  rodou sem os scripts: $name"; return 1; }
+  done
+}
+
 # A distro começa sem o devstack e sem o gh: é o bootstrap que os instala. O
 # prepare.sh só leva os arquivos para /opt/e2e.
 case_distro_sem_devstack() {
@@ -177,6 +190,11 @@ case_prazo_do_job() {
 setup_e2e
 trap cleanup EXIT
 mkdir -p "$WORK/tmp"
+# O repositório de mentira só tem a pasta; aqui os scripts são os de verdade.
+if ! cp -R "$ROOT/internal/platform/wsl/scripts/." "$REPO/internal/platform/wsl/scripts/"; then
+  echo "FAIL os scripts do adaptador wsl não foram copiados"
+  exit 1
+fi
 printf '%s\n' "$TESTS" > "$WORK/tests"
 make_empty_box
 make_distro
@@ -188,6 +206,8 @@ fi
 
 case_caminho
 report "do run.sh ao shell novo: o devstack instalado sai do PATH" $?
+case_unit_dos_hosts
+report "os scripts da devstack-hosts.service rodam sobre arquivos temporários" $?
 case_distro_sem_devstack
 report "a distro preparada não tem o devstack nem o gh" $?
 case_bootstrap_sem_conferir

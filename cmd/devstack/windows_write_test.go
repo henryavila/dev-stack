@@ -107,6 +107,7 @@ func (w windowsInstall) install(t *testing.T) (domain.ExitCode, map[string]cli.I
 			},
 			write: func(p host.Platform, rw host.Ports) host.Platform {
 				rw.FS = w.win.disk
+				rw.Exec = unitExec{rw.Exec, w.win.disk}
 				return wsl.New(p, rw)
 			},
 		},
