@@ -123,12 +123,6 @@ wsl_call() {
   return "$status"
 }
 
-show_failure() {
-  if [[ -s "$work/err" ]]; then
-    tr -d '\000\r' < "$work/err" | tail -n 30 >&2 || true
-  fi
-}
-
 is_listed() {
   local list line
   list="$(tr -d '\000\r' < "$work/out")"
@@ -157,8 +151,8 @@ install_distro() {
   install_called=1
   wsl_call - --install Ubuntu-26.04 --name "$name" --no-launch || status=$?
   if [[ "$status" -ne 0 ]]; then
-    show_failure
-    return 1
+    e2e_show_output "$work"
+    e2e_die "wsl.exe --install falhou (código $status)"
   fi
   created=1
 }
@@ -167,8 +161,8 @@ prepare_distro() {
   local status=0
   wsl_call "$script_dir/prepare.sh" -d "$name" -u root -- bash -s -- "$name" "$mode" "$bin_dir" || status=$?
   if [[ "$status" -ne 0 ]]; then
-    show_failure
-    return 1
+    e2e_show_output "$work"
+    e2e_die "a preparação da distro falhou (código $status)"
   fi
 }
 
@@ -287,6 +281,7 @@ destroy_distro() {
   fi
   wsl_call - --unregister "$name" || status=$?
   if [[ "$status" -ne 0 ]]; then
+    e2e_show_output "$work"
     echo "e2e/windows: falha ao destruir $name (código $status)" >&2
     return 1
   fi
@@ -346,12 +341,12 @@ new_distro() {
     e2e_die "a distro $name já existe; nada foi feito"
   fi
   e2e_build_binaries || e2e_die "não construiu os binários"
-  install_distro || e2e_die "wsl.exe --install falhou"
+  install_distro
   make_bin_dir || e2e_die "não copiou os binários para a pasta compartilhada"
   if [[ "$mode" != wsl ]]; then
     hosted_share "$bin_dir" || e2e_die "não copiou a fixture e os scripts para a pasta compartilhada"
   fi
-  prepare_distro || e2e_die "a preparação da distro falhou"
+  prepare_distro
   e2e_binary_sha || e2e_die "não calculou o SHA-256 do binário"
   read_uid || e2e_die "não leu o uid do $user"
   read_interop

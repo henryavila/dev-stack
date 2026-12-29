@@ -21,6 +21,6 @@ metadata:
 - **Limites de autorização:** distro WSL descartável pode ser criada nesta máquina; mudar o Windows nela (CA, hosts, firewall, `.wslconfig`) pede o OK do operador. No repositório da app-a, ler e trabalhar em branch própria pode; push, merge e PR lá pedem o sim dele.
 - **Pendente do operador:** `create.sh --refresh` e sonda do vsock; hash do `ssh-keygen.exe`; política de Actions que libere o `pull_request_target` do `governance.yml` (ADR 0017); `allowed_signers` e ruleset (D05-01); aceite dos ADRs.
 
-**Próximo:** PR da `m1/d15` para a `main`, CI verde (inclusive o `e2e-wsl`, que nunca rodou), merge e tag `v0.1.0`, que são do operador. Depois, o M2-07.
+**Próximo:** M1 na `main` pelo PR nº 2, com a CI verde. Depois, a ordem da seção 2 do `.ai/plans/2026-12-23-execucao-restante.md`, começando pela correção do M2-07; as regras que a auditoria ensinou estão na seção 7.
 
 Este arquivo é reescrito a cada mudança de fase e tem no máximo 30 linhas ([[antipatterns]]).
