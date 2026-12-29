@@ -10,7 +10,9 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
+	"io/fs"
 	"math/big"
 	"path"
 	"strings"
@@ -53,6 +55,7 @@ func newBox(t *testing.T) *windowsBox {
 	b.write("/proc/mounts", mountC)
 	b.write("/proc/sys/fs/binfmt_misc/WSLInterop", binfmtOn)
 	b.write("/mnt/c"+shellPath, "MZ")
+	checkErr(t, b.disk.MkdirAll("/run/systemd/system", 0o755))
 	b.answer(nil)
 	return b
 }
@@ -61,6 +64,19 @@ func (b *windowsBox) write(name, text string) {
 	b.t.Helper()
 	checkErr(b.t, b.disk.MkdirAll(path.Dir(name), 0o755))
 	checkErr(b.t, b.disk.WriteFile(name, []byte(text), 0o644))
+}
+
+// keeper põe na distro o que o keep.sh deixaria; o valor zero não põe nada.
+func (b *windowsBox) keeper(k keeper) {
+	b.t.Helper()
+	for name, text := range map[string]string{unitFile: k.unit, unitLink: k.link, restoreFile: k.restore, savedFile: k.block} {
+		if err := b.disk.Remove(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			b.t.Fatal(err)
+		}
+		if text != "" {
+			b.write(name, text)
+		}
+	}
 }
 
 // answer é a resposta do read.ps1 com os campos trocados; nil no valor é o que o

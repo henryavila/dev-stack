@@ -4,11 +4,9 @@ CLI de plataforma de desenvolvimento. Cada repositório declara em `.devstack/de
 
 **O que o marco M1 traz:** site estático com HTTPS, redis, pacotes apt e node, para o WSL com Ubuntu 26.04 em amd64.
 
-Isso está provado só em Ubuntu 26.04 num container Linux. As partes do Windows (confiança no certificado, hosts, UAC e instalador) ainda não rodaram num Windows real.
+Isso está provado na CI em Ubuntu 26.04, num container Linux e num Windows real com WSL: do `bootstrap.sh` ao site com cadeado, inclusive depois de um `wsl --shutdown`. Falta provar o que o runner não mostra: recusar o pedido de administrador (UAC), sair e entrar na sessão do Windows e suspender a máquina.
 
 **O que ainda não funciona:** PHP, Laravel e WordPress, workers, cofre de segredos, perfil pessoal e o comando `remove`.
-
-A primeira release ainda não saiu, então os downloads dos passos 1 e 2 ainda não respondem.
 
 ## 1. No Windows
 

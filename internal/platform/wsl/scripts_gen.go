@@ -413,6 +413,7 @@ const setupScript = "" +
 	"    for ($i = 0; $i -lt 60; $i++) {\n" +
 	"        $now = Get-Task\n" +
 	"        if (($null -ne $now -and $now.State -eq 'Running') -eq $Running) { return }\n" +
+	"        if (-not $Running) { Stop-ScheduledTask @task }\n" +
 	"        [Threading.Thread]::Sleep(500)\n" +
 	"    }\n" +
 	"    throw 'a tarefa devstack-sync nao mudou de estado em 30 s'\n" +
@@ -421,21 +422,25 @@ const setupScript = "" +
 	"# ErrorAction vai em cada um: o modulo nao ve o $ErrorActionPreference daqui.\n" +
 	"function Remove-Task {\n" +
 	"    if ($null -eq (Get-Task)) { return }\n" +
-	"    Stop-ScheduledTask @task\n" +
+	"    # Desligada antes, o gatilho de cada minuto nao a traz de volta.\n" +
+	"    [void](Disable-ScheduledTask @task)\n" +
 	"    Wait-Task $false\n" +
 	"    Unregister-ScheduledTask @task -Confirm:$false\n" +
 	"}\n" +
 	"\n" +
 	"# Sem -Force: ele manteria a permissao de uma tarefa de mesmo nome que um\n" +
 	"# usuario comum criasse antes. A velha sai; se outra aparecer, isto falha.\n" +
+	"# O Agendador nao reinicia a tarefa que morreu. Quem a traz de volta e o gatilho\n" +
+	"# de cada minuto, sem fim; com ela viva, o IgnoreNew faz dele nada.\n" +
 	"function Install-Task {\n" +
 	"    $line = \"-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `\"$dir\\sync.ps1`\" -Sid $Sid\"\n" +
 	"    $action = New-ScheduledTaskAction -Execute $shell -Argument $line -WorkingDirectory $system @stop\n" +
-	"    $trigger = New-ScheduledTaskTrigger -AtStartup @stop\n" +
+	"    $boot = New-ScheduledTaskTrigger -AtStartup @stop\n" +
+	"    $minute = New-ScheduledTaskTrigger -Once -At ([DateTime]::Now.AddMinutes(1)) -RepetitionInterval ([TimeSpan]::FromMinutes(1)) @stop\n" +
 	"    $user = New-ScheduledTaskPrincipal -UserId 'S-1-5-18' -LogonType ServiceAccount -RunLevel Highest @stop\n" +
-	"    $set = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 255 -RestartInterval ([TimeSpan]::FromMinutes(1)) -MultipleInstances IgnoreNew @stop\n" +
+	"    $set = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew @stop\n" +
 	"    Remove-Task\n" +
-	"    [void](Register-ScheduledTask @task -Action $action -Trigger $trigger -Principal $user -Settings $set)\n" +
+	"    [void](Register-ScheduledTask @task -Action $action -Trigger $boot, $minute -Principal $user -Settings $set)\n" +
 	"    Start-ScheduledTask @task\n" +
 	"    Wait-Task $true\n" +
 	"    $log.Add('tarefa registrada')\n" +
@@ -655,3 +660,114 @@ const writeScript = "" +
 	"    $number\n" +
 	"    exit $code\n" +
 	"}\n"
+
+// hostsUnit é scripts/devstack-hosts.service, byte a byte.
+const hostsUnit = "" +
+	"# Do devstack (ADR 0029, item 8): sai quando o último site sai.\n" +
+	"[Unit]\n" +
+	"Description=Repõe no /etc/hosts os nomes do devstack que o WSL apaga a cada início\n" +
+	"Before=nginx.service\n" +
+	"\n" +
+	"[Service]\n" +
+	"Type=oneshot\n" +
+	"ExecStart=/bin/sh /etc/devstack/hosts.sh /etc/hosts /etc/devstack/hosts.bloco\n" +
+	"\n" +
+	"[Install]\n" +
+	"WantedBy=multi-user.target\n"
+
+// restoreScript é scripts/restore.sh, byte a byte.
+const restoreScript = "" +
+	"#!/bin/sh\n" +
+	"# Repõe no arquivo hosts o bloco do devstack, se ele falta: o WSL refaz o\n" +
+	"# arquivo a cada início (ADR 0029, item 8). É o que a devstack-hosts.service roda.\n" +
+	"#   $1 o arquivo hosts   $2 o bloco guardado pelo keep.sh\n" +
+	"# O que já está no arquivo não muda. Bloco pela metade, nele ou no guardado, é\n" +
+	"# erro, sem escrever. Arquivo que é link também, se o bloco falta.\n" +
+	"set -eu\n" +
+	"umask 022\n" +
+	"\n" +
+	"fail() {\n" +
+	"  echo \"devstack-hosts: $1: rode devstack install\" >&2\n" +
+	"  exit 1\n" +
+	"}\n" +
+	"\n" +
+	"[ -e \"$2\" ] || exit 0\n" +
+	"block=$(cat -- \"$2\")\n" +
+	"case $block in\n" +
+	"  \"# devstack:begin\n" +
+	"\"*\"\n" +
+	"# devstack:end\") ;;\n" +
+	"  *) fail \"o bloco guardado em $2 está pela metade\" ;;\n" +
+	"esac\n" +
+	"\n" +
+	"# Os marcadores, na ordem: fim antes do começo também é bloco pela metade.\n" +
+	"marks=\n" +
+	"if [ -e \"$1\" ]; then\n" +
+	"  marks=$(sed -n -e 's/^[[:space:]]*# devstack:begin[[:space:]]*$/begin/p' \\\n" +
+	"    -e 's/^[[:space:]]*# devstack:end[[:space:]]*$/end/p' -- \"$1\")\n" +
+	"fi\n" +
+	"case $marks in\n" +
+	"  \"\") ;;\n" +
+	"  \"begin\n" +
+	"end\") exit 0 ;;\n" +
+	"  *) fail \"o bloco do devstack em $1 está pela metade\" ;;\n" +
+	"esac\n" +
+	"\n" +
+	"# Um link pode levar a uma pasta de outra conta, e o root escreveria onde ela\n" +
+	"# mandasse. Sem link, a cópia nasce ao lado do arquivo, com nome novo.\n" +
+	"[ ! -L \"$1\" ] || fail \"$1 é um link, e o bloco não foi reposto\"\n" +
+	"new=$(mktemp -- \"$1.XXXXXX\")\n" +
+	"trap 'rm -f -- \"$new\"' EXIT\n" +
+	"if [ -e \"$1\" ]; then cp -p -- \"$1\" \"$new\"; else chmod 0644 \"$new\"; fi\n" +
+	"\n" +
+	"# Num arquivo sem quebra no fim, a de antes do bloco é dele, e ele fica sem a\n" +
+	"# última: é a forma que o devstack lê e desfaz.\n" +
+	"if [ -n \"$(tail -c 1 -- \"$new\")\" ]; then\n" +
+	"  printf '\\n%s' \"$block\" >> \"$new\"\n" +
+	"else\n" +
+	"  printf '%s\\n' \"$block\" >> \"$new\"\n" +
+	"fi\n" +
+	"mv -fT -- \"$new\" \"$1\"\n"
+
+// keepScript é scripts/keep.sh, byte a byte.
+const keepScript = "" +
+	"#!/bin/sh\n" +
+	"# Guarda o bloco do devstack e a unit que o repõe no /etc/hosts (ADR 0029, item\n" +
+	"# 8). Roda como root, pelo EditHosts, com o texto na linha de comando.\n" +
+	"#   $1 a raiz do sistema, vazia fora dos testes\n" +
+	"#   $2 o texto da devstack-hosts.service   $3 o texto do restore.sh\n" +
+	"# O bloco vem pela entrada. Vazio, a unit e os arquivos saem.\n" +
+	"set -eu\n" +
+	"umask 022\n" +
+	"dir=$1/etc/devstack\n" +
+	"units=$1/etc/systemd/system\n" +
+	"unit=devstack-hosts.service\n" +
+	"\n" +
+	"# O arquivo só aparece no lugar com o conteúdo inteiro.\n" +
+	"put() { # <arquivo> <texto>\n" +
+	"  printf '%s' \"$2\" > \"$1.novo\"\n" +
+	"  mv -fT -- \"$1.novo\" \"$1\"\n" +
+	"}\n" +
+	"\n" +
+	"block=$(cat)\n" +
+	"if [ -z \"$block\" ]; then\n" +
+	"  # Sem o systemctl disable: numa distro sem systemd, isto tem de ir até o fim.\n" +
+	"  rm -f -- \"$units/multi-user.target.wants/$unit\" \"$units/$unit\" \"$dir/hosts.sh\" \"$dir/hosts.bloco\"\n" +
+	"  if [ -d \"$1/run/systemd/system\" ]; then systemctl daemon-reload; fi\n" +
+	"  exit 0\n" +
+	"fi\n" +
+	"\n" +
+	"# Quem escreve na pasta escolheria o que a unit roda como root.\n" +
+	"[ -d \"$dir\" ] || mkdir -- \"$dir\"\n" +
+	"case $(stat -c '%u:%A' -- \"$dir\") in\n" +
+	"  \"$(id -u):d\"????-??-?) ;;\n" +
+	"  *)\n" +
+	"    echo \"$dir tem de ser uma pasta de root, sem escrita para grupo ou outros\" >&2\n" +
+	"    exit 1\n" +
+	"    ;;\n" +
+	"esac\n" +
+	"put \"$dir/hosts.sh\" \"$3\"\n" +
+	"put \"$dir/hosts.bloco\" \"$block\n" +
+	"\"\n" +
+	"put \"$units/$unit\" \"$2\"\n" +
+	"systemctl enable \"$unit\"\n"

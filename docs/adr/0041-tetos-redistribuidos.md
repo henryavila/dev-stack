@@ -27,6 +27,8 @@ Ainda no mesmo dia, o `config` recebeu ao mesmo tempo o cofre (M2-04) e o leitor
 
 Com a leitura do terminal (`Prompt` e a chamada com `TTY`) e o `Lstat` (cartão M2-03), o `host/real` mediu 800 linhas de 800. O teto dele foi a 860, com 60 linhas tiradas do `plan` (de 200 para 140, medidas 72). A correção pedida pela revisão (o resto de um segredo colado não pode chegar ao shell, a leitura sem bloqueio e as teclas de controle) levou o pacote a 931 linhas. O teto foi a 940, com 80 linhas tiradas da `ui/*` (de 300 para 220, medidas 137).
 
+Em 2026-12-29, na `m1/d15`, `platform/*` foi a 3.080, com 100 linhas da `ui/*`: a primeira CI no Windows mostrou que faltava ao adaptador `wsl` uma unit que repõe o `/etc/hosts` ([ADR 0029](0029-plataforma-wsl.md), item 8). O [ADR 0043](0043-total-do-nucleo-e-tetos-ate-o-m5.md) já tinha dado 4.100 a `platform/*` nesta entrega, e é o número dele que vale.
+
 As outras linhas não mudam. A soma fica em 14.980, com 20 de reserva: das 100 linhas que sobravam, 80 foram para `platform/*`. **O teto total segue em 15.000 linhas** (decisão 19).
 
 A linha do `seal` entra na tabela com o pacote, na entrega do cofre. O cartão M3-01 refaz a tabela inteira com os números do fim do M2 (ADR 0032, na entrega do PHP).

@@ -61,6 +61,9 @@ func (d diskWindows) answer(id string) (host.Result, error) {
 type diskWindowsWriter struct{ rw host.FS }
 
 func (d diskWindowsWriter) Run(_ context.Context, c host.Call) (host.Result, error) {
+	if c.Root {
+		return host.Result{}, keepUnit(d.rw, c.Argv[7], c.Argv[8], string(c.Stdin))
+	}
 	in := map[string]string{}
 	for line := range strings.Lines(string(c.Stdin)) {
 		name, text, _ := strings.Cut(strings.TrimSpace(line), " ")
@@ -108,27 +111,32 @@ func (d diskWindowsWriter) Run(_ context.Context, c host.Call) (host.Result, err
 	return diskWindows{d.rw}.answer(id)
 }
 
-func onWindows(p host.Platform, rw host.Ports) host.Platform {
-	return wsl.New(p, host.Ports{FS: rw.FS, Exec: diskWindowsWriter{rw.FS}})
+// onWindows guarda a unit do /etc/hosts em unit, fora do disco do caso.
+func onWindows(p host.Platform, rw host.Ports, unit host.FS) host.Platform {
+	return wsl.New(p, host.Ports{FS: unitDisk{rw.FS, unit}, Exec: unitExec{diskWindowsWriter{rw.FS}, unit}})
 }
 
 // O contrato dos providers que falam com o Windows, com o adaptador wsl sobre o
 // Linux do testkit: o que o create põe nos dois lados, a remoção tira dos dois.
+// A unit que repõe os nomes é da plataforma, como o /etc/hosts do testkit, e não
+// do provider: mora num disco à parte, novo a cada Prepare.
 func TestContratoNoWindows(t *testing.T) {
 	plain := samples()
 	wrap := func(c testkit.Case, describe func() provider.Descriptor, observer func(host.ReadPorts) provider.Observer,
 		applier func(host.Ports) provider.Applier) testkit.Case {
+		var unit host.FS
 		c.Describe = describe
 		c.NewObserver = func(ro host.ReadPorts) provider.Observer {
-			ro.Platform = wsl.NewRead(ro.Platform, host.ReadPorts{FS: ro.FS, Exec: diskWindows{ro.FS}})
+			ro.Platform = wsl.NewRead(ro.Platform, host.ReadPorts{FS: unitReadDisk{ro.FS, unit}, Exec: diskWindows{ro.FS}})
 			return observer(ro)
 		}
 		c.NewApplier = func(rw host.Ports) provider.Applier {
-			rw.Platform = onWindows(rw.Platform, rw)
+			rw.Platform = onWindows(rw.Platform, rw, unit)
 			return applier(rw)
 		}
 		before := c.Prepare
 		c.Prepare = func(ctx context.Context, rw host.Ports) error {
+			unit = testkit.NewFS()
 			for name, text := range map[string]string{
 				"/proc/mounts": `C:\134 /mnt/c 9p rw,aname=drvfs 0 0` + "\n", "/proc/sys/fs/binfmt_misc/WSLInterop": "enabled\n",
 				"/mnt/c/" + shellDir + "/powershell.exe": "", "/proc/self/stat": "1 (x) S 1 1 1 5 1\n", windowsState + "/sync": "",
@@ -137,8 +145,8 @@ func TestContratoNoWindows(t *testing.T) {
 					return err
 				}
 			}
-			err := errors.Join(rw.FS.MkdirAll(windowsState+"/cas", 0o755), rw.FS.MkdirAll(windowsState+"/nomes", 0o755),
-				onWindows(rw.Platform, rw).EditHosts(ctx, []string{"vizinho.test"}, nil))
+			err := errors.Join(rw.FS.MkdirAll("/run/systemd/system", 0o755), rw.FS.MkdirAll(windowsState+"/cas", 0o755), rw.FS.MkdirAll(windowsState+"/nomes", 0o755),
+				onWindows(rw.Platform, rw, unit).EditHosts(ctx, []string{"vizinho.test"}, nil))
 			if err == nil && before != nil {
 				err = before(ctx, rw)
 			}

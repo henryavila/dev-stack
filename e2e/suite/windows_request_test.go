@@ -186,13 +186,13 @@ try {
 `
 
 // tornBody faz o que uma queda no meio da gravação deixaria: as duas cópias na
-// pasta e o arquivo com zeros.
-const tornBody = `
-Stop-ScheduledTask @task
-for ($i = 0; $i -lt 60 -and (Get-ScheduledTask @task).State -eq 'Running'; $i++) { [Threading.Thread]::Sleep(500) }
+// pasta e o arquivo com zeros. A tarefa fica desligada enquanto isso, para o
+// gatilho de cada minuto não a iniciar no meio.
+const tornBody = stopTaskBody + `
 [IO.File]::WriteAllBytes("$folder\hosts.new", [byte[]]$data['new'])
 [IO.File]::WriteAllBytes("$folder\hosts.bak", [byte[]]$data['old'])
 [IO.File]::WriteAllBytes($hosts, [byte[]]$data['torn'])
+[void](Enable-ScheduledTask @task)
 Start-ScheduledTask @task
 for ($i = 0; $i -lt 120; $i++) {
     [Threading.Thread]::Sleep(250)

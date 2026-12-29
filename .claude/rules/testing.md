@@ -32,7 +32,7 @@ Vale ao escrever teste, fake, harness de contrato ou e2e.
 | Caso do e2e que prova funcionalidade cita o id de `docs/consumers.md` em `consumers` | [0027](../../docs/adr/0027-verificador-de-consumidor.md) |
 | Caso que instala pacote ou usa sudo roda com o usuário `dono` (`container-dono`); o `devstack` continua sem sudo | [0028](../../docs/adr/0028-plataforma-linux-e-providers-do-m1.md) |
 | Teste que abre o devstack usa o `newSandbox`: o `PATH` tem só o que o teste liga por nome, e programa do sistema é falso. O `TestMain` de `cmd/devstack` põe armadilhas na frente do `PATH`, e armadilha tocada derruba a suíte; programa novo do adaptador entra em `hostPrograms()` | [0028](../../docs/adr/0028-plataforma-linux-e-providers-do-m1.md) |
-| PowerShell do produto mora em `internal/platform/wsl/scripts/` e entra como constante gerada por teste com `-update` | [0029](../../docs/adr/0029-plataforma-wsl.md) |
+| PowerShell, shell e unit do adaptador `wsl` moram em `internal/platform/wsl/scripts/` e entram como constante gerada por teste com `-update`; os de shell rodam de verdade no `TestHostsRestore` e no `TestHostsKeep`, chamados pelo `scripts/e2e-bootstrap_test.sh` | [0029](../../docs/adr/0029-plataforma-wsl.md) |
 
 ## Antes de mudar
 

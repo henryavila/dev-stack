@@ -9,17 +9,27 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/henryavila/dev-stack/internal/host"
 )
 
 // A escrita é sempre o Linux primeiro e o Windows depois. O que já foi feito
 // fica quando o outro lado falha: rodar de novo completa.
+
+// begun tira de err o ErrNoRoot, que diz que nada mudou (ADR 0010), se algo mudou.
+func begun(changed bool, err error) error {
+	if changed && errors.Is(err, host.ErrNoRoot) {
+		return fmt.Errorf("parte já está feita, mas falta %s", err.Error())
+	}
+	return err
+}
 
 // left diz o que faltou no Windows, com o Linux já pronto, e o que completa.
 func left(what, command string, err error) error {
 	if err == nil {
 		return nil
 	}
-	return fmt.Errorf("no Linux está feito, mas no Windows falta %s: %w; rode %s de novo para completar", what, err, command)
+	return fmt.Errorf("no Linux está feito, mas no Windows falta %s: %w; rode %s de novo para completar", what, begun(true, err), command)
 }
 
 // certificate tira o DER do PEM. Outro bloco, como uma chave, não sai daqui.
@@ -99,13 +109,31 @@ func (p *platform) EditHosts(ctx context.Context, add, remove []string) error {
 	return left("mudar os nomes do arquivo hosts", "devstack install", errWin)
 }
 
-// union põe no Linux os nomes do Windows, menos os que saem, e devolve o bloco.
+// union guarda para a unit, e depois põe no Linux, os nomes de lá menos os que saem.
 func (p *platform) union(ctx context.Context, theirs, add, remove []string) ([]string, error) {
+	if i := slices.IndexFunc(add, func(n string) bool { return !validName(n) }); i >= 0 {
+		return nil, fmt.Errorf("não é um domínio .test: %q", add[i])
+	}
 	keep := slices.DeleteFunc(slices.Clone(theirs), func(n string) bool { return !validName(n) || slices.Contains(remove, n) })
-	if err := p.Platform.EditHosts(ctx, slices.Concat(add, keep), remove); err != nil {
+	now, err := p.Platform.Hosts(ctx)
+	if err != nil {
 		return nil, err
 	}
-	return p.Platform.Hosts(ctx)
+	next := slices.DeleteFunc(slices.Concat(now, add, keep), func(n string) bool { return slices.Contains(remove, n) })
+	next = slices.Compact(slices.Sorted(slices.Values(next)))
+	saved, err := p.keep(ctx, next)
+	if err == nil {
+		err = p.Platform.EditHosts(ctx, slices.Concat(add, keep), remove)
+	}
+	if err != nil {
+		return nil, begun(saved, err)
+	}
+	// O linux pode ter acertado antes uma gravação cortada, com nomes que não se viam.
+	names, err := p.Platform.Hosts(ctx)
+	if err == nil && !slices.Equal(names, next) {
+		_, err = p.keep(ctx, names)
+	}
+	return names, begun(true, err)
 }
 
 // send refaz a união depois da espera, em que outra distro pode ter posto um nome.

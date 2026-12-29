@@ -158,6 +158,7 @@ func TestHosts(t *testing.T) {
 			if c.file != "" {
 				b.write("/etc/hosts", c.file)
 			}
+			b.keeper(keeperOf([]string{"a.test", "b.test", "c.test"}))
 			b.answer(map[string]any{"hosts": c.windows})
 			both(t, b, func(t *testing.T, p host.ReadPlatform) {
 				if got, err := p.Hosts(ctx); !slices.Equal(got, c.want) || (err != nil) != c.wantErr {
@@ -174,6 +175,7 @@ func TestHostsPelaMetade(t *testing.T) {
 	b := newBox(t)
 	b.write("/etc/hosts", "127.0.0.1 a.test\n")
 	b.write("/etc/devstack/hosts.antes", "127.0.0.1 a.test\n10.0.0.9 nas\n")
+	b.keeper(keeperOf([]string{"a.test"}))
 	b.answer(map[string]any{"hosts": block("a.test")})
 	if got, err := b.read().Hosts(context.Background()); err != nil || got != nil {
 		t.Errorf("%q %v", got, err)
@@ -195,6 +197,7 @@ func (d brokenDisk) ReadFile(name string) ([]byte, error) {
 
 func TestHostsIlegivel(t *testing.T) {
 	b := newBox(t)
+	b.keeper(keeperOf([]string{"a.test"}))
 	b.answer(map[string]any{"hosts": block("a.test")})
 	disk := brokenDisk{b.disk.ReadOnly(), "/etc/hosts"}
 	p := NewRead(b.linux.ReadOnly(), host.ReadPorts{FS: disk, Exec: b})
