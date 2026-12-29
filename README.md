@@ -2,11 +2,11 @@
 
 CLI de plataforma de desenvolvimento. Cada repositório declara em `.devstack/devstack.toml` o que precisa, e o `devstack` instala e configura isso direto no host, sem containers.
 
-**O que o marco M1 traz:** site estático com HTTPS, redis, pacotes apt e node, para o WSL com Ubuntu 26.04 em amd64.
+**O que já funciona:** site estático com HTTPS, redis, pacotes apt, node e o cofre de segredos do time, para o WSL com Ubuntu 26.04 em amd64.
 
-Isso está provado na CI em Ubuntu 26.04, num container Linux e num Windows real com WSL: do `bootstrap.sh` ao site com cadeado, inclusive depois de um `wsl --shutdown`. Falta provar o que o runner não mostra: recusar o pedido de administrador (UAC), sair e entrar na sessão do Windows e suspender a máquina.
+Isso está provado na CI em Ubuntu 26.04, num container Linux e num Windows real com WSL: do `bootstrap.sh` ao site com cadeado, inclusive depois de um `wsl --shutdown`; e, com a devstack já instalada, do cofre ao `.env` no lugar. Falta provar o que o runner não mostra: recusar o pedido de administrador (UAC), sair e entrar na sessão do Windows e suspender a máquina.
 
-**O que ainda não funciona:** PHP, Laravel e WordPress, workers, cofre de segredos, perfil pessoal e o comando `remove`.
+**O que ainda não funciona:** PHP, Laravel e WordPress, workers, cofre pessoal, perfil pessoal e o comando `remove`.
 
 ## 1. No Windows
 
@@ -90,6 +90,36 @@ O que esperar:
 - Se algo falhar ou for interrompido, corrija o que a mensagem pede, rode `sudo -v` e `devstack install` de novo. Ainda não há comando para desfazer.
 
 No fim, rode `devstack check`, abra um terminal novo para usar o `node` e acesse `https://meu-site.test` no navegador do Windows.
+
+## 5. Segredos do time (opcional)
+
+O cofre é um repositório git privado com arquivos cifrados. Cada pessoa abre com a própria chave.
+
+No `.devstack/devstack.toml`:
+
+```toml
+[vault]
+repo = "dono/cofre"
+
+[vault.items.env]
+kind = "env-file"
+path = ".env"
+```
+
+O `.env` precisa estar no `.gitignore`. Depois:
+
+```bash
+devstack identity new --out ~/identidade.age   # uma vez; guarde a cópia e a senha fora da máquina
+devstack identity show                         # a sua chave pública: quem já abre o cofre põe você nele
+devstack vault apply                           # grava o .env; o que você editou à mão não é trocado
+devstack vault capture                         # leva ao cofre o que você mudou
+devstack vault status                          # diz o que está aplicado, editado ou atrasado
+```
+
+- Em outra máquina, use `devstack identity import <cópia>`.
+- Quem já abre o cofre põe e tira pessoas com `devstack vault recipients add` e `remove`.
+- Quando alguém sai, o `remove` lista o que trocar. O histórico do git guarda o texto cifrado antigo: só trocar a credencial tira o acesso.
+- Ainda não há comando para criar o cofre: com o repositório vazio, o `vault capture` diz em que pasta criar o `recipients.toml`, e o formato está no [ADR 0031](docs/adr/0031-cofre.md).
 
 Códigos de saída do `devstack`: 0, tudo certo; 1, algo falhou ou espera uma ação sua; 2, não deu para verificar ou o comando foi digitado errado.
 

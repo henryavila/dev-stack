@@ -99,7 +99,7 @@ No runner `windows-2025`: `a1_m1` (do `bootstrap.sh`, numa distro sem nada do de
 | `elevacao` | caiu por um número velho do caso: a linha mais longa, sem o SHA-256 da CA, teve 1.224 caracteres, e ele queria 1.900. Agora ele leva os seis campos e compara com o tamanho calculado do `elevate.ps1` |
 | `script_trocado` | caiu porque a conta comum **abriu** `LocalMachine\Root` para gravar, e abrir não grava. Agora ele tenta pôr uma raiz e tirar a do devstack, e confere que as impressões não mudaram |
 
-Os quatro que caíram foram corrigidos e **ainda não rodaram** de novo. Ficam com a pessoa, na A7: a janela do UAC (aceitar, recusar, deixar expirar), o Windows em português, a suspensão da máquina e a sessão interativa que sai e volta.
+Os quatro que caíram foram corrigidos e **passaram** na rodada do merge do M1 (PR nº 2), no mesmo dia. Ficam com a pessoa, na A7: a janela do UAC (aceitar, recusar, deixar expirar), o Windows em português, a suspensão da máquina e a sessão interativa que sai e volta.
 
 ## Consequências
 

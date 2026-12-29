@@ -2,7 +2,7 @@
 
 - **Status:** Aceito (2026-12-29, pelo operador)
 - **Substitui:** nenhum. Acrescenta uma linha à tabela de importação e à de tetos do [ADR 0002](0002-dependencias-nucleo-e-teto-por-pacote.md), muda o teto de `provider/*` do [ADR 0043](0043-total-do-nucleo-e-tetos-ate-o-m5.md) e o formato do `applied.json` do [ADR 0031](0031-cofre.md).
-- **Origem:** a revisão do cartão M2-07. O `provider/vault` tinha 2.115 linhas de 2.200, e a correção e o M2-08 não cabiam. A divisão é escolha do executor da correção, a confirmar no aceite.
+- **Origem:** a revisão do cartão M2-07. O `provider/vault` tinha 2.115 linhas de 2.200, e a correção e o M2-08 não cabiam. A divisão é escolha do executor da correção, confirmada no aceite.
 
 ## Contexto
 

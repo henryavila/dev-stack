@@ -3,7 +3,7 @@
 - **Status:** Proposto (2026-12-28)
 - **Substitui:** os números que mudam: o teto total do [ADR 0002](0002-dependencias-nucleo-e-teto-por-pacote.md) e do [ADR 0015](0015-limites-e-cobertura.md) e os tetos por pacote dos ADRs 0002, [0024](0024-analisador-proprio-do-gate.md) (`gatelint`), [0040](0040-tetos-por-pacote-medidos.md), [0041](0041-tetos-redistribuidos.md) e [0042](0042-teto-proprio-do-vault.md). O resto desses ADRs continua.
 - **Origem:** medida do núcleo na `m2/d20` e o orçamento do M3 ao M5 (desenho do ADR 0032, item 13, em `.ai/research/2026-12-23-m2-a-m6-desenho/0032-php-e-catalogo.md`).
-- **Quem decidiu:** o total é do operador. Ele foi avisado em 2026-12-27 e 2026-12-28 e não respondeu; em 2026-12-27 autorizou o orquestrador a tomar as decisões e relatá-las no fim. Este número foi decidido pelo orquestrador, sob essa autorização, **a confirmar pelo operador**.
+- **Quem decidiu:** o total é do operador. Ele foi avisado em 2026-12-27 e 2026-12-28 e não respondeu; em 2026-12-27 autorizou o orquestrador a tomar as decisões e relatá-las no fim. Este número foi decidido pelo orquestrador, sob essa autorização, e **confirmado pelo operador em 2026-12-28**.
 
 ## Contexto
 

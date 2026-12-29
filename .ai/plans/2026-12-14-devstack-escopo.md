@@ -242,7 +242,7 @@ O exemplo completo do App-A e o curto do app-c estão no relatório de consumido
 
 - **Formato:** age pela biblioteca Go (`filippo.io/age`). Arquivo de recipients e um arquivo cifrado por escopo no repositório do cofre.
 - **Tipos de item:** `env-file`, `file`, `glob` e `json` (merge por chave), que o App-A usa no M2; `env-token` e `login` (check + login interativo), que o perfil pessoal usa no M5.
-- **Filtro por máquina** em cada item e **resolvedores de destino por SO.**
+- **Filtro por máquina** em cada item e **resolvedores de destino por SO.** O filtro sai do M2 e entra no M5, com o nome da máquina; o destino por SO espera um consumidor (ADR 0031; decidido em 2026-12-29).
 - **Verbos:**
   - `capture` monta o texto puro em pasta 0700, abre o editor, mostra resumo e diferença, cifra e oferece commit e push;
   - `apply`, `list`, `edit`;
@@ -497,7 +497,7 @@ Um projeto-fixture com um site estático servido pelo nginx e um redis, do zero 
 
 Na abertura, o ADR do cofre (recipients, identidade, recuperação, saída com rotação, `apply` seguro).
 
-- **D20.** `vault` com recipients, identidade por pessoa (`identity new/import`), recipient de recuperação, os tipos `env-file`, `file`, `glob` e `json`, filtro por máquina, `apply` seguro e os verbos `capture/apply/list/status/edit/recipients/rotated`.
+- **D20.** `vault` com recipients, identidade por pessoa (`identity new/import`), recipient de recuperação, os tipos `env-file`, `file`, `glob` e `json`, `apply` seguro e os verbos `capture/apply/list/status/edit/recipients/rotated`.
 - **Provas:** A1-M2, A4, A10 parte 1 e A12.
 
 ### M3. PHP, serviços e workers

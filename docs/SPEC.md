@@ -2,7 +2,7 @@
 
 Leitura humana. As decisões completas, a arquitetura e os marcos estão no escopo vigente, indicado no `CLAUDE.md`. Este documento diz o que o produto é, o que ele não é e como a CI recusa o que ele não é.
 
-**Estado:** marco M1. Ele traz o site estático com HTTPS, o redis, os pacotes apt e o node, para o WSL com Ubuntu 26.04 em amd64. Isso está provado só em Ubuntu 26.04 num container Linux. As partes do Windows (confiança no certificado, hosts, UAC e instalador) ainda não rodaram num Windows real. Ainda não existem PHP, Laravel e WordPress, workers, cofre, perfil pessoal e `remove`. Os objetivos abaixo descrevem o alvo, que é maior do que o que já existe. Como usar está no [README](../README.md).
+**Estado:** marcos M1 e M2. Eles trazem o site estático com HTTPS, o redis, os pacotes apt, o node e o cofre de segredos do time, para o WSL com Ubuntu 26.04 em amd64. Isso está provado na CI em Ubuntu 26.04, num container Linux e num Windows real. Falta provar a recusa do UAC, sair e entrar na sessão do Windows e a suspensão da máquina. Ainda não existem PHP, Laravel e WordPress, workers, cofre pessoal, perfil pessoal e `remove`. Os objetivos abaixo descrevem o alvo, que é maior do que o que já existe. Como usar está no [README](../README.md).
 
 ## Objetivos
 
