@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/henryavila/dev-stack/internal/domain"
 	"github.com/henryavila/dev-stack/internal/provider"
@@ -161,14 +162,26 @@ func told(c domain.Command, name string, same bool, it domain.Item) domain.Item 
 		domain.CommandVaultRecipientsRemove:  history + "troque os segredos listados e marque cada um com devstack vault rotated <id>",
 		domain.CommandVaultRecipientsReplace: history + "se ela vazou, ou se isto conserta uma proposta antiga que foi juntada, troque também os segredos",
 	}[c]
-	if same && c == domain.CommandVaultRecipientsReplace && (it.State == domain.ItemOK || it.State == domain.ItemWarn) {
+	if same && c == domain.CommandVaultRecipientsReplace { // também no envio que falhou
 		it.Detail = "a lista continua a mesma, só houve recifragem: " + it.Detail
-		more = fmt.Sprintf("a chave de %s não foi trocada; para trocar, passe a nova: devstack vault recipients replace %[1]s <chave>; "+
-			"se isto conserta uma proposta antiga que foi juntada, troque também os segredos que ela trouxe", printable(name))
+		more = fmt.Sprintf("a chave de %s não foi trocada; para trocar, passe a nova: devstack vault recipients replace %s <chave>; "+
+			"se isto conserta uma proposta antiga que foi juntada, troque também os segredos que ela trouxe", printable(name), shellArg(name))
 	}
 	it.Hint = strings.TrimPrefix(it.Hint+"; "+more, "; ")
 	it.Hint = strings.TrimSuffix(it.Hint, "; ")
 	return it
+}
+
+// shellArg é s como um argumento de comando para copiar: entre aspas simples quando o
+// shell precisa.
+func shellArg(s string) string {
+	special := func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !strings.ContainsRune("-_.@", r)
+	}
+	if !strings.ContainsFunc(s, special) {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // newList é a lista que o verbo pede, e a mudança em texto, com a impressão da chave.
