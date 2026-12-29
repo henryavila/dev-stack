@@ -115,6 +115,7 @@ func newWindowsHost(t *testing.T, script string) windowsHost {
 		put("/proc/sys/fs/binfmt_misc/WSLInterop", "enabled\n"),
 		put(filepath.Join(bin, "powershell.exe"), ""),
 		put("/etc/hosts", "127.0.0.1 a.test\n127.0.0.1 b.test\n"),
+		h.disk.MkdirAll("/run/systemd/system", 0o755),
 	)
 	// A unit entra pelo adaptador de verdade. O Windows ainda não responde, e o
 	// erro dele não impede a parte do Linux.

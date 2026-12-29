@@ -409,8 +409,6 @@ const setupScript = "" +
 	"    catch { if ($_.FullyQualifiedErrorId -cnotlike 'CmdletizationQuery_NotFound*') { throw } }\n" +
 	"}\n" +
 	"\n" +
-	"# O gatilho de cada minuto pode iniciar de novo a tarefa que se quer parada: por\n" +
-	"# isso a parada se repete.\n" +
 	"function Wait-Task([bool]$Running) {\n" +
 	"    for ($i = 0; $i -lt 60; $i++) {\n" +
 	"        $now = Get-Task\n" +
@@ -424,6 +422,8 @@ const setupScript = "" +
 	"# ErrorAction vai em cada um: o modulo nao ve o $ErrorActionPreference daqui.\n" +
 	"function Remove-Task {\n" +
 	"    if ($null -eq (Get-Task)) { return }\n" +
+	"    # Desligada antes, o gatilho de cada minuto nao a traz de volta.\n" +
+	"    [void](Disable-ScheduledTask @task)\n" +
 	"    Wait-Task $false\n" +
 	"    Unregister-ScheduledTask @task -Confirm:$false\n" +
 	"}\n" +
@@ -682,17 +682,13 @@ const restoreScript = "" +
 	"# arquivo a cada início (ADR 0029, item 8). É o que a devstack-hosts.service roda.\n" +
 	"#   $1 o arquivo hosts   $2 o bloco guardado pelo keep.sh\n" +
 	"# O que já está no arquivo não muda. Bloco pela metade, nele ou no guardado, é\n" +
-	"# erro, sem escrever.\n" +
+	"# erro, sem escrever. Arquivo que é link também, se o bloco falta.\n" +
 	"set -eu\n" +
 	"umask 022\n" +
 	"\n" +
 	"fail() {\n" +
 	"  echo \"devstack-hosts: $1: rode devstack install\" >&2\n" +
 	"  exit 1\n" +
-	"}\n" +
-	"\n" +
-	"count() {\n" +
-	"  grep -cE \"^[[:space:]]*# devstack:$1[[:space:]]*\\$\" \"$hosts\" || [ \"$?\" -eq 1 ]\n" +
 	"}\n" +
 	"\n" +
 	"[ -e \"$2\" ] || exit 0\n" +
@@ -704,25 +700,34 @@ const restoreScript = "" +
 	"  *) fail \"o bloco guardado em $2 está pela metade\" ;;\n" +
 	"esac\n" +
 	"\n" +
-	"hosts=$(readlink -f -- \"$1\")\n" +
-	"[ -e \"$hosts\" ] || : > \"$hosts\"\n" +
-	"begins=$(count begin)\n" +
-	"ends=$(count end)\n" +
-	"case \"$begins $ends\" in\n" +
-	"  \"0 0\") ;;\n" +
-	"  \"1 1\") exit 0 ;;\n" +
+	"# Os marcadores, na ordem: fim antes do começo também é bloco pela metade.\n" +
+	"marks=\n" +
+	"if [ -e \"$1\" ]; then\n" +
+	"  marks=$(sed -n -e 's/^[[:space:]]*# devstack:begin[[:space:]]*$/begin/p' \\\n" +
+	"    -e 's/^[[:space:]]*# devstack:end[[:space:]]*$/end/p' -- \"$1\")\n" +
+	"fi\n" +
+	"case $marks in\n" +
+	"  \"\") ;;\n" +
+	"  \"begin\n" +
+	"end\") exit 0 ;;\n" +
 	"  *) fail \"o bloco do devstack em $1 está pela metade\" ;;\n" +
 	"esac\n" +
 	"\n" +
+	"# Um link pode levar a uma pasta de outra conta, e o root escreveria onde ela\n" +
+	"# mandasse. Sem link, a cópia nasce ao lado do arquivo, com nome novo.\n" +
+	"[ ! -L \"$1\" ] || fail \"$1 é um link, e o bloco não foi reposto\"\n" +
+	"new=$(mktemp -- \"$1.XXXXXX\")\n" +
+	"trap 'rm -f -- \"$new\"' EXIT\n" +
+	"if [ -e \"$1\" ]; then cp -p -- \"$1\" \"$new\"; else chmod 0644 \"$new\"; fi\n" +
+	"\n" +
 	"# Num arquivo sem quebra no fim, a de antes do bloco é dele, e ele fica sem a\n" +
 	"# última: é a forma que o devstack lê e desfaz.\n" +
-	"cp -p -- \"$hosts\" \"$hosts.devstack\"\n" +
-	"if [ -n \"$(tail -c 1 -- \"$hosts\")\" ]; then\n" +
-	"  printf '\\n%s' \"$block\" >> \"$hosts.devstack\"\n" +
+	"if [ -n \"$(tail -c 1 -- \"$new\")\" ]; then\n" +
+	"  printf '\\n%s' \"$block\" >> \"$new\"\n" +
 	"else\n" +
-	"  printf '%s\\n' \"$block\" >> \"$hosts.devstack\"\n" +
+	"  printf '%s\\n' \"$block\" >> \"$new\"\n" +
 	"fi\n" +
-	"mv -f -- \"$hosts.devstack\" \"$hosts\"\n"
+	"mv -fT -- \"$new\" \"$1\"\n"
 
 // keepScript é scripts/keep.sh, byte a byte.
 const keepScript = "" +
@@ -746,9 +751,9 @@ const keepScript = "" +
 	"\n" +
 	"block=$(cat)\n" +
 	"if [ -z \"$block\" ]; then\n" +
-	"  if [ -e \"$units/$unit\" ]; then systemctl disable \"$unit\"; fi\n" +
-	"  rm -f -- \"$units/$unit\" \"$dir/hosts.sh\" \"$dir/hosts.bloco\"\n" +
-	"  systemctl daemon-reload\n" +
+	"  # Sem o systemctl disable: numa distro sem systemd, isto tem de ir até o fim.\n" +
+	"  rm -f -- \"$units/multi-user.target.wants/$unit\" \"$units/$unit\" \"$dir/hosts.sh\" \"$dir/hosts.bloco\"\n" +
+	"  if [ -d \"$1/run/systemd/system\" ]; then systemctl daemon-reload; fi\n" +
 	"  exit 0\n" +
 	"fi\n" +
 	"\n" +

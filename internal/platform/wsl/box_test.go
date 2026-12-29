@@ -55,6 +55,7 @@ func newBox(t *testing.T) *windowsBox {
 	b.write("/proc/mounts", mountC)
 	b.write("/proc/sys/fs/binfmt_misc/WSLInterop", binfmtOn)
 	b.write("/mnt/c"+shellPath, "MZ")
+	checkErr(t, b.disk.MkdirAll("/run/systemd/system", 0o755))
 	b.answer(nil)
 	return b
 }

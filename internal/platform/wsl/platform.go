@@ -87,8 +87,7 @@ func (r *reader) CATrusted(ctx context.Context, certPEM []byte) (bool, error) {
 	return linux && trusted, err
 }
 
-// Hosts devolve os nomes do bloco do Windows que também estão certos no Linux, e
-// que a unit repõe no próximo início.
+// Hosts devolve os nomes do Windows certos também no Linux, agora e no próximo início.
 func (r *reader) Hosts(ctx context.Context) ([]string, error) {
 	local, err := r.localNames(ctx)
 	if err != nil {
@@ -102,7 +101,7 @@ func (r *reader) Hosts(ctx context.Context) ([]string, error) {
 	names, err := win.names()
 	var out []string
 	for _, name := range names {
-		if slices.Contains(local, name) && saved.keeps(name) {
+		if slices.Contains(local, name) && (r.bare() || saved.keeps(name)) {
 			out = append(out, name)
 		}
 	}
@@ -110,8 +109,7 @@ func (r *reader) Hosts(ctx context.Context) ([]string, error) {
 }
 
 // localNames são os nomes certos no Linux: os do bloco e os de qualquer linha
-// que os aponte para cá. O WSL refaz o /etc/hosts a cada início. Sem o túnel de
-// DNS, ele copia os nomes do Windows para fora do bloco (ADR 0029, item 8).
+// que os aponte para cá, como as que o WSL às vezes copia (ADR 0029, item 8).
 func (r *reader) localNames(ctx context.Context) ([]string, error) {
 	names, err := r.ReadPlatform.Hosts(ctx)
 	if err != nil {

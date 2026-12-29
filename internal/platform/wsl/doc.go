@@ -16,6 +16,5 @@
 // sync.ps1 e SHA-256 da CA (ou vazio). Os bytes dos três ficam no registro da
 // pessoa; nenhum script abre arquivo dela.
 //
-// O keep.sh roda como root na distro: guarda o bloco do /etc/hosts, o restore.sh
-// e a devstack-hosts.service, que repõe o bloco depois que o WSL refaz o arquivo.
+// O keep.sh, como root, guarda o bloco do /etc/hosts e a unit que o repõe.
 package wsl

@@ -69,13 +69,14 @@ func TestHostsRestore(t *testing.T) {
 		{"vazio", "", unitBlock, unitBlock, 0},
 		{"sem_fim", unitFresh + "# devstack:begin\n127.0.0.1 a.test\n", unitBlock, unitFresh + "# devstack:begin\n127.0.0.1 a.test\n", 1},
 		{"sem_começo", "127.0.0.1 a.test\n# devstack:end\n", unitBlock, "127.0.0.1 a.test\n# devstack:end\n", 1},
+		{"fim_antes_do_começo", "# devstack:end\n127.0.0.1 a.test\n# devstack:begin\n", unitBlock, "# devstack:end\n127.0.0.1 a.test\n# devstack:begin\n", 1},
 		{"dois_blocos", unitBlock + unitBlock, unitBlock, unitBlock + unitBlock, 1},
 		{"guardado_pela_metade", unitFresh, "# devstack:begin\n127.0.0.1 a.test\n", unitFresh, 1},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			work := t.TempDir()
 			hosts, saved := filepath.Join(work, "hosts"), filepath.Join(work, "hosts.bloco")
-			writeText(t, hosts, c.hosts, 0o644)
+			writeText(t, hosts, c.hosts, 0o640)
 			if c.saved != "" {
 				writeText(t, saved, c.saved, 0o644)
 			}
@@ -85,8 +86,59 @@ func TestHostsRestore(t *testing.T) {
 					t.Errorf("%s vez: código %d, %q; o arquivo ficou\n%q, quer código %d e\n%q", turn, code, said, got, c.code, c.want)
 				}
 			}
-			if _, err := os.Stat(hosts + ".devstack"); !errors.Is(err, fs.ErrNotExist) {
-				t.Errorf("sobrou a cópia: %v", err)
+			if info, err := os.Stat(hosts); err != nil || info.Mode().Perm() != 0o640 {
+				t.Errorf("o modo mudou: %v %v, quer 0640", info, err)
+			}
+			if left, _ := filepath.Glob(hosts + ".*"); len(left) > 1 || (len(left) == 1 && left[0] != saved) {
+				t.Errorf("sobrou a cópia: %q", left)
+			}
+		})
+	}
+	t.Run("sem_arquivo", func(t *testing.T) {
+		hosts, saved := filepath.Join(t.TempDir(), "hosts"), filepath.Join(t.TempDir(), "bloco")
+		writeText(t, saved, unitBlock, 0o644)
+		code, said := runShell(t, t.TempDir(), "", filepath.Join(dir, "restore.sh"), hosts, saved)
+		info, err := os.Stat(hosts)
+		if code != 0 || err != nil || info.Mode().Perm() != 0o644 || readText(t, hosts) != unitBlock {
+			t.Errorf("código %d, %s, %v %v; quer o bloco em 0644", code, said, info, err)
+		}
+	})
+	t.Run("link_plantado", func(t *testing.T) { plantedLinks(t, filepath.Join(dir, "restore.sh")) })
+}
+
+// plantedLinks: quem escreve na pasta para onde o /etc/hosts aponta não escolhe em
+// que arquivo o root escreve, nem com um link plantado no lugar da cópia.
+func plantedLinks(t *testing.T, restore string) {
+	t.Helper()
+	const secret = "de outro dono\n"
+	for _, c := range []struct {
+		name, aim string // aonde o arquivo hosts aponta; vazio é arquivo comum
+		code      int
+	}{{"link_para_pasta_da_pessoa", "pessoa/hosts", 1}, {"link_para_o_que_não_existe", "pessoa/ausente", 1}, {"arquivo_comum", "", 0}} {
+		t.Run(c.name, func(t *testing.T) {
+			work := t.TempDir()
+			at := func(name string) string { return filepath.Join(work, name) }
+			for name, text := range map[string]string{"alvo": secret, "pessoa/hosts": unitFresh, "bloco": unitBlock} {
+				writeText(t, at(name), text, 0o644)
+			}
+			err := errors.Join(os.Symlink(at("alvo"), at("pessoa/hosts.devstack")), os.Symlink(at("alvo"), at("hosts.devstack")))
+			if c.aim == "" {
+				writeText(t, at("hosts"), unitFresh, 0o644)
+			} else {
+				err = errors.Join(err, os.Symlink(at(c.aim), at("hosts")))
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			code, said := runShell(t, work, "", restore, at("hosts"), at("bloco"))
+			if code != c.code || readText(t, at("alvo")) != secret || readText(t, at("pessoa/hosts")) != unitFresh {
+				t.Errorf("código %d, %s; alvo %q, arquivo da pessoa %q", code, said, readText(t, at("alvo")), readText(t, at("pessoa/hosts")))
+			}
+			if left, err := os.ReadDir(at("pessoa")); err != nil || len(left) != 2 {
+				t.Errorf("a pasta da pessoa ficou com %v, %v; quer os 2 de antes", left, err)
+			}
+			if info, err := os.Lstat(at("hosts")); err != nil || (info.Mode()&fs.ModeSymlink != 0) != (c.aim != "") {
+				t.Errorf("o arquivo hosts virou %v, %v", info, err)
 			}
 		})
 	}
@@ -97,8 +149,10 @@ func TestHostsRestore(t *testing.T) {
 func unitRoot(t *testing.T) (root, bin string) {
 	t.Helper()
 	root, bin = t.TempDir(), t.TempDir()
-	if err := os.MkdirAll(filepath.Join(root, "etc", "systemd", "system"), 0o755); err != nil {
-		t.Fatal(err)
+	for _, name := range []string{"etc/systemd/system/multi-user.target.wants", "run/systemd/system"} {
+		if err := os.MkdirAll(filepath.Join(root, name), 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
 	writeText(t, filepath.Join(bin, "systemctl"), "#!/bin/sh\necho \"$*\" >> \"${0%/*}/pedidos\"\n", 0o755)
 	return root, bin
@@ -139,25 +193,37 @@ func TestHostsKeep(t *testing.T) {
 			t.Errorf("repor o guardado: código %d, %s, %q", code, said, got)
 		}
 	}
-	for range 2 {
+	files["etc/systemd/system/multi-user.target.wants/devstack-hosts.service"] = "" // o link do systemctl
+	link := filepath.Join(root, "etc/systemd/system/multi-user.target.wants/devstack-hosts.service")
+	for _, systemd := range []bool{true, false} {
+		// Sem systemd, tirar vai até o fim e não chama o systemctl.
+		if err := os.Symlink("../devstack-hosts.service", link); err != nil {
+			t.Fatal(err)
+		}
+		if !systemd {
+			writeText(t, filepath.Join(root, "etc/devstack/hosts.bloco"), unitBlock, 0o644)
+			if err := os.Remove(filepath.Join(root, "run/systemd/system")); err != nil {
+				t.Fatal(err)
+			}
+		}
 		if code, said := keep(root, ""); code != 0 {
 			t.Fatalf("tirar: código %d, %s", code, said)
 		}
 		for name := range files {
-			if _, err := os.Stat(filepath.Join(root, name)); !errors.Is(err, fs.ErrNotExist) {
+			if _, err := os.Lstat(filepath.Join(root, name)); !errors.Is(err, fs.ErrNotExist) {
 				t.Errorf("sobrou %s: %v", name, err)
 			}
 		}
 	}
-	const on, off, reload = "enable devstack-hosts.service\n", "disable devstack-hosts.service\n", "daemon-reload\n"
-	if got := readText(t, filepath.Join(bin, "pedidos")); got != on+on+on+off+reload+reload {
+	const on, reload = "enable devstack-hosts.service\n", "daemon-reload\n"
+	if got := readText(t, filepath.Join(bin, "pedidos")); got != on+on+on+reload {
 		t.Errorf("pedidos ao systemctl: %q", got)
 	}
-	refuseFolders(t, keep)
+	refuseFolders(t, bin, keep)
 }
 
 // refuseFolders: quem escreve na pasta escolheria o que roda como root.
-func refuseFolders(t *testing.T, keep func(root, block string) (int, string)) {
+func refuseFolders(t *testing.T, bin string, keep func(root, block string) (int, string)) {
 	t.Helper()
 	open, _ := unitRoot(t)
 	folder := filepath.Join(open, "etc", "devstack")
@@ -175,5 +241,17 @@ func refuseFolders(t *testing.T, keep func(root, block string) (int, string)) {
 	}
 	if left, err := os.ReadDir(folder); err != nil || len(left) != 0 {
 		t.Errorf("escreveu na pasta recusada: %v %v", left, err)
+	}
+
+	// Outro dono: o id de mentira diz que quem roda é outra conta.
+	owned, _ := unitRoot(t)
+	folder = filepath.Join(owned, "etc", "devstack")
+	if err := os.Mkdir(folder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeText(t, filepath.Join(bin, "id"), "#!/bin/sh\necho 4242\n", 0o755)
+	code, said := keep(owned, unitBlock)
+	if left, err := os.ReadDir(folder); code == 0 || err != nil || len(left) != 0 {
+		t.Errorf("pasta de outro dono: código %d, %s, ficou com %v %v", code, said, left, err)
 	}
 }

@@ -124,7 +124,7 @@ func TestGuardarFalhou(t *testing.T) {
 	}
 	m := newMachine(t).ready(nil)
 	m.linux.Fail("EditHosts", host.ErrNoRoot)
-	if err := m.process().EditHosts(ctx, add, nil); err == nil || errors.Is(err, host.ErrNoRoot) || !strings.Contains(err.Error(), "já estão guardados") {
+	if err := m.process().EditHosts(ctx, add, nil); err == nil || errors.Is(err, host.ErrNoRoot) || !strings.Contains(err.Error(), "parte já está feita") {
 		t.Errorf("sem root depois de guardar: %v", err)
 	}
 	m = newMachine(t).ready(nil)
@@ -162,5 +162,83 @@ func TestGuardaOQueOLinuxAcertou(t *testing.T) {
 	checkErr(t, err)
 	if want := keeperOf([]string{"a.test", "velho.test"}).block; len(m.kept) == 0 || m.kept[len(m.kept)-1] != want {
 		t.Errorf("guardou %q, quer no fim %q", m.kept, want)
+	}
+}
+
+// O ErrNoRoot diz que nada mudou (ADR 0010): depois da primeira gravação, ou da
+// espera pelo Windows, ele não sai mais.
+func TestSemRootDepoisDeMudar(t *testing.T) {
+	ctx := context.Background()
+	add := []string{"a.test"}
+	check := func(what string, m *machine, err error) {
+		t.Helper()
+		if err == nil || errors.Is(err, host.ErrNoRoot) || !strings.Contains(err.Error(), "parte já está feita") || len(m.kept) != 1 {
+			t.Errorf("%s: %v, guardou %q", what, err, m.kept)
+		}
+	}
+	second := func(m *machine) func() (host.Result, error) {
+		return func() (host.Result, error) {
+			if len(m.kept) > 0 {
+				return host.Result{}, host.ErrNoRoot
+			}
+			return host.Result{}, nil
+		}
+	}
+	m := newMachine(t).ready(nil)
+	checkErr(t, m.linux.EditHosts(ctx, []string{"velho.test"}, nil))
+	m.onKeep = second(m)
+	_, err := New(&cutLinux{Platform: m.linux}, host.Ports{FS: m.disk, Exec: m}).(*platform).union(ctx, nil, add, nil)
+	check("nome que o linux acertou", m, err)
+
+	m = newMachine(t)
+	m.onKeep = second(m)
+	m.onGrant = func(g grant) (int, error) {
+		m.names = []string{"vizinho.test"}
+		return m.accept(g)
+	}
+	check("nome que chegou durante a espera", m, m.process().EditHosts(ctx, add, nil))
+}
+
+// Sem systemd a unit nunca rodaria: não é exigida nem instalada, e a que sobrou de
+// antes sai.
+func TestSemSystemd(t *testing.T) {
+	ctx := context.Background()
+	m := newMachine(t).ready(nil)
+	checkErr(t, m.disk.Remove("/run/systemd/system"))
+	see := func(what string, kept, names []string) {
+		t.Helper()
+		got, err := m.process().Hosts(ctx)
+		if err != nil || !slices.Equal(got, names) || !slices.Equal(m.kept, kept) {
+			t.Errorf("%s: %q %v, guardou %q; quer %q e %q", what, got, err, m.kept, names, kept)
+		}
+	}
+	checkErr(t, m.process().EditHosts(ctx, []string{"a.test", "b.test"}, nil))
+	see("põe", nil, []string{"a.test", "b.test"})
+	m.keeper(keeperOf([]string{"a.test", "b.test"}))
+	checkErr(t, m.process().EditHosts(ctx, nil, []string{"b.test"}))
+	see("a unit de antes sai", []string{""}, []string{"a.test"})
+	checkErr(t, m.process().EditHosts(ctx, nil, []string{"a.test"}))
+	see("tira o último", []string{""}, nil)
+}
+
+// A unit roda antes do nginx, sobre os arquivos que o adaptador lê e grava, e o
+// link que diz que ela está ligada é o do alvo dela.
+func TestTextoDaUnit(t *testing.T) {
+	keys := map[string]string{}
+	for line := range strings.Lines(hostsUnit) {
+		if key, value, ok := strings.Cut(strings.TrimSpace(line), "="); ok {
+			keys[key] = value
+		}
+	}
+	for key, want := range map[string]string{
+		"Before": "nginx.service", "Type": "oneshot", "WantedBy": "multi-user.target",
+		"ExecStart": "/bin/sh " + restoreFile + " " + hostsFile + " " + savedFile,
+	} {
+		if keys[key] != want {
+			t.Errorf("%s=%q, quer %q", key, keys[key], want)
+		}
+	}
+	if want := strings.Replace(unitFile, "system/", "system/"+keys["WantedBy"]+".wants/", 1); unitLink != want {
+		t.Errorf("o link é %s, quer %s", unitLink, want)
 	}
 }

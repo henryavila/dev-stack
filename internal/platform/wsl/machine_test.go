@@ -124,7 +124,7 @@ func (m *machine) Run(ctx context.Context, c host.Call) (host.Result, error) {
 	return m.res, nil
 }
 
-// keep é o keep.sh; o efeito de verdade é do TestHostsUnit do e2e/suite.
+// keep é o keep.sh; o efeito de verdade é do TestHostsKeep do e2e/suite.
 func (m *machine) keep(c host.Call) (host.Result, error) {
 	m.t.Helper()
 	want := []string{"env", "LC_ALL=C", "sh", "-c", keepScript, "sh", "", hostsUnit, restoreScript}

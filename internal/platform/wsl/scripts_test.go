@@ -202,6 +202,8 @@ func TestRecusas(t *testing.T) {
 			"'O:BAG:BAD:P(A;CI;KA;;;SY)(A;CI;KA;;;BA)(A;CI;KR;;;BU)'", "CreateSubKey(", "Assert-Owned ", "'RegistryRights' 0x20019", "return $made"}},
 		{"parada que se repete", function(t, setupScript, "Wait-Task"), []string{
 			"$i -lt 60", "$now = Get-Task", "if (-not $Running) { Stop-ScheduledTask @task }", "Sleep(500)", "throw"}},
+		{"tarefa que sai", function(t, setupScript, "Remove-Task"), []string{
+			"Disable-ScheduledTask @task", "Wait-Task $false", "Unregister-ScheduledTask @task"}},
 		{"tarefa ausente", function(t, setupScript, "Get-Task"), []string{
 			"Get-ScheduledTask @task }", "-cnotlike 'CmdletizationQuery_NotFound*') { throw }"}},
 		{"pedido", function(t, syncScript, "Read-Request"), []string{

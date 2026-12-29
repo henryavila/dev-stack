@@ -119,8 +119,6 @@ function Get-Task {
     catch { if ($_.FullyQualifiedErrorId -cnotlike 'CmdletizationQuery_NotFound*') { throw } }
 }
 
-# O gatilho de cada minuto pode iniciar de novo a tarefa que se quer parada: por
-# isso a parada se repete.
 function Wait-Task([bool]$Running) {
     for ($i = 0; $i -lt 60; $i++) {
         $now = Get-Task
@@ -134,6 +132,8 @@ function Wait-Task([bool]$Running) {
 # ErrorAction vai em cada um: o modulo nao ve o $ErrorActionPreference daqui.
 function Remove-Task {
     if ($null -eq (Get-Task)) { return }
+    # Desligada antes, o gatilho de cada minuto nao a traz de volta.
+    [void](Disable-ScheduledTask @task)
     Wait-Task $false
     Unregister-ScheduledTask @task -Confirm:$false
 }

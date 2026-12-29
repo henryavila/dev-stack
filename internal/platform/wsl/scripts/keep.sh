@@ -18,9 +18,9 @@ put() { # <arquivo> <texto>
 
 block=$(cat)
 if [ -z "$block" ]; then
-  if [ -e "$units/$unit" ]; then systemctl disable "$unit"; fi
-  rm -f -- "$units/$unit" "$dir/hosts.sh" "$dir/hosts.bloco"
-  systemctl daemon-reload
+  # Sem o systemctl disable: numa distro sem systemd, isto tem de ir até o fim.
+  rm -f -- "$units/multi-user.target.wants/$unit" "$units/$unit" "$dir/hosts.sh" "$dir/hosts.bloco"
+  if [ -d "$1/run/systemd/system" ]; then systemctl daemon-reload; fi
   exit 0
 fi
 

@@ -1,6 +1,7 @@
 package wsl
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -11,7 +12,7 @@ import (
 	"github.com/henryavila/dev-stack/internal/host"
 )
 
-// O que o keep.sh põe na distro. O link diz que a unit está ligada: lido, é ela.
+// O que o keep.sh põe na distro. O link, lido, é a própria unit.
 const (
 	savedFile   = "/etc/devstack/hosts.bloco"
 	restoreFile = "/etc/devstack/hosts.sh"
@@ -19,8 +20,7 @@ const (
 	unitLink    = "/etc/systemd/system/multi-user.target.wants/devstack-hosts.service"
 )
 
-// keeper é o que repõe os nomes no /etc/hosts a cada início do WSL (ADR 0029,
-// item 8). O valor zero é não haver nada.
+// keeper é o que repõe os nomes a cada início (ADR 0029, item 8); o zero é nada.
 type keeper struct{ unit, link, restore, block string }
 
 // keeperOf é como tem de estar para repor esses nomes.
@@ -28,13 +28,11 @@ func keeperOf(names []string) keeper {
 	if len(names) == 0 {
 		return keeper{}
 	}
-	line := "\n" + localAddr + " "
-	return keeper{hostsUnit, hostsUnit, restoreScript, hostsBegin + line + strings.Join(names, line) + "\n" + hostsEnd + "\n"}
+	return keeper{hostsUnit, hostsUnit, restoreScript, strings.Join(append([]string{hostsBegin}, names...), "\n"+localAddr+" ") + "\n" + hostsEnd + "\n"}
 }
 
-// keeps diz se o próximo início repõe name.
 func (k keeper) keeps(name string) bool {
-	return k.unit == hostsUnit && k.link == hostsUnit && k.restore == restoreScript && strings.Contains(k.block, "\n"+localAddr+" "+name+"\n")
+	return strings.Contains(k.block, "\n"+localAddr+" "+name+"\n") && k == keeper{hostsUnit, hostsUnit, restoreScript, k.block}
 }
 
 // keeper lê o que está na distro.
@@ -49,24 +47,27 @@ func (r *reader) keeper() (k keeper, err error) {
 	return k, err
 }
 
-// keep deixa a unit repondo esses nomes, ou sem unit se não há nenhum, e diz se
-// mudou algo.
-// escolha do executor: um script de root só, com o texto na linha de comando,
-// porque a gravação de root do linux não se alcança daqui (ADR 0002).
+// bare diz que não há systemd: a unit não rodaria, e não é exigida nem instalada.
+func (r *reader) bare() bool {
+	_, err := r.files.Stat("/run/systemd/system")
+	return errors.Is(err, fs.ErrNotExist)
+}
+
+// keep deixa a unit repondo esses nomes, por um script de root próprio (ADR 0029, item 8), e diz se mudou algo.
 func (p *platform) keep(ctx context.Context, names []string) (bool, error) {
-	want := keeperOf(names)
-	if now, err := p.read.keeper(); err != nil || now == want {
+	if p.read.bare() {
+		names = nil
+	}
+	if now, err := p.read.keeper(); err != nil || now == keeperOf(names) {
 		return false, err
 	}
 	res, err := p.read.run(ctx, host.Call{
 		Argv:  []string{"env", "LC_ALL=C", "sh", "-c", keepScript, "sh", "", hostsUnit, restoreScript},
-		Stdin: []byte(want.block), Limit: time.Minute, Root: true,
+		Stdin: []byte(keeperOf(names).block), Limit: time.Minute, Root: true,
 	})
-	if err == nil && res.Code != 0 {
-		err = fmt.Errorf("código %d: %s", res.Code, oneLine(strings.TrimSpace(string(res.Stderr))))
+	if err == nil && res.Code == 0 {
+		return true, nil
 	}
-	if err != nil {
-		return false, fmt.Errorf("guardar os nomes que o WSL apaga do /etc/hosts: %w", err)
-	}
-	return true, nil
+	return false, fmt.Errorf("guardar os nomes que o WSL apaga do /etc/hosts: %w",
+		cmp.Or(err, fmt.Errorf("código %d: %s", res.Code, oneLine(strings.TrimSpace(string(res.Stderr))))))
 }

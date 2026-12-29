@@ -145,7 +145,7 @@ func TestContratoNoWindows(t *testing.T) {
 					return err
 				}
 			}
-			err := errors.Join(rw.FS.MkdirAll(windowsState+"/cas", 0o755), rw.FS.MkdirAll(windowsState+"/nomes", 0o755),
+			err := errors.Join(rw.FS.MkdirAll("/run/systemd/system", 0o755), rw.FS.MkdirAll(windowsState+"/cas", 0o755), rw.FS.MkdirAll(windowsState+"/nomes", 0o755),
 				onWindows(rw.Platform, rw, unit).EditHosts(ctx, []string{"vizinho.test"}, nil))
 			if err == nil && before != nil {
 				err = before(ctx, rw)
