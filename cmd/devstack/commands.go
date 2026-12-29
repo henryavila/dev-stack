@@ -241,9 +241,8 @@ func lookup(args []string) (command, []string, bool) {
 	return command{}, nil, false
 }
 
-// parse lê as flags e o argumento, em qualquer ordem.
-func parse(c command, args []string) (invocation, error) {
-	var inv invocation
+// flags são as que o comando aceita, com o valor em inv.
+func (c command) flags(inv *invocation) *flag.FlagSet {
 	flags := flag.NewFlagSet(string(c.name), flag.ContinueOnError)
 	flags.SetOutput(io.Discard) // o run escreve o erro e o usage uma vez
 	flags.BoolVar(&inv.asJSON, "json", false, "saída em schema 1")
@@ -271,15 +270,21 @@ func parse(c command, args []string) (invocation, error) {
 		flags.Func("item", "um item só", named(&inv.item, "o item do --item"))
 		flags.BoolVar(&inv.force, "force", false, "troca o editado à mão, com cópia")
 	}
+	return flags
+}
+
+// parse lê as flags e o argumento, em qualquer ordem.
+func parse(c command, args []string) (invocation, error) {
+	var inv invocation
+	flags := c.flags(&inv)
 	positional, err := interleaved(flags, args)
 	if err != nil && (c.identity || c.vault) && !errors.Is(err, flag.ErrHelp) {
-		// O flag repete o que não conhece, e pode ser uma senha que começa por "-".
-		err = errors.New("flag desconhecida, sem valor ou com valor inválido")
+		err = blame(flags, err)
+	}
+	if err == nil {
+		err = inv.place(c, positional)
 	}
 	if err != nil {
-		return inv, err
-	}
-	if err := inv.place(c, positional); err != nil {
 		return inv, err
 	}
 	switch {
@@ -289,16 +294,26 @@ func parse(c command, args []string) (invocation, error) {
 		return inv, errors.New("--push só vale com --commit")
 	case c.other && inv.passFile != "" && inv.other == "":
 		return inv, errors.New("--passphrase-file só vale com --identity")
-	}
-	// Uma variável de shell vazia não pode virar a pasta atual.
-	if (c.project || c.arg != "") && inv.dir == "" {
+	case (c.project || c.arg != "") && inv.dir == "": // uma variável de shell vazia não pode virar a pasta atual
 		return inv, errors.New("caminho vazio")
-	}
 	// Sem valor, o flag engole a flag seguinte: "--project --json".
-	if c.project && strings.HasPrefix(inv.dir, "-") {
+	case c.project && strings.HasPrefix(inv.dir, "-") && (c.identity || c.vault):
+		return inv, errors.New("o valor de --project parece uma flag; para uma pasta assim, comece por ./")
+	case c.project && strings.HasPrefix(inv.dir, "-"):
 		return inv, fmt.Errorf("--project %q parece uma flag; para uma pasta assim, use ./%s", inv.dir, inv.dir)
 	}
 	return inv, nil
+}
+
+// blame diz a flag do erro sem o que foi digitado, que o flag repete e pode ser uma senha.
+func blame(flags *flag.FlagSet, err error) error {
+	why, said := errors.New("flag desconhecida"), strings.ReplaceAll(err.Error(), " for flag -", " for -")+"\n"
+	flags.VisitAll(func(f *flag.Flag) {
+		if strings.Contains(said, `" for -`+f.Name+":") || strings.Contains(said, "needs an argument: -"+f.Name+"\n") {
+			why = fmt.Errorf("--%s sem valor ou com valor inválido", f.Name)
+		}
+	})
+	return why
 }
 
 // place confere os argumentos e os põe no lugar.
@@ -357,8 +372,7 @@ func interleaved(flags *flag.FlagSet, args []string) ([]string, error) {
 }
 
 func usage(w io.Writer) {
-	_, _ = fmt.Fprintln(w, "uso: devstack <comando> [flags]")
-	_, _ = fmt.Fprintln(w, "comandos:")
+	_, _ = fmt.Fprint(w, "uso: devstack <comando> [flags]\ncomandos:\n")
 	for _, c := range commands() {
 		_, _ = fmt.Fprintf(w, "  %s\n      %s\n", c.synopsis(), c.help)
 	}
@@ -367,10 +381,9 @@ func usage(w io.Writer) {
 // docMarkdown é o docs/cli.md, gerado da tabela (ADR 0011).
 func docMarkdown() string {
 	var b strings.Builder
-	b.WriteString("# CLI do devstack\n\n")
-	b.WriteString("Gerado da tabela de comandos de `cmd/devstack`. Não edite à mão: " +
-		"`go test ./cmd/devstack -run TestDocCLI -update`.\n\n")
-	b.WriteString("| Comando | O que faz |\n|---|---|\n")
+	b.WriteString("# CLI do devstack\n\nGerado da tabela de comandos de `cmd/devstack`. Não edite à mão: " +
+		"`go test ./cmd/devstack -run TestDocCLI -update`.\n\n" +
+		"| Comando | O que faz |\n|---|---|\n")
 	for _, c := range commands() {
 		fmt.Fprintf(&b, "| `devstack %s` | %s |\n", c.synopsis(), c.help)
 	}
@@ -380,8 +393,8 @@ func docMarkdown() string {
 		"e `--item` é o nome do item, com ou sem o projeto na frente. " +
 		"Os verbos de recipients e o rotated valem para o cofre inteiro do projeto da pasta; `--identity` abre com outra identidade, " +
 		"a de recuperação, e o id do rotated que termina em barra vale por prefixo. O editor é o `$EDITOR`, ou o nano. `--json` escreve o " +
-		"[schema 1](schema/output-1.schema.json).\n\n")
-	b.WriteString("Códigos de saída: 0, verificado e como o desejado; 1, achou falha; " +
+		"[schema 1](schema/output-1.schema.json).\n\n" +
+		"Códigos de saída: 0, verificado e como o desejado; 1, achou falha; " +
 		"2, incompleto (também o erro de uso, com a mensagem só no stderr).\n")
 	return b.String()
 }

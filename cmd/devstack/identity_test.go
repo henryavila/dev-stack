@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"flag"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -176,6 +177,31 @@ func TestIdentityPortas(t *testing.T) {
 	}
 }
 
+// flagsHide confere cada flag que o parse de c aceita: o valor que parece outra flag, junto
+// ou separado, não se repete, e a mensagem diz de qual flag é o erro.
+func (s sandbox) flagsHide(t *testing.T, c command, words []string) {
+	t.Helper()
+	c.flags(&invocation{}).VisitAll(func(f *flag.Flag) {
+		name, value := "--"+f.Name, "-"+passSentinel
+		cases := [][]string{{name + "=" + value}, {name, value}}
+		if _, isBool := f.Value.(interface{ IsBoolFlag() bool }); !isBool {
+			cases = append(cases, []string{name})
+		}
+		for i, extra := range cases {
+			code, out, errb := s.run(t, "", slices.Concat(words, extra)...)
+			said, _, _ := strings.Cut(errb, "\n")
+			// Separado de uma flag sem valor, ele é outra flag, que não existe.
+			if code != 2 || out != "" || strings.Contains(errb, passSentinel) ||
+				!strings.Contains(said, name) && (i != 1 || said != "devstack: flag desconhecida") {
+				t.Errorf("%q: %d %q %q", slices.Concat(words, extra), code, out, said)
+			}
+			if f.Name == "project" && i < 2 && !strings.Contains(said, "./") {
+				t.Errorf("não diz como escrever a pasta: %q", said)
+			}
+		}
+	})
+}
+
 // Nenhum verbo de identity nem de vault repete o que sobra na linha: pode ser a senha.
 // Também não a que parece uma flag, ou o valor de uma.
 func TestBinarioNaoRepeteArgumento(t *testing.T) {
@@ -196,7 +222,8 @@ func TestBinarioNaoRepeteArgumento(t *testing.T) {
 		if c.out {
 			words = append(words, "--out", "y")
 		}
-		extras := [][]string{{"-" + passSentinel}, {"--json=" + passSentinel}, {"--passphrase-file", "-" + passSentinel}}
+		extras := [][]string{{"-" + passSentinel}, {"---" + passSentinel}}
+		s.flagsHide(t, c, words)
 		if !c.many { // no rotated, o que vem a mais é outro id
 			extras = append(extras, []string{passSentinel}, []string{"--", "-" + passSentinel}, []string{"y", passSentinel})
 		}

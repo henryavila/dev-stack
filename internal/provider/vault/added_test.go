@@ -96,12 +96,42 @@ func TestMotivoNoGlob(t *testing.T) {
 		c.ok(err)
 		return st.Spec[attrSource] + ": " + st.Spec[domain.SpecNote]
 	}
-	const open = ": certs/k.pem tem o mesmo conteúdo do cofre, mas outros usuários podem ler: rode devstack vault apply ou chmod 600"
+	const open = ": certs/k.pem tem o que o cofre tem, mas outros usuários podem ler: rode devstack vault apply ou chmod 600"
 	if got := source(); got != opened+open {
 		t.Errorf("%q", got)
 	}
 	c.ok(c.FS.Remove(project + "/certs/z.pem"))
 	if got := source(); got != changed+open {
 		t.Errorf("com outro ausente: %q", got)
+	}
+}
+
+// Sem o cofre para comparar, ou com a chave que o registro ainda diz diferente dele, a nota
+// só fala da permissão.
+func TestMotivoSemAfirmarConteudo(t *testing.T) {
+	const claims, open = "tem o que o cofre tem", ".env: outros usuários podem ler"
+	for name, row := range map[string]struct {
+		says string
+		do   func(c cell)
+	}{
+		"sem o escopo no clone": {"o cofre não tem o escopo", func(c cell) {
+			c.there("v1")
+			c.ok(c.apply(c.r))
+			c.ok(c.FS.Remove(c.clone() + "/fixture-a.age"))
+		}},
+		"chave mantida": {"K: o destino não acompanha o cofre", func(c cell) {
+			c.last("mantido")
+			c.here("v1") // a pessoa põe o valor do cofre à mão
+		}},
+	} {
+		c := newCell(t, kindEnv)
+		row.do(c)
+		c.ok(c.FS.WriteFile(c.dest(), []byte(c.text(c.dest())), 0o644))
+		st, err := NewObserver(host.ReadPorts{FS: c, Exec: c, Data: data, Home: home}).Observe(t.Context(), c.r)
+		c.ok(err)
+		note := st.Spec[domain.SpecNote]
+		if st.Spec[attrSource] != opened || !strings.Contains(note, row.says) || !strings.Contains(note, open) || strings.Contains(note, claims) {
+			t.Errorf("%s: %q", name, st.Spec)
+		}
 	}
 }

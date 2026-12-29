@@ -19,7 +19,7 @@ import (
 const (
 	attrSource = "source"
 	changed    = "mudou"
-	opened     = "aberto" // o conteúdo é o do cofre, e só a permissão está errada
+	opened     = "aberto" // falta só fechar a permissão
 )
 
 // view junta o que se viu dos arquivos de um item.
@@ -42,14 +42,14 @@ func (v *view) note(format string, args ...any) {
 }
 
 // exposed é o destino que outros usuários podem ler: o Apply o regrava em 0600, menos
-// o que a pessoa editou. same diz que o conteúdo é o do cofre de agora.
+// o que a pessoa editou. same diz que ele tem o que o cofre tem agora.
 func (v *view) exposed(rel string, now dest, rec vaultdisk.Record, ours, same bool) {
 	switch {
 	case now.open(rec) && ours:
 		v.open = true
 		what := rel + ": "
 		if same {
-			what = rel + " tem o mesmo conteúdo do cofre, mas "
+			what = rel + " tem o que o cofre tem, mas "
 		}
 		v.note("%soutros usuários podem ler: rode devstack vault apply ou chmod 600", what)
 	case now.open(rec):

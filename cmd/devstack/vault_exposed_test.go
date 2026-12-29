@@ -17,9 +17,9 @@ func TestBinarioMotivoDoAtraso(t *testing.T) {
 		not    []string
 	}{
 		"igual e fechado":    {false, 0o600, nil, []string{late, open}},
-		"igual e aberto":     {false, 0o644, []string{"mesmo conteúdo", open, "devstack vault apply", "chmod 600"}, []string{late}},
+		"igual e aberto":     {false, 0o644, []string{"tem o que o cofre tem, mas", open, "devstack vault apply", "chmod 600"}, []string{late}},
 		"atrasado e fechado": {true, 0o600, []string{late}, []string{open}},
-		"atrasado e aberto":  {true, 0o644, []string{late, open, "devstack vault apply"}, []string{"mesmo conteúdo"}},
+		"atrasado e aberto":  {true, 0o644, []string{late, open, "devstack vault apply"}, []string{"tem o que o cofre tem, mas"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			d := newDesk(t, "A="+valueSentinel+"\n")
