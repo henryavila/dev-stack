@@ -16,7 +16,7 @@ func TestNomeDeChaveNosDois(t *testing.T) {
 	c := newTarget(t, "env-file")
 	c.ref.Items = []domain.Resource{c.item("fixture-a/x", "glob", "certs/*")}
 	for name, want := range map[string]bool{
-		"id_rsa": true, "ID_RSA": true, "id_trabalho": true, "id_": true, "id_rsa.pem": true, "id_dsa.old": true, "id_ecdsa_sk.1": true,
+		"id_rsa": true, "ID_RSA": true, "id_trabalho": true, "id_meu-nome": true, "id_": true, "id_rsa.pem": true, "id_dsa.old": true, "id_ecdsa_sk.1": true,
 		"id_ed25519.bak": true, "id_xmss.x": true, "id_rsa.pub.bak": true, "id_rsa2.json": true,
 		"id_rsa.pub": false, "id_trabalho.PUB": false, "id_mapping.json": false, "id_token.key": false, "id_a.rsa": false, "idrsa": false, "x_id_rsa": false,
 	} {

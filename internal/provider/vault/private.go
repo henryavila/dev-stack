@@ -39,10 +39,11 @@ func (p part) private() error {
 		if p.here == nil && slices.ContainsFunc(p.old, func(o seal.File) bool { return o.Path == f.Path && bytes.Equal(o.Data.Reveal(), f.Data.Reveal()) }) {
 			continue
 		}
-		name, glob := fold(path.Base(f.Path)), p.kind == kindGlob
-		key, what := f.Path, personal(f.Data, glob && strings.HasPrefix(name, "id_") && !strings.HasSuffix(name, ".pub"))
+		name := fold(path.Base(f.Path))
+		named := strings.HasPrefix(name, "id_") && !strings.HasSuffix(name, ".pub")
+		key, what := f.Path, personal(f.Data, named)
 		switch {
-		case what == "" && glob && privateName(name):
+		case what == "" && privateName(name):
 			return fmt.Errorf("%s: %s foi recusado só pelo nome, que é o de uma chave privada SSH: se é outra coisa, basta dar outro nome", p.item, key)
 		case what == "":
 			continue
@@ -50,7 +51,7 @@ func (p part) private() error {
 			key = p.key
 		case p.kind == kindEnv: // num comentário, ou num .env que não se lê, fica o nome do arquivo
 			env, _ := seal.ParseEnv(f.Data)
-			if i := slices.IndexFunc(env.Keys(), func(k string) bool { v, _ := env.Get(k); return personal(v, false) != "" }); i >= 0 {
+			if i := slices.IndexFunc(env.Keys(), func(k string) bool { v, _ := env.Get(k); return personal(v, named) != "" }); i >= 0 {
 				key = env.Keys()[i]
 			}
 		}

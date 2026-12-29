@@ -91,18 +91,22 @@ func passphrases(
 	return out, nil
 }
 
+// privateFile lê um arquivo comum 0600, sem seguir link.
+func privateFile(d Deps, path string, limit int64) ([]byte, error) {
+	info, err := d.FS.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if info.Mode() != 0o600 || info.Size() > limit {
+		return nil, fmt.Errorf("%q tem de ser um arquivo comum de até %d bytes, sem link, com permissão 0600: rode chmod 600", path, limit)
+	}
+	return d.FS.ReadFile(path)
+}
+
 // passphraseFile lê a senha de um arquivo comum 0600, sem seguir link, e tira
 // uma quebra de linha do fim.
 func passphraseFile(d Deps, path string) (domain.Secret, error) {
-	info, err := d.FS.Lstat(path)
-	if err != nil {
-		return domain.Secret{}, err
-	}
-	if info.Mode() != 0o600 || info.Size() > maxPassphrase {
-		return domain.Secret{}, fmt.Errorf(
-			"%q tem de ser um arquivo comum de até %d bytes, sem link, com permissão 0600: rode chmod 600", path, maxPassphrase)
-	}
-	raw, err := d.FS.ReadFile(path)
+	raw, err := privateFile(d, path, maxPassphrase)
 	if err != nil {
 		return domain.Secret{}, err
 	}

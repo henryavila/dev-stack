@@ -2,6 +2,7 @@ package vault
 
 import (
 	"errors"
+	"io/fs"
 	"slices"
 	"strings"
 	"testing"
@@ -194,5 +195,52 @@ func TestEditChavePessoal(t *testing.T) {
 	c.ok(d.Seal(t.Context()))
 	if !slices.Equal(diff, []provider.VaultDiff{{Item: "item", Key: "K", Change: "saiu"}}) || c.env() != "Z=0\n" {
 		t.Errorf("%q, cofre = %q", seen(diff), c.env())
+	}
+}
+
+// Um id_* com chave em formato de aplicação é a chave de uma pessoa em todo tipo, e não só
+// no glob; a pública e o outro nome passam.
+func TestCapturaChaveDeAplicacaoComNomeDePessoa(t *testing.T) {
+	putty := "PuTTY-User-Key" + "-File-3: x\n" + sentinel
+	for _, f := range []struct{ kind, path, text, key string }{
+		{kindFile, "id_trabalho.pem", apps()[1], "id_trabalho.pem"}, {kindFile, "certs/ID_casa.ppk", putty, "certs/ID_casa.ppk"},
+		{kindGlob, "certs/id_trabalho.pem", apps()[1], "certs/id_trabalho.pem"},
+		{kindEnv, "id_app.env", apps()[0], "K"}, {kindJSON, "~/id_app.json", apps()[0], "k"},
+		{kindFile, "id_trabalho.pem.pub", apps()[1], ""}, {kindFile, "trabalho.pem", apps()[1], ""},
+	} {
+		c := newCell(t, f.kind)
+		dest, name := project+"/"+f.path, f.path
+		switch f.kind {
+		case kindJSON:
+			dest = home + strings.TrimPrefix(f.path, "~")
+		case kindGlob:
+			name = "certs/*.pem"
+		}
+		c.r.Spec["path"] = name
+		c.ok(c.MkdirAll(project+"/certs", 0o700))
+		escaped := strings.ReplaceAll(f.text, "\n", `\n`)
+		c.put(dest, map[string]string{kindEnv: "K=\"" + escaped + "\"\n", kindJSON: `{"k": "` + escaped + `"}`}[f.kind]+
+			map[bool]string{true: f.text}[f.kind == kindFile || f.kind == kindGlob])
+		if f.key == "" {
+			if _, diff := c.begin(c.person(), project); diff != f.path+": nova" {
+				t.Errorf("%s: %q", f.path, diff)
+			}
+			continue
+		}
+		c.refuses("item: "+f.key+" tem", "(SSH)")
+	}
+}
+
+// Só no glob o arquivo apagado do rascunho é retirada; nos outros tipos é erro, e nada sai
+// do cofre.
+func TestEditRascunhoApagado(t *testing.T) {
+	for _, kind := range []string{kindEnv, kindFile, kindJSON} {
+		c := newCell(t, kind)
+		c.there("v1")
+		c.edit = func(call host.Call) error { return c.FS.Remove(call.Argv[1]) }
+		d, _ := c.begin(c.person("n"), "")
+		if diff, err := d.Edit(t.Context()); !errors.Is(err, fs.ErrNotExist) || c.stored() != "v1" {
+			t.Errorf("%s: %q, %v", kind, seen(diff), err)
+		}
 	}
 }

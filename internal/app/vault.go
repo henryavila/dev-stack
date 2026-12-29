@@ -147,8 +147,18 @@ func publish(ctx context.Context, d Deps, id string, in VaultSave, ref provider.
 	if commit {
 		message = "cofre: atualiza " + ref.Scope
 	}
+	it := send(ctx, d, id, in, ref.Repo, message)
+	if it.State == domain.ItemOK && ref.Dir == "" {
+		it.Hint = "rode devstack vault apply para levar a mudança aos destinos"
+	}
+	return it
+}
+
+// send faz o commit do que foi gravado no clone e pergunta o push. Sem message, o commit
+// foi recusado, e o item diz como fazê-lo à mão.
+func send(ctx context.Context, d Deps, id string, in VaultSave, repo, message string) domain.Item {
 	// O commit vem antes da segunda pergunta: um Ctrl-C nela não o desfaz.
-	if err := d.Vault.Publish(ctx, ref.Repo, message, false); err != nil {
+	if err := d.Vault.Publish(ctx, repo, message, false); err != nil {
 		return vaultFailure(ctx, id, err)
 	}
 	push, err := agreed(ctx, d, in.Push, "Enviar o commit ao remoto?")
@@ -159,14 +169,10 @@ func publish(ctx context.Context, d Deps, id string, in VaultSave, ref provider.
 		return domain.Item{ID: id, State: domain.ItemWarn, Detail: "o commit foi feito e não foi enviado: ninguém mais o vê",
 			Hint: "rode git push no clone; a próxima devstack vault capture para e diz a pasta dele"}
 	}
-	if err := d.Vault.Publish(ctx, ref.Repo, message, true); err != nil {
+	if err := d.Vault.Publish(ctx, repo, message, true); err != nil {
 		return vaultFailure(ctx, id, err)
 	}
-	it := domain.Item{ID: id, State: domain.ItemOK, Detail: "o cofre foi gravado e enviado"}
-	if ref.Dir == "" {
-		it.Hint = "rode devstack vault apply para levar a mudança aos destinos"
-	}
-	return it
+	return domain.Item{ID: id, State: domain.ItemOK, Detail: "o cofre foi gravado e enviado"}
 }
 
 // agreed é o sim já dado na linha de comando, ou o que a pessoa responde. Sem

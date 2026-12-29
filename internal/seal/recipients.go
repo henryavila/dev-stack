@@ -2,10 +2,12 @@ package seal
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -130,6 +132,39 @@ func ageRecipients(list []Recipient) ([]age.Recipient, error) {
 func classic(key string) bool {
 	data, ok := strings.CutPrefix(key, "age1")
 	return ok && len(data) == 58 && strings.Trim(data, "qpzry9x8gf2tvdw0s3jn54khce6mua7l") == ""
+}
+
+// Owe põe em rows uma rotação por chave dos items que member podia ler, e devolve as dele. A
+// que ele já devia, de quando saiu antes, não se repete.
+func Owe(rows *[]Pending, scope string, items []Item, member, since string) (owed []Pending) {
+	for _, it := range items {
+		for _, f := range it.Files {
+			keys := []string{f.Path}
+			if env, err := ParseEnv(f.Data); it.Kind == "env-file" && err == nil {
+				keys = env.Keys()
+			}
+			for _, k := range keys {
+				p := Pending{ID: scope + "/" + it.ID + "/" + k, Member: member, Since: since}
+				i := slices.IndexFunc(*rows, func(o Pending) bool { return o.ID == p.ID && o.Member == member && o.Rotated == "" })
+				if i < 0 {
+					i, *rows = len(*rows), append(*rows, p)
+				}
+				owed = append(owed, (*rows)[i])
+			}
+		}
+	}
+	return owed
+}
+
+// Rotate marca em rows as rotações de id, ou as que começam por ele, se termina em barra;
+// falso é que não há nenhuma. A que já estava feita fica com a data dela.
+func Rotate(rows []Pending, id, date string) (found bool) {
+	for i, p := range rows {
+		if p.ID == id || strings.HasSuffix(id, "/") && strings.HasPrefix(p.ID, id) {
+			found, rows[i].Rotated = true, cmp.Or(p.Rotated, date)
+		}
+	}
+	return found
 }
 
 func checkPending(list []Pending) error {

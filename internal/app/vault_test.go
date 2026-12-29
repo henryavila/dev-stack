@@ -43,6 +43,15 @@ func (cofre) Status(context.Context, provider.VaultRef) ([]provider.VaultDiff, [
 	panic("fora do install")
 }
 func (cofre) Publish(context.Context, string, string, bool) error { panic("fora do install") }
+func (cofre) Ready(context.Context, string) error                 { panic("fora do install") }
+func (cofre) Proposals(context.Context, string) ([]string, error) { panic("fora do install") }
+func (cofre) Recipients(context.Context, string) ([]provider.Recipient, bool, error) {
+	panic("fora do install")
+}
+func (cofre) SetRecipients(context.Context, string, []provider.Recipient, domain.Secret, domain.Secret) ([]provider.Pending, error) {
+	panic("fora do install")
+}
+func (cofre) Rotated(context.Context, string, []string) (bool, error) { panic("fora do install") }
 
 func (c cofre) Refresh(_ context.Context, repo string) error {
 	c.m.calls = append(c.m.calls, "refresh "+repo)

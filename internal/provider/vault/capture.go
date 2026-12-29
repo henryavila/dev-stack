@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"maps"
 	"path"
 	"slices"
@@ -50,7 +49,7 @@ func (v *vault) gather(ctx context.Context, ref provider.VaultRef) (*draft, erro
 		return nil, err
 	}
 	if d.src, err = v.source(d.vault); err == nil && !d.src.None {
-		d.items, err = v.unlock(ref.Scope, d.src)
+		d.items, err = v.unlock(ref.Scope, d.src, domain.Secret{})
 	}
 	if err != nil {
 		return nil, err
@@ -346,8 +345,8 @@ func (v *vault) Status(_ context.Context, ref provider.VaultRef) ([]provider.Vau
 		if err != nil {
 			return nil, nil, err
 		}
-		pending, err := v.pending(path.Join(clone, "rotation.toml"))
-		return nil, pending, err
+		rows, err := v.rotation(clone)
+		return nil, due(rows), err
 	}
 	var out []provider.VaultDiff
 	for _, r := range ref.Items {
@@ -362,26 +361,4 @@ func (v *vault) Status(_ context.Context, ref provider.VaultRef) ([]provider.Vau
 		}
 	}
 	return out, nil, nil
-}
-
-// pending são as rotações por fazer do repositório inteiro.
-func (v *vault) pending(name string) ([]provider.Pending, error) {
-	raw, err := vaultgit.File(v.fs, name)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	list, err := seal.ParseRotation(raw)
-	if err != nil {
-		return nil, err
-	}
-	var out []provider.Pending
-	for _, p := range list {
-		if p.Rotated == "" {
-			out = append(out, provider.Pending{ID: p.ID, Member: p.Member, Since: p.Since})
-		}
-	}
-	return out, nil
 }
