@@ -41,6 +41,10 @@ func caseVaultRoundTrip(t *testing.T, env suiteEnv) {
 	writeText(t, b.path(".env"), edited, 0o600)
 	mustVaultItem(t, b.run(domain.ExitOK, "install"), domain.ItemWarn, "false")
 	b.wants(".env", edited)
+	if it := b.vault(domain.ExitOK, "list").item(vaultProject + "/env"); it.Data["state"] != "editado" {
+		t.Errorf("o vault list diz %q, quer editado", it.Data["state"])
+	}
+	b.plain("list")
 	b.vault(domain.ExitOK, "apply", "--force")
 	must(t, "cmp", want, b.path(".env"))
 
@@ -144,21 +148,31 @@ func captureUnsent(t *testing.T, env suiteEnv, v teamVault) {
 	b.wants(".env", mine)
 }
 
-// capturePersonal: uma chave SSH na pasta de um glob é recusada pelo nome e pelo conteúdo.
-// Que ela não fica no clone nem num temporário quem confere é o clean do caso.
+// capturePersonal: na pasta de um glob, o arquivo com nome de chave SSH é recusado sem ter
+// chave dentro, e a chave, com um nome qualquer. Cada arquivo só cai na regra dele. Que
+// nada fica no clone nem num temporário quem confere é o clean do caso.
 func capturePersonal(t *testing.T, env suiteEnv, v teamVault) []string {
 	t.Helper()
 	d := v.fresh(t, env, "chave", v.identity, vaultKit)
 	d.starts()
 	// Montada aos pedaços, e com conteúdo falso: nada no repositório parece uma chave.
 	const kind = "OPENSSH " + "PRIVATE KEY"
-	for _, name := range []string{"certs/id_ed25519", "certs/deploy.pem"} {
-		file := d.path(name)
-		writeText(t, file, "-----BEGIN "+kind+"-----\n"+vaultSentinel+"\n-----END "+kind+"-----\n", 0o600)
-		d.refused(domain.ItemFail, name)
-		if err := os.Remove(file); err != nil {
+	allowed := []string{d.path(".env")}
+	for _, c := range []struct{ rule, name, text, why string }{
+		{"pelo_nome", "certs/id_ed25519", vaultSentinel + "\n", "certs/id_ed25519 foi recusado só pelo nome"},
+		{"pelo_conteudo", "certs/deploy.pem", "-----BEGIN " + kind + "-----\n" + vaultSentinel + "\n-----END " + kind + "-----\n",
+			"certs/deploy.pem tem a chave privada de uma pessoa (SSH)"},
+	} {
+		allowed = append(allowed, d.path(c.name))
+		t.Run(c.rule, func(t *testing.T) {
+			d := d
+			d.t = t
+			writeText(t, d.path(c.name), c.text, 0o600)
+			d.refused(domain.ItemFail, c.why)
+		})
+		if err := os.Remove(d.path(c.name)); err != nil {
 			t.Fatal(err)
 		}
 	}
-	return []string{d.path(".env")}
+	return allowed
 }

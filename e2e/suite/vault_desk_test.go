@@ -71,6 +71,18 @@ func (d desk) vault(want domain.ExitCode, args ...string) report {
 	return d.run(want, d.verb(args)...)
 }
 
+// plain é o verbo sem --json, que é o que a pessoa lê.
+func (d desk) plain(args ...string) {
+	d.t.Helper()
+	enterMachine(d.t, d.home)
+	argv := d.env.command(d.verb(args)...)
+	code, out, errb := runCmd(d.t, argv[0], argv[1:]...)
+	*d.v.said = append(*d.v.said, out, errb)
+	if code != int(domain.ExitOK) || !strings.Contains(out, vaultProject) {
+		d.t.Fatalf("%q em texto: código %d\n%s%s", args, code, out, errb)
+	}
+}
+
 func (d desk) verb(args []string) []string {
 	return append(append([]string{"vault"}, args...), "--project", d.project)
 }
@@ -205,12 +217,12 @@ func (v teamVault) opened(t *testing.T, machine string) (out []string) {
 }
 
 // clean confere que o segredo só está onde devia: em nada que um comando disse, nem no
-// journal, nem no histórico do cofre, nem num arquivo fora de allowed. Uma pasta em
-// allowed vale por tudo o que há nela.
+// journal, nem num objeto git, nem num arquivo fora de allowed. Uma pasta em allowed vale
+// por tudo o que há nela.
 func (v teamVault) clean(t *testing.T, allowed ...string) {
 	t.Helper()
-	log := must(t, "git", "-C", v.bare, "log", "--all", "-p", "--format=%an%n%B")
-	semSentinela(t, append(*v.said, log, journal(t))...)
+	semSentinela(t, append(*v.said, journal(t))...)
+	v.cleanGit(t)
 	seen := 0
 	err := filepath.WalkDir(os.TempDir(), func(name string, e fs.DirEntry, err error) error {
 		if os.IsPermission(err) { // a pasta de um serviço
@@ -238,6 +250,46 @@ func (v teamVault) clean(t *testing.T, allowed ...string) {
 	if err != nil || seen == 0 {
 		t.Errorf("a busca nos arquivos achou %d, nem os que o têm; não prova nada: %v", seen, err)
 	}
+}
+
+// cleanGit procura o segredo nos objetos de cada repositório do caso, que o git comprime:
+// a busca nos arquivos não os lê.
+func (v teamVault) cleanGit(t *testing.T) {
+	t.Helper()
+	// O controle: um commit com o segredo, que o reset tirou do ramo.
+	control := filepath.Join(t.TempDir(), "controle")
+	must(t, "git", "clone", "-q", v.repo, control)
+	writeText(t, filepath.Join(control, "segredo"), vaultEnv, 0o600)
+	must(t, "git", "-C", control, "add", "segredo")
+	must(t, "git", "-C", control, "-c", "user.name=e2e", "-c", "user.email=e2e@example.com", "commit", "-qm", "segredo")
+	must(t, "git", "-C", control, "reset", "-q", "--hard", "HEAD~1")
+	if leakedForm(gitObjects(t, filepath.Join(control, ".git"))) == "" {
+		t.Error("a busca nos objetos git não acha o segredo do controle; não prova nada")
+	}
+
+	repos := []string{v.bare}
+	err := filepath.WalkDir(v.root, func(name string, e fs.DirEntry, err error) error {
+		if err == nil && e.IsDir() && e.Name() == ".git" {
+			repos = append(repos, name)
+			return filepath.SkipDir
+		}
+		return err
+	})
+	if err != nil || len(repos) < 3 { // o do time, o de quem o montou e o de uma máquina
+		t.Errorf("repositórios do caso: %q, %v", repos, err)
+	}
+	for _, repo := range repos {
+		if form := leakedForm(gitObjects(t, repo)); form != "" {
+			t.Errorf("um objeto git de %s tem o segredo, em %q", repo, form)
+		}
+	}
+}
+
+// gitObjects são todos os objetos de um repositório, abertos: também os soltos e os que
+// nenhuma ref alcança.
+func gitObjects(t *testing.T, repo string) string {
+	t.Helper()
+	return must(t, "git", "--git-dir", repo, "cat-file", "--batch-all-objects", "--batch")
 }
 
 // backups são as cópias que o apply --force guarda, com o valor antigo.

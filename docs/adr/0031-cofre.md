@@ -470,8 +470,8 @@ Primeiro commit da `m2/d20`: este ADR, a linha do índice, as regras e a regra n
 | Prova | Caso do e2e no container |
 |---|---|
 | A4, máquina nova | `cofre_aplica`: `identity import` e `install`; `.env` byte a byte e 0600. Editado à mão fica; com `vault apply --force`, volta, em 0600. Nenhum valor na saída, com e sem `--json`, no estado nem no journal |
-| A4 | `cofre_ida_e_volta`: `capture` com o editor, máquina limpa, `install`; `.env` byte a byte. A saída inteira, os logs, o JSON, o histórico do cofre e os outros arquivos não têm nenhum dos valores. Editado à mão fica; com `--force`, volta. Sem terminal, a captura não publica a chave que o `apply` manteve, o destino de um `apply --force` que falhou, nem o arquivo de um `glob` que esta máquina não aplicou |
-| Item 7, captura | `cofre_captura`: a chave apagada numa captura que não chegou ao remoto não volta ao `.env`; a chave pessoal na pasta de um `glob` é recusada, pelo nome e pelo conteúdo, e não fica no clone nem em temporário |
+| A4 | `cofre_ida_e_volta`: `capture` com o editor, máquina limpa, `install`; `.env` byte a byte. A saída inteira, os logs, o JSON, os objetos git dos clones e os outros arquivos não têm nenhum dos valores. Editado à mão fica; com `--force`, volta. Sem terminal, a captura não publica a chave que o `apply` manteve, o destino de um `apply --force` que falhou, nem o arquivo de um `glob` que esta máquina não aplicou |
+| Item 7, captura | `cofre_captura`: a chave apagada numa captura que não chegou ao remoto não volta ao `.env`; na pasta de um `glob`, o arquivo com nome de chave SSH e a chave com outro nome são recusados, cada um pela sua regra, e não ficam no clone, nem num objeto git, nem em temporário |
 | A10, parte 1 | `cofre_remove_pessoa`: três identidades; quem sai não abre nenhum `.age`, também depois de juntada a proposta que ela tinha aberta e do `replace <nome>`; o `status` sai 1 até a última rotação |
 | A12 | `cofre_recuperacao`: identidade perdida, `replace` com a `--identity` de recuperação; a nova abre, e a perdida não |
 | A1-M2 | `a1_m2`, no runner Windows |
