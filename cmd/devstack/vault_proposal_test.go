@@ -55,7 +55,7 @@ func TestPropostaVelhaDepoisDoRemove(t *testing.T) {
 				t.Fatal("a proposta não trouxe o arquivo velho")
 			}
 
-			items = d.does(t, 0, "vault", "recipients", "replace", "pessoa-0", d.id.Recipient().String())
+			items = d.does(t, 0, "vault", "recipients", "replace", "pessoa-0")
 			if it := items["rotation/"+scope+"/novo/N"]; it.State != "warn" || !strings.Contains(it.Detail, "bia") {
 				t.Errorf("sem a rotação do que entrou: %+v", items)
 			}
@@ -63,6 +63,9 @@ func TestPropostaVelhaDepoisDoRemove(t *testing.T) {
 				if d.opens(t, bia, f) || !d.opens(t, d.id, f) {
 					t.Errorf("%s: bia abre %v, ana abre %v", f, d.opens(t, bia, f), d.opens(t, d.id, f))
 				}
+			}
+			if _, there := items["proposal/proposta"]; there {
+				t.Errorf("avisa do ramo que já foi juntado: %+v", items)
 			}
 			if got := fileText(t, d.clone(t)+"/recipients.toml"); strings.Count(got, "[[recipient]]") != 1 {
 				t.Errorf("a lista mudou: %s", got)
@@ -155,5 +158,34 @@ func TestBinarioRemoveASiMesmo(t *testing.T) {
 	d.git(t, d.clone(t), "stash", "pop")
 	if fileText(t, d.clone(t)+"/notas") != "minhas" {
 		t.Error("o stash pop não devolveu o arquivo")
+	}
+}
+
+// O escopo com acento também é avisado: o git o escreveria entre aspas.
+func TestPropostaComAcento(t *testing.T) {
+	d := newDesk(t, "A=1\n")
+	d.accept(t)
+	d.does(t, 0, "vault", "recipients", "add", "bia", newPerson(t).Recipient().String())
+	d.git(t, d.work, "checkout", "-q", "--orphan", "gestão")
+	d.git(t, d.work, "rm", "-rfq", ".")
+	putFile(t, d.work+"/gestão.age", "x")
+	d.git(t, d.work, "add", "-A")
+	d.git(t, d.work, "commit", "-qm", "proposta")
+	d.git(t, d.work, "push", "-q", "origin", "gestão")
+	if items := d.does(t, 0, "vault", "recipients", "remove", "bia"); items["proposal/gestão"].State != "warn" {
+		t.Errorf("sem o aviso: %+v", items)
+	}
+}
+
+// Quem sai está na lista de agora e na do commit de cada arquivo: a rotação sai uma vez.
+func TestRemoveUmaRotacaoPorChave(t *testing.T) {
+	d := newDesk(t, "A=1\nB=2\n")
+	d.accept(t)
+	d.does(t, 0, "vault", "recipients", "add", "bia", newPerson(t).Recipient().String())
+	_, js, _ := d.run(t, d.dir, "vault", "recipients", "remove", "bia", "--commit", "--push", "--json")
+	for _, id := range []string{"rotation/fixture-a/env/A", "rotation/fixture-a/env/B"} {
+		if n := strings.Count(js, `"`+id+`"`); n != 1 {
+			t.Errorf("%s saiu %d vezes", id, n)
+		}
 	}
 }

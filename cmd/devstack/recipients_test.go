@@ -134,7 +134,7 @@ func TestRecipientsUso(t *testing.T) {
 	s := newSandbox(t)
 	secret := newPerson(t).String()
 	for want, args := range map[string][]string{
-		"<nome>": {"recipients", "add"}, "<chave>": {"recipients", "add", "bia"}, "argumento a mais": {"recipients", "add", "bia", "age1", secret},
+		"<nome>": {"recipients", "add"}, "<chave>": {"recipients", "add", "bia"}, "argumento vazio": {"recipients", "replace", "bia", ""}, "argumento a mais": {"recipients", "add", "bia", "age1", secret},
 		"<id>": {"rotated"}, "vazio": {"rotated", ""}, "--identity": {"recipients", "remove", "bia", "--passphrase-file", "x"},
 		"--commit": {"rotated", "a/b/c", "--push"}, "argumento inesperado": {"recipients", "list", "x"},
 	} {

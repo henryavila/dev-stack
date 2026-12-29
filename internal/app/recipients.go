@@ -17,7 +17,8 @@ import (
 const maxIdentity = 64 << 10
 
 // VaultPeople é o pedido dos verbos que mudam a lista de pessoas. Identity é o arquivo de
-// outra identidade, a de recuperação, e PassFile o da senha dele.
+// outra identidade, a de recuperação, e PassFile o da senha dele. No replace, Key vazia é a
+// que já está na lista: só recifra.
 type VaultPeople struct {
 	VaultSave
 	Name, Key, Identity, PassFile string
@@ -146,8 +147,8 @@ func proposals(ctx context.Context, d Deps, repo string, emit func(domain.Event)
 	}
 }
 
-const reopen = "feche-o sem juntar e refaça a mudança; se já foi juntado, rode devstack vault recipients replace com um nome da lista e " +
-	"a mesma chave dele (está no recipients list --json), que recifra tudo, e troque os segredos que ele trouxe"
+const reopen = "feche-o sem juntar e refaça a mudança; se já foi juntado, rode devstack vault recipients replace e um nome da lista, " +
+	"sem a chave, que recifra tudo, e troque os segredos que ele trouxe"
 
 // told põe no item o que recifrar não resolve.
 // escolha do executor: o replace não cria rotação, só avisa. A pessoa segue na lista, e na
@@ -175,11 +176,10 @@ func newList(c domain.Command, in VaultPeople, was []provider.Recipient) ([]prov
 	switch {
 	case i < 0:
 		return nil, "", fmt.Errorf("a lista do cofre não tem %q: rode devstack vault recipients list", in.Name)
+	case c == domain.CommandVaultRecipientsReplace && (in.Key == "" || in.Key == was[i].Key):
+		return want, fmt.Sprintf("A lista continua a mesma, com %s na chave de impressão %s", who, fingerprint(was[i].Key)), nil
 	case c == domain.CommandVaultRecipientsReplace:
 		want[i].Key = in.Key
-		if in.Key == was[i].Key {
-			return want, fmt.Sprintf("A lista continua a mesma, com %s na chave de impressão %s", who, fingerprint(in.Key)), nil
-		}
 		return want, fmt.Sprintf("A chave de %s, de impressão %s, dá lugar à de impressão %s", who, fingerprint(was[i].Key), fingerprint(in.Key)), nil
 	case was[i].Recovery:
 		return nil, "", fmt.Errorf("%q é a única chave de recuperação, e o cofre não fica sem uma: troque-a com devstack vault recipients replace", in.Name)

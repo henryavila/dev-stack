@@ -101,7 +101,7 @@ As 1.030 linhas vÃªm de `provider/*`, o grupo com mais linhas livres. O M2-07 pÃ
 
 | Pacote | Medido | Teto antes | Teto novo |
 |---|---|---|---|
-| `vaultgit` | 488 | 390 | 500 |
+| `vaultgit` | 493 | 390 | 500 |
 | `provider/vault` | 2.592 | 2.500 | 2.620 |
 | `provider/*`, sem o `vault` | 2.221 | 3.170 | 2.940 |
 

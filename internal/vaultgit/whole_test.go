@@ -92,11 +92,12 @@ func TestSaveEScopes(t *testing.T) {
 	}
 }
 
-// Os ramos com .age, fora o do clone; o que não se lê entra, e o remoto que não responde é erro.
+// Os ramos com .age, fora o do clone e o já juntado; o que não se lê entra, e o remoto que não responde é erro.
 func TestProposals(t *testing.T) {
-	heads := says("1\trefs/heads/main\n2\trefs/heads/x/y\n3\trefs/heads/docs\n4\trefs/heads/novo")
-	reply := map[string]host.Result{"symbolic-ref": says("main"), "ls-remote": heads, "ls-tree": says("a.age\nnotas"),
-		"ls-tree --name-only 3": says("a.age.md"), "ls-tree --name-only 4": code(128)}
+	heads := says("1\trefs/heads/main\n2\trefs/heads/x/y\n3\trefs/heads/docs\n4\trefs/heads/novo\n5\trefs/heads/juntado")
+	reply := map[string]host.Result{"symbolic-ref": says("main"), "ls-remote": heads, "merge-base": code(1),
+		"merge-base --is-ancestor 5": code(0), "ls-tree": says("a.age\x00notas\x00"),
+		"ls-tree -z --name-only 3": says("a.age.md\x00"), "ls-tree -z --name-only 4": code(128)}
 	g, _, dir := newGit(t, true, reply)
 	if got, err := g.Proposals(t.Context(), dir); err != nil || !slices.Equal(got, []string{"x/y", "novo"}) {
 		t.Errorf("%q, %v", got, err)

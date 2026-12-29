@@ -195,6 +195,7 @@ func TestVaultRecipientsEuMesmo(t *testing.T) {
 		"não":            {domain.CommandVaultRecipientsRemove, "", []string{"n"}, domain.ItemAction, 1},
 		"sem terminal":   {domain.CommandVaultRecipientsRemove, "", nil, domain.ItemAction, 0},
 		"troca de chave": {domain.CommandVaultRecipientsReplace, "age1nova", []string{"n"}, domain.ItemAction, 1},
+		"sem a chave":    {domain.CommandVaultRecipientsReplace, "", nil, domain.ItemOK, 0},
 		"a mesma chave":  {domain.CommandVaultRecipientsReplace, "age1bia", nil, domain.ItemOK, 0},
 	} {
 		w := newWorld(t, map[string]string{mainFile: fmt.Sprintf(vaultTOML, "fixture-a")})

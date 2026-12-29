@@ -13,7 +13,8 @@ func recipientsCommands() []command {
 	change := func(name domain.Command, help string, args ...string) command {
 		return command{
 			name: name, args: args, project: true, ports: true, vault: true, save: true, applies: true, other: true, secret: true,
-			help: help + "; " + all,
+			optional: name == domain.CommandVaultRecipientsReplace,
+			help:     help + "; " + all,
 			run: func(ctx context.Context, inv invocation, emit func(domain.Event)) {
 				in := app.VaultPeople{VaultSave: inv.save(), Name: inv.args[0], Identity: inv.other, PassFile: inv.passFile}
 				if len(inv.args) > 1 {
@@ -33,7 +34,7 @@ func recipientsCommands() []command {
 		},
 		change(domain.CommandVaultRecipientsAdd, "põe uma pessoa na lista do cofre", "nome", "chave"),
 		change(domain.CommandVaultRecipientsRemove, "tira uma pessoa e lista cada chave que ela podia ler, para trocar", "nome"),
-		change(domain.CommandVaultRecipientsReplace, "troca a chave de uma pessoa, também a de recuperação; com a mesma chave, só recifra, para quando uma proposta antiga foi juntada", "nome", "chave"),
+		change(domain.CommandVaultRecipientsReplace, "troca a chave de uma pessoa, também a de recuperação; sem a chave, só recifra, para quando uma proposta antiga foi juntada", "nome", "chave"),
 		{
 			name: domain.CommandVaultRotated, args: []string{"id"}, many: true, project: true, ports: true, vault: true, save: true, applies: true,
 			help: "marca como feita a rotação de cada id do vault status; o que termina em barra vale por prefixo",

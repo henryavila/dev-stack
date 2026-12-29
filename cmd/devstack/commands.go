@@ -21,6 +21,7 @@ type command struct {
 	arg      string   // nome do argumento obrigatório; "" quando não há
 	args     []string // idem, dos comandos em que ele não é uma pasta nem um arquivo
 	many     bool     // o último de args pode se repetir
+	optional bool     // o último de args pode faltar
 	other    bool     // aceita --identity, com a senha do --passphrase-file
 	project  bool     // aceita --project, que vale a pasta atual
 	profile  bool     // aceita --profile; sem ele, vale a base
@@ -199,6 +200,9 @@ func (c command) synopsis() string {
 	for _, name := range c.args {
 		parts = append(parts, "<"+name+">")
 	}
+	if c.optional {
+		parts[len(parts)-1] = "[" + parts[len(parts)-1] + "]"
+	}
 	if c.many {
 		parts[len(parts)-1] += "…"
 	}
@@ -306,7 +310,7 @@ func (inv *invocation) place(c command, positional []string) error {
 			return errors.New("argumento a mais")
 		}
 		return fmt.Errorf("argumento inesperado: %q", positional[len(names)])
-	case len(positional) < len(names):
+	case len(positional) < len(names) && (!c.optional || len(positional) < len(names)-1):
 		return fmt.Errorf("falta o argumento <%s>", names[len(positional)])
 	case c.arg != "":
 		inv.dir = positional[0]
