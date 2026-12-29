@@ -200,6 +200,7 @@ func TestVaultCaptureMostraAntes(t *testing.T) {
 	}{
 		"mudou":    {onlyA(), "env: A: mudou", domain.ItemOK, "refresh,capture,edit,seal,publish true false,publish true true,discard"},
 		"retirada": {[]provider.VaultDiff{left}, "", domain.ItemWarn, "refresh,capture,edit,discard"},
+		"atrasada": {[]provider.VaultDiff{{Item: "env", Key: "B", Change: provider.Behind}}, "", domain.ItemWarn, "refresh,capture,edit,discard"},
 		"as duas":  {append(onlyA(), left), "env: A: mudou, B: só aqui", domain.ItemWarn, "refresh,capture,edit,seal,publish true false,publish true true,discard"},
 	} {
 		w := newWorld(t, map[string]string{mainFile: fmt.Sprintf(vaultTOML, "fixture-a")})
@@ -212,8 +213,11 @@ func TestVaultCaptureMostraAntes(t *testing.T) {
 			t.Errorf("%s: %+v, %q", name, got, *r.steps)
 		}
 		hint := byID(got, "fixture-a/env").Hint
-		if back := strings.Contains(hint, "devstack vault capture num terminal") && strings.Contains(hint, "apague-a do destino"); back != (c.state == domain.ItemWarn) {
+		if back := strings.Contains(hint, "devstack vault capture num terminal") && strings.Contains(hint, "apague-a do destino"); back != slices.Contains(c.diff, left) {
 			t.Errorf("%s: dica = %q", name, hint)
+		}
+		if name == "atrasada" && (!strings.Contains(hint, "devstack vault apply") || strings.Contains(fmt.Sprint(got), "já tem tudo")) {
+			t.Errorf("%s: %+v", name, got)
 		}
 		if c.asks == "" && len(text) != 0 || c.asks != "" && !strings.Contains(text[0], c.asks) {
 			t.Errorf("%s: perguntas = %q", name, text)

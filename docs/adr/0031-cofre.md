@@ -149,8 +149,9 @@ O `provider` ganha a interface que o `app` usa:
 
 ```go
 type VaultRef struct{ Project, Dir, Repo, Scope string; Items []domain.Resource }
-type VaultDiff struct{ Item, Key, Change string } // Change: "nova", "mudou", "saiu", OnlyHere
+type VaultDiff struct{ Item, Key, Change string } // Change: "nova", "mudou", "saiu", OnlyHere, Behind
 const OnlyHere = "só aqui, retirada do cofre"
+const Behind = "diferente daqui, e vale o do cofre"
 type Pending struct{ ID, Member, Since string }
 type Vault interface {
 	Capture(ctx context.Context, v VaultRef) (Draft, []VaultDiff, error)
@@ -194,22 +195,23 @@ type Draft interface{ Edit(ctx context.Context) ([]VaultDiff, error); Seal(ctx c
 - **pergunta:** só com o sim da pessoa no terminal; sem terminal é `ErrNeedsUser`, e nada é gravado.
 - **conflito:** erro com a chave e as duas saídas, com ou sem terminal.
 - **só aqui:** nada muda no cofre; a chave é listada como `só aqui, retirada do cofre`.
-- **nada:** o cofre fica como está. **não há:** o item não existe no cofre nem no destino, e é erro.
+- **atrasado:** nada muda no cofre; a chave é listada como `diferente daqui, e vale o do cofre`, com a dica do `vault apply`. Se o destino difere do cofre, a captura nunca diz que está tudo igual; só as chaves de `except`, que são de outro dono, ficam de fora.
+- **nada:** o destino e o cofre são iguais, ou nenhum dos dois tem a unidade. **não há:** o item não existe no cofre nem no destino, e é erro.
 
 | Última aplicação | Destino | Cofre | `env-file` | `file` | `glob` | `json` |
 |---|---|---|---|---|---|---|
 | aplicado | `v1` | `v1` | nada | nada | nada | nada |
-| aplicado | `v1` | `v2` | nada | nada | nada | nada |
+| aplicado | `v1` | `v2` | atrasado | atrasado | atrasado | atrasado |
 | aplicado | `v1` | - | só aqui | só aqui | só aqui | só aqui |
 | aplicado | `v2` | `v2` | nada | nada | nada | nada |
 | aplicado | `meu` | `v1` | vai | vai | vai | vai |
 | aplicado | `meu` | `v2` | conflito | conflito | conflito | conflito |
 | aplicado | `meu` | - | pergunta | pergunta | pergunta | pergunta |
-| aplicado | - | `v1` | vai | nada | vai | nada |
-| aplicado | - | `v2` | conflito | nada | nada | nada |
+| aplicado | - | `v1` | vai | atrasado | vai | atrasado |
+| aplicado | - | `v2` | conflito | atrasado | atrasado | atrasado |
 | aplicado | - | - | nada | não há | nada | não há |
-| aplicado | vazio | `v1` | pergunta | pergunta | pergunta | nada |
-| aplicado | vazio | `v2` | conflito | conflito | conflito | nada |
+| aplicado | vazio | `v1` | pergunta | pergunta | pergunta | atrasado |
+| aplicado | vazio | `v2` | conflito | conflito | conflito | atrasado |
 | aplicado | vazio | - | pergunta | pergunta | pergunta | não há |
 | nunca aplicado | `v1` | `v1` | nada | nada | nada | nada |
 | nunca aplicado | `v1` | `v2` | pergunta | pergunta | pergunta | pergunta |
@@ -218,12 +220,12 @@ type Draft interface{ Edit(ctx context.Context) ([]VaultDiff, error); Seal(ctx c
 | nunca aplicado | `meu` | `v1` | pergunta | pergunta | pergunta | pergunta |
 | nunca aplicado | `meu` | `v2` | pergunta | pergunta | pergunta | pergunta |
 | nunca aplicado | `meu` | - | vai | vai | vai | vai |
-| nunca aplicado | - | `v1` | nada | nada | nada | nada |
-| nunca aplicado | - | `v2` | nada | nada | nada | nada |
+| nunca aplicado | - | `v1` | atrasado | atrasado | atrasado | atrasado |
+| nunca aplicado | - | `v2` | atrasado | atrasado | atrasado | atrasado |
 | nunca aplicado | - | - | nada | não há | nada | não há |
-| nunca aplicado | vazio | `v1` | nada | pergunta | pergunta | nada |
-| nunca aplicado | vazio | `v2` | nada | pergunta | pergunta | nada |
-| nunca aplicado | vazio | - | nada | vai | vai | não há |
+| nunca aplicado | vazio | `v1` | atrasado | pergunta | pergunta | atrasado |
+| nunca aplicado | vazio | `v2` | atrasado | pergunta | pergunta | atrasado |
+| nunca aplicado | vazio | - | atrasado | vai | vai | não há |
 | mantido pelo `apply` | `v1` | `v1` | nada | nada | nada | nada |
 | mantido pelo `apply` | `v1` | `v2` | pergunta | pergunta | pergunta | pergunta |
 | mantido pelo `apply` | `v1` | - | só aqui | só aqui | só aqui | só aqui |
@@ -231,25 +233,25 @@ type Draft interface{ Edit(ctx context.Context) ([]VaultDiff, error); Seal(ctx c
 | mantido pelo `apply` | `meu` | `v1` | pergunta | pergunta | pergunta | pergunta |
 | mantido pelo `apply` | `meu` | `v2` | pergunta | pergunta | pergunta | pergunta |
 | mantido pelo `apply` | `meu` | - | pergunta | pergunta | pergunta | pergunta |
-| mantido pelo `apply` | - | `v1` | nada | nada | nada | nada |
-| mantido pelo `apply` | - | `v2` | nada | nada | nada | nada |
+| mantido pelo `apply` | - | `v1` | atrasado | atrasado | atrasado | atrasado |
+| mantido pelo `apply` | - | `v2` | atrasado | atrasado | atrasado | atrasado |
 | mantido pelo `apply` | - | - | nada | não há | nada | não há |
-| mantido pelo `apply` | vazio | `v1` | pergunta | pergunta | pergunta | nada |
-| mantido pelo `apply` | vazio | `v2` | pergunta | pergunta | pergunta | nada |
+| mantido pelo `apply` | vazio | `v1` | pergunta | pergunta | pergunta | atrasado |
+| mantido pelo `apply` | vazio | `v2` | pergunta | pergunta | pergunta | atrasado |
 | mantido pelo `apply` | vazio | - | pergunta | pergunta | pergunta | não há |
 | `apply --force` que falhou | `v1` | `v1` | nada | nada | nada | nada |
-| `apply --force` que falhou | `v1` | `v2` | nada | nada | nada | nada |
+| `apply --force` que falhou | `v1` | `v2` | atrasado | atrasado | atrasado | atrasado |
 | `apply --force` que falhou | `v1` | - | só aqui | só aqui | só aqui | só aqui |
 | `apply --force` que falhou | `v2` | `v2` | nada | nada | nada | nada |
 | `apply --force` que falhou | `meu` | `v1` | pergunta | pergunta | pergunta | pergunta |
 | `apply --force` que falhou | `meu` | `v2` | pergunta | pergunta | pergunta | pergunta |
 | `apply --force` que falhou | `meu` | - | pergunta | pergunta | pergunta | pergunta |
-| `apply --force` que falhou | - | `v1` | nada | nada | nada | nada |
-| `apply --force` que falhou | - | `v2` | nada | nada | nada | nada |
+| `apply --force` que falhou | - | `v1` | atrasado | atrasado | atrasado | atrasado |
+| `apply --force` que falhou | - | `v2` | atrasado | atrasado | atrasado | atrasado |
 | `apply --force` que falhou | - | - | nada | não há | nada | não há |
-| `apply --force` que falhou | vazio | `v1` | nada | pergunta | pergunta | nada |
-| `apply --force` que falhou | vazio | `v2` | nada | pergunta | pergunta | nada |
-| `apply --force` que falhou | vazio | - | nada | pergunta | pergunta | não há |
+| `apply --force` que falhou | vazio | `v1` | atrasado | pergunta | pergunta | atrasado |
+| `apply --force` que falhou | vazio | `v2` | atrasado | pergunta | pergunta | atrasado |
+| `apply --force` que falhou | vazio | - | atrasado | pergunta | pergunta | não há |
 | `edit` sem mudança | `v1` | `v1` | nada | nada | nada | nada |
 | `edit` sem mudança | `v1` | `v2` | pergunta | pergunta | pergunta | pergunta |
 | `edit` sem mudança | `v1` | - | só aqui | só aqui | só aqui | só aqui |
@@ -257,11 +259,11 @@ type Draft interface{ Edit(ctx context.Context) ([]VaultDiff, error); Seal(ctx c
 | `edit` sem mudança | `meu` | `v1` | pergunta | pergunta | pergunta | pergunta |
 | `edit` sem mudança | `meu` | `v2` | pergunta | pergunta | pergunta | pergunta |
 | `edit` sem mudança | `meu` | - | pergunta | pergunta | pergunta | pergunta |
-| `edit` sem mudança | - | `v1` | nada | nada | nada | nada |
-| `edit` sem mudança | - | `v2` | nada | nada | nada | nada |
+| `edit` sem mudança | - | `v1` | atrasado | atrasado | atrasado | atrasado |
+| `edit` sem mudança | - | `v2` | atrasado | atrasado | atrasado | atrasado |
 | `edit` sem mudança | - | - | nada | não há | nada | não há |
-| `edit` sem mudança | vazio | `v1` | pergunta | pergunta | pergunta | nada |
-| `edit` sem mudança | vazio | `v2` | pergunta | pergunta | pergunta | nada |
+| `edit` sem mudança | vazio | `v1` | pergunta | pergunta | pergunta | atrasado |
+| `edit` sem mudança | vazio | `v2` | pergunta | pergunta | pergunta | atrasado |
 | `edit` sem mudança | vazio | - | pergunta | pergunta | pergunta | não há |
 | commit não enviado | `v1` | `v1` | nada | nada | nada | nada |
 | commit não enviado | `v1` | `v2` | pergunta | pergunta | pergunta | pergunta |
@@ -270,59 +272,59 @@ type Draft interface{ Edit(ctx context.Context) ([]VaultDiff, error); Seal(ctx c
 | commit não enviado | `meu` | `v1` | pergunta | pergunta | pergunta | pergunta |
 | commit não enviado | `meu` | `v2` | pergunta | pergunta | pergunta | pergunta |
 | commit não enviado | `meu` | - | pergunta | pergunta | pergunta | pergunta |
-| commit não enviado | - | `v1` | nada | nada | nada | nada |
-| commit não enviado | - | `v2` | nada | nada | nada | nada |
+| commit não enviado | - | `v1` | pergunta | atrasado | pergunta | atrasado |
+| commit não enviado | - | `v2` | pergunta | atrasado | pergunta | atrasado |
 | commit não enviado | - | - | nada | não há | nada | não há |
-| commit não enviado | vazio | `v1` | pergunta | pergunta | pergunta | nada |
-| commit não enviado | vazio | `v2` | pergunta | pergunta | pergunta | nada |
+| commit não enviado | vazio | `v1` | pergunta | pergunta | pergunta | atrasado |
+| commit não enviado | vazio | `v2` | pergunta | pergunta | pergunta | atrasado |
 | commit não enviado | vazio | - | pergunta | pergunta | pergunta | não há |
 | reposição que falhou | `v1` | `v1` | nada | nada | nada | nada |
-| reposição que falhou | `v1` | `v2` | nada | nada | nada | nada |
+| reposição que falhou | `v1` | `v2` | atrasado | atrasado | atrasado | atrasado |
 | reposição que falhou | `v1` | - | só aqui | só aqui | só aqui | só aqui |
 | reposição que falhou | `v2` | `v2` | nada | nada | nada | nada |
 | reposição que falhou | `meu` | `v1` | vai | vai | vai | vai |
 | reposição que falhou | `meu` | `v2` | conflito | conflito | conflito | conflito |
 | reposição que falhou | `meu` | - | pergunta | pergunta | pergunta | pergunta |
-| reposição que falhou | - | `v1` | nada | nada | nada | nada |
-| reposição que falhou | - | `v2` | nada | nada | nada | nada |
+| reposição que falhou | - | `v1` | atrasado | atrasado | atrasado | atrasado |
+| reposição que falhou | - | `v2` | atrasado | atrasado | atrasado | atrasado |
 | reposição que falhou | - | - | nada | não há | nada | não há |
-| reposição que falhou | vazio | `v1` | nada | pergunta | pergunta | nada |
-| reposição que falhou | vazio | `v2` | nada | conflito | conflito | nada |
-| reposição que falhou | vazio | - | nada | pergunta | pergunta | não há |
+| reposição que falhou | vazio | `v1` | atrasado | pergunta | pergunta | atrasado |
+| reposição que falhou | vazio | `v2` | atrasado | conflito | conflito | atrasado |
+| reposição que falhou | vazio | - | atrasado | pergunta | pergunta | não há |
 | gravou e caiu | `v1` | `v1` | nada | nada | nada | nada |
-| gravou e caiu | `v1` | `v2` | nada | nada | nada | nada |
-| gravou e caiu | `v1` | `v0` | nada | nada | nada | nada |
+| gravou e caiu | `v1` | `v2` | atrasado | atrasado | atrasado | atrasado |
+| gravou e caiu | `v1` | `v0` | atrasado | atrasado | atrasado | atrasado |
 | gravou e caiu | `v1` | - | só aqui | só aqui | só aqui | só aqui |
 | gravou e caiu | `v2` | `v2` | nada | nada | nada | nada |
 | gravou e caiu | `meu` | `v1` | pergunta | pergunta | pergunta | pergunta |
 | gravou e caiu | `meu` | `v2` | pergunta | pergunta | pergunta | pergunta |
 | gravou e caiu | `meu` | `v0` | pergunta | pergunta | pergunta | pergunta |
 | gravou e caiu | `meu` | - | pergunta | pergunta | pergunta | pergunta |
-| gravou e caiu | - | `v1` | nada | nada | nada | nada |
-| gravou e caiu | - | `v2` | nada | nada | nada | nada |
+| gravou e caiu | - | `v1` | atrasado | atrasado | atrasado | atrasado |
+| gravou e caiu | - | `v2` | atrasado | atrasado | atrasado | atrasado |
 | gravou e caiu | - | - | nada | não há | nada | não há |
-| gravou e caiu | vazio | `v1` | nada | pergunta | pergunta | nada |
-| gravou e caiu | vazio | `v2` | nada | pergunta | pergunta | nada |
-| gravou e caiu | vazio | - | nada | pergunta | pergunta | não há |
+| gravou e caiu | vazio | `v1` | atrasado | pergunta | pergunta | atrasado |
+| gravou e caiu | vazio | `v2` | atrasado | pergunta | pergunta | atrasado |
+| gravou e caiu | vazio | - | atrasado | pergunta | pergunta | não há |
 | gravou e caiu, na primeira vez | `v1` | `v1` | nada | nada | nada | nada |
-| gravou e caiu, na primeira vez | `v1` | `v2` | nada | nada | nada | nada |
+| gravou e caiu, na primeira vez | `v1` | `v2` | atrasado | atrasado | atrasado | atrasado |
 | gravou e caiu, na primeira vez | `v1` | - | só aqui | só aqui | só aqui | só aqui |
 | gravou e caiu, na primeira vez | `v2` | `v2` | nada | nada | nada | nada |
 | gravou e caiu, na primeira vez | `meu` | `v1` | pergunta | pergunta | pergunta | pergunta |
 | gravou e caiu, na primeira vez | `meu` | `v2` | pergunta | pergunta | pergunta | pergunta |
 | gravou e caiu, na primeira vez | `meu` | - | pergunta | pergunta | pergunta | pergunta |
-| gravou e caiu, na primeira vez | - | `v1` | nada | nada | nada | nada |
-| gravou e caiu, na primeira vez | - | `v2` | nada | nada | nada | nada |
+| gravou e caiu, na primeira vez | - | `v1` | atrasado | atrasado | atrasado | atrasado |
+| gravou e caiu, na primeira vez | - | `v2` | atrasado | atrasado | atrasado | atrasado |
 | gravou e caiu, na primeira vez | - | - | nada | não há | nada | não há |
-| gravou e caiu, na primeira vez | vazio | `v1` | nada | pergunta | pergunta | nada |
-| gravou e caiu, na primeira vez | vazio | `v2` | nada | pergunta | pergunta | nada |
-| gravou e caiu, na primeira vez | vazio | - | nada | pergunta | pergunta | não há |
+| gravou e caiu, na primeira vez | vazio | `v1` | atrasado | pergunta | pergunta | atrasado |
+| gravou e caiu, na primeira vez | vazio | `v2` | atrasado | pergunta | pergunta | atrasado |
+| gravou e caiu, na primeira vez | vazio | - | atrasado | pergunta | pergunta | não há |
 
-- **Commit não enviado:** o `apply` gravou o valor de um commit que só existe neste clone. O remoto pode nunca o ter: a pessoa move o clone, e o valor passa a ser só dela. Enviado é o que o `git status` diz: sem commit por enviar e sem mudança no `<escopo>.age`; sem ramo remoto, não. O `apply` seguinte não o troca (`TestApplyDeCommitNaoEnviado`, `TestApplyDepoisDeMoverOClone`). O `Observe` não roda esse `git`: depois de um envio à mão, o destino só volta a acompanhar o cofre quando um `apply` ou uma captura o acha igual, e até lá a `note` diz isso. Editado antes disso, pergunta, mesmo que o cofre não tenha mudado.
+- **Commit não enviado:** o `apply` gravou o valor de um commit que só existe neste clone. O remoto pode nunca o ter: a pessoa move o clone, e o valor passa a ser só dela. Enviado é o que o `git status` diz: sem commit por enviar e sem mudança no `<escopo>.age`; sem ramo remoto, não. O `apply` seguinte não o troca (`TestApplyDeCommitNaoEnviado`, `TestApplyDepoisDeMoverOClone`). O `Observe` não roda esse `git`: depois de um envio à mão, o destino só volta a acompanhar o cofre quando um `apply` ou uma captura o acha igual, e até lá a `note` diz isso. Antes disso, editar, voltar ao valor anterior ou apagar a chave pergunta, mesmo que o cofre não tenha mudado, e a pergunta diz que o destino mudou depois de aplicado (`TestVoltaDepoisDoEnvioAMao`). A lembrança do valor é gravada antes do commit.
 - **Reposição que falhou:** a pessoa apagou a unidade, o `apply` ia repô-la e morreu. O destino ausente com a intenção pendente não é "apagado".
 - **Gravou e caiu:** o destino foi trocado e o registro ainda tem a intenção. Cada chave é comparada com ela: a que é igual foi aplicada, e a que a pessoa editou depois é dúvida. Na primeira vez, só a intenção está no registro, e a retirada também a lembra (`TestRetiradaDepoisDoApply`).
 - **Retirado do cofre por outra pessoa** são as linhas com `-` no cofre. O registro guarda a impressão do que saiu, também depois de um `apply`: o mesmo valor não volta sozinho, e um valor novo pergunta (`TestCapturaRetirada`, `TestCapturaGlobRetirado`).
-- **As duas saídas do que foi retirado** valem nos quatro tipos (`TestRetiradaDuasSaidas`). Pôr de volta: `vault capture` num terminal pergunta por item, e com o sim o valor daqui vai. Aceitar a retirada: apagar do destino e, se o item saiu inteiro do cofre, tirá-lo do `devstack.toml`. O `vault apply --force` não serve: o cofre não tem o que gravar.
+- **As duas saídas do que foi retirado** valem nos quatro tipos (`TestRetiradaDuasSaidas`). Pôr de volta: `vault capture` num terminal pergunta por item, e com o sim o valor daqui vai. Aceitar a retirada: apagar do destino e, se o item saiu inteiro do cofre, tirá-lo do `devstack.toml`. O `vault apply --force` não serve: o cofre não tem o que gravar. A chave retirada do cofre e apagada aqui não é edição: um `apply` ou uma captura a larga do registro, e as outras mudanças chegam (`TestRetiradaAceitaNaoEEdicao`).
 - **A pergunta e o erro dizem o item e a chave,** e o que resolve cada dúvida. Onde o cofre tem outro valor, `vault apply --force --item <item>` fica com o de lá e guarda cópia do daqui (`TestDuvidaSegueOForce`).
 - **Limite:** o registro só lembra o que o cofre tinha se um `apply` ou uma captura viu o item aqui.
 - **Mantido pelo `apply`:** a pessoa já tinha `meu` quando o cofre passou a ter `v1`. O `apply` não o troca, e o registro não diz que foi aplicado.
@@ -330,8 +332,9 @@ type Draft interface{ Edit(ctx context.Context) ([]VaultDiff, error); Seal(ctx c
 - **Esvaziar pergunta:** o arquivo que ficou vazio, e a mudança que tiraria todas as chaves do item. O item nunca fica sem nenhum arquivo. No `.env` esvaziado, mesmo com o sim, só saem as chaves que tinham sido aplicadas aqui.
 - **Destino ausente** não tira nada do cofre, salvo o arquivo de um `glob` aplicado aqui, que o cofre não mudou e em que outros ficaram.
 - **Outro repositório ou escopo** não tem base aqui: é como nunca aplicado (`TestCapturaDeOutroCofre`). O repositório é comparado pela pasta do clone: `dono/nome` e a URL são o mesmo.
-- **Item renomeado** no `devstack.toml`, com o mesmo destino: a captura recusa e diz o nome que o cofre tem. Com o nome novo ela faria um segundo item, e o valor de um deles ficaria velho. No `json`, o cofre não diz a `key`: só é reconhecido o valor que esta máquina já viu (`TestItemRenomeado`).
-- **Sequências sorteadas** (`TestSequenciasSorteadas`): duas máquinas, um cofre, os quatro tipos e quedas em ponto sorteado, com semente fixa, que sai na falha. Conferem que o `apply` sem `--force` não destrói edição, que a captura sem terminal não troca nem tira o que não foi aplicado aqui, e que o retirado não volta sem pergunta.
+- **Item renomeado:** a captura só recusa o destino que esta máquina aplicou com o nome antigo, se o cofre ainda tem o item com esse nome e o `devstack.toml` não o declara. O registro guarda o nome, no caminho completo do destino. Sem esse registro, segue como item novo (`TestItemRenomeado`).
+- **Outro projeto no mesmo escopo** não é item renomeado. O formato do cofre não guarda o mesmo `path` em dois itens de um escopo, salvo no `json`: a captura recusa antes do editor, diz o item que já o tem e manda pôr outro `scope`. Dois `glob` com arquivos de nomes diferentes cabem (`TestDoisProjetosNoEscopo`).
+- **Sequências sorteadas** (`TestSequenciasSorteadas`): duas máquinas, um cofre, os quatro tipos e quedas em ponto sorteado, com semente fixa, que sai na falha. Conferem que o `apply` sem `--force` não destrói edição, que a captura sem terminal não troca nem tira o que não foi aplicado aqui, que o retirado não volta sem pergunta, que um projeto não muda o item do outro, que o renomeado é recusado e que a diferença sempre aparece.
 
 - **Rascunho:** `Data/tmp/vault-<aleatório>/`, 0700, com um arquivo por item (uma pasta por `glob`), e no `json` só o valor da `key`. Sai inteira, com o que o editor deixar, no sucesso, no erro e no sinal. A de um processo morto sai no `Refresh` seguinte, com a trava, sem seguir link (`TestBinarioVaultEditor`, `TestBinarioVaultRascunho`). Texto que não se lê volta ao editor, se a pessoa quiser (`TestBinarioVaultEditorDeNovo`). Arquivo que não é texto não abre no editor. **Limite aceito:** o histórico que o editor guarda fora da pasta (`~/.viminfo`) é dele.
 - **O clone nunca é desfeito nem refeito:** sem `user.name` ou `user.email`, com mudança sem commit no `<escopo>.age` ou no `recipients.toml`, ou com commit sem envio, a captura para antes de gravar e diz a pasta e o comando (`TestCapturaParaAntes`, `TestBinarioVaultSemCommit`). O commit leva só os arquivos que o comando gravou (`TestCapturaIndiceDaPessoa`). O push nunca é forçado: se o remoto andou, o commit fica no clone, e o erro diz o caminho sem perda: mover a pasta do clone, `vault apply`, que clona de novo e não troca o editado, e repetir a captura num terminal, que pergunta pela chave do commit que ficou de fora (`TestCapturaRemotoAndou`, `TestCapturaRemotoAndouAteOFim`).

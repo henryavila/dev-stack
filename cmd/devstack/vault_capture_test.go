@@ -81,10 +81,13 @@ func (c captor) vault(p host.Prompt, editor ...string) provider.Vault {
 	return vault.NewVault(ports, editor)
 }
 
+// diffLine é a diferença sem as chaves em que vale o do cofre, que não o mudam.
 func diffLine(diff []provider.VaultDiff) string {
 	var out []string
 	for _, d := range diff {
-		out = append(out, d.Key+": "+d.Change)
+		if d.Change != provider.Behind {
+			out = append(out, d.Key+": "+d.Change)
+		}
 	}
 	return strings.Join(out, ", ")
 }
@@ -105,7 +108,7 @@ func (c captor) capture(t *testing.T, v provider.Vault, push bool) (string, erro
 		}
 		c.noDraft(t)
 	}()
-	if !slices.ContainsFunc(diff, func(d provider.VaultDiff) bool { return d.Change != provider.OnlyHere }) {
+	if !slices.ContainsFunc(diff, func(d provider.VaultDiff) bool { return d.Change != provider.OnlyHere && d.Change != provider.Behind }) {
 		return diffLine(diff), nil
 	}
 	if err := draft.Seal(t.Context()); err != nil {

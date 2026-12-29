@@ -2,6 +2,7 @@ package vault
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -207,6 +208,11 @@ func (c cell) unsure(name string) {
 	}
 }
 
+// changes diz se a diferença muda o cofre.
+func changes(x provider.VaultDiff) bool {
+	return x.Change != provider.OnlyHere && x.Change != provider.Behind
+}
+
 // capture faz o caminho do --commit --push e resume o que aconteceu.
 func (c cell) capture(answers ...string) string {
 	c.t.Helper()
@@ -229,11 +235,13 @@ func (c cell) capture(answers ...string) string {
 		return same("conflito")
 	}
 	defer func() { c.ok(d.Discard()) }()
-	if len(diff) == 0 {
+	if !slices.ContainsFunc(diff, changes) {
+		for _, what := range []string{provider.OnlyHere, provider.Behind} {
+			if slices.ContainsFunc(diff, func(x provider.VaultDiff) bool { return x.Change == what }) {
+				return same(map[string]string{provider.OnlyHere: "só aqui", provider.Behind: "atrasado"}[what])
+			}
+		}
 		return same("nada")
-	}
-	if diff[0].Change == provider.OnlyHere {
-		return same("só aqui")
 	}
 	if err := d.Seal(c.t.Context()); err != nil {
 		if errors.Is(err, domain.ErrNeedsUser) != (len(answers) == 0) {

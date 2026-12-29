@@ -101,14 +101,15 @@ func (v *vault) Publish(ctx context.Context, repo, message string, push bool) er
 		return vaultgit.Uncommitted(clone, v.wrote)
 	}
 	if len(v.wrote) != 0 {
+		// Antes do commit: quem morre depois dele já lembra o que o cofre teve. Sem a
+		// identidade não há como comparar; o envio não depende disso.
+		if err := v.adopt(ctx); err != nil && !errors.Is(err, domain.ErrNeedsUser) {
+			return errors.Join(fmt.Errorf("o registro desta máquina não foi gravado: %w", err), vaultgit.Uncommitted(clone, v.wrote))
+		}
 		if err := v.git.Commit(ctx, clone, message, v.wrote); err != nil {
 			return err
 		}
 		v.wrote = nil
-		// Sem a identidade não há como comparar; o envio não depende disso.
-		if err := v.adopt(ctx); err != nil && !errors.Is(err, domain.ErrNeedsUser) {
-			return fmt.Errorf("o commit foi feito, mas o registro desta máquina não foi gravado: %w", err)
-		}
 	}
 	if !push {
 		return nil

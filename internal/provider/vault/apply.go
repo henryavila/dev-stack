@@ -200,6 +200,8 @@ func (j *job) compare(a ask) (keep []string, done bool, err error) {
 	if len(diff) == 0 { // já é igual ao cofre, também o que a pessoa editou até ficar
 		return nil, true, nil
 	}
+	// A chave que saiu do cofre é da pessoa: apagá-la não é editar o destino.
+	j.rec = j.rec.Retire(a.from, j.want)
 	base, edits := j.rec.Match(j.was, a.except)
 	if !j.rec.Known() {
 		edits = diff
@@ -228,7 +230,7 @@ func (j *job) edited() error {
 
 // version é a do cofre daqui, ainda sem as impressões.
 func (a ask) version(sum string) vaultdisk.Version {
-	return vaultdisk.Version{From: a.from, Sealed: sum, Except: strings.Join(a.except, " ")}
+	return vaultdisk.Version{Item: a.item, From: a.from, Sealed: sum, Except: strings.Join(a.except, " ")}
 }
 
 // commit grava o registro com o que vai ser aplicado, os destinos e o registro de

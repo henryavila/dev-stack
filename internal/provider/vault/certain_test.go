@@ -10,7 +10,6 @@ import (
 
 	"github.com/henryavila/dev-stack/internal/domain"
 	"github.com/henryavila/dev-stack/internal/host"
-	"github.com/henryavila/dev-stack/internal/provider"
 	"github.com/henryavila/dev-stack/internal/seal"
 	"github.com/henryavila/dev-stack/internal/vaultdisk"
 )
@@ -123,7 +122,11 @@ func (c cell) record() vaultdisk.Record {
 	c.t.Helper()
 	b, err := (reader{fs: c, data: data}).readBook()
 	c.ok(err)
-	return b.Targets[c.dest()]
+	id := c.dest()
+	if c.kind == kindJSON {
+		id += "\nk"
+	}
+	return b.Targets[id]
 }
 
 // O registro de outro repositório ou escopo não diz nada deste cofre.
@@ -142,7 +145,7 @@ func TestCapturaDeOutroCofre(t *testing.T) {
 			c.ok(c.applied(false))
 			c.r.Spec["scope"] = "fixture-a"
 			c.here(here)
-			want := "nada" // apagado aqui, mas aplicado de outro cofre
+			want := "atrasado" // apagado aqui, mas aplicado de outro cofre
 			if here != "" {
 				c.there("v2")
 				want = "pergunta"
@@ -202,7 +205,7 @@ func (c cell) answered(p host.Prompt) string {
 	d, diff, err := v.Capture(c.t.Context(), ref(project, c.r))
 	c.ok(err)
 	defer func() { c.ok(d.Discard()) }()
-	if !slices.ContainsFunc(diff, func(x provider.VaultDiff) bool { return x.Change != provider.OnlyHere }) {
+	if !slices.ContainsFunc(diff, changes) {
 		return "nada"
 	}
 	if err := d.Seal(c.t.Context()); err != nil {
@@ -228,8 +231,8 @@ func TestDuvidaSegueOForce(t *testing.T) {
 	}
 }
 
-// O item com outro nome no devstack.toml é o mesmo destino: a captura recusa e diz o
-// nome antigo, que volta a servir.
+// O destino que esta máquina aplicou com outro nome: a captura recusa e diz o nome
+// antigo, que volta a servir.
 func TestItemRenomeado(t *testing.T) {
 	for _, kind := range kinds() {
 		c := newCell(t, kind)
@@ -249,6 +252,12 @@ func TestItemRenomeado(t *testing.T) {
 		}
 		if got := c.capture(); got != "vai" || c.stored() != "meu" {
 			t.Errorf("%s: com o nome antigo: %s, %q", kind, got, c.stored())
+		}
+		// O nome antigo saiu do cofre, e outro item tem o caminho: não é o renomeado.
+		if kind == kindFile {
+			c.vault("segundo", kind, "k.pem", "v1")
+			_, _, err := c.person("s").Capture(t.Context(), ref(project, r))
+			refused(t, err, "ponha outro scope")
 		}
 	}
 	// Outra key do mesmo documento, que ninguém aplicou, é um item novo.

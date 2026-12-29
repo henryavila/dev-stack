@@ -20,6 +20,7 @@ const (
 	home     = "/home/pessoa"
 	data     = home + "/.local/share/devstack"
 	project  = home + "/projeto"
+	project2 = home + "/projeto2"
 	repo     = "https://github.com/dono/nome.git"
 	sentinel = "valor-sentinela-7f3a"
 )

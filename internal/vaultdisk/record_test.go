@@ -101,6 +101,10 @@ func TestLearn(t *testing.T) {
 			t.Errorf("tudo, enviado %v: %+v", sent, got.Applied)
 		}
 	}
+	// A chave que o cofre deixou de ter não impede o resto de estar em dia.
+	if got := r.Learn(v, marks{"A": "2", "B": "1"}, marks{"A": "2"}, true); got.Applied.Sealed != "2" || got.Gone["B"] != "1" || got.Applied.Marks["B"] != "" {
+		t.Errorf("com chave retirada: %+v", got)
+	}
 	if r.Applied.Marks["A"] != "1" || r.Applied.Keep != nil {
 		t.Errorf("mudou o de antes: %+v", r.Applied)
 	}

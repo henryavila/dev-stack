@@ -46,18 +46,21 @@ func (w *world) fresh() string { w.n++; return fmt.Sprintf("v%d", w.n) }
 func newWorld(t *testing.T, seed uint64) *world {
 	w := &world{t: t, r: rand.New(rand.NewPCG(seed, 0)), far: &remote{ever: map[unit]map[string]bool{}}}
 	for _, name := range []string{"m1", "m2"} {
-		m := &machine{box: newBox(t), name: name, far: w.far, known: map[unit]map[string]bool{}, left: map[unit]bool{}}
+		m := &machine{box: newBox(t), name: name, far: w.far, known: map[unit]map[string]bool{}, left: map[unit]bool{}, done: map[unit]bool{}}
 		if len(w.two) != 0 {
 			m.id, m.to = w.two[0].id, w.two[0].to
 			m.put(data+"/identity.txt", string(m.id.Reveal()))
 		}
 		m.fake = m.answer
 		m.before = func(name string) {
+			if name == m.at {
+				m.dead = 1
+			}
 			if strings.HasSuffix(name, "/applied.json") && (m.dead == 0 || m.n+1 < m.dead) { // chega ao disco
 				m.saves++
 			}
 		}
-		m.ok(errors.Join(m.MkdirAll(project+"/certs", 0o700), vaultdisk.Purge(m.FS, m.clone())))
+		m.ok(errors.Join(m.MkdirAll(project+"/certs", 0o700), m.MkdirAll(project2+"/certs", 0o700), m.MkdirAll(project2+"/.git", 0o755), vaultdisk.Purge(m.FS, m.clone())))
 		w.two = append(w.two, m)
 	}
 	start := values{}
@@ -147,6 +150,14 @@ func (w *world) apply(m *machine, force, install bool) {
 			m.left[u] = false
 		}
 	}
+	if in := m.inside(m.text(m.clone() + "/fixture-a.age")); err == nil && !died {
+		mine := slices.DeleteFunc(units(), func(u unit) bool { return "fixture-a/"+u.item != r.ID || in[u] == "" })
+		if !slices.ContainsFunc(mine, func(u unit) bool { return in[u] != now[u] }) { // com edição, nada foi registrado
+			for _, u := range mine {
+				m.done[u] = true
+			}
+		}
+	}
 	m.learn()
 	if err == nil && !died && install && m.see(r) == "rewrite" {
 		w.broken("o install se repete em %s", r.ID)
@@ -162,6 +173,17 @@ type always struct {
 func (a always) Interactive() bool { return true }
 
 func (a always) Confirm(context.Context, string) (bool, error) { return a.yes, nil }
+
+// told confere que a captura diz toda diferença entre o destino e o cofre.
+func (w *world) told(diff []provider.VaultDiff, disk, old values) {
+	for _, u := range units() {
+		mine := (u.item == "certs2") == (w.item == 4)
+		said := slices.ContainsFunc(diff, func(c provider.VaultDiff) bool { return c.Item == u.item && c.Key == u.name() })
+		if mine && !said && disk[u] != old[u] {
+			w.broken("(d) %v é %q aqui e %q no cofre, e a captura não disse: %v", u, disk[u], old[u], diff)
+		}
+	}
+}
 
 // capture confere (b) e (c), quando não há terminal.
 func (w *world) capture(m *machine, push bool, p host.Prompt) {
@@ -180,12 +202,17 @@ func (w *world) capture(m *machine, push bool, p host.Prompt) {
 	for u, all := range m.known {
 		known[u] = maps.Clone(all)
 	}
-	old := m.inside(m.text(m.clone() + "/fixture-a.age"))
+	old, disk := m.inside(m.text(m.clone()+"/fixture-a.age")), m.disk()
+	dir, items := project, resources(url)[:4]
+	if w.item == 4 {
+		dir, items = project2, resources(url)[4:]
+	}
 	_, _ = w.run(m, func() error {
-		d, diff, err := v.Capture(w.t.Context(), provider.VaultRef{Project: "fixture-a", Dir: project, Repo: url, Scope: "fixture-a", Items: resources(url)})
+		d, diff, err := v.Capture(w.t.Context(), provider.VaultRef{Project: "fixture-a", Dir: dir, Repo: url, Scope: "fixture-a", Items: items})
 		if err != nil {
 			return err
 		}
+		w.told(diff, disk, old)
 		if p.Interactive() {
 			diff, err = d.Edit(w.t.Context())
 		}
@@ -205,6 +232,8 @@ func (w *world) capture(m *machine, push bool, p host.Prompt) {
 	for _, u := range units() {
 		switch {
 		case old[u] == now[u]:
+		case (u.item == "certs2") != (w.item == 4):
+			w.broken("(b) %v é de outro projeto: era %q, agora %q", u, old[u], now[u])
 		case ever[u][now[u]]:
 			w.broken("(c) %v voltou ao cofre com %s, que ele já teve (tinha %q)", u, now[u], old[u])
 		case old[u] == "" && len(known[u]) != 0:
@@ -217,14 +246,40 @@ func (w *world) capture(m *machine, push bool, p host.Prompt) {
 	}
 }
 
+// rename captura um item com outro nome: se esta máquina aplicou o destino com o nome
+// antigo, que o cofre ainda tem, é recusa.
+func (w *world) rename(m *machine) {
+	r := resources(repo)[w.item]
+	old := strings.TrimPrefix(r.ID, "fixture-a/")
+	r.ID = "fixture-a/novo"
+	if r.Spec["item"] != "" {
+		r.Spec["item"] = "novo"
+	}
+	w.log("%s: captura %s como novo", m.name, old)
+	v := m.person()
+	if v.Refresh(w.t.Context(), repo) != nil {
+		return
+	}
+	in := m.inside(m.text(m.clone() + "/fixture-a.age"))
+	d, _, err := v.Capture(w.t.Context(), provider.VaultRef{Project: "fixture-a", Dir: r.Spec["dir"], Repo: repo, Scope: "fixture-a", Items: []domain.Resource{r}})
+	if err == nil {
+		m.ok(d.Discard())
+	}
+	for _, u := range units() {
+		if u.item == old && m.done[u] && in[u] != "" && (err == nil || !errors.Is(err, domain.ErrNeedsUser) && !strings.Contains(err.Error(), fmt.Sprintf("%q", old))) {
+			w.broken("(e) %s foi renomeado, e a captura disse: %v", old, err)
+		}
+	}
+}
+
 // step é um passo sorteado.
 func (w *world) step() {
 	m, u := w.two[w.r.IntN(2)], units()[w.r.IntN(len(units()))]
-	if name := []string{"env", "certs", "chave", "doc"}[w.item]; !w.one(10) {
+	if name := []string{"env", "certs", "chave", "doc", "certs2"}[w.item]; !w.one(10) {
 		mine := slices.DeleteFunc(units(), func(o unit) bool { return o.item != name })
 		u = mine[w.r.IntN(len(mine))]
 	}
-	switch op := w.r.IntN(20); {
+	switch op := w.r.IntN(22); {
 	case op < 5:
 		v := w.fresh()
 		w.log("%s: escreve %v = %s", m.name, u, v)
@@ -249,6 +304,16 @@ func (w *world) step() {
 		w.log("%s: move o clone", m.name)
 		m.ok(vaultdisk.Purge(m.FS, m.clone()))
 		m.ahead = false
+	case op == 18: // apaga, e morre ao repor
+		w.log("%s: apaga %v, e o apply morre ao repor", m.name, u)
+		m.left[u] = m.left[u] || m.disk()[u] != ""
+		m.write(u, "")
+		m.at = u.file()
+		w.apply(m, false, false)
+		m.at = ""
+		w.capture(m, w.one(2), testkit.NewPrompt())
+	case op == 19:
+		w.rename(m)
 	default:
 		all := m.inside(w.far.text)
 		past := slices.Sorted(maps.Keys(w.far.ever[u]))
@@ -264,7 +329,7 @@ func TestSequenciasSorteadas(t *testing.T) {
 		t.Run(fmt.Sprintf("semente %d", seed+1), func(t *testing.T) {
 			t.Parallel()
 			w := newWorld(t, seed+1)
-			w.item = w.r.IntN(4)
+			w.item = w.r.IntN(5)
 			for range 25 {
 				w.step()
 			}

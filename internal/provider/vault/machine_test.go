@@ -1,6 +1,7 @@
 package vault
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"strings"
@@ -17,6 +18,9 @@ func (u unit) file() string {
 	if rest, ok := strings.CutPrefix(u.path, "~/"); ok {
 		return home + "/" + rest
 	}
+	if u.item == "certs2" {
+		return project2 + "/" + u.path
+	}
 	return project + "/" + u.path
 }
 
@@ -25,8 +29,12 @@ func units() []unit {
 		{"env", kindEnv, ".env", "A"}, {"env", kindEnv, ".env", "B"}, {"env", kindEnv, ".env", "C"},
 		{"certs", kindGlob, "certs/a.pem", ""}, {"certs", kindGlob, "certs/b.pem", ""}, {"certs", kindGlob, "certs/c.pem", ""},
 		{"chave", kindFile, "k.pem", ""}, {"doc", kindJSON, "~/k.json", "k"},
+		{"certs2", kindGlob, "certs/d.pem", ""}, {"certs2", kindGlob, "certs/e.pem", ""}, // o segundo projeto
 	}
 }
+
+// name é a unidade como a diferença a diz.
+func (u unit) name() string { return cmp.Or(u.key, u.path) }
 
 type values map[unit]string
 
@@ -47,6 +55,8 @@ type machine struct {
 	ahead bool
 	known map[unit]map[string]bool // o que veio do remoto e esteve no destino
 	left  map[unit]bool            // a pessoa apagou, e nenhuma aplicação tentou repor
+	done  map[unit]bool            // o apply a pôs no registro, e o cofre ainda a tem
+	at    string                   // morre ao gravar este arquivo
 	saves int                      // gravações do registro
 }
 
@@ -173,8 +183,8 @@ func (m *machine) write(u unit, value string) {
 }
 
 func resources(url string) []domain.Resource {
-	out := []domain.Resource{ask4(kindEnv, ".env"), ask4(kindGlob, "certs/*.pem"), ask4(kindFile, "k.pem"), ask4(kindJSON, "~/k.json", "key", "k")}
-	for i, name := range []string{"env", "certs", "chave", "doc"} {
+	out := []domain.Resource{ask4(kindEnv, ".env"), ask4(kindGlob, "certs/*.pem"), ask4(kindFile, "k.pem"), ask4(kindJSON, "~/k.json", "key", "k"), ask4(kindGlob, "certs/*.pem", "dir", project2)}
+	for i, name := range []string{"env", "certs", "chave", "doc", "certs2"} {
 		out[i].ID, out[i].Spec["repo"] = "fixture-a/"+name, url
 	}
 	out[3].Spec["item"] = "doc"
@@ -188,6 +198,9 @@ func (m *machine) learn() {
 		return
 	}
 	in := m.inside(text)
+	for u := range m.done {
+		m.done[u] = m.done[u] && in[u] != ""
+	}
 	for u, v := range m.disk() {
 		if v != "" && in[u] == v && m.far.ever[u][v] {
 			if m.known[u] == nil {

@@ -56,17 +56,17 @@ func ref(dir string, items ...domain.Resource) provider.VaultRef {
 // captureTable é a tabela do ADR 0031, item 7: a última aplicação, o destino, o cofre e
 // o resultado em env-file, file, glob e json.
 const captureTable = `aplicado | v1 | v1 | nada | nada | nada | nada
-aplicado | v1 | v2 | nada | nada | nada | nada
+aplicado | v1 | v2 | atrasado | atrasado | atrasado | atrasado
 aplicado | v1 | - | só aqui | só aqui | só aqui | só aqui
 aplicado | v2 | v2 | nada | nada | nada | nada
 aplicado | meu | v1 | vai | vai | vai | vai
 aplicado | meu | v2 | conflito | conflito | conflito | conflito
 aplicado | meu | - | pergunta | pergunta | pergunta | pergunta
-aplicado | - | v1 | vai | nada | vai | nada
-aplicado | - | v2 | conflito | nada | nada | nada
+aplicado | - | v1 | vai | atrasado | vai | atrasado
+aplicado | - | v2 | conflito | atrasado | atrasado | atrasado
 aplicado | - | - | nada | não há | nada | não há
-aplicado | vazio | v1 | pergunta | pergunta | pergunta | nada
-aplicado | vazio | v2 | conflito | conflito | conflito | nada
+aplicado | vazio | v1 | pergunta | pergunta | pergunta | atrasado
+aplicado | vazio | v2 | conflito | conflito | conflito | atrasado
 aplicado | vazio | - | pergunta | pergunta | pergunta | não há
 nunca | v1 | v1 | nada | nada | nada | nada
 nunca | v1 | v2 | pergunta | pergunta | pergunta | pergunta
@@ -75,12 +75,12 @@ nunca | v2 | v2 | nada | nada | nada | nada
 nunca | meu | v1 | pergunta | pergunta | pergunta | pergunta
 nunca | meu | v2 | pergunta | pergunta | pergunta | pergunta
 nunca | meu | - | vai | vai | vai | vai
-nunca | - | v1 | nada | nada | nada | nada
-nunca | - | v2 | nada | nada | nada | nada
+nunca | - | v1 | atrasado | atrasado | atrasado | atrasado
+nunca | - | v2 | atrasado | atrasado | atrasado | atrasado
 nunca | - | - | nada | não há | nada | não há
-nunca | vazio | v1 | nada | pergunta | pergunta | nada
-nunca | vazio | v2 | nada | pergunta | pergunta | nada
-nunca | vazio | - | nada | vai | vai | não há
+nunca | vazio | v1 | atrasado | pergunta | pergunta | atrasado
+nunca | vazio | v2 | atrasado | pergunta | pergunta | atrasado
+nunca | vazio | - | atrasado | vai | vai | não há
 mantido | v1 | v1 | nada | nada | nada | nada
 mantido | v1 | v2 | pergunta | pergunta | pergunta | pergunta
 mantido | v1 | - | só aqui | só aqui | só aqui | só aqui
@@ -88,25 +88,25 @@ mantido | v2 | v2 | nada | nada | nada | nada
 mantido | meu | v1 | pergunta | pergunta | pergunta | pergunta
 mantido | meu | v2 | pergunta | pergunta | pergunta | pergunta
 mantido | meu | - | pergunta | pergunta | pergunta | pergunta
-mantido | - | v1 | nada | nada | nada | nada
-mantido | - | v2 | nada | nada | nada | nada
+mantido | - | v1 | atrasado | atrasado | atrasado | atrasado
+mantido | - | v2 | atrasado | atrasado | atrasado | atrasado
 mantido | - | - | nada | não há | nada | não há
-mantido | vazio | v1 | pergunta | pergunta | pergunta | nada
-mantido | vazio | v2 | pergunta | pergunta | pergunta | nada
+mantido | vazio | v1 | pergunta | pergunta | pergunta | atrasado
+mantido | vazio | v2 | pergunta | pergunta | pergunta | atrasado
 mantido | vazio | - | pergunta | pergunta | pergunta | não há
 force falhou | v1 | v1 | nada | nada | nada | nada
-force falhou | v1 | v2 | nada | nada | nada | nada
+force falhou | v1 | v2 | atrasado | atrasado | atrasado | atrasado
 force falhou | v1 | - | só aqui | só aqui | só aqui | só aqui
 force falhou | v2 | v2 | nada | nada | nada | nada
 force falhou | meu | v1 | pergunta | pergunta | pergunta | pergunta
 force falhou | meu | v2 | pergunta | pergunta | pergunta | pergunta
 force falhou | meu | - | pergunta | pergunta | pergunta | pergunta
-force falhou | - | v1 | nada | nada | nada | nada
-force falhou | - | v2 | nada | nada | nada | nada
+force falhou | - | v1 | atrasado | atrasado | atrasado | atrasado
+force falhou | - | v2 | atrasado | atrasado | atrasado | atrasado
 force falhou | - | - | nada | não há | nada | não há
-force falhou | vazio | v1 | nada | pergunta | pergunta | nada
-force falhou | vazio | v2 | nada | pergunta | pergunta | nada
-force falhou | vazio | - | nada | pergunta | pergunta | não há
+force falhou | vazio | v1 | atrasado | pergunta | pergunta | atrasado
+force falhou | vazio | v2 | atrasado | pergunta | pergunta | atrasado
+force falhou | vazio | - | atrasado | pergunta | pergunta | não há
 edit | v1 | v1 | nada | nada | nada | nada
 edit | v1 | v2 | pergunta | pergunta | pergunta | pergunta
 edit | v1 | - | só aqui | só aqui | só aqui | só aqui
@@ -114,11 +114,11 @@ edit | v2 | v2 | nada | nada | nada | nada
 edit | meu | v1 | pergunta | pergunta | pergunta | pergunta
 edit | meu | v2 | pergunta | pergunta | pergunta | pergunta
 edit | meu | - | pergunta | pergunta | pergunta | pergunta
-edit | - | v1 | nada | nada | nada | nada
-edit | - | v2 | nada | nada | nada | nada
+edit | - | v1 | atrasado | atrasado | atrasado | atrasado
+edit | - | v2 | atrasado | atrasado | atrasado | atrasado
 edit | - | - | nada | não há | nada | não há
-edit | vazio | v1 | pergunta | pergunta | pergunta | nada
-edit | vazio | v2 | pergunta | pergunta | pergunta | nada
+edit | vazio | v1 | pergunta | pergunta | pergunta | atrasado
+edit | vazio | v2 | pergunta | pergunta | pergunta | atrasado
 edit | vazio | - | pergunta | pergunta | pergunta | não há
 não enviado | v1 | v1 | nada | nada | nada | nada
 não enviado | v1 | v2 | pergunta | pergunta | pergunta | pergunta
@@ -127,53 +127,53 @@ não enviado | v2 | v2 | nada | nada | nada | nada
 não enviado | meu | v1 | pergunta | pergunta | pergunta | pergunta
 não enviado | meu | v2 | pergunta | pergunta | pergunta | pergunta
 não enviado | meu | - | pergunta | pergunta | pergunta | pergunta
-não enviado | - | v1 | nada | nada | nada | nada
-não enviado | - | v2 | nada | nada | nada | nada
+não enviado | - | v1 | pergunta | atrasado | pergunta | atrasado
+não enviado | - | v2 | pergunta | atrasado | pergunta | atrasado
 não enviado | - | - | nada | não há | nada | não há
-não enviado | vazio | v1 | pergunta | pergunta | pergunta | nada
-não enviado | vazio | v2 | pergunta | pergunta | pergunta | nada
+não enviado | vazio | v1 | pergunta | pergunta | pergunta | atrasado
+não enviado | vazio | v2 | pergunta | pergunta | pergunta | atrasado
 não enviado | vazio | - | pergunta | pergunta | pergunta | não há
 reposição falhou | v1 | v1 | nada | nada | nada | nada
-reposição falhou | v1 | v2 | nada | nada | nada | nada
+reposição falhou | v1 | v2 | atrasado | atrasado | atrasado | atrasado
 reposição falhou | v1 | - | só aqui | só aqui | só aqui | só aqui
 reposição falhou | v2 | v2 | nada | nada | nada | nada
 reposição falhou | meu | v1 | vai | vai | vai | vai
 reposição falhou | meu | v2 | conflito | conflito | conflito | conflito
 reposição falhou | meu | - | pergunta | pergunta | pergunta | pergunta
-reposição falhou | - | v1 | nada | nada | nada | nada
-reposição falhou | - | v2 | nada | nada | nada | nada
+reposição falhou | - | v1 | atrasado | atrasado | atrasado | atrasado
+reposição falhou | - | v2 | atrasado | atrasado | atrasado | atrasado
 reposição falhou | - | - | nada | não há | nada | não há
-reposição falhou | vazio | v1 | nada | pergunta | pergunta | nada
-reposição falhou | vazio | v2 | nada | conflito | conflito | nada
-reposição falhou | vazio | - | nada | pergunta | pergunta | não há
+reposição falhou | vazio | v1 | atrasado | pergunta | pergunta | atrasado
+reposição falhou | vazio | v2 | atrasado | conflito | conflito | atrasado
+reposição falhou | vazio | - | atrasado | pergunta | pergunta | não há
 gravou e caiu | v1 | v1 | nada | nada | nada | nada
-gravou e caiu | v1 | v2 | nada | nada | nada | nada
-gravou e caiu | v1 | v0 | nada | nada | nada | nada
+gravou e caiu | v1 | v2 | atrasado | atrasado | atrasado | atrasado
+gravou e caiu | v1 | v0 | atrasado | atrasado | atrasado | atrasado
 gravou e caiu | v1 | - | só aqui | só aqui | só aqui | só aqui
 gravou e caiu | v2 | v2 | nada | nada | nada | nada
 gravou e caiu | meu | v1 | pergunta | pergunta | pergunta | pergunta
 gravou e caiu | meu | v2 | pergunta | pergunta | pergunta | pergunta
 gravou e caiu | meu | v0 | pergunta | pergunta | pergunta | pergunta
 gravou e caiu | meu | - | pergunta | pergunta | pergunta | pergunta
-gravou e caiu | - | v1 | nada | nada | nada | nada
-gravou e caiu | - | v2 | nada | nada | nada | nada
+gravou e caiu | - | v1 | atrasado | atrasado | atrasado | atrasado
+gravou e caiu | - | v2 | atrasado | atrasado | atrasado | atrasado
 gravou e caiu | - | - | nada | não há | nada | não há
-gravou e caiu | vazio | v1 | nada | pergunta | pergunta | nada
-gravou e caiu | vazio | v2 | nada | pergunta | pergunta | nada
-gravou e caiu | vazio | - | nada | pergunta | pergunta | não há
+gravou e caiu | vazio | v1 | atrasado | pergunta | pergunta | atrasado
+gravou e caiu | vazio | v2 | atrasado | pergunta | pergunta | atrasado
+gravou e caiu | vazio | - | atrasado | pergunta | pergunta | não há
 primeira caiu | v1 | v1 | nada | nada | nada | nada
-primeira caiu | v1 | v2 | nada | nada | nada | nada
+primeira caiu | v1 | v2 | atrasado | atrasado | atrasado | atrasado
 primeira caiu | v1 | - | só aqui | só aqui | só aqui | só aqui
 primeira caiu | v2 | v2 | nada | nada | nada | nada
 primeira caiu | meu | v1 | pergunta | pergunta | pergunta | pergunta
 primeira caiu | meu | v2 | pergunta | pergunta | pergunta | pergunta
 primeira caiu | meu | - | pergunta | pergunta | pergunta | pergunta
-primeira caiu | - | v1 | nada | nada | nada | nada
-primeira caiu | - | v2 | nada | nada | nada | nada
+primeira caiu | - | v1 | atrasado | atrasado | atrasado | atrasado
+primeira caiu | - | v2 | atrasado | atrasado | atrasado | atrasado
 primeira caiu | - | - | nada | não há | nada | não há
-primeira caiu | vazio | v1 | nada | pergunta | pergunta | nada
-primeira caiu | vazio | v2 | nada | pergunta | pergunta | nada
-primeira caiu | vazio | - | nada | pergunta | pergunta | não há`
+primeira caiu | vazio | v1 | atrasado | pergunta | pergunta | atrasado
+primeira caiu | vazio | v2 | atrasado | pergunta | pergunta | atrasado
+primeira caiu | vazio | - | atrasado | pergunta | pergunta | não há`
 
 // way é uma célula.
 type way struct{ last, here, there, want string }
@@ -205,7 +205,7 @@ func (row way) check(t *testing.T, kind string) {
 		t.Fatalf("sem terminal: %s, quer %s", got, row.want)
 	}
 	mine := strings.TrimSuffix(row.here, "vazio")
-	if kind == kindEnv && row.here == "vazio" && row.last != "aplicado" {
+	if kind == kindEnv && row.here == "vazio" && row.last != "aplicado" && row.last != "não enviado" {
 		mine = row.there // o K que nunca foi daqui fica; quem sai é o Z
 	}
 	if row.want == "vai" && c.stored() != mine {
@@ -220,7 +220,8 @@ func (row way) check(t *testing.T, kind string) {
 	if c = start(); c.capture("s") != "vai" || c.stored() != mine {
 		t.Errorf("com um sim, cofre = %q", c.stored())
 	}
-	if got := c.capture(); got != "nada" { // publicado, está aplicado
+	left := kind == kindEnv && row.here == "vazio"                         // o K que ficou no cofre
+	if got := c.capture(); got != "nada" && (!left || got != "atrasado") { // publicado, está aplicado
 		t.Errorf("de novo: %s", got)
 	}
 }

@@ -60,7 +60,7 @@ func (v *vault) gather(ctx context.Context, ref provider.VaultRef) (*draft, erro
 		return nil, err
 	}
 	for _, r := range ref.Items {
-		p := part{}
+		p := part{mac: b.mac}
 		if p.ask, err = v.parse(r); err == nil {
 			err = d.renamed(p, b, ref.Items)
 		}
@@ -72,7 +72,7 @@ func (v *vault) gather(ctx context.Context, ref provider.VaultRef) (*draft, erro
 			yes, err = v.prompt.Confirm(ctx, fmt.Sprintf("%s: %s: outra pessoa tirou do cofre o que ainda está aqui. Pôr de volta no cofre?",
 				p.item, strings.Join(p.gone, ", ")))
 			if err == nil && yes {
-				p = part{ask: p.ask, back: true}
+				p = part{ask: p.ask, mac: b.mac, back: true}
 				err = d.fill(ctx, &p, b, true)
 			}
 		}
@@ -84,26 +84,20 @@ func (v *vault) gather(ctx context.Context, ref provider.VaultRef) (*draft, erro
 	return d, nil
 }
 
-// renamed recusa o item que o cofre tem com outro nome: a captura faria um segundo, e o
-// valor de um deles ficaria velho.
+// renamed recusa o destino que esta máquina aplicou com outro nome, que o cofre ainda
+// tem: a captura faria um segundo item, e o valor de um deles ficaria velho.
 func (d *draft) renamed(p part, b *book, all []domain.Resource) error {
-	if slices.ContainsFunc(d.items, func(it seal.Item) bool { return it.ID == p.item }) {
-		return nil
-	}
-	for _, it := range d.items {
-		if p.declared(it) != nil || slices.ContainsFunc(all, func(r domain.Resource) bool {
-			other, err := d.v.parse(r)
-			return err == nil && other.item == it.ID
-		}) {
-			continue
-		}
-		if p.kind == kindJSON { // o cofre não diz a key: quem a reconhece é o registro
-			was, err := p.wanted(b.mac, it.Files[0].Data, p.rel)
-			if err != nil || len(b.Targets[p.id(p.rel)].In(p.from).Choose(was, nil, nil).Gone) == 0 {
+	for _, rel := range b.files(p.ask) {
+		rec := b.Targets[p.id(rel)].In(p.from)
+		for _, was := range []*vaultdisk.Version{rec.Applied, rec.Next} {
+			if was == nil || was.Item == p.item || slices.ContainsFunc(all, func(r domain.Resource) bool {
+				other, err := d.v.parse(r)
+				return err == nil && other.item == was.Item
+			}) || !slices.ContainsFunc(d.items, func(it seal.Item) bool { return it.ID == was.Item && p.declared(it) == nil }) {
 				continue
 			}
+			return fmt.Errorf("%s: esta máquina aplicou este destino com o nome %q, que o cofre tem e o devstack.toml não declara: volte a esse nome no devstack.toml", p.ref, was.Item)
 		}
-		return fmt.Errorf("%s: o cofre tem este destino com o nome %q, que o devstack.toml não declara: volte a esse nome no devstack.toml", p.ref, it.ID)
 	}
 	return nil
 }
@@ -121,6 +115,15 @@ func (d *draft) fill(ctx context.Context, p *part, b *book, look bool) error {
 	if look {
 		if err := d.v.collect(ctx, p, b); err != nil {
 			return fmt.Errorf("%s: %w", p.ref, err)
+		}
+	}
+	// escolha do executor: o seal não guarda um caminho duas vezes, e o erro dele viria
+	// depois do editor, sem dizer o que fazer.
+	for _, it := range d.items {
+		for _, f := range it.Files {
+			if it.ID != p.item && p.kind != kindJSON && slices.ContainsFunc(p.now, func(n seal.File) bool { return n.Path == f.Path }) {
+				return fmt.Errorf("%s: o escopo %q já tem %q no item %q: se é outro projeto, ponha outro scope no [vault] do devstack.toml", p.ref, p.scope, f.Path, it.ID)
+			}
 		}
 	}
 	if len(p.now) == 0 && len(p.gone) == 0 {
@@ -143,7 +146,7 @@ func (v *vault) collect(ctx context.Context, p *part, b *book) error {
 	for i, f := range p.old {
 		kept[strings.TrimPrefix(f.Path, "~/")] = &p.old[i].Data
 	}
-	p.now = nil
+	p.now, p.here = nil, map[string]string{}
 	for _, rel := range slices.Sorted(maps.Keys(kept)) {
 		now, err := v.read(p.ask, rel)
 		if err == nil && now.present {
@@ -191,7 +194,9 @@ func (p *part) pick(b *book, rel string, now dest, kept *domain.Secret) (*domain
 	if err != nil {
 		return nil, err
 	}
-	c := b.Targets[p.id(rel)].In(p.from).Choose(have, want, p.except)
+	rec := b.Targets[p.id(rel)].In(p.from)
+	c := rec.Choose(have, want, p.except)
+	maps.Copy(p.here, have)
 	if p.back { // a pessoa já respondeu que volta
 		c.Gone = nil
 	}
@@ -200,7 +205,7 @@ func (p *part) pick(b *book, rel string, now dest, kept *domain.Secret) (*domain
 			"ou devstack vault apply --force para ficar com o de lá", strings.Join(c.Clash, ", "))
 	}
 	p.gone = append(p.gone, c.Gone...)
-	p.note(c.Doubt, "o cofre já tem outro valor, e o dele nunca foi aplicado neste destino")
+	p.unsure(rec, c.Doubt, want)
 	p.note(c.Back, removed)
 	if len(have) == 0 {
 		p.note(c.Out, "o destino ficou vazio, e a chave sairia do cofre")
@@ -220,6 +225,16 @@ const removed = "foi retirada do cofre, e o valor daqui é outro"
 func (p *part) note(keys []string, why string) {
 	for _, k := range keys {
 		p.doubt[k] = why
+	}
+}
+
+// unsure são as dúvidas em que o cofre tem outro valor.
+func (p *part) unsure(rec vaultdisk.Record, keys []string, want map[string]string) {
+	for _, k := range keys {
+		p.doubt[k] = "o cofre já tem outro valor, e não é certo que esta máquina o tenha aplicado"
+		if rec.Had(k, want[k]) {
+			p.doubt[k] = "mudou depois que esta máquina aplicou o valor do cofre"
+		}
 	}
 }
 
@@ -261,8 +276,14 @@ func (a ask) join(mine domain.Secret, kept *domain.Secret, c vaultdisk.Choice) (
 // que tinha sido aplicado. Nos outros tipos, nada sai do cofre.
 func (p *part) missing(b *book, rel string, kept *domain.Secret) (*domain.Secret, error) {
 	want, err := p.kept(b.mac, *kept, rel)
-	if err != nil || len(b.Targets[p.id(rel)].In(p.from).Choose(nil, want, nil).Out) == 0 {
+	if err != nil {
 		return kept, err
+	}
+	rec := b.Targets[p.id(rel)].In(p.from)
+	c := rec.Choose(nil, want, nil)
+	p.unsure(rec, c.Doubt, want)
+	if len(c.Out)+len(c.Doubt) == 0 {
+		return kept, nil
 	}
 	return nil, nil
 }

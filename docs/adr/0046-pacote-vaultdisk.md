@@ -20,7 +20,7 @@ O registro e a escolha em três vias só veem impressões, e a guarda dos caminh
 
 ```go
 package vaultdisk // só o provider/vault importa
-type Version struct{ From, Sealed, Except string; Marks, Keep map[string]string }
+type Version struct{ Item, From, Sealed, Except string; Marks, Keep map[string]string; Here []string }
 type Record struct{ Applied, Next *Version; Past []string; Seen string; Gone map[string]string; From string; Mode fs.FileMode }
 func (r Record) In(from string) Record
 func (r Record) Known() bool
@@ -28,6 +28,8 @@ func (r Record) Keys() []string
 func (r Record) Match(have map[string]string, except []string) (*Version, []Change)
 func (r Record) Choose(have, want map[string]string, except []string) Choice
 func (r Record) Version(v Version, was, have, want map[string]string, sent bool) Version // com as impressões
+func (r Record) Had(key, mark string) bool                                                 // o destino já teve o valor do cofre
+func (r Record) Retire(from string, want map[string]string) Record                       // larga o que saiu do cofre
 func (r Record) Learn(v Version, have, want map[string]string, sent bool) Record         // sem gravar nada
 func (r Record) Done(v Version) Record
 func (r Record) Left(from string) Record
@@ -62,6 +64,8 @@ func Purge(fsys host.FS, name string) error
 |---|---|
 | `applied.marks` | a impressão do que esta máquina aplicou com certeza: veio de um commit que o remoto tem, e a gravação terminou ou o destino o mostra |
 | `applied.keep` | a do valor que o cofre daqui tem e que não conta como aplicado: o de um commit não enviado, ou o de uma chave em que o destino ficou com o da pessoa |
+| `applied.here` | as chaves de `keep` cujo valor esteve no destino: é o de um commit não enviado |
+| `applied.item` | o nome do item no cofre, para reconhecer o renomeado |
 | `next` | a intenção, gravada antes da renomeação; sozinha, não diz que algo foi aplicado |
 | `gone`, `from` | a impressão do que o cofre deixou de ter, e de qual repositório e escopo |
 | `past`, `seen` | os cofres já trocados, e aquele em que um destino inteiro foi achado editado |
@@ -77,12 +81,12 @@ O `vaultgit` ganhou `func Sent(ctx context.Context, run func(context.Context, ho
 
 | Pacote | Medido | Teto antes | Teto novo |
 |---|---|---|---|
-| `vaultdisk` | 585 | - | 600 |
+| `vaultdisk` | 633 | - | 640 |
 | `vaultgit` | 321 | 300 | 330 |
-| `provider/vault` | 2.098 | 2.200 | 2.250 |
-| `provider/*`, sem o `vault` | 2.221 | 4.200 | 3.520 |
+| `provider/vault` | 2.130 | 2.200 | 2.270 |
+| `provider/*`, sem o `vault` | 2.221 | 4.200 | 3.460 |
 
-As 680 linhas vêm de `provider/*`, o grupo com mais linhas livres. A soma da tabela continua 21.000, igual ao teto total.
+As 740 linhas vêm de `provider/*`, o grupo com mais linhas livres. A soma da tabela continua 21.000, igual ao teto total.
 
 ## Como entra
 
@@ -91,13 +95,13 @@ Um commit só, com a correção do M2-07: este ADR, a linha no índice, as notas
 ## Como é verificado
 
 - `scripts/depguard_test.sh`: o grafo permitido passa; o `vaultdisk` que importa `seal`, `domain`, `provider`, `vaultgit` ou `os/exec` falha, e o `vaultdisk` importado por `app`, `cmd`, outro provider, `platform`, `seal`, `vaultgit` e `e2e/suite` falha (regras `vaultdisk`, `ports` e `vaultdisk-importers`).
-- `scripts/check-limits-go_test.sh`: o `vaultdisk` passa em 600 e falha em 601; `provider/*` passa em 3.520 e falha em 3.521.
+- `scripts/check-limits-go_test.sh`: o `vaultdisk` passa em 640 e falha em 641; `provider/*` passa em 3.460 e falha em 3.461.
 - `internal/vaultdisk` tem testes próprios; a tabela do ADR 0031, item 7, é o `TestCapturaTabela`, em `provider/vault`.
 
 ## Consequências
 
-- O `provider/vault` fica com 152 linhas para os verbos de recipients e o `rotated` (M2-08).
-- `provider/*` fica com 1.299 linhas livres para o M3 ao M5, contra as 2.200 do orçamento do ADR 0043: faltam 901. O M3 traz o `php` e os serviços; o teto volta à mesa na abertura dele.
+- O `provider/vault` fica com 140 linhas para os verbos de recipients e o `rotated` (M2-08).
+- `provider/*` fica com 1.239 linhas livres para o M3 ao M5, contra as 2.200 do orçamento do ADR 0043: faltam 961. O M3 traz o `php` e os serviços; o teto volta à mesa na abertura dele.
 
 ## Alternativas recusadas
 

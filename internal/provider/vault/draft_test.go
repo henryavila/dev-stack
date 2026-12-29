@@ -98,7 +98,7 @@ func TestCapturaTiradaEMudada(t *testing.T) {
 	c.put(project+"/.env", "B=1\nC=1\n")
 	d, diff := c.begin(c.person(), project)
 	c.ok(d.Seal(t.Context()))
-	if diff != "A: saiu" || c.env() != "B=2\nC=1\n" {
+	if diff != "A: saiu, B: "+provider.Behind || c.env() != "B=2\nC=1\n" {
 		t.Errorf("%q, %q", diff, c.env())
 	}
 }

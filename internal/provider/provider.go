@@ -35,12 +35,16 @@ type VaultRef struct {
 }
 
 // VaultDiff é uma chave que difere entre duas versões de um item do cofre
-// (ADR 0031, item 7). Nunca leva valor. Change é "nova", "mudou", "saiu" ou OnlyHere.
+// (ADR 0031, item 7). Nunca leva valor. Change é "nova", "mudou", "saiu", OnlyHere ou Behind.
 type VaultDiff struct{ Item, Key, Change string }
 
 // OnlyHere é a chave que fica como está: só o destino a tem, com o valor que o cofre
 // deixou de ter. Não muda o cofre.
 const OnlyHere = "só aqui, retirada do cofre"
+
+// Behind é a chave em que vale o que o cofre tem, e o destino está diferente. Também não
+// muda o cofre.
+const Behind = "diferente daqui, e vale o do cofre"
 
 // Vault são as operações do cofre que não são de um recurso só (ADR 0031, item
 // 7). Os outros métodos do ADR entram com os verbos que os usam.

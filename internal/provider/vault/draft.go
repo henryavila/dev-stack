@@ -47,6 +47,8 @@ type part struct {
 	old, now []seal.File
 	doubt    map[string]string // chave que só vai com o sim da pessoa, e por quê
 	gone     []string          // só no destino, com o valor que o cofre deixou de ter
+	mac      domain.Secret     // a chave das impressões
+	here     map[string]string // as do destino; nil no edit, que não o olha
 	back     bool              // a pessoa mandou pôr de volta as de gone
 }
 
@@ -81,26 +83,26 @@ func (p part) sides() (old, now map[string]string, err error) {
 	broken := map[string]bool{} // o .env sem chaves que se leiam é comparado inteiro
 	for _, f := range p.old {
 		rel := strings.TrimPrefix(f.Path, "~/")
-		got, err := p.wanted(domain.Secret{}, f.Data, rel)
+		got, err := p.wanted(p.mac, f.Data, rel)
 		if err != nil && p.kind == kindEnv { // o valor ruim que já está lá não impede o conserto
 			var env seal.Env
 			if env, err = seal.ParseEnv(f.Data); err == nil {
-				got, err = envMarks(domain.Secret{}, env, env.Keys())
+				got, err = envMarks(p.mac, env, env.Keys())
 			}
 		}
 		if err != nil {
-			got, broken[f.Path] = map[string]string{rel: seal.Fingerprint(domain.Secret{}, f.Data)}, true
+			got, broken[f.Path] = map[string]string{rel: seal.Fingerprint(p.mac, f.Data)}, true
 		}
 		maps.Copy(old, got)
 	}
 	for _, f := range p.now {
 		rel := strings.TrimPrefix(f.Path, "~/")
-		got, err := p.wanted(domain.Secret{}, f.Data, rel)
+		got, err := p.wanted(p.mac, f.Data, rel)
 		if err != nil {
 			return nil, nil, fmt.Errorf("%s: %w", p.ref, err)
 		}
 		if broken[f.Path] {
-			got = map[string]string{rel: seal.Fingerprint(domain.Secret{}, f.Data)}
+			got = map[string]string{rel: seal.Fingerprint(p.mac, f.Data)}
 		}
 		maps.Copy(now, got)
 	}
@@ -120,14 +122,20 @@ func (d *draft) diff() ([]provider.VaultDiff, error) {
 	return out, nil
 }
 
-// left são as chaves que ficam só no destino, porque o cofre deixou de tê-las.
+// left são as chaves que não mudam o cofre e em que o destino difere dele: as que o
+// cofre deixou de ter, e aquelas em que vale o dele.
 func (d *draft) left() []provider.VaultDiff {
 	var out []provider.VaultDiff
 	for _, p := range d.parts {
-		_, now, _ := p.sides()
+		old, now, _ := p.sides()
 		for _, k := range p.gone {
 			if now[k] == "" { // no editor, a pessoa pode tê-la posto de volta
 				out = append(out, provider.VaultDiff{Item: p.item, Key: k, Change: provider.OnlyHere})
+			}
+		}
+		for _, k := range slices.Sorted(maps.Keys(old)) {
+			if p.here != nil && old[k] == now[k] && p.here[k] != old[k] && !slices.Contains(p.except, k) {
+				out = append(out, provider.VaultDiff{Item: p.item, Key: k, Change: provider.Behind})
 			}
 		}
 	}

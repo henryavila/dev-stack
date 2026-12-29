@@ -80,6 +80,9 @@ func keepDraft(
 	}
 	changes := showDiff(ref, diff, emit)
 	if changes == "" {
+		if len(diff) != 0 {
+			return domain.Item{ID: id, State: domain.ItemWarn, Detail: "nada a gravar no cofre, mas o destino está diferente dele"}
+		}
 		return domain.Item{ID: id, State: domain.ItemOK, Detail: "o cofre já tem tudo: nada a gravar"}
 	}
 	// Gravar sem commit deixaria o clone parado para a próxima vez.
@@ -97,10 +100,13 @@ func keepDraft(
 const onlyHere = "para pôr de volta no cofre, rode devstack vault capture num terminal e responda sim; " +
 	"para aceitar a retirada, apague-a do destino e, se o item saiu inteiro, tire-o do devstack.toml"
 
+// behind é a saída do destino que ficou para trás.
+const behind = "para pôr no destino o que o cofre tem, rode devstack vault apply"
+
 // showDiff emite um item por item do cofre e devolve o que muda nele, que as
 // perguntas repetem: com --json, os itens só saem no fim.
 func showDiff(ref provider.VaultRef, diff []provider.VaultDiff, emit func(domain.Event)) string {
-	var changes []string
+	var all []string
 	for _, r := range ref.Items {
 		name := itemName(r)
 		mine := diffOf(diff, name)
@@ -108,15 +114,27 @@ func showDiff(ref provider.VaultRef, diff []provider.VaultDiff, emit func(domain
 			continue
 		}
 		it := domain.Item{ID: ref.Project + "/" + name, State: domain.ItemOK, Detail: mine}
-		if slices.ContainsFunc(diff, func(v provider.VaultDiff) bool { return v.Item == name && v.Change == provider.OnlyHere }) {
-			it.State, it.Hint = domain.ItemWarn, onlyHere
+		var hints []string
+		changes := false
+		for _, v := range diff {
+			hint := map[string]string{provider.OnlyHere: onlyHere, provider.Behind: behind}[v.Change]
+			switch {
+			case v.Item != name:
+			case hint == "":
+				changes = true
+			case !slices.Contains(hints, hint):
+				hints = append(hints, hint)
+			}
+		}
+		if len(hints) != 0 {
+			it.State, it.Hint = domain.ItemWarn, strings.Join(hints, "; ")
 		}
 		emitItem(emit, it)
-		if slices.ContainsFunc(diff, func(v provider.VaultDiff) bool { return v.Item == name && v.Change != provider.OnlyHere }) {
-			changes = append(changes, name+": "+mine)
+		if changes {
+			all = append(all, name+": "+mine)
 		}
 	}
-	return strings.Join(changes, "; ")
+	return strings.Join(all, "; ")
 }
 
 // publish pergunta o commit e o push que a linha de comando não respondeu.
