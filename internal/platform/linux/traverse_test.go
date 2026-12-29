@@ -2,6 +2,7 @@ package linux
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/henryavila/dev-stack/internal/domain"
@@ -49,6 +50,40 @@ func TestCanTraverse(t *testing.T) {
 		if _, ok := domain.Match(Observations(), argv); ok {
 			t.Errorf("a declaração aceita %q", argv)
 		}
+	}
+}
+
+// Só a falta do programa, com o pacote dele fora do host, é "ainda não
+// atravessa". O texto é o do Exec real.
+func TestCanTraverseSemOPrograma(t *testing.T) {
+	missing := errors.New(`programa "getfacl": executable file not found in $PATH`)
+	acl := func(code int, err error) testkit.Step {
+		return testkit.Step{Call: aclCall("/casa/x"), Result: host.Result{Code: code}, Err: err}
+	}
+	pkg := func(code int, out string) testkit.Step {
+		return testkit.Step{Call: packageCall("acl"), Result: host.Result{Code: code, Stdout: []byte(out)}}
+	}
+	for name, c := range map[string]struct {
+		steps []testkit.Step
+		left  int // passos que não podem ser chamados
+		err   []string
+	}{
+		"sem_o_pacote":    {[]testkit.Step{acl(0, missing), pkg(1, "")}, 0, nil},
+		"pacote_metade":   {[]testkit.Step{acl(0, missing), pkg(0, "unpacked 2.3.2-2\n")}, 0, nil},
+		"com_o_pacote":    {[]testkit.Step{acl(0, missing), pkg(0, "installed 2.3.2-2\n")}, 0, []string{"pacote acl", "not found"}},
+		"dpkg_falha":      {[]testkit.Step{acl(0, missing), pkg(2, "")}, 0, []string{"pacote acl", "not found"}},
+		"prazo":           {[]testkit.Step{acl(0, host.ErrLimit), pkg(1, "")}, 1, []string{host.ErrLimit.Error()}},
+		"leitura":         {[]testkit.Step{acl(1, nil), pkg(1, "")}, 1, []string{"código 1"}},
+		"saida_ilegivel":  {[]testkit.Step{acl(0, nil), pkg(1, "")}, 1, []string{"não disse"}},
+		"nao_e_permitido": {[]testkit.Step{acl(126, nil), pkg(1, "")}, 1, []string{"código 126"}},
+	} {
+		exec := testkit.NewExec(c.steps)
+		ro := NewRead(host.ReadPorts{FS: testkit.NewFS().ReadOnly(), Exec: exec.Read(Observations())})
+		open, err := ro.CanTraverse(context.Background(), "/casa/x")
+		if open || len(exec.Rest()) != c.left {
+			t.Errorf("%s = %v, sobrou %+v", name, open, exec.Rest())
+		}
+		checkErr(t, err, c.err...)
 	}
 }
 

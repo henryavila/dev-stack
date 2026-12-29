@@ -198,6 +198,9 @@ func (c *checker) sites(table map[string]siteTable, dir string) []domain.Require
 		}
 		at := c.where(key)
 		out = append(out,
+			// O getfacl e o setfacl, que abrem a pasta do site ao servidor web, não
+			// vêm no Ubuntu (ADR 0028, item 3).
+			request(at, domain.KindPackage, "acl", nil),
 			request(at, domain.KindService, "nginx", map[string]string{domain.SpecRun: runStarted}),
 			request(at, domain.KindCA, "local", nil),
 			// aliases vai mesmo vazio: sem a chave, o plano ignoraria um alias
