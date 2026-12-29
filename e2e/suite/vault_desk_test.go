@@ -4,11 +4,13 @@ package suite
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -256,6 +258,7 @@ func (v teamVault) clean(t *testing.T, allowed ...string) {
 // a busca nos arquivos não os lê.
 func (v teamVault) cleanGit(t *testing.T) {
 	t.Helper()
+	mustRefuseUnread(t)
 	// O controle: um commit com o segredo, que o reset tirou do ramo.
 	control := filepath.Join(t.TempDir(), "controle")
 	must(t, "git", "clone", "-q", v.repo, control)
@@ -289,7 +292,51 @@ func (v teamVault) cleanGit(t *testing.T) {
 // nenhuma ref alcança.
 func gitObjects(t *testing.T, repo string) string {
 	t.Helper()
-	return must(t, "git", "--git-dir", repo, "cat-file", "--batch-all-objects", "--batch")
+	all, err := readObjects(t, repo)
+	if err != nil {
+		t.Fatalf("a busca em %s não viu tudo: %v", repo, err)
+	}
+	return all
+}
+
+// readObjects recusa a leitura incompleta: o git sai 0 quando pula um objeto que não
+// consegue ler, e o dá por "missing", com o motivo no stderr.
+func readObjects(t *testing.T, repo string) (string, error) {
+	t.Helper()
+	code, out, errb := runCmdTimeout(t, time.Minute, "git", "--git-dir", repo, "cat-file", "--batch-all-objects", "--batch")
+	skipped := regexp.MustCompile(`(?m)^[0-9a-f]{40,64} missing$`).FindString(out)
+	if code != 0 || errb != "" || skipped != "" {
+		return "", fmt.Errorf("git cat-file: código %d, %q, stderr %q", code, skipped, errb)
+	}
+	return out, nil
+}
+
+// mustRefuseUnread é o controle do readObjects: um objeto em modo 0 e um estragado.
+func mustRefuseUnread(t *testing.T) {
+	t.Helper()
+	repo := t.TempDir()
+	must(t, "git", "init", "-q", repo)
+	file := filepath.Join(repo, "arquivo")
+	writeText(t, file, "um objeto\n", 0o600)
+	id := strings.TrimSpace(must(t, "git", "-C", repo, "hash-object", "-w", file))
+	dir := filepath.Join(repo, ".git")
+	loose := filepath.Join(dir, "objects", id[:2], id[2:])
+	chmod := func(mode os.FileMode) {
+		if err := os.Chmod(loose, mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	refused := func(what string) {
+		if _, err := readObjects(t, dir); err == nil {
+			t.Errorf("a busca nos objetos git aceitou um objeto %s; não prova nada", what)
+		}
+	}
+	gitObjects(t, dir) // inteiro, passa
+	chmod(0)
+	refused("em modo 0")
+	chmod(0o600)
+	writeText(t, loose, "lixo", 0o600)
+	refused("estragado")
 }
 
 // backups são as cópias que o apply --force guarda, com o valor antigo.

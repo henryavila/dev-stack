@@ -476,6 +476,8 @@ Primeiro commit da `m2/d20`: este ADR, a linha do índice, as regras e a regra n
 | A12 | `cofre_recuperacao`: identidade perdida, `replace` com a `--identity` de recuperação; a nova abre, e a perdida não |
 | A1-M2 | `a1_m2`, no runner Windows |
 
+**A1-M2 (M2-10):** o `a1_m2`, em `e2e/suite/windows_vault_test.go`, está escrito e ainda não rodou: a prova é o job `e2e-wsl`. Ele roda na distro que o `a1_m1` instalou, depois dos casos que comparam o bloco do `hosts`; do zero, nele, são o cofre e a identidade, e o bootstrap é a prova do `a1_m1`. Cria o cofre `file://` com o `age` oficial baixado pelo próprio caso, importa a identidade por `--passphrase-file` e, num projeto com site, confere o `.env` byte a byte e em 0600, o `check` 0 e o cadeado visto do Windows, sem pedir administrador. A importação, o registro, o `install` e o `.env` são o auxiliar que o `cofre_aplica` usa no container.
+
 ## Consequências
 
 - Quem tem a conta do usuário lê a identidade e o `.env`. É o mesmo alcance de hoje.
