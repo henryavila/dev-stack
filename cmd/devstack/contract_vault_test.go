@@ -57,6 +57,19 @@ func vaultCase() testkit.Case {
 	ignored := testkit.Step{Call: host.Call{
 		Argv: []string{"git", "-c", "core.fsmonitor=false", "check-ignore", "-q", "--", "./.env"}, Dir: project, Limit: time.Second,
 	}}
+	const clone = "/home/pessoa/.local/share/devstack/vault/cf9c038d9fff"
+	const tip, blob = "1111111111111111111111111111111111111111", "2222222222222222222222222222222222222222"
+	git := func(out string, args ...string) testkit.Step {
+		return testkit.Step{Call: host.Call{
+			Argv: append([]string{"git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"}, args...), Dir: clone, Limit: time.Minute,
+		}, Result: host.Result{Stdout: []byte(out)}}
+	}
+	sent := []testkit.Step{
+		git("branch.main.merge refs/heads/main\n", "config", "--local", "--get-regexp", `^branch\..*\.merge$`),
+		git(tip+"\n", "for-each-ref", "--format=%(objectname)", "refs/remotes/origin/main"),
+		git(blob+"\n", "hash-object", "--path=fixture-a.age", "--", clone+"/fixture-a.age"),
+		git("100644 blob "+blob+"\tfixture-a.age\n", "ls-tree", tip, "--", "fixture-a.age"),
+	}
 	return testkit.Case{
 		Sample: envItem(project, vaultRepo),
 		Prepare: func(_ context.Context, rw host.Ports) error {
@@ -75,6 +88,6 @@ func vaultCase() testkit.Case {
 				rw.FS.WriteFile(rw.Data+"/identity.txt", []byte(id.String()), 0o600),
 			)
 		},
-		Script: testkit.Script{Create: []testkit.Step{ignored}, Present: []testkit.Step{ignored}},
+		Script: testkit.Script{Create: append(sent, ignored), Present: []testkit.Step{ignored}},
 	}
 }

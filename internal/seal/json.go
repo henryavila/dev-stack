@@ -103,6 +103,3 @@ func Fingerprint(key, data domain.Secret) string {
 	mac.Write(data.Reveal())
 	return hex.EncodeToString(mac.Sum(nil))
 }
-
-// SameFingerprint compara em tempo constante.
-func SameFingerprint(a, b string) bool { return hmac.Equal([]byte(a), []byte(b)) }

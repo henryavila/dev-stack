@@ -33,7 +33,7 @@ O escopo diz o que o cofre faz. Faltavam o formato em disco, onde a identidade f
 - `schema` maior que o conhecido é erro que manda atualizar o devstack.
 - `rotation.toml` mostra nome de chave, nunca valor. O repositório do cofre é privado.
 - **Clone** em `Ports.Data/vault/<sha256 da url, 12 hex>`. `repo` é `dono/nome` (vira `https://github.com/dono/nome.git`), uma URL `https://` ou `file://`. Qualquer outra forma é erro. O devstack usa o `git` da máquina e as credenciais dela. No GitHub, a pasta do clone não diferencia a caixa da URL. O clone nasce em `<pasta>.novo` e só no fim ganha o nome.
-- **Ramo que não existe no remoto**, porque sumiu ou porque o clone é de um remoto vazio que ganhou commit em outro ramo: `domain.ErrNeedsUser` com a pasta. O devstack nunca renomeia nem apaga um clone que já tem nome, e o cofre que há nele continua valendo; quem guarda o que não foi enviado e apaga a pasta é a pessoa. Publicado no mesmo ramo, o `pull` comum resolve (`TestCofreRamoSumiu`, `TestCofreRemotoVazio`).
+- **Ramo que não existe no remoto**, porque sumiu ou porque o clone é de um remoto vazio que ganhou commit em outro ramo: `domain.ErrNeedsUser` com a pasta. O devstack nunca renomeia nem apaga um clone que já tem nome, e o cofre que há nele continua valendo; quem guarda o que não foi enviado e move a pasta é a pessoa. Publicado no mesmo ramo, o `pull` comum resolve (`TestCofreRamoSumiu`, `TestCofreRemotoVazio`).
 - **O que o git não roda:** no clone, `core.hooksPath` e `core.fsmonitor` ficam desligados, até os do config da pessoa (`TestCofreHooksDaPessoa`), e o git nunca pergunta senha (`TestCofreSemPergunta`).
 - Leitura faz `git pull --ff-only`, com limite de 60 s. Sem rede, usa o clone que há e avisa no item. Clone com commit local não enviado e remoto diferente é erro com a instrução; o devstack não faz merge.
 - **Erro do `Refresh`**, que o `app` separa sem nome novo: `fs.ErrNotExist` é que não há clone nenhum; `domain.ErrNeedsUser`, que o clone e o remoto divergiram, ou que o ramo não existe no remoto; qualquer outro, que a atualização falhou e vale o clone que já existe. Os dois últimos dizem a pasta e o que fazer (`TestCofreRefresh`, `TestCofreDivergencia`, `TestCofrePullRecusado`, `TestCofreErroDizAPasta`). O git não procura repositório acima da pasta do cofre (`TestCofrePastaQueNaoEClone`), e a saída dele não vai para o erro.
@@ -82,21 +82,23 @@ path = "certs/*.pem"
 
 O `Spec` leva `kind`, `path`, `repo`, `scope`, `dir` (a pasta do projeto), `except` em `env-file` e `key` em `json`. O do `json` em `~/` não leva `dir`, para dois projetos com a mesma fonte darem um recurso só, e leva `item`, o nome do item no cofre, que o ID não diz.
 
-O provider guarda o que aplicou em `Ports.Data/vault/applied.json` (0600, dono único o `provider/vault`): por destino, o SHA-256 do `<escopo>.age` e o HMAC-SHA-256 do conteúdo, com a chave aleatória de `Ports.Data/vault/hmac.key`. Em `env-file` há um HMAC por chave; em `json`, só da subárvore `key`, sem os brancos. A impressão não leva o nome da chave: quem guarda é por nome, e recusa `hmac.key` vazia.
+O provider guarda o que aplicou em `Ports.Data/vault/applied.json` (0600, dono único o `provider/vault`): por destino, o SHA-256 do `<escopo>.age` e o HMAC-SHA-256 do conteúdo, com a chave aleatória de `Ports.Data/vault/hmac.key`. Em `env-file` há um HMAC por chave; em `json`, só da subárvore `key`, sem os brancos. O formato é o do [ADR 0046](0046-pacote-vaultdisk.md): o que o destino tem de diferente do cofre fica à parte e nunca conta como aplicado. A impressão não leva o nome da chave: quem guarda é por nome, e recusa `hmac.key` vazia.
 
 | Destino | `Observe` devolve | Efeito |
 |---|---|---|
 | não existe | `Exists = false` | `create` |
 | igual ao aplicado, cofre igual | atributos do pedido | nada |
 | igual ao aplicado, cofre mudou | `source = "mudou"` | `rewrite` |
+| igual ao cofre, e outros usuários podem ler | `source = "mudou"` | `rewrite`, em 0600 |
 | diferente do aplicado | atributos do pedido e `note` | nada, com aviso |
 | existe e nunca foi aplicado | decifra e compara: igual, atributos; diferente, atributos e `note` | nada |
 
 - **Destino que já era igual ao cofre e nunca foi aplicado** fica fora do `applied.json`: nada o grava. Quando o cofre mudar, ele sai como diferente, com a `note`, e quem decide é a pessoa.
 - **Chave que a pessoa já tinha** no `.env`, e que o cofre passa a ter com outro valor, fica como ela a pôs. O destino sai com a `note`, e conta como editado até os dois valores serem iguais (`TestTabela`).
-- **`glob`:** a linha vale por arquivo. O editado fica, os outros são gravados, e o arquivo que saiu do cofre passa a ser da pessoa (`TestGlob`). Com todos editados, uma versão nova do cofre ainda pede um `rewrite`, porque pode trazer arquivo novo; o registro do editado guarda essa versão (`seen`), e o pedido não se repete (`TestGlobTodosEditados`).
+- **`glob`:** a linha vale por arquivo. O editado fica, os outros são gravados, e o arquivo que saiu do cofre passa a ser da pessoa (`TestGlob`). Com todos editados, uma versão nova do cofre ainda pede um `rewrite`, porque pode trazer arquivo novo; o registro do editado guarda essa versão (`seen`), e o pedido não se repete (`TestGlobTodosEditados`). O `file` e o `json` em que o destino ficou com o valor da pessoa seguem a mesma regra (`TestInstallDestinoDaPessoa`).
 - **Destino que o `Apply` recusaria** (link no caminho, outra caixa, o que não é arquivo comum, `~/` dentro de um projeto) sai com os atributos do pedido e `note`: o item não tem efeito, e o `install` dos outros projetos segue. O mesmo vale para o `git check-ignore` que falha, com o código dele, e para o `<escopo>.age` que não é arquivo comum. No `Apply`, tudo isso é erro (`TestObserveNaoPara`, `TestGlobComLink`, `TestBinarioCofreLink`). O `git` que nem chega a rodar continua sendo erro também no `Observe`.
 - **Temporário que sobrou** (`.devstack-<número>`, 0600) na pasta do destino tem segredo: se algum destino do item não foi editado, pede `rewrite`; se todos foram, ou se um é recusado, a `note` diz o caminho (`TestSobra`, `TestGlobComLink`).
+- **Destino que outros usuários podem ler** (qualquer bit de grupo ou de outros): o que é igual ao cofre é regravado em 0600, também o que nunca foi aplicado; o editado fica, e a `note` diz `chmod 600` (`TestDestinoAberto`, `TestAbertoNuncaAplicado`). **Disco que não guarda permissão** (`/mnt/c` sem metadata): se depois da gravação o 0600 não pegou, vale como aplicado, com `note`, e não é regravado em laço; o registro guarda o modo que ficou, e um modo diferente dele volta a ser fechado (`TestDiscoSemPermissao`).
 - **Outros avisos na `note`:** chave do cofre que muda o shell ou o Node (`PATH`, `BASH_ENV`, `NODE_OPTIONS` e afins), valor que o dotenv do Node pode ler com barras a mais, cofre que voltou a uma versão já trocada nesta máquina, destino que o git não ignora e projeto fora do git (`TestAvisos`, `TestVersaoAntiga`).
 
 - **`domain.SpecNote = "note"`:** texto do provider. Chave que só o observado tem já é ignorada pelo `plan`; com ela, o `app` emite o item como `warn` em vez de `ok`. **Destino editado à mão nunca é sobrescrito pelo `install`**, e um `.env` editado não para a instalação dos outros recursos.
@@ -147,7 +149,9 @@ O `provider` ganha a interface que o `app` usa:
 
 ```go
 type VaultRef struct{ Project, Dir, Repo, Scope string; Items []domain.Resource }
-type VaultDiff struct{ Item, Key, Change string } // Change: "nova", "mudou", "saiu"
+type VaultDiff struct{ Item, Key, Change string } // Change: "nova", "mudou", "saiu", OnlyHere, Behind
+const OnlyHere = "só aqui, retirada do cofre"
+const Behind = "diferente daqui, e vale o do cofre"
 type Pending struct{ ID, Member, Since string }
 type Vault interface {
 	Capture(ctx context.Context, v VaultRef) (Draft, []VaultDiff, error)
@@ -160,24 +164,210 @@ type Vault interface {
 	Refresh(ctx context.Context, repo string) error // clona ou faz pull --ff-only
 }
 type Recipient struct{ Name, Key string; Recovery bool }
-type Draft interface{ Edit(ctx context.Context) error; Seal(ctx context.Context) error; Discard() error }
+type Draft interface{ Edit(ctx context.Context) ([]VaultDiff, error); Seal(ctx context.Context) error; Discard() error }
 ```
 
 | Comando | O que faz |
 |---|---|
-| `vault capture [--project]` | junta os destinos num rascunho em pasta 0700, abre o editor, mostra a diferença por chave, cifra |
-| `vault edit [--project]` | o mesmo, partindo do conteúdo do cofre |
-| `vault apply [--item <id>] [--force]` | grava os destinos; `--force` é o único jeito de sobrescrever o editado à mão, e guarda cópia 0600 em `Data/vault/backup/` |
-| `vault status`, `vault list` | por item: aplicado, editado, atrasado; e as rotações pendentes. Sai 1 com rotação pendente |
+| `vault capture [--project] [--commit [--push]]` | junta os destinos num rascunho em pasta 0700, abre o editor, mostra a diferença por chave, cifra |
+| `vault edit [--project] [--commit [--push]]` | o mesmo, partindo do conteúdo do cofre |
+| `vault apply [--project] [--item <id>] [--force]` | grava os destinos; `--force` é o único jeito de sobrescrever o editado à mão, e guarda cópia 0600 em `Data/vault/backup/` |
+| `vault status [--project]`, `vault list [--project]` | por item: aplicado, editado, atrasado; e as rotações pendentes. Sai 1 com rotação pendente |
 | `vault recipients list` | nomes e chaves públicas |
 | `vault recipients add <nome> <chave>`, `remove <nome>`, `replace <nome> <chave>` | muda `recipients.toml` e recifra **todos** os `*.age` do repositório |
 | `vault rotated <id>…` | marca como rotacionada; `<escopo>/<item>/` marca todas do item |
 
 - **`--identity <arquivo>`** nos verbos de recipients usa outra identidade, a de recuperação: é o caminho da A12.
 - **`remove`** grava em `rotation.toml` uma linha por chave que a pessoa podia ler, e as lista. Muitas não são segredo (`APP_NAME`); quem decide é o admin, com `vault rotated`.
-- **Recipient que o devstack ainda não viu nesta máquina** pede confirmação antes de cifrar, com nome e chave. Sem isso, um PR que põe uma chave no `recipients.toml` receberia o próximo `capture`. A lista vista fica em `applied.json`.
+- **Lista de pessoas que mudou** desde a aceita nesta máquina pede confirmação antes de cifrar: quem entrou, com nome e chave, quem saiu e a chave de recuperação que passou a ser outra. Sem isso, um PR que põe uma chave no `recipients.toml` receberia o próximo `capture`. A lista vista fica em `applied.json`.
 - **Commit e push:** com terminal, pergunta cada um. Sem terminal, só com `--commit` e `--push`.
 - **Nada de valor na saída**, em nenhum verbo: nem no erro, nem com `--json`.
+
+**Implementado** (M2-07) em `internal/provider/vault` (`capture.go`, `draft.go`, `publish.go`), `internal/vaultgit` (o git: conferir o clone, commit e push; [ADR 0044](0044-pacote-vaultgit.md)), `internal/vaultdisk` (o registro, a escolha em três vias e os caminhos; [ADR 0046](0046-pacote-vaultdisk.md)) e `internal/app` (`vault.go`, `vault_items.go`): `capture`, `edit`, `apply`, `status` e `list`. Os de recipients e o `rotated` ainda não.
+
+- **Interface:** o `Edit` devolve a diferença, porque a do `Capture` é a de antes do editor. `VaultRef.Dir` vazio no `Capture` parte do cofre, sem olhar os destinos: é o `vault edit`. `Publish` sem `message` não faz commit e devolve `ErrNeedsUser` com a pasta e os comandos.
+- **Três vias:** por chave no `env-file` e por arquivo nos outros, vai para o cofre o que a pessoa mudou desde o que foi aplicado nesta máquina; o resto é do cofre. O que os dois mudaram é erro, com a chave e as duas saídas. O que há em cada estado está na tabela abaixo. Chave de `except` não troca a do cofre; a que o cofre não tem aparece como `nova` (`TestCapturaTresVias`, `TestCapturaExcept`). Destino ausente não tira nada do cofre, salvo o arquivo de um `glob` em que outros ficaram (`TestCapturaOutrosTipos`). Link e destino que o git não ignora são recusados (`TestCapturaRecusaDestino`).
+- **Regra única.** Só é "aplicado por esta máquina" o valor que veio de um commit que o remoto tem **e** cuja gravação terminou, ou que o destino mostra igual à intenção. Tudo o mais é dúvida: sem terminal recusa, com terminal pergunta. A regra é uma função só, por chave (`TestBase`), e a tabela sai dela. Sem terminal, a captura nunca troca nem tira do cofre um valor que esta máquina não aplicou, e o `apply` sem `--force` nunca troca um valor que não veio do remoto.
+
+**Tabela da captura** (`TestCapturaTabela`, um caso por célula e tipo). A unidade é a chave no `env-file`, o arquivo no `glob`, e o item no `file` e no `json`. `v1` é o que o cofre tinha na última aplicação, `v2` outro valor dele, `meu` um valor da pessoa, `-` a unidade ausente e `vazio` o arquivo sem conteúdo. No destino, `v2` só difere de `meu` quando o cofre também o tem. `v0` é o que o cofre tinha antes do `v1`.
+
+- **vai:** a mudança entra no cofre, também sem terminal com `--commit --push`.
+- **pergunta:** só com o sim da pessoa no terminal; sem terminal é `ErrNeedsUser`, e nada é gravado.
+- **conflito:** erro com a chave e as duas saídas, com ou sem terminal.
+- **só aqui:** nada muda no cofre; a chave é listada como `só aqui, retirada do cofre`.
+- **atrasado:** nada muda no cofre; a chave é listada como `diferente daqui, e vale o do cofre`, com a dica do `vault apply`. Se o destino difere do cofre, a captura nunca diz que está tudo igual; só as chaves de `except`, que são de outro dono, ficam de fora.
+- **nada:** o destino e o cofre são iguais, ou nenhum dos dois tem a unidade. **não há:** o item não existe no cofre nem no destino, e é erro.
+
+| Última aplicação | Destino | Cofre | `env-file` | `file` | `glob` | `json` |
+|---|---|---|---|---|---|---|
+| aplicado | `v1` | `v1` | nada | nada | nada | nada |
+| aplicado | `v1` | `v2` | atrasado | atrasado | atrasado | atrasado |
+| aplicado | `v1` | - | só aqui | só aqui | só aqui | só aqui |
+| aplicado | `v2` | `v2` | nada | nada | nada | nada |
+| aplicado | `meu` | `v1` | vai | vai | vai | vai |
+| aplicado | `meu` | `v2` | conflito | conflito | conflito | conflito |
+| aplicado | `meu` | - | pergunta | pergunta | pergunta | pergunta |
+| aplicado | - | `v1` | vai | atrasado | vai | atrasado |
+| aplicado | - | `v2` | conflito | atrasado | atrasado | atrasado |
+| aplicado | - | - | nada | não há | nada | não há |
+| aplicado | vazio | `v1` | pergunta | pergunta | pergunta | atrasado |
+| aplicado | vazio | `v2` | conflito | conflito | conflito | atrasado |
+| aplicado | vazio | - | pergunta | pergunta | pergunta | não há |
+| nunca aplicado | `v1` | `v1` | nada | nada | nada | nada |
+| nunca aplicado | `v1` | `v2` | pergunta | pergunta | pergunta | pergunta |
+| nunca aplicado | `v1` | - | vai | vai | vai | vai |
+| nunca aplicado | `v2` | `v2` | nada | nada | nada | nada |
+| nunca aplicado | `meu` | `v1` | pergunta | pergunta | pergunta | pergunta |
+| nunca aplicado | `meu` | `v2` | pergunta | pergunta | pergunta | pergunta |
+| nunca aplicado | `meu` | - | vai | vai | vai | vai |
+| nunca aplicado | - | `v1` | atrasado | atrasado | atrasado | atrasado |
+| nunca aplicado | - | `v2` | atrasado | atrasado | atrasado | atrasado |
+| nunca aplicado | - | - | nada | não há | nada | não há |
+| nunca aplicado | vazio | `v1` | atrasado | pergunta | pergunta | atrasado |
+| nunca aplicado | vazio | `v2` | atrasado | pergunta | pergunta | atrasado |
+| nunca aplicado | vazio | - | atrasado | vai | vai | não há |
+| mantido pelo `apply` | `v1` | `v1` | nada | nada | nada | nada |
+| mantido pelo `apply` | `v1` | `v2` | pergunta | pergunta | pergunta | pergunta |
+| mantido pelo `apply` | `v1` | - | só aqui | só aqui | só aqui | só aqui |
+| mantido pelo `apply` | `v2` | `v2` | nada | nada | nada | nada |
+| mantido pelo `apply` | `meu` | `v1` | pergunta | pergunta | pergunta | pergunta |
+| mantido pelo `apply` | `meu` | `v2` | pergunta | pergunta | pergunta | pergunta |
+| mantido pelo `apply` | `meu` | - | pergunta | pergunta | pergunta | pergunta |
+| mantido pelo `apply` | - | `v1` | atrasado | atrasado | atrasado | atrasado |
+| mantido pelo `apply` | - | `v2` | atrasado | atrasado | atrasado | atrasado |
+| mantido pelo `apply` | - | - | nada | não há | nada | não há |
+| mantido pelo `apply` | vazio | `v1` | pergunta | pergunta | pergunta | atrasado |
+| mantido pelo `apply` | vazio | `v2` | pergunta | pergunta | pergunta | atrasado |
+| mantido pelo `apply` | vazio | - | pergunta | pergunta | pergunta | não há |
+| `apply --force` que falhou | `v1` | `v1` | nada | nada | nada | nada |
+| `apply --force` que falhou | `v1` | `v2` | atrasado | atrasado | atrasado | atrasado |
+| `apply --force` que falhou | `v1` | - | só aqui | só aqui | só aqui | só aqui |
+| `apply --force` que falhou | `v2` | `v2` | nada | nada | nada | nada |
+| `apply --force` que falhou | `meu` | `v1` | pergunta | pergunta | pergunta | pergunta |
+| `apply --force` que falhou | `meu` | `v2` | pergunta | pergunta | pergunta | pergunta |
+| `apply --force` que falhou | `meu` | - | pergunta | pergunta | pergunta | pergunta |
+| `apply --force` que falhou | - | `v1` | atrasado | atrasado | atrasado | atrasado |
+| `apply --force` que falhou | - | `v2` | atrasado | atrasado | atrasado | atrasado |
+| `apply --force` que falhou | - | - | nada | não há | nada | não há |
+| `apply --force` que falhou | vazio | `v1` | atrasado | pergunta | pergunta | atrasado |
+| `apply --force` que falhou | vazio | `v2` | atrasado | pergunta | pergunta | atrasado |
+| `apply --force` que falhou | vazio | - | atrasado | pergunta | pergunta | não há |
+| `edit` sem mudança | `v1` | `v1` | nada | nada | nada | nada |
+| `edit` sem mudança | `v1` | `v2` | pergunta | pergunta | pergunta | pergunta |
+| `edit` sem mudança | `v1` | - | só aqui | só aqui | só aqui | só aqui |
+| `edit` sem mudança | `v2` | `v2` | nada | nada | nada | nada |
+| `edit` sem mudança | `meu` | `v1` | pergunta | pergunta | pergunta | pergunta |
+| `edit` sem mudança | `meu` | `v2` | pergunta | pergunta | pergunta | pergunta |
+| `edit` sem mudança | `meu` | - | pergunta | pergunta | pergunta | pergunta |
+| `edit` sem mudança | - | `v1` | atrasado | atrasado | atrasado | atrasado |
+| `edit` sem mudança | - | `v2` | atrasado | atrasado | atrasado | atrasado |
+| `edit` sem mudança | - | - | nada | não há | nada | não há |
+| `edit` sem mudança | vazio | `v1` | pergunta | pergunta | pergunta | atrasado |
+| `edit` sem mudança | vazio | `v2` | pergunta | pergunta | pergunta | atrasado |
+| `edit` sem mudança | vazio | - | pergunta | pergunta | pergunta | não há |
+| commit que não chegou ao remoto | `v1` | `v1` | nada | nada | nada | nada |
+| commit que não chegou ao remoto | `v1` | `v2` | pergunta | pergunta | pergunta | pergunta |
+| commit que não chegou ao remoto | `v1` | - | vai | vai | vai | vai |
+| commit que não chegou ao remoto | `v2` | `v2` | nada | nada | nada | nada |
+| commit que não chegou ao remoto | `meu` | `v1` | pergunta | pergunta | pergunta | pergunta |
+| commit que não chegou ao remoto | `meu` | `v2` | pergunta | pergunta | pergunta | pergunta |
+| commit que não chegou ao remoto | `meu` | - | vai | vai | vai | vai |
+| commit que não chegou ao remoto | - | `v1` | atrasado | atrasado | atrasado | atrasado |
+| commit que não chegou ao remoto | - | `v2` | atrasado | atrasado | atrasado | atrasado |
+| commit que não chegou ao remoto | - | - | nada | não há | nada | não há |
+| commit que não chegou ao remoto | vazio | `v1` | pergunta | pergunta | pergunta | atrasado |
+| commit que não chegou ao remoto | vazio | `v2` | pergunta | pergunta | pergunta | atrasado |
+| commit que não chegou ao remoto | vazio | - | pergunta | vai | vai | não há |
+| commit enviado à mão depois | `v1` | `v1` | nada | nada | nada | nada |
+| commit enviado à mão depois | `v1` | `v2` | atrasado | atrasado | atrasado | atrasado |
+| commit enviado à mão depois | `v1` | - | só aqui | só aqui | só aqui | só aqui |
+| commit enviado à mão depois | `v2` | `v2` | nada | nada | nada | nada |
+| commit enviado à mão depois | `meu` | `v1` | vai | vai | vai | vai |
+| commit enviado à mão depois | `meu` | `v2` | conflito | conflito | conflito | conflito |
+| commit enviado à mão depois | `meu` | - | pergunta | pergunta | pergunta | pergunta |
+| commit enviado à mão depois | - | `v1` | vai | atrasado | vai | atrasado |
+| commit enviado à mão depois | - | `v2` | conflito | atrasado | atrasado | atrasado |
+| commit enviado à mão depois | - | - | nada | não há | nada | não há |
+| commit enviado à mão depois | vazio | `v1` | pergunta | pergunta | pergunta | atrasado |
+| commit enviado à mão depois | vazio | `v2` | conflito | conflito | conflito | atrasado |
+| commit enviado à mão depois | vazio | - | pergunta | pergunta | pergunta | não há |
+| reposição que falhou | `v1` | `v1` | nada | nada | nada | nada |
+| reposição que falhou | `v1` | `v2` | atrasado | atrasado | atrasado | atrasado |
+| reposição que falhou | `v1` | - | só aqui | só aqui | só aqui | só aqui |
+| reposição que falhou | `v2` | `v2` | nada | nada | nada | nada |
+| reposição que falhou | `meu` | `v1` | vai | vai | vai | vai |
+| reposição que falhou | `meu` | `v2` | conflito | conflito | conflito | conflito |
+| reposição que falhou | `meu` | - | pergunta | pergunta | pergunta | pergunta |
+| reposição que falhou | - | `v1` | atrasado | atrasado | atrasado | atrasado |
+| reposição que falhou | - | `v2` | atrasado | atrasado | atrasado | atrasado |
+| reposição que falhou | - | - | nada | não há | nada | não há |
+| reposição que falhou | vazio | `v1` | atrasado | pergunta | pergunta | atrasado |
+| reposição que falhou | vazio | `v2` | atrasado | conflito | conflito | atrasado |
+| reposição que falhou | vazio | - | atrasado | pergunta | pergunta | não há |
+| gravou e caiu | `v1` | `v1` | nada | nada | nada | nada |
+| gravou e caiu | `v1` | `v2` | atrasado | atrasado | atrasado | atrasado |
+| gravou e caiu | `v1` | `v0` | atrasado | atrasado | atrasado | atrasado |
+| gravou e caiu | `v1` | - | só aqui | só aqui | só aqui | só aqui |
+| gravou e caiu | `v2` | `v2` | nada | nada | nada | nada |
+| gravou e caiu | `meu` | `v1` | pergunta | pergunta | pergunta | pergunta |
+| gravou e caiu | `meu` | `v2` | pergunta | pergunta | pergunta | pergunta |
+| gravou e caiu | `meu` | `v0` | pergunta | pergunta | pergunta | pergunta |
+| gravou e caiu | `meu` | - | pergunta | pergunta | pergunta | pergunta |
+| gravou e caiu | - | `v1` | atrasado | atrasado | atrasado | atrasado |
+| gravou e caiu | - | `v2` | atrasado | atrasado | atrasado | atrasado |
+| gravou e caiu | - | - | nada | não há | nada | não há |
+| gravou e caiu | vazio | `v1` | atrasado | pergunta | pergunta | atrasado |
+| gravou e caiu | vazio | `v2` | atrasado | pergunta | pergunta | atrasado |
+| gravou e caiu | vazio | - | atrasado | pergunta | pergunta | não há |
+| gravou e caiu, na primeira vez | `v1` | `v1` | nada | nada | nada | nada |
+| gravou e caiu, na primeira vez | `v1` | `v2` | atrasado | atrasado | atrasado | atrasado |
+| gravou e caiu, na primeira vez | `v1` | - | só aqui | só aqui | só aqui | só aqui |
+| gravou e caiu, na primeira vez | `v2` | `v2` | nada | nada | nada | nada |
+| gravou e caiu, na primeira vez | `meu` | `v1` | pergunta | pergunta | pergunta | pergunta |
+| gravou e caiu, na primeira vez | `meu` | `v2` | pergunta | pergunta | pergunta | pergunta |
+| gravou e caiu, na primeira vez | `meu` | - | pergunta | pergunta | pergunta | pergunta |
+| gravou e caiu, na primeira vez | - | `v1` | atrasado | atrasado | atrasado | atrasado |
+| gravou e caiu, na primeira vez | - | `v2` | atrasado | atrasado | atrasado | atrasado |
+| gravou e caiu, na primeira vez | - | - | nada | não há | nada | não há |
+| gravou e caiu, na primeira vez | vazio | `v1` | atrasado | pergunta | pergunta | atrasado |
+| gravou e caiu, na primeira vez | vazio | `v2` | atrasado | pergunta | pergunta | atrasado |
+| gravou e caiu, na primeira vez | vazio | - | atrasado | pergunta | pergunta | não há |
+
+- **Commit que ainda não chegou ao remoto** não muda o registro. O que a captura leva, inclusive o que a pessoa apagou, e o que um `apply` grava de um commit que só este clone tem ficam numa **pendência** à parte. A da captura é escrita antes de o `<escopo>.age` ser gravado no clone, e portanto antes da pergunta do commit: quem o recusa e faz commit e push à mão não a perde (`TestRecusaOCommitEEnviaAMao`, `TestPendenciaAntesDoCofre`). Um destino pode ter várias, uma por cofre: a de uma proposta em revisão e a da captura seguinte.
+- **Ramo do cofre** é o que o clone acompanha desde que nasceu: o primeiro `branch.<nome>.merge` do config dele, em `refs/remotes/origin/`. O `@{upstream}` não serve: não existe no meio de um rebase, e num ramo de proposta com `-u` é o da proposta (`TestPendenciaNumaProposta`).
+- **Base da pendência:** o commit do ramo do cofre quando ela nasceu. Fica no registro, e não muda enquanto a pendência for a do mesmo cofre. Com o remoto vazio, não há base.
+- **Chegou:** o `<escopo>.age` da pendência aparece no ramo do cofre depois da base, na história que levou ao arquivo que o ramo tem. Outro ramo do remoto não conta (`TestPropostaNaoEChegada`), nem versão anterior à base (`TestVersaoAntigaNaoEChegada`), nem a proposta que entrou com o conflito resolvido pelo arquivo do outro lado (`TestPendenciaNumaProposta`). Conta também se outra pessoa já o trocou (`TestCaiuEEnviouAMao`). A pendência passa a valer como aplicada.
+- **Se perdeu:** não chegou, e não está na pasta do clone, nem no índice, nem em commit que o ramo do cofre não tem e que `HEAD`, um ramo local ou um ramo do remoto alcança. O ramo do remoto entra porque a proposta enviada ainda pode ser aceita, mesmo com o clone já limpo. A pendência é descartada, e vale o registro de antes, inteiro: o que a pessoa apagou continua apagado (`TestApagadoSemChegarAoRemoto`), e o que só esteve naquele commit é novo, e não retirado (`TestNovoSemChegarAoRemoto`). O destino fica com o que a pessoa pôs (`TestApplyDeCommitNaoEnviado`, `TestApplyDepoisDeMoverOClone`).
+- **Nem um nem outro:** a pendência fica, e o registro de antes continua valendo. É o caso do commit não enviado, da proposta aberta e do rebase no meio, em que o ramo local ainda aponta para o commit antigo (`TestPendenciaNoClone`, `TestApplyNoMeioDoRebase`, `TestSoNoCloneNaoEChegada`).
+- **A base sumiu do clone,** ou não está mais no ramo do cofre (histórico reescrito, clone refeito): não há como dizer que chegou, e a pendência nunca é promovida. Enquanto o arquivo ainda está no clone, ela espera; depois, se perde (`TestPendenciaEnviada`). A saída da pessoa: com o arquivo no remoto, `devstack vault apply` anota como aplicado o que o destino tem igual; se o remoto já tem outro valor, a captura pergunta, e `vault apply --force --item <item>` fica com o de lá, com cópia do daqui.
+- **Enquanto a pendência espera,** o clone é visto com ela, e a `note` diz que falta o envio. Enviado é o `<escopo>.age` do clone igual ao do ramo do cofre. O `apply` anota fora da pendência só o que ficou igual a um cofre que o ramo tem, tinha quando o clone se separou dele, ou já teve igual ao do clone: isso foi aplicado de qualquer jeito. Por isso o `apply` de uma versão antiga, posta no clone à mão, não faz o valor dela parecer edição da pessoa, e o que veio do remoto num commit que se separou dele, e depois saiu de lá, não volta como novo (`TestCommitSeparadoNaoRessuscita`). A chave que falta porque o `apply` repôs o arquivo inteiro com uma versão que não a tem não é "apagado pela pessoa" (`TestVersaoAntigaNaoApaga`). Depois do envio à mão, voltar ao valor de antes ou apagar a chave é mudança daqui, como em toda chave aplicada (`TestVoltaDepoisDoEnvioAMao`).
+- **O `Refresh` de um repositório** só resolve as pendências dele (`TestRefreshDeOutroCofre`).
+- **Reposição que falhou:** a pessoa apagou a unidade, o `apply` ia repô-la e morreu. O destino ausente com a intenção pendente não é "apagado".
+- **Gravou e caiu:** o destino foi trocado e o registro ainda tem a intenção. Cada chave é comparada com ela: a que é igual foi aplicada, e a que a pessoa editou depois é dúvida. Na primeira vez, só a intenção está no registro, e a retirada também a lembra (`TestRetiradaDepoisDoApply`).
+- **Retirado do cofre por outra pessoa** são as linhas com `-` no cofre. O registro guarda a impressão do que saiu, também depois de um `apply`: o mesmo valor não volta sozinho, e um valor novo pergunta (`TestCapturaRetirada`, `TestCapturaGlobRetirado`).
+- **As duas saídas do que foi retirado** valem nos quatro tipos (`TestRetiradaDuasSaidas`). Pôr de volta: `vault capture` num terminal pergunta por item, e com o sim o valor daqui vai. Aceitar a retirada: apagar do destino e, se o item saiu inteiro do cofre, tirá-lo do `devstack.toml`. O `vault apply --force` não serve: o cofre não tem o que gravar. A chave retirada do cofre e apagada aqui não é edição: um `apply` ou uma captura a larga do registro, e as outras mudanças chegam (`TestRetiradaAceitaNaoEEdicao`).
+- **A pergunta e o erro dizem o item e a chave,** e o que resolve cada dúvida. Onde o cofre tem outro valor, `vault apply --force --item <item>` fica com o de lá e guarda cópia do daqui (`TestDuvidaSegueOForce`).
+- **Limite:** o registro só lembra o que o cofre tinha se um `apply` ou uma captura viu o item aqui.
+- **Mantido pelo `apply`:** a pessoa já tinha `meu` quando o cofre passou a ter `v1`. O `apply` não o troca, e o registro não diz que foi aplicado.
+- **`apply --force` que falhou** antes da renomeação deixa só a intenção: ela vale como aplicada se o destino é igual a ela, e só então.
+- **Esvaziar pergunta:** o arquivo que ficou vazio, e a mudança que tiraria todas as chaves do item. O item nunca fica sem nenhum arquivo. No `.env` esvaziado, mesmo com o sim, só saem as chaves que tinham sido aplicadas aqui.
+- **Destino ausente** não tira nada do cofre, salvo o arquivo de um `glob` aplicado aqui, que o cofre não mudou e em que outros ficaram.
+- **Outro repositório ou escopo** não tem base aqui: é como nunca aplicado (`TestCapturaDeOutroCofre`). O repositório é comparado pela pasta do clone: `dono/nome` e a URL são o mesmo.
+- **Item renomeado:** a captura só recusa o destino que esta máquina aplicou com o nome antigo, se o cofre ainda tem o item com esse nome e o `devstack.toml` não o declara. O registro guarda o nome, no caminho completo do destino. Sem esse registro, segue como item novo (`TestItemRenomeado`).
+- **Outro projeto no mesmo escopo** não é item renomeado. O formato do cofre não guarda o mesmo `path` em dois itens de um escopo, salvo no `json`: a captura recusa antes do editor, diz o item que já o tem e manda pôr outro `scope`. Dois `glob` com arquivos de nomes diferentes cabem (`TestDoisProjetosNoEscopo`).
+- **Sequências sorteadas** (`TestSequenciasSorteadas`): duas máquinas, um cofre, os quatro tipos, quedas em ponto sorteado e o que a pessoa faz à mão no clone (commit desfeito, envio a um ramo de proposta que entra ou não, volta a uma versão antiga e rebase com conflito), com semente fixa, que sai na falha. Conferem que o `apply` sem `--force` não destrói edição, que a captura sem terminal não troca nem tira o que não foi aplicado aqui, que o retirado não volta sem pergunta, que o apagado pela pessoa não volta sem `--force` enquanto o cofre não o muda, que "retirada do cofre" só sai para o que o remoto já teve, que um projeto não muda o item do outro, que o renomeado é recusado e que a diferença sempre aparece.
+
+- **Rascunho:** `Data/tmp/vault-<aleatório>/`, 0700, com um arquivo por item (uma pasta por `glob`), e no `json` só o valor da `key`. Sai inteira, com o que o editor deixar, no sucesso, no erro e no sinal. A de um processo morto sai no `Refresh` seguinte, com a trava, sem seguir link (`TestBinarioVaultEditor`, `TestBinarioVaultRascunho`). Texto que não se lê volta ao editor, se a pessoa quiser (`TestBinarioVaultEditorDeNovo`). Arquivo que não é texto não abre no editor. **Limite aceito:** o histórico que o editor guarda fora da pasta (`~/.viminfo`) é dele.
+- **O clone nunca é desfeito nem refeito:** sem `user.name` ou `user.email`, com mudança sem commit no `<escopo>.age` ou no `recipients.toml`, ou com commit sem envio, a captura para antes de gravar e diz a pasta e o comando (`TestCapturaParaAntes`, `TestBinarioVaultSemCommit`). O commit leva só os arquivos que o comando gravou (`TestCapturaIndiceDaPessoa`). O push nunca é forçado: se o remoto andou, o commit fica no clone, e o erro diz o caminho sem perda: mover a pasta do clone, `vault apply`, que clona de novo e não troca o editado, e repetir a captura, que só para na chave que os dois mudaram (`TestCapturaRemotoAndou`, `TestCapturaRemotoAndouAteOFim`).
+- **Destino capturado** só conta como aplicado depois que o commit chega ao remoto (`TestCapturaRegistra`); até lá é a pendência.
+- **Repositório vazio** é o cofre que vai nascer: a pessoa cria o `recipients.toml` no clone, e a primeira captura o leva no mesmo commit (`TestCapturaPrimeiroCofre`).
+- **Pessoa nova** aparece com o nome e a impressão curta do `identity import`, porque a chave tem 1.959 caracteres. As aceitas ficam em `people` do `applied.json`, por clone (`TestCapturaPessoaNova`, `TestPessoaQueSai`). A pergunta diz se quem entra, ou sai, é a chave de recuperação (`TestPerguntaDaRecuperacao`). A lista é conferida antes de abrir o editor e de novo antes de cifrar: um não depois do editor jogaria fora o que a pessoa digitou (`TestPessoasAntesDoEditor`). Sem terminal, é recusa.
+- **Sem terminal,** o `capture` não abre editor, e sem `--commit` nada é gravado; `--push` exige `--commit`; o `edit` recusa (`TestBinarioVaultSemTerminal`).
+- **`apply --force`:** a cópia é `Data/vault/backup/<AAAAMMDD-HHMMSS>-<item>`, uma pasta no `glob`, nunca por cima de outra. Fica pronta antes da primeira gravação; sem ela, nada é trocado (`TestBinarioVaultApply`, `TestBinarioVaultApplySemCopia`, `TestForcaCopiaGlob`).
+- **`status` e `list`** não usam a rede nem gravam. O estado vai em `data.state`; editado e atrasado são `warn`, e o que não se conseguiu comparar é `unverified`. O `rotation.toml` ilegível é um item próprio, `rotation`, e não esconde o estado dos outros (`TestBinarioVaultStatus`).
+- **O editor** recebe `TERM`, e o `git commit` do cofre, `SSH_AUTH_SOCK`, para a pessoa que assina os commits; nenhum outro processo os recebe (`TestBinarioVaultAmbiente`).
+- **Valor ruim que já está no cofre** não impede o `vault edit`, que é o conserto; os outros verbos dizem que ele está no cofre e apontam o `edit`. O conserto não pede confirmação; o `.env` que nem se lê aparece inteiro na diferença, como `.env: mudou` (`TestValorRuimNoCofre`).
+- **A mudança aparece antes de cada pergunta,** só com nome de chave: está no texto dela, porque com `--json` os itens só saem no fim (`TestVaultCaptureMostraAntes`).
 
 ### 8. Portas
 
@@ -217,7 +407,6 @@ func MergeEnv(dst, src Env, except []string) (Env, error)
 func SubtreeJSON(doc domain.Secret, key string) (domain.Secret, bool, error)
 func MergeJSON(doc domain.Secret, key string, value domain.Secret) (domain.Secret, error)
 func Fingerprint(key, data domain.Secret) string // HMAC-SHA-256 em hexadecimal
-func SameFingerprint(a, b string) bool           // hmac.Equal
 
 package provider
 type Identity interface {
@@ -237,6 +426,7 @@ func NewVault(rw host.Ports, editor []string) provider.Vault
 func NewIdentity(rw host.Ports) provider.Identity
 ```
 
+- Os do `vaultgit` e do `vaultdisk` estão nos ADRs [0044](0044-pacote-vaultgit.md) e [0046](0046-pacote-vaultdisk.md).
 - As duas senhas são comparadas em `provider/vault`: o `app` não pode chamar `Reveal()`.
 - `app.Deps` ganha `Vault provider.Vault`, `Identity provider.Identity` e `Prompt host.Prompt`. `testkit` ganha `NewPrompt`. `config.Project` ganha `Vault VaultConfig`, com `type VaultConfig struct{ Repo, Scope string }`.
 - `Command` ganha um valor por linha da tabela do item 7 e por verbo do item 4, com o texto que se digita (`"vault recipients add"`).

@@ -8,6 +8,8 @@ import (
 
 	"github.com/henryavila/dev-stack/internal/domain"
 	"github.com/henryavila/dev-stack/internal/testkit"
+	"github.com/henryavila/dev-stack/internal/vaultdisk"
+	"github.com/henryavila/dev-stack/internal/vaultgit"
 )
 
 // foldFS é o disco que não diferencia a caixa.
@@ -33,7 +35,7 @@ func TestDetalhes(t *testing.T) {
 	b.put(data+"/vault/applied.json", "{")
 	refused(t, b.apply(r), "ilegível")
 	b.put(project+"/a.pem", "1")
-	if _, err := walk(foldFS{b.FS}, project, "A.pem", false); err == nil {
+	if _, err := vaultdisk.Walk(foldFS{b.FS}, project, "A.pem", false); err == nil {
 		t.Error("aceitou o nome em outra caixa")
 	}
 }
@@ -73,7 +75,7 @@ func TestAvisos(t *testing.T) {
 // O cofre que volta a uma versão já trocada é aplicado, com aviso.
 func TestVersaoAntiga(t *testing.T) {
 	b, r := newBox(t), ask4(kindFile, "a")
-	dir, _ := cloneDir(data, repo)
+	dir, _ := vaultgit.Dir(data, repo)
 	b.vault("item", kindFile, "a", "1")
 	old := b.text(dir + "/fixture-a.age")
 	b.ok(b.apply(r))
@@ -112,15 +114,5 @@ func TestGlob(t *testing.T) {
 	b.ok(b.Remove(data + "/identity.txt"))
 	if err := b.apply(r); !errors.Is(err, domain.ErrNeedsUser) {
 		t.Errorf("sem identidade: %v", err)
-	}
-}
-
-func TestCompare(t *testing.T) {
-	got := compare("i", map[string]string{"A": "1", "B": "1", "C": "1"}, map[string]string{"A": "1", "B": "2", "D": "1"})
-	if text := diffText(got); text != "B: mudou, C: saiu, D: nova" || got[0].Item != "i" {
-		t.Errorf("diferença = %+v", got)
-	}
-	if got := compare("i", nil, map[string]string{"A": "1"}); diffText(got) != "A: nova" {
-		t.Errorf("sem nada antes = %+v", got)
 	}
 }

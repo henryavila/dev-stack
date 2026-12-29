@@ -95,8 +95,12 @@ internal/plan p.go internal/domain
 internal/plan p_test.go internal/plan internal/testkit
 internal/seal s.go internal/domain
 internal/seal s_test.go internal/seal internal/domain internal/testkit
-internal/provider/vault v.go internal/domain internal/host internal/provider internal/seal
-internal/provider/vault v_test.go internal/provider/vault internal/seal internal/testkit
+internal/vaultgit g.go internal/domain internal/host
+internal/vaultgit g_test.go internal/vaultgit internal/domain internal/host internal/testkit
+internal/vaultdisk g.go internal/host
+internal/vaultdisk g_test.go internal/vaultdisk internal/host internal/testkit
+internal/provider/vault v.go internal/domain internal/host internal/provider internal/seal internal/vaultgit internal/vaultdisk
+internal/provider/vault v_test.go internal/provider/vault internal/seal internal/vaultgit internal/vaultdisk internal/testkit
 internal/host h.go internal/domain
 internal/host h_test.go internal/host internal/testkit
 internal/host/porta p.go internal/domain
@@ -172,6 +176,35 @@ internal/platform/linux v.go internal/seal seal-importers
 internal/novo v.go internal/seal seal-importers
 cmd/novo v.go internal/seal seal-importers
 e2e/suite v_test.go internal/seal suite|seal-importers
+internal/vaultgit v.go internal/seal vaultgit|seal-importers
+internal/vaultgit v.go internal/provider vaultgit
+internal/vaultgit v_test.go internal/provider vaultgit-test
+internal/app v.go internal/vaultgit app|vaultgit-importers
+internal/app v_test.go internal/vaultgit app-test|vaultgit-importers
+internal/provider/tool v.go internal/vaultgit vaultgit-importers
+internal/provider/tool v_test.go internal/vaultgit vaultgit-importers
+internal/provider v.go internal/vaultgit provider|vaultgit-importers
+internal/platform/linux v.go internal/vaultgit vaultgit-importers
+internal/seal v.go internal/vaultgit seal|vaultgit-importers
+internal/novo v.go internal/vaultgit vaultgit-importers
+cmd/novo v.go internal/vaultgit vaultgit-importers
+e2e/suite v_test.go internal/vaultgit suite|vaultgit-importers
+internal/vaultdisk v.go internal/seal vaultdisk|seal-importers
+internal/vaultdisk v.go internal/domain vaultdisk
+internal/vaultdisk v.go internal/provider vaultdisk
+internal/vaultdisk v_test.go internal/provider vaultdisk-test
+internal/app v.go internal/vaultdisk app|vaultdisk-importers
+internal/app v_test.go internal/vaultdisk app-test|vaultdisk-importers
+internal/provider/tool v.go internal/vaultdisk vaultdisk-importers
+internal/provider/tool v_test.go internal/vaultdisk vaultdisk-importers
+internal/provider v.go internal/vaultdisk provider|vaultdisk-importers
+internal/platform/linux v.go internal/vaultdisk vaultdisk-importers
+internal/seal v.go internal/vaultdisk seal|vaultdisk-importers
+internal/novo v.go internal/vaultdisk vaultdisk-importers
+cmd/novo v.go internal/vaultdisk vaultdisk-importers
+e2e/suite v_test.go internal/vaultdisk suite|vaultdisk-importers
+internal/vaultdisk v.go internal/vaultgit vaultdisk|vaultgit-importers
+internal/vaultgit v.go internal/vaultdisk vaultgit|vaultdisk-importers
 internal/host v.go internal/novo host
 internal/host/real v.go internal/provider host-real
 internal/host/porta v.go internal/host host
@@ -233,6 +266,10 @@ internal/domain v.go golang.org/x/term purity
 internal/provider/tool v.go golang.org/x/term ports
 internal/platform/wsl v_test.go golang.org/x/term ports
 internal/provider v.go os ports
+internal/vaultgit v.go os/exec ports
+internal/vaultgit v_test.go os ports
+internal/vaultdisk v.go os/exec ports
+internal/vaultdisk v_test.go os ports
 internal/provider/tool v.go os ports
 internal/provider/tool v.go os/exec ports
 internal/provider/tool v_test.go os ports

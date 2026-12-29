@@ -2,6 +2,7 @@ package vault
 
 import (
 	"bytes"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -102,6 +103,15 @@ func (a ask) wanted(mac, src domain.Secret, rel string) (map[string]string, erro
 		return nil, err
 	}
 	return envMarks(mac, env, a.managed(env))
+}
+
+// kept é o wanted do que está no cofre: o erro diz onde consertar.
+func (a ask) kept(mac, src domain.Secret, rel string) (map[string]string, error) {
+	marks, err := a.wanted(mac, src, rel)
+	if err != nil {
+		err = fmt.Errorf("o que está no cofre não serve: %w; rode devstack vault edit para consertar", err)
+	}
+	return marks, err
 }
 
 func inert(src domain.Secret) (seal.Env, error) {

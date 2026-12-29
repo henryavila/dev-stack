@@ -163,12 +163,4 @@ func TestFingerprint(t *testing.T) {
 	if len(seen) != 5 {
 		t.Error("pares diferentes com a mesma impressão")
 	}
-	for _, c := range []struct {
-		b    string
-		same bool
-	}{{want, true}, {want[:63], false}, {want + "0", false}, {"6" + want[1:], false}, {want[:63] + "4", false}, {"", false}} {
-		if seal.SameFingerprint(want, c.b) != c.same {
-			t.Errorf("comparação com %q: esperado %v", c.b, c.same)
-		}
-	}
 }

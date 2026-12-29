@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/henryavila/dev-stack/internal/testkit"
+	"github.com/henryavila/dev-stack/internal/vaultdisk"
+	"github.com/henryavila/dev-stack/internal/vaultgit"
 )
 
 // Morrer em cada gravação, e só então o cofre mudar a chave que nasceu na versão
@@ -96,8 +98,8 @@ func TestObserveNaoPara(t *testing.T) {
 	b.vault("item", kindEnv, ".env", "A=1\n")
 	refused(t, b.apply(r), "código 128")
 	b.put(project+"/a.pem", "1")
-	var why refusal
-	if _, err := walk(foldFS{b.FS}, project, "A.pem", false); !errors.As(err, &why) {
+	var why vaultdisk.Refusal
+	if _, err := vaultdisk.Walk(foldFS{b.FS}, project, "A.pem", false); !errors.As(err, &why) {
 		t.Errorf("a outra caixa não vira nota: %v", err)
 	}
 }
@@ -164,7 +166,7 @@ func TestSobra(t *testing.T) {
 // O <escopo>.age do repositório que não é arquivo comum não é lido.
 func TestCofreQueNaoEArquivo(t *testing.T) {
 	r := ask4(kindFile, "a")
-	dir, _ := cloneDir(data, repo)
+	dir, _ := vaultgit.Dir(data, repo)
 	for name, spoil := range map[string]func(b *box, age string){
 		"link": func(b *box, age string) {
 			b.ok(b.FS.WriteFile(home+"/outro.age", []byte(b.text(age)), 0o600))
@@ -225,7 +227,8 @@ func TestModos(t *testing.T) {
 	}
 	// Data/vault já existe por causa do clone; aqui, é o registro que a cria.
 	fresh := testkit.NewFS()
-	b.ok((&book{dir: data + "/vault"}).save(fresh))
+	book, err := vaultdisk.Read(fresh, data+"/vault")
+	b.ok(errors.Join(err, book.Save(fresh)))
 	if info, err := fresh.Lstat(data + "/vault"); err != nil || info.Mode() != 0o700|fs.ModeDir {
 		t.Errorf("Data/vault: %v, %v", info, err)
 	}

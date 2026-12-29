@@ -99,10 +99,13 @@ func TestCommand(t *testing.T) {
 		domain.CommandVersion, domain.CommandValidate, domain.CommandProjectAdd,
 		domain.CommandProjectList, domain.CommandCheck, domain.CommandInstall,
 		domain.CommandIdentityNew, domain.CommandIdentityImport, domain.CommandIdentityShow,
+		domain.CommandVaultCapture, domain.CommandVaultEdit, domain.CommandVaultApply,
+		domain.CommandVaultStatus, domain.CommandVaultList,
 	}
 	want := []domain.Command{
 		"version", "validate", "project add", "project list", "check", "install",
 		"identity new", "identity import", "identity show",
+		"vault capture", "vault edit", "vault apply", "vault status", "vault list",
 	}
 	if !slices.Equal(declared, want) {
 		t.Errorf("constantes = %q, quer %q", declared, want)

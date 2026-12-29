@@ -12,6 +12,7 @@ import (
 
 	"github.com/henryavila/dev-stack/internal/app"
 	"github.com/henryavila/dev-stack/internal/domain"
+	"github.com/henryavila/dev-stack/internal/provider"
 )
 
 const (
@@ -30,6 +31,18 @@ type cofre struct {
 	err  error
 	stop context.CancelFunc // o sinal que chega durante o Refresh
 }
+
+// Só o Refresh é do install.
+func (cofre) Capture(context.Context, provider.VaultRef) (provider.Draft, []provider.VaultDiff, error) {
+	panic("fora do install")
+}
+func (cofre) Apply(context.Context, provider.VaultRef, string, bool) ([]provider.VaultDiff, error) {
+	panic("fora do install")
+}
+func (cofre) Status(context.Context, provider.VaultRef) ([]provider.VaultDiff, []provider.Pending, error) {
+	panic("fora do install")
+}
+func (cofre) Publish(context.Context, string, string, bool) error { panic("fora do install") }
 
 func (c cofre) Refresh(_ context.Context, repo string) error {
 	c.m.calls = append(c.m.calls, "refresh "+repo)

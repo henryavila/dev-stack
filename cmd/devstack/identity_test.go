@@ -157,18 +157,19 @@ func TestBinarioIdentityUso(t *testing.T) {
 	noState(t, s)
 }
 
-// O binário dá ao identity o terminal de verdade, e ao install o cofre.
+// O binário dá ao identity e ao vault o terminal de verdade, e ao vault e ao install
+// o cofre.
 func TestIdentityPortas(t *testing.T) {
 	for _, c := range commands() {
-		if !c.identity && !c.applies {
+		if !c.identity && !c.applies && !c.vault {
 			continue
 		}
 		var inv invocation
 		if err := prepare(c, providers(), nil, &inv, readEnvironment(testEnv(t))); err != nil {
 			t.Fatal(err)
 		}
-		d := inv.full()
-		if (d.Prompt != nil) != c.identity || (d.Identity != nil) != c.identity || (d.Vault != nil) != c.applies {
+		d, asks := inv.full(), c.identity || c.vault
+		if (d.Prompt != nil) != asks || (d.Identity != nil) != asks || (d.Vault != nil) == c.identity {
 			t.Errorf("%s: %+v", c.name, d)
 		}
 	}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io/fs"
 	"path"
+	"slices"
 	"strings"
 	"testing"
 
@@ -12,12 +13,14 @@ import (
 	"github.com/henryavila/dev-stack/internal/host"
 	"github.com/henryavila/dev-stack/internal/seal"
 	"github.com/henryavila/dev-stack/internal/testkit"
+	"github.com/henryavila/dev-stack/internal/vaultgit"
 )
 
 const (
 	home     = "/home/pessoa"
 	data     = home + "/.local/share/devstack"
 	project  = home + "/projeto"
+	project2 = home + "/projeto2"
 	repo     = "https://github.com/dono/nome.git"
 	sentinel = "valor-sentinela-7f3a"
 )
@@ -32,6 +35,13 @@ type box struct {
 	ignore  int
 	n, dead int
 	before  func(name string)
+	edit    func(c host.Call) error         // o editor
+	fake    func(argv []string) host.Result // o git do clone
+	mode    fs.FileMode                     // o que o disco sem permissão dá a tudo
+	names   []string                        // o que cada mudança mudou
+	ahead   bool                            // o <escopo>.age do clone é de um commit por enviar
+	theirs  string                          // o <escopo>.age do remoto, com commit por enviar
+	sent    []string                        // os blobs que o remoto já teve
 	id      domain.Secret
 	to      []seal.Recipient
 }
@@ -43,7 +53,7 @@ func newBox(t *testing.T) *box {
 		t.Fatal(err)
 	}
 	b := &box{FS: testkit.NewFS(), t: t, id: id, before: func(string) {}, to: []seal.Recipient{{Name: "ana", Key: public, Recovery: true}}}
-	dir, _ := cloneDir(data, repo)
+	dir, _ := vaultgit.Dir(data, repo)
 	b.ok(errors.Join(b.MkdirAll(project+"/.git", 0o755), b.MkdirAll(dir, 0o700)))
 	b.put(data+"/identity.txt", string(id.Reveal()))
 	return b
@@ -78,12 +88,16 @@ func (b *box) vault(item, kind string, pairs ...string) {
 	}
 	sealed, err := seal.Encrypt("fixture-a", []seal.Item{it}, b.to)
 	b.ok(err)
-	dir, _ := cloneDir(data, repo)
+	dir, _ := vaultgit.Dir(data, repo)
 	b.ok(b.FS.WriteFile(dir+"/fixture-a.age", sealed, 0o600))
 }
 
+// wrote diz se name mudou depois da mudança n.
+func (b *box) wrote(n int, name string) bool { return slices.Contains(b.names[n:], name) }
+
 func (b *box) change(name string, do func() error) error {
 	b.before(name)
+	b.names = append(b.names, name)
 	if b.n++; b.dead != 0 && b.n >= b.dead {
 		return errDead
 	}
@@ -91,6 +105,9 @@ func (b *box) change(name string, do func() error) error {
 }
 
 func (b *box) WriteFile(name string, text []byte, m fs.FileMode) error {
+	if b.mode != 0 {
+		m = b.mode
+	}
 	return b.change(name, func() error { return b.FS.WriteFile(name, text, m) })
 }
 
@@ -102,7 +119,13 @@ func (b *box) Remove(name string) error {
 	return b.change(name, func() error { return b.FS.Remove(name) })
 }
 
-func (b *box) Run(_ context.Context, _ host.Call) (host.Result, error) {
+func (b *box) Run(ctx context.Context, c host.Call) (host.Result, error) {
+	if b.edit != nil && c.TTY {
+		return host.Result{}, b.edit(c)
+	}
+	if !slices.Contains(c.Argv, "check-ignore") {
+		return b.git(c), ctx.Err()
+	}
 	return host.Result{Code: b.ignore}, nil
 }
 

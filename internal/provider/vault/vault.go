@@ -4,17 +4,19 @@
 package vault
 
 import (
-	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"path"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/henryavila/dev-stack/internal/domain"
 	"github.com/henryavila/dev-stack/internal/host"
 	"github.com/henryavila/dev-stack/internal/provider"
+	"github.com/henryavila/dev-stack/internal/seal"
+	"github.com/henryavila/dev-stack/internal/vaultdisk"
+	"github.com/henryavila/dev-stack/internal/vaultgit"
 )
 
 const (
@@ -22,30 +24,20 @@ const (
 	kindFile = "file"
 	kindGlob = "glob"
 	kindJSON = "json"
-
-	ignoreLimit = 10 * time.Second
 )
-
-// ignoreArgs desliga o core.fsmonitor, que é um comando do config do projeto.
-func ignoreArgs() []string {
-	return []string{"-c", "core.fsmonitor=false", "check-ignore", "-q", "--"}
-}
 
 // Describe declara o único comando que olha. Não remove: os destinos são do
 // usuário (ADR 0036).
 func Describe() provider.Descriptor {
 	return provider.Descriptor{Kind: domain.KindVaultItem, Removal: domain.RemovalNever, Observations: []domain.Observation{
-		{Program: "git", Prefix: ignoreArgs(), Limit: ignoreLimit},
+		{Program: "git", Prefix: vaultdisk.IgnoreArgs(), Limit: vaultdisk.IgnoreLimit},
 	}}
 }
-
-// runner é o Observe da porta de leitura ou o Run da completa.
-type runner func(ctx context.Context, c host.Call) (host.Result, error)
 
 // reader é o que o Observe e o Apply usam para olhar.
 type reader struct {
 	fs         host.ReadFS
-	run        runner
+	run        vaultdisk.Runner
 	data, home string
 }
 
@@ -58,12 +50,15 @@ func NewObserver(ro host.ReadPorts) provider.Observer {
 
 type applier struct {
 	reader
-	rw host.FS
+	rw    host.FS
+	clock host.Clock // só o --force usa: é o nome da cópia
 }
 
 // NewApplier aplica pelas portas completas.
-func NewApplier(rw host.Ports) provider.Applier {
-	return applier{reader{rw.FS, rw.Exec.Run, path.Clean(rw.Data), path.Clean(rw.Home)}, rw.FS}
+func NewApplier(rw host.Ports) provider.Applier { return newApplier(rw) }
+
+func newApplier(rw host.Ports) applier {
+	return applier{reader{rw.FS, rw.Exec.Run, path.Clean(rw.Data), path.Clean(rw.Home)}, rw.FS, rw.Clock}
 }
 
 // ask é o pedido lido.
@@ -74,7 +69,9 @@ type ask struct {
 	home        bool   // o destino está na pasta pessoal, fora do projeto
 	item, key   string
 	repo, scope string
+	from        string // o cofre de onde o item vem, para o registro
 	except      []string
+	force       bool // troca também o que a pessoa editou, com cópia
 }
 
 // parse confere o pedido de novo: o config já o fez, mas é aqui que se grava.
@@ -110,7 +107,10 @@ func (r reader) parse(res domain.Resource) (ask, error) {
 	if why != "" {
 		return ask{}, fmt.Errorf("%s: pedido inválido: %s", a.ref, why)
 	}
-	return a, nil
+	// A pasta do clone é uma só para dono/nome e a URL.
+	clone, err := vaultgit.Dir(r.data, a.repo)
+	a.from = path.Base(clone) + "#" + a.scope
+	return a, err
 }
 
 // reserved: o que está ali executa comando ou é do próprio devstack.
@@ -143,4 +143,83 @@ func (a ask) id(rel string) string {
 		return path.Join(a.base, rel) + "\n" + a.key
 	}
 	return path.Join(a.base, rel)
+}
+
+func (r reader) source(a ask) (vaultgit.Source, error) {
+	return vaultgit.Read(r.fs, r.data, a.repo, a.scope)
+}
+
+const errNoItem vaultdisk.Refusal = "o cofre não tem o item"
+
+// open abre o cofre e devolve os arquivos do item, que têm de ser os que o
+// devstack.toml declara: o age não diz quem cifrou.
+func (r reader) open(a ask, s vaultgit.Source) ([]seal.File, error) {
+	items, err := r.unlock(a.scope, s)
+	if err != nil {
+		return nil, err
+	}
+	for _, it := range items {
+		if it.ID == a.item {
+			return it.Files, a.declared(it)
+		}
+	}
+	return nil, fmt.Errorf("%w: %q no escopo %q", errNoItem, a.item, a.scope)
+}
+
+// unlock são todos os itens do escopo.
+func (r reader) unlock(scope string, s vaultgit.Source) ([]seal.Item, error) {
+	if s.Why != "" {
+		return nil, errors.New(s.Why)
+	}
+	name := path.Join(r.data, "identity.txt")
+	id, err := r.fs.ReadFile(name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("%w: falta a identidade do cofre nesta máquina: rode devstack identity import", domain.ErrNeedsUser)
+	}
+	if err != nil {
+		return nil, err
+	}
+	secret := domain.NewSecret(id)
+	if _, err := seal.PublicKey(secret); err != nil {
+		return nil, fmt.Errorf("%q está estragado: %w; %s", name, err, restore)
+	}
+	items, err := seal.Decrypt(s.Sealed, scope, secret)
+	if err != nil {
+		return nil, fmt.Errorf("%w; se o arquivo %s.age está estragado, mova a pasta %q para outro lugar e repita: ela é clonada de novo", err, scope, s.Dir)
+	}
+	return items, nil
+}
+
+func (a ask) declared(it seal.Item) error {
+	if it.Kind != a.kind {
+		return fmt.Errorf("o item %q é %s no cofre e %s no devstack.toml", a.item, it.Kind, a.kind)
+	}
+	if len(it.Files) == 0 {
+		return fmt.Errorf("o item %q não tem arquivo nenhum no cofre", a.item)
+	}
+	seen := map[string]bool{}
+	for _, f := range it.Files {
+		ok := f.Path == a.path()
+		if a.kind == kindGlob {
+			folder, name := path.Split(f.Path)
+			want, _ := path.Split(a.rel)
+			ok = folder == want && a.matches(name)
+		}
+		if !ok {
+			return fmt.Errorf("o item %q traz %q, que não é o %q do devstack.toml", a.item, f.Path, a.path())
+		}
+		if seen[fold(f.Path)] {
+			return fmt.Errorf("o item %q traz %q em duas caixas", a.item, f.Path)
+		}
+		seen[fold(f.Path)] = true
+	}
+	return nil
+}
+
+// path é o destino como está no devstack.toml.
+func (a ask) path() string {
+	if a.home {
+		return "~/" + a.rel
+	}
+	return a.rel
 }

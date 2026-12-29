@@ -25,8 +25,11 @@ type command struct {
 	identity bool   // mexe na identidade do cofre; o arg, se há, é um arquivo
 	out      bool   // exige --out
 	secret   bool   // aceita --passphrase-file
+	vault    bool   // mexe no cofre de um projeto
+	save     bool   // aceita --commit e --push
+	item     bool   // aceita --item e --force
 	adapter  bool   // precisa do adaptador de plataforma
-	applies  bool   // muda o host: monta os Applier e não morre no segundo sinal
+	applies  bool   // muda o host: não morre no segundo sinal e, fora do vault, monta os Applier
 	help     string
 	run      func(context.Context, invocation, func(domain.Event))
 }
@@ -38,16 +41,20 @@ type invocation struct {
 	asJSON   bool
 	out      string // o --out, como foi digitado
 	passFile string // o --passphrase-file
+	commit   bool
+	push     bool
+	item     string // o --item; "" são todos
+	force    bool
 	deps     app.ReadDeps
-	vault    provider.Vault    // nil no comando que não aplica
-	identity provider.Identity // nil fora dos comandos identity
+	vault    provider.Vault    // nil no comando que não usa o cofre
+	identity provider.Identity // nil fora dos comandos identity e vault
 	prompt   host.Prompt
 	appliers map[domain.ResourceKind]provider.Applier // nil no comando que só lê
 }
 
 // commands é a tabela única de comandos.
 func commands() []command {
-	return append([]command{
+	return slices.Concat([]command{
 		{
 			name: domain.CommandVersion, help: "mostra a versão do devstack",
 			run: func(_ context.Context, _ invocation, emit func(domain.Event)) {
@@ -88,7 +95,7 @@ func commands() []command {
 				app.Install(ctx, inv.full(), emit)
 			},
 		},
-	}, identityCommands()...)
+	}, identityCommands(), vaultCommands())
 }
 
 // identityCommands são os da identidade do cofre, na tabela única.
@@ -118,6 +125,56 @@ func identityCommands() []command {
 	}
 }
 
+// vaultCommands são os do cofre de um projeto, na tabela única.
+func vaultCommands() []command {
+	return []command{
+		{
+			name: domain.CommandVaultCapture, project: true, ports: true, vault: true, save: true, applies: true,
+			help: "leva ao cofre o que mudou nos destinos do projeto; abre o $EDITOR e pergunta o commit e o push" + bySave,
+			run: func(ctx context.Context, inv invocation, emit func(domain.Event)) {
+				app.VaultCapture(ctx, inv.full(), inv.save(), emit)
+			},
+		},
+		{
+			name: domain.CommandVaultEdit, project: true, ports: true, vault: true, save: true, applies: true,
+			help: "muda no $EDITOR o que o cofre tem, sem olhar os destinos; pergunta o commit e o push",
+			run: func(ctx context.Context, inv invocation, emit func(domain.Event)) {
+				app.VaultEdit(ctx, inv.full(), inv.save(), emit)
+			},
+		},
+		{
+			name: domain.CommandVaultApply, project: true, ports: true, vault: true, item: true, applies: true,
+			help: "grava os destinos do cofre de um projeto; o editado à mão só é trocado com --force, que guarda cópia",
+			run: func(ctx context.Context, inv invocation, emit func(domain.Event)) {
+				app.VaultApply(ctx, inv.full(), inv.dir, inv.item, inv.force, emit)
+			},
+		},
+		{
+			name: domain.CommandVaultStatus, project: true, ports: true, vault: true,
+			help: "diz se cada item do cofre está aplicado, editado ou atrasado; sai 1 com rotação pendente; não usa a rede",
+			run:  vaultStatus(domain.CommandVaultStatus),
+		},
+		{
+			name: domain.CommandVaultList, project: true, ports: true, vault: true,
+			help: "o mesmo que vault status",
+			run:  vaultStatus(domain.CommandVaultList),
+		},
+	}
+}
+
+func vaultStatus(name domain.Command) func(context.Context, invocation, func(domain.Event)) {
+	return func(ctx context.Context, inv invocation, emit func(domain.Event)) {
+		app.VaultStatus(ctx, inv.full(), name, inv.dir, emit)
+	}
+}
+
+func (inv invocation) save() app.VaultSave {
+	return app.VaultSave{Dir: inv.dir, Commit: inv.commit, Push: inv.push}
+}
+
+// bySave é o aviso da ajuda.
+const bySave = "; sem terminal, não abre o editor e só grava com --commit"
+
 // byFile é o aviso da ajuda: o terminal recusa o que só um arquivo leva.
 const byFile = " (senha com várias linhas ou caractere de controle só por --passphrase-file, um arquivo 0600)"
 
@@ -145,6 +202,12 @@ func (c command) synopsis() string {
 	}
 	if c.profile {
 		parts = append(parts, "[--profile <nome>]")
+	}
+	if c.save {
+		parts = append(parts, "[--commit [--push]]")
+	}
+	if c.item {
+		parts = append(parts, "[--item <id>] [--force]")
 	}
 	return strings.Join(append(parts, "[--json]"), " ")
 }
@@ -180,6 +243,14 @@ func parse(c command, args []string) (invocation, error) {
 	if c.secret {
 		flags.Func("passphrase-file", "arquivo da senha", named(&inv.passFile, "o arquivo da senha"))
 	}
+	if c.save {
+		flags.BoolVar(&inv.commit, "commit", false, "faz o commit sem perguntar")
+		flags.BoolVar(&inv.push, "push", false, "envia sem perguntar")
+	}
+	if c.item {
+		flags.Func("item", "um item só", named(&inv.item, "o item do --item"))
+		flags.BoolVar(&inv.force, "force", false, "troca o editado à mão, com cópia")
+	}
 	positional, err := interleaved(flags, args)
 	if err != nil {
 		return inv, err
@@ -198,6 +269,9 @@ func parse(c command, args []string) (invocation, error) {
 	}
 	if c.out && inv.out == "" {
 		return inv, errors.New("falta --out <arquivo>")
+	}
+	if inv.push && !inv.commit {
+		return inv, errors.New("--push só vale com --commit")
 	}
 	// Uma variável de shell vazia não pode virar a pasta atual.
 	if (c.project || c.arg != "") && inv.dir == "" {
@@ -260,7 +334,8 @@ func docMarkdown() string {
 	}
 	b.WriteString("\n`--project` vale a pasta atual quando falta. `--profile` escolhe um perfil do projeto; " +
 		"sem ele, vale a base. A senha da identidade vem do terminal ou de `--passphrase-file`, um arquivo 0600, " +
-		"e nunca de argumento nem do ambiente. `--json` escreve o " +
+		"e nunca de argumento nem do ambiente. No `vault`, `--commit` e `--push` respondem sim às perguntas, " +
+		"e `--item` é o nome do item, com ou sem o projeto na frente. O editor é o `$EDITOR`, ou o nano. `--json` escreve o " +
 		"[schema 1](schema/output-1.schema.json).\n\n")
 	b.WriteString("Códigos de saída: 0, verificado e como o desejado; 1, achou falha; " +
 		"2, incompleto (também o erro de uso, com a mensagem só no stderr).\n")

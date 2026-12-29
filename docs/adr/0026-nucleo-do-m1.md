@@ -294,7 +294,7 @@ A observação que decide é feita uma a uma, e não só no começo, porque apli
 - `--project` vale a pasta atual quando falta.
 - Comandos: `version`, `validate [--project <pasta>]`, `project add <pasta>`, `project list`, `check [--project <pasta>] [--profile <nome>]`, `install`. Todos com `--json`.
 - Uma tabela não exportada descreve cada comando (nome, flags, uma linha de ajuda); o `usage` e o texto versionado `docs/cli.md` saem dela, e um teste com `-update` compara.
-- O `cmd` lê `PATH`, `HOME`, `XDG_STATE_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME`, `USER` e `LANG`, e os passa por construtor. O ambiente base do `Exec` leva só esses, mais `LC_ALL=C.UTF-8`.
+- O `cmd` lê `PATH`, `HOME`, `XDG_STATE_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME`, `USER`, `LANG`, `EDITOR`, `TERM` e `SSH_AUTH_SOCK`, e os passa por construtor. O ambiente base do `Exec` leva só os sete primeiros, mais `LC_ALL=C.UTF-8`. O `EDITOR` escolhe o editor do cofre (sem ele, `nano`), e o `TERM` vai só para o processo que recebe o terminal (`TestBinarioVaultEditor`). O `SSH_AUTH_SOCK` vai só para o `git commit` do cofre, que a pessoa pode assinar com o agente de chaves (`TestBinarioVaultAmbiente`).
 - O `PATH` desse ambiente começa por `<Data>/bin`, e o que o devstack instala vence o do sistema (`TestAmbienteDosProcessos`). `<Data>` é `$XDG_DATA_HOME/devstack` ou, sem caminho absoluto ali, `$HOME/.local/share/devstack`.
 - **Sinal:** o primeiro SIGTERM, SIGINT ou SIGHUP cancela o contexto; o SIGINT e o SIGHUP que o pai mandou ignorar continuam ignorados, e o SIGTERM sempre cancela. No comando que só lê, o segundo sinal encerra o devstack na hora. No `install`, não: ele avisa que espera a ação em andamento terminar (`TestInstallSinal`, `TestInstallInterrompidoNoApply`).
 

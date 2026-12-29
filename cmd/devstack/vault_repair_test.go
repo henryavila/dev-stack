@@ -206,7 +206,7 @@ func TestCofreErroDizAPasta(t *testing.T) {
 	age := fileText(t, clone+"/fixture-a.age")
 	for _, broken := range []string{age[:len(age)/2], "", strings.Replace(age, "AGE", "XXX", 1)} {
 		putFile(t, clone+"/fixture-a.age", broken)
-		fails(t, m.apply(t, envItem(dir, m.repo)), clone, "apague a pasta")
+		fails(t, m.apply(t, envItem(dir, m.repo)), clone, "mova a pasta")
 		gone(t, dir+"/.env")
 	}
 	putFile(t, clone+"/fixture-a.age", age)

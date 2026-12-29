@@ -103,11 +103,11 @@ func (m vaultMachine) mustRefresh(t *testing.T) {
 // clone é a pasta do clone, a única com esse nome.
 func (m vaultMachine) clone(t *testing.T) string {
 	t.Helper()
-	found, err := filepath.Glob(m.data + "/vault/????????????")
+	found, err := filepath.Glob(m.data + "/vault/????????????/.git")
 	if err != nil || len(found) != 1 {
 		t.Fatalf("clones = %q, %v", found, err)
 	}
-	return found[0]
+	return filepath.Dir(found[0])
 }
 
 func (m vaultMachine) observe(t *testing.T, r domain.Resource) (domain.State, error) {
