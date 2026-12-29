@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/henryavila/dev-stack/internal/host"
 )
 
 // A escrita é sempre o Linux primeiro e o Windows depois. O que já foi feito
@@ -99,13 +101,35 @@ func (p *platform) EditHosts(ctx context.Context, add, remove []string) error {
 	return left("mudar os nomes do arquivo hosts", "devstack install", errWin)
 }
 
-// union põe no Linux os nomes do Windows, menos os que saem, e devolve o bloco.
+// union põe no Linux os nomes do Windows, menos os que saem, e devolve o bloco. O
+// que a unit repõe é guardado antes de o /etc/hosts mudar.
 func (p *platform) union(ctx context.Context, theirs, add, remove []string) ([]string, error) {
+	if i := slices.IndexFunc(add, func(n string) bool { return !validName(n) }); i >= 0 {
+		return nil, fmt.Errorf("não é um domínio .test: %q", add[i])
+	}
 	keep := slices.DeleteFunc(slices.Clone(theirs), func(n string) bool { return !validName(n) || slices.Contains(remove, n) })
-	if err := p.Platform.EditHosts(ctx, slices.Concat(add, keep), remove); err != nil {
+	now, err := p.Platform.Hosts(ctx)
+	if err != nil {
 		return nil, err
 	}
-	return p.Platform.Hosts(ctx)
+	next := slices.DeleteFunc(slices.Concat(now, add, keep), func(n string) bool { return slices.Contains(remove, n) })
+	next = slices.Compact(slices.Sorted(slices.Values(next)))
+	saved, err := p.keep(ctx, next)
+	if err == nil {
+		err = p.Platform.EditHosts(ctx, slices.Concat(add, keep), remove)
+	}
+	if saved && errors.Is(err, host.ErrNoRoot) { // diz que nada mudou (ADR 0010), e a unit já mudou
+		err = fmt.Errorf("os nomes já estão guardados, mas falta %s", err.Error())
+	}
+	if err != nil {
+		return nil, err
+	}
+	// O linux pode ter acertado antes uma gravação cortada, com nomes que não se viam.
+	names, err := p.Platform.Hosts(ctx)
+	if err == nil && !slices.Equal(names, next) {
+		_, err = p.keep(ctx, names)
+	}
+	return names, err
 }
 
 // send refaz a união depois da espera, em que outra distro pode ter posto um nome.

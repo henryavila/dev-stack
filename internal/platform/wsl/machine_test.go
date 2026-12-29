@@ -42,6 +42,9 @@ type machine struct {
 	onAsk   func(id string) string              // o status depois do pedido; nil é aplicar
 	onPause func()
 
+	kept   []string // os blocos que o keep.sh guardou, em ordem
+	onKeep func() (host.Result, error)
+
 	said   string // o stdout de quem sai com erro
 	locked bool   // o Windows não deixa ler o hosts
 }
@@ -83,8 +86,11 @@ func (m *machine) Run(ctx context.Context, c host.Call) (host.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return host.Result{}, err
 	}
-	if c.Root || c.Limit <= 0 || c.Dir != "/mnt/c" || len(c.Env) != 0 {
-		m.t.Errorf("chamada estranha: %v %v %q %q", c.Root, c.Limit, c.Dir, c.Env)
+	if c.Root {
+		return m.keep(c)
+	}
+	if c.Limit <= 0 || c.Dir != "/mnt/c" || len(c.Env) != 0 {
+		m.t.Errorf("chamada estranha: %v %q %q", c.Limit, c.Dir, c.Env)
 	}
 	if n := len(strings.Join(c.Argv, " ")); n > 32000 {
 		m.t.Errorf("a linha tem %d caracteres", n)
@@ -116,6 +122,27 @@ func (m *machine) Run(ctx context.Context, c host.Call) (host.Result, error) {
 	}
 	m.answer(doc)
 	return m.res, nil
+}
+
+// keep é o keep.sh; o efeito de verdade é do TestHostsUnit do e2e/suite.
+func (m *machine) keep(c host.Call) (host.Result, error) {
+	m.t.Helper()
+	want := []string{"env", "LC_ALL=C", "sh", "-c", keepScript, "sh", "", hostsUnit, restoreScript}
+	if !slices.Equal(c.Argv, want) || c.Limit <= 0 || c.Dir != "" || len(c.Env) != 0 || c.Stdin == nil {
+		m.t.Errorf("chamada de root estranha: %q", c.Argv)
+	}
+	if m.onKeep != nil {
+		if res, err := m.onKeep(); err != nil || res.Code != 0 {
+			return res, err
+		}
+	}
+	m.kept = append(m.kept, string(c.Stdin))
+	k := keeper{hostsUnit, hostsUnit, restoreScript, string(c.Stdin)}
+	if len(c.Stdin) == 0 {
+		k = keeper{}
+	}
+	m.keeper(k)
+	return host.Result{}, nil
 }
 
 func (m *machine) Observe(ctx context.Context, c host.Call) (host.Result, error) {

@@ -68,10 +68,13 @@ func TestHiveBlame(t *testing.T) {
 	}
 }
 
+// Desligada, para o gatilho de cada minuto não a trazer de volta; o startTaskBody
+// a liga.
 const stopTaskBody = `
 Stop-ScheduledTask @task
 for ($i = 0; $i -lt 60 -and (Get-ScheduledTask @task).State -eq 'Running'; $i++) { [Threading.Thread]::Sleep(500) }
 if ((Get-ScheduledTask @task).State -eq 'Running') { throw 'a tarefa nao parou' }
+[void](Disable-ScheduledTask @task)
 `
 
 // blameHive para a tarefa para saber se é ela que segura o registro da pessoa, o

@@ -225,6 +225,12 @@ func TestDadosForaDaLinha(t *testing.T) {
 	checkErr(t, p.TrustCA(ctx, ca))
 	checkErr(t, p.EditHosts(ctx, []string{"a.test"}, nil))
 	for _, c := range rec.calls {
+		if c.Root { // o texto é fixo, e o machine.keep o confere
+			if strings.Contains(string(c.Stdin), "jo'") {
+				t.Error("a conta foi parar no bloco guardado")
+			}
+			continue
+		}
 		for i := range len(c.Stdin) {
 			if b := c.Stdin[i]; b != '\n' && (b < ' ' || b > '~') {
 				t.Fatalf("byte 0x%02x na entrada", b)

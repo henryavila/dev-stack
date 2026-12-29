@@ -5,12 +5,18 @@ package suite
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha1"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"maps"
+	"math/big"
 	"slices"
 	"strings"
 	"testing"
@@ -186,7 +192,17 @@ Test-Step 'criar na pasta' { [IO.File]::WriteAllText("$folder\novo.txt", 'x') }
 Test-Step 'apagar a pasta' { [IO.Directory]::Delete($folder, $true) }
 Test-Step 'gravar em HKLM' { [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('Software\devstack', $true).SetValue('status', 'x') }
 Test-Step 'gravar no hosts' { [IO.File]::OpenWrite($hosts).Dispose() }
-Test-Step 'abrir as raizes' { [Security.Cryptography.X509Certificates.X509Store]::new('Root', 'LocalMachine').Open('ReadWrite, OpenExistingOnly') }
+# Abrir as raizes para gravar passa; o que conta e gravar.
+function Edit-Root([scriptblock]$Do) {
+    $store = [Security.Cryptography.X509Certificates.X509Store]::new('Root', 'LocalMachine')
+    $store.Open('ReadWrite, OpenExistingOnly')
+    try { & $Do $store } finally { $store.Close() }
+}
+Test-Step 'por uma raiz' { Edit-Root { param($s) $s.Add([Security.Cryptography.X509Certificates.X509Certificate2]::new([byte[]]$data['cert'])) } }
+Test-Step 'tirar a nossa raiz' { Edit-Root { param($s)
+    $ours = $s.Certificates.Find('FindByThumbprint', (Get-Data 'ours'), $false)
+    if ($ours.Count -ne 1) { throw 'a conta comum nao ve a nossa raiz' }
+    $s.Remove($ours[0]) } }
 $svc = New-Object -ComObject Schedule.Service
 $svc.Connect()
 Test-Step 'tarefa: desligar' { $svc.GetFolder('\').GetTask('devstack-sync').Enabled = $false }
@@ -199,8 +215,29 @@ Test-Step 'tarefa: trocar' {
 [ordered]@{ tries = $tries; reads = (Get-Value 'setup') -cne '' }
 `
 
+// strangeRoot é um certificado de raiz de teste, que vence em um dia, e a
+// impressão dele. A chave não sai daqui.
+func strangeRoot(t *testing.T) (der, thumbprint string) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	form := x509.Certificate{
+		SerialNumber: big.NewInt(time.Now().UnixNano()), Subject: pkix.Name{CommonName: "devstack e2e, raiz de teste"},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(24 * time.Hour),
+		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign,
+	}
+	raw, err := x509.CreateCertificate(rand.Reader, &form, &form, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw), fmt.Sprintf("%X", sha1.Sum(raw)) // o Windows acha a raiz pelo SHA-1
+}
+
 // caseSwapped responde: a conta comum não alcança a pasta, a chave nem a tarefa,
-// e o texto do setup trocado no registro entre o preparo e a elevação não roda.
+// não põe nem tira raiz da máquina, e o texto do setup trocado no registro entre o
+// preparo e a elevação não roda.
 func caseSwapped(t *testing.T, env suiteEnv) {
 	t.Helper()
 	needSite(t, env)
@@ -209,9 +246,11 @@ func caseSwapped(t *testing.T, env suiteEnv) {
 		Tries map[string]string
 		Reads bool
 	}
-	newPerson(t).run(t, "tentativas", triesBody, nil, &got)
-	if len(got.Tries) != 12 || !got.Reads {
-		t.Errorf("a conta comum fez %d tentativas, quer 12, e lê o HKLM: %v", len(got.Tries), got.Reads)
+	cert, print := strangeRoot(t)
+	winLater(t, winWait, "tirar a raiz de teste", dropRootBody, winData{"thumb": print})
+	newPerson(t).run(t, "tentativas", triesBody, winData{"cert": cert, "ours": caPrint(t)}, &got)
+	if len(got.Tries) != 13 || !got.Reads {
+		t.Errorf("a conta comum fez %d tentativas, quer 13, e lê o HKLM: %v", len(got.Tries), got.Reads)
 	}
 	for name, result := range got.Tries {
 		if !deniedTry(name, result) {
@@ -224,6 +263,11 @@ func caseSwapped(t *testing.T, env suiteEnv) {
 	if sum.Sync != digest(script(t, "sync.ps1")) || !after.alive() || after.HostsSum != before.HostsSum {
 		t.Errorf("depois das tentativas: sync.ps1 %s, tarefa %q, heartbeat de %.0f s, hosts %s; quer tudo como antes",
 			sum.Sync, after.Task, after.Age, after.HostsSum)
+	}
+
+	if !slices.Equal(after.Roots, before.Roots) {
+		t.Errorf("a conta comum mudou as raízes da máquina: entraram %q, saíram %q",
+			missingFrom(after.Roots, before.Roots), missingFrom(before.Roots, after.Roots))
 	}
 
 	const trap = "invadido"

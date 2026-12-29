@@ -217,13 +217,15 @@ func caseNoTerminal(t *testing.T, env suiteEnv) {
 // dropRoot tira uma CA do Windows por fora do devstack.
 func dropRoot(t *testing.T, thumbprint string) {
 	t.Helper()
-	win(t, winWait, "tirar a CA à mão", `
+	win(t, winWait, "tirar a CA à mão", dropRootBody, winData{"thumb": thumbprint}, nil)
+}
+
+const dropRootBody = `
 $store = [Security.Cryptography.X509Certificates.X509Store]::new('Root', 'LocalMachine')
 $store.Open('ReadWrite')
 try { foreach ($c in $store.Certificates.Find('FindByThumbprint', (Get-Data 'thumb'), $false)) { $store.Remove($c) } }
 finally { $store.Close() }
-`, winData{"thumb": thumbprint}, nil)
-}
+`
 
 // caseNoInterop desliga o interop. Pergunta: o check diz "não verificado", e o
 // install para antes de mexer no Windows? O kernel é o mesmo para todas as
@@ -299,7 +301,8 @@ func caseBeforeShutdown(t *testing.T, env suiteEnv) {
 }
 
 // caseShutdown é o A2: depois do wsl --shutdown, que o workflow chamou, abrir a
-// distro basta para os dois sites responderem em 60 s. O boot_id diz se ela
+// distro basta para os dois sites responderem em 60 s, os nomes resolverem dentro
+// dela e o check sair 0. O boot_id diz se ela
 // reiniciou mesmo; sem isso o caso não provaria nada.
 func caseShutdown(t *testing.T, env suiteEnv) {
 	t.Helper()
@@ -322,7 +325,15 @@ func caseShutdown(t *testing.T, env suiteEnv) {
 		t.Logf("https://%s: %s depois de a suíte abrir; uptime da máquina do WSL: %s", name,
 			time.Since(begin).Round(time.Millisecond), strings.TrimSpace(readText(t, "/proc/uptime")))
 	}
-	t.Logf("o /etc/hosts que o WSL refez:\n%s", readText(t, "/etc/hosts"))
+	t.Logf("o /etc/hosts que o WSL refez, com o que a unit repôs:\n%s", readText(t, "/etc/hosts"))
+	code, out, errb := runCmd(t, "systemctl", "show", "-p", "Result,ExecMainStatus,UnitFileState", "devstack-hosts.service")
+	t.Logf("devstack-hosts.service: código %d, %s%s", code, out, errb)
+	for _, name := range []string{siteName, siteTwo} {
+		// Só pelo arquivo: o DNS do WSL pode responder com o hosts do Windows.
+		if code, out, _ := runCmd(t, "getent", "-s", "files", "hosts", name); code != 0 || !strings.HasPrefix(out, "127.0.0.1 ") {
+			t.Errorf("dentro da distro, %s não resolve pelo /etc/hosts: código %d, %q", name, code, out)
+		}
+	}
 	mustSeeLock(t, siteName, siteText)
 	mustSeeLock(t, siteTwo, siteTwoText)
 	checkSiteUp(t)

@@ -15,6 +15,7 @@ import (
 	"github.com/henryavila/dev-stack/internal/domain"
 	"github.com/henryavila/dev-stack/internal/host"
 	"github.com/henryavila/dev-stack/internal/host/real"
+	"github.com/henryavila/dev-stack/internal/platform/wsl"
 	"github.com/henryavila/dev-stack/internal/provider"
 	"github.com/henryavila/dev-stack/internal/testkit"
 )
@@ -115,6 +116,12 @@ func newWindowsHost(t *testing.T, script string) windowsHost {
 		put(filepath.Join(bin, "powershell.exe"), ""),
 		put("/etc/hosts", "127.0.0.1 a.test\n127.0.0.1 b.test\n"),
 	)
+	// A unit entra pelo adaptador de verdade. O Windows ainda não responde, e o
+	// erro dele não impede a parte do Linux.
+	_ = wsl.New(testkit.NewPlatform(domain.PlatformLinux), host.Ports{FS: h.disk, Exec: unitExec{testkit.NewExec(nil), h.disk}}).
+		EditHosts(context.Background(), []string{"a.test", "b.test"}, nil)
+	_, errUnit := h.disk.ReadFile("/etc/devstack/hosts.bloco")
+	err = errors.Join(err, errUnit)
 	if err != nil {
 		t.Fatal(err)
 	}
