@@ -12,14 +12,14 @@ O adaptador `linux` media 1.952 linhas, e a tabela dá 2.000 para `linux`, `wsl`
 
 | Pacote | Medido | Teto antes | Teto novo |
 |---|---|---|---|
-| `platform/*` | 2.958 (2.012 no `linux`) | 2.000 | 2.980 |
+| `platform/*` | 2.978 | 2.000 | 3.080 |
 | `seal` | 492 | 500 (ADR 0031) | 800 |
 | `provider/*` | 1.393 em quatro | 4.500, cada um até 700 | 4.000, cada um até 700 |
 | `plan` | 72 | 700 | 300 |
 | `resolve` | 173 | 500 | 400 |
-| `ui/*` | 137 | 600 | 400 |
+| `ui/*` | 137 | 600 | 300 |
 
-As outras linhas não mudam. A soma fica em 14.980, com 20 de reserva: das 100 linhas que sobravam, 80 foram para `platform/*`. **O teto total segue em 15.000 linhas** (decisão 19).
+Em 2026-12-29, 100 linhas passaram de `ui/*` para `platform/*`: a primeira CI no Windows mostrou que falta ao adaptador `wsl` uma unit que repõe o `/etc/hosts` ([ADR 0029](0029-plataforma-wsl.md), item 8). As outras linhas não mudam. A soma fica em 14.980, com 20 de reserva: das 100 linhas que sobravam, 80 foram para `platform/*`. **O teto total segue em 15.000 linhas** (decisão 19).
 
 A linha do `seal` entra na tabela com o pacote, na entrega do cofre. O cartão M3-01 refaz a tabela inteira com os números do fim do M2 (ADR 0032, na entrega do PHP).
 
@@ -33,7 +33,7 @@ Um commit só: este ADR, a linha no índice, a regra `architecture`, `scripts/li
 
 ## Consequências
 
-- A reserva praticamente acaba, e `platform/*` fica com 22 linhas livres. O próximo pacote que passar do teto tira linhas de outro, ou leva ao operador a pergunta sobre o total.
+- A reserva praticamente acaba, e `platform/*` fica com 102 linhas livres. O próximo pacote que passar do teto tira linhas de outro, ou leva ao operador a pergunta sobre o total.
 
 ## Alternativas descartadas
 

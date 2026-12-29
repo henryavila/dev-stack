@@ -165,7 +165,7 @@ case_provider_cada() {
 case_nao_pacote() {
   local d
   new_repo
-  fill internal/ui/cli 400
+  fill internal/ui/cli 300
   fill internal/provider/php 700
   for d in testdata _x .x; do
     fill "internal/ui/$d" 401
@@ -175,11 +175,11 @@ case_nao_pacote() {
   ok
 }
 
-# Grupos só com total: internal/ui/* (400) e internal/platform/* (2.980),
+# Grupos só com total: internal/ui/* (300) e internal/platform/* (3.080),
 # somados entre subpacotes, sem teto de cada.
 case_grupos() {
   local row base cap a b
-  for row in internal/ui:400:cli:tui internal/platform:2980:linux:wsl; do
+  for row in internal/ui:300:cli:tui internal/platform:3080:linux:wsl; do
     IFS=: read -r base cap a b <<< "$row"
     new_repo
     fill "$base/$a" $((cap - 1))

@@ -19,7 +19,7 @@ internal/host	250	-	0002
 internal/host/real	800	-	0002
 internal/provider	150	-	0002
 internal/provider/*	4000	700	0041
-internal/platform/*	2980	-	0041
+internal/platform/*	3080	-	0041
 internal/app	1300	-	0002
-internal/ui/*	400	-	0041
+internal/ui/*	300	-	0041
 gatelint	1500	-	0024
