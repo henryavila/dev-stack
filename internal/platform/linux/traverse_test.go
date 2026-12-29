@@ -3,6 +3,7 @@ package linux
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"testing"
 
 	"github.com/henryavila/dev-stack/internal/domain"
@@ -108,5 +109,56 @@ func TestAllowTraverse(t *testing.T) {
 			p.files = linkFS{FS: files, link: c.link}
 			checkErr(t, p.AllowTraverse(ctx, "/casa/x/"), c.err...)
 		})
+	}
+}
+
+// cancelingExec cancela o contexto na primeira chamada, que volta sem rodar,
+// como o Exec real faz.
+type cancelingExec struct {
+	host.ReadExec
+	cancel context.CancelFunc
+	calls  int
+}
+
+func (e *cancelingExec) Observe(ctx context.Context, c host.Call) (host.Result, error) {
+	if e.calls++; e.calls == 1 {
+		e.cancel()
+		return host.Result{}, ctx.Err()
+	}
+	return e.ReadExec.Observe(ctx, c)
+}
+
+// O cancelamento durante o getfacl não vira "ainda não atravessa", nem com o
+// pacote fora do host: o dpkg-query do roteiro diria isso.
+func TestCanTraverseCancelado(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	pkg := testkit.Step{Call: packageCall("acl"), Result: host.Result{Code: 1}}
+	exec := &cancelingExec{ReadExec: testkit.NewExec([]testkit.Step{pkg}).Read(Observations()), cancel: cancel}
+	ro := NewRead(host.ReadPorts{FS: testkit.NewFS().ReadOnly(), Exec: exec})
+	if open, err := ro.CanTraverse(ctx, "/casa/x"); open || !errors.Is(err, context.Canceled) {
+		t.Errorf("= %v, %v; quer o cancelamento", open, err)
+	}
+}
+
+// blindFS não lista pasta nenhuma.
+type blindFS struct {
+	host.FS
+	err error
+}
+
+func (f blindFS) ReadDir(string) ([]fs.DirEntry, error) { return nil, f.err }
+
+// Sem saber se a pasta é um link, o setfacl de root não roda.
+func TestAllowTraverseSemLerAPasta(t *testing.T) {
+	boom := errors.New("sem leitura")
+	set := rooted("setfacl -m u:www-data:x /casa/x", 0, "")
+	exec := testkit.NewExec([]testkit.Step{step("getfacl -cp /casa/x", 0, "user::rwx\nother::---\n"), set})
+	p := newPlatform(host.Ports{FS: blindFS{testkit.NewFS(), boom}, Exec: exec, Data: testData})
+	if err := p.AllowTraverse(context.Background(), "/casa/x"); !errors.Is(err, boom) {
+		t.Errorf("erro = %v, quer %v", err, boom)
+	}
+	if len(exec.Rest()) != 1 {
+		t.Error("o setfacl rodou")
 	}
 }
