@@ -30,7 +30,7 @@ func VaultRecipients(ctx context.Context, d Deps, dir string, emit func(domain.E
 	if !ok {
 		return
 	}
-	list, err := d.Vault.Recipients(ctx, repo)
+	list, sent, err := d.Vault.Recipients(ctx, repo)
 	if err != nil {
 		it := vaultFailure(ctx, string(c), err)
 		if errors.Is(err, fs.ErrNotExist) {
@@ -46,6 +46,10 @@ func VaultRecipients(ctx context.Context, d Deps, dir string, emit func(domain.E
 			it.Detail += ", chave de recuperação"
 		}
 		emitItem(emit, it)
+	}
+	if !sent {
+		emitItem(emit, domain.Item{ID: string(c), State: domain.ItemWarn, Detail: "esta lista não foi enviada: o remoto tem outra",
+			Hint: "o próximo devstack vault capture ou recipients para e diz como enviar"})
 	}
 }
 
@@ -71,16 +75,19 @@ func VaultSetRecipients(ctx context.Context, d Deps, c domain.Command, in VaultP
 		identity, pass = domain.NewSecret(raw), got[0]
 	}
 	emitItem(emit, locked(ctx, d, c, func() domain.Item {
-		if err := d.Vault.Refresh(ctx, repo); err != nil {
+		if err := fresh(ctx, d, repo); err != nil {
 			return vaultFailure(ctx, string(c), err)
 		}
-		was, err := d.Vault.Recipients(ctx, repo)
+		was, _, err := d.Vault.Recipients(ctx, repo)
 		if err != nil {
 			return vaultFailure(ctx, string(c), err)
 		}
 		want, what, err := newList(c, in, was)
 		if err != nil {
 			return vaultFailure(ctx, string(c), err)
+		}
+		if stop := losing(ctx, d, c, was, want); stop != nil {
+			return *stop
 		}
 		if stop := confirmed(ctx, d, c, in.VaultSave, what+". Recifrar o cofre "+repo+" inteiro e fazer o commit?"); stop != nil {
 			return *stop
@@ -93,9 +100,54 @@ func VaultSetRecipients(ctx context.Context, d Deps, c domain.Command, in VaultP
 			emitItem(emit, domain.Item{ID: "rotation/" + p.ID, State: domain.ItemWarn, Detail: printable(p.Member) + " podia ler esta chave",
 				Hint: "se é segredo, troque o valor no provedor e no cofre; depois, rode devstack vault rotated"})
 		}
-		return told(c, send(ctx, d, string(c), in.VaultSave, repo, "cofre: muda a lista de pessoas"))
+		it := told(c, send(ctx, d, string(c), in.VaultSave, repo, "cofre: muda a lista de pessoas"))
+		if c != domain.CommandVaultRecipientsAdd {
+			proposals(ctx, d, repo, emit)
+		}
+		return it
 	}))
 }
+
+// fresh atualiza o clone e recusa o que tem algo por enviar, antes de qualquer conta com ele.
+func fresh(ctx context.Context, d Deps, repo string) error {
+	if err := d.Vault.Refresh(ctx, repo); err != nil {
+		return err
+	}
+	return d.Vault.Ready(ctx, repo)
+}
+
+// losing avisa que esta máquina vai deixar de abrir o cofre. O item é o que impediu.
+// escolha do executor: o --commit não responde a esta pergunta.
+func losing(ctx context.Context, d Deps, c domain.Command, was, want []provider.Recipient) *domain.Item {
+	mine, err := d.Identity.Show(ctx)
+	has := func(list []provider.Recipient) bool {
+		return slices.ContainsFunc(list, func(r provider.Recipient) bool { return r.Key == mine })
+	}
+	if err != nil || !has(was) || has(want) {
+		return nil
+	}
+	const what = "esta é a chave desta máquina, que deixa de abrir o cofre"
+	if !d.Prompt.Interactive() {
+		return &domain.Item{ID: string(c), State: domain.ItemAction, Detail: what + "; nada foi gravado", Hint: "rode num terminal, para confirmar"}
+	}
+	return confirmed(ctx, d, c, VaultSave{}, "Atenção: "+what+". Continuar?")
+}
+
+// proposals avisa dos ramos do remoto que trariam de volta arquivos cifrados para a lista velha.
+func proposals(ctx context.Context, d Deps, repo string, emit func(domain.Event)) {
+	names, err := d.Vault.Proposals(ctx, repo)
+	if err != nil {
+		emitItem(emit, domain.Item{ID: "proposal", State: domain.ItemWarn, Detail: "não deu para ver os outros ramos do cofre: " + err.Error(),
+			Hint: "o que tem arquivo do cofre ainda está na lista velha: " + reopen})
+	}
+	for _, name := range names {
+		emitItem(emit, domain.Item{ID: "proposal/" + printable(name), State: domain.ItemWarn,
+			Detail: "este ramo do remoto tem arquivos cifrados para a lista velha, que quem saiu ainda abre", Hint: reopen})
+	}
+}
+
+const reopen = "feche-o sem juntar e refaça a mudança; se já foi juntado, rode devstack vault recipients replace com um nome da lista e " +
+	"a mesma chave dele (está no recipients list --json), que recifra tudo, e troque os segredos que ele trouxe"
 
 // told põe no item o que recifrar não resolve.
 // escolha do executor: o replace não cria rotação, só avisa. A pessoa segue na lista, e na
@@ -104,7 +156,7 @@ func told(c domain.Command, it domain.Item) domain.Item {
 	const history = "quem tem a chave antiga ainda lê o que está no histórico do git: "
 	more := map[domain.Command]string{
 		domain.CommandVaultRecipientsRemove:  history + "troque os segredos listados e marque cada um com devstack vault rotated <id>",
-		domain.CommandVaultRecipientsReplace: history + "se ela vazou, troque também os segredos do cofre",
+		domain.CommandVaultRecipientsReplace: history + "se ela vazou, ou se isto conserta uma proposta antiga que foi juntada, troque também os segredos",
 	}[c]
 	it.Hint = strings.TrimPrefix(it.Hint+"; "+more, "; ")
 	it.Hint = strings.TrimSuffix(it.Hint, "; ")
@@ -125,6 +177,9 @@ func newList(c domain.Command, in VaultPeople, was []provider.Recipient) ([]prov
 		return nil, "", fmt.Errorf("a lista do cofre não tem %q: rode devstack vault recipients list", in.Name)
 	case c == domain.CommandVaultRecipientsReplace:
 		want[i].Key = in.Key
+		if in.Key == was[i].Key {
+			return want, fmt.Sprintf("A lista continua a mesma, com %s na chave de impressão %s", who, fingerprint(in.Key)), nil
+		}
 		return want, fmt.Sprintf("A chave de %s, de impressão %s, dá lugar à de impressão %s", who, fingerprint(was[i].Key), fingerprint(in.Key)), nil
 	case was[i].Recovery:
 		return nil, "", fmt.Errorf("%q é a única chave de recuperação, e o cofre não fica sem uma: troque-a com devstack vault recipients replace", in.Name)
@@ -140,7 +195,7 @@ func VaultRotated(ctx context.Context, d Deps, in VaultSave, ids []string, emit 
 		return
 	}
 	emitItem(emit, locked(ctx, d, c, func() domain.Item {
-		if err := d.Vault.Refresh(ctx, repo); err != nil {
+		if err := fresh(ctx, d, repo); err != nil {
 			return vaultFailure(ctx, string(c), err)
 		}
 		names := make([]string, len(ids))
@@ -151,8 +206,12 @@ func VaultRotated(ctx context.Context, d Deps, in VaultSave, ids []string, emit 
 		if stop := confirmed(ctx, d, c, in, what+". Marcar e fazer o commit no cofre "+repo+"?"); stop != nil {
 			return *stop
 		}
-		if err := d.Vault.Rotated(ctx, repo, ids); err != nil {
+		marked, err := d.Vault.Rotated(ctx, repo, ids)
+		if err != nil {
 			return vaultFailure(ctx, string(c), err)
+		}
+		if !marked {
+			return domain.Item{ID: string(c), State: domain.ItemOK, Detail: "não havia o que marcar: já estavam todas feitas"}
 		}
 		return send(ctx, d, string(c), in, repo, "cofre: marca rotações")
 	}))

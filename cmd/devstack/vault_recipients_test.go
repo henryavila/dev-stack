@@ -50,7 +50,7 @@ func (c captor) adds(t *testing.T, v provider.Vault, name string, id *age.Hybrid
 	if err := v.Refresh(t.Context(), c.repo); err != nil {
 		return err
 	}
-	list, err := v.Recipients(t.Context(), c.repo)
+	list, _, err := v.Recipients(t.Context(), c.repo)
 	if err != nil {
 		return err
 	}
@@ -253,7 +253,7 @@ func (c captor) removes(t *testing.T, v provider.Vault, name string) error {
 	if err := v.Refresh(t.Context(), c.repo); err != nil {
 		return err
 	}
-	list, err := v.Recipients(t.Context(), c.repo)
+	list, _, err := v.Recipients(t.Context(), c.repo)
 	if err != nil {
 		return err
 	}
@@ -289,10 +289,9 @@ func TestRecifraRemotoAndou(t *testing.T) {
 	if err := os.Rename(c.clone(t), c.root+"/guardado"); err != nil {
 		t.Fatal(err)
 	}
-	// O commit que ficou na pasta guardada já tinha posto leo entre as aceitas.
-	var text []string
-	if err := c.adds(t, c.vault(asked{testkit.NewPrompt("s"), &text}), "leo", leo); err != nil || len(text) != 1 || !strings.Contains(text[0], "leo") {
-		t.Fatalf("%v, perguntas %q", err, text)
+	// O commit guardado já tinha posto leo entre as aceitas, e quem o põe de novo já o disse.
+	if err := c.adds(t, c.vault(testkit.NewPrompt()), "leo", leo); err != nil {
+		t.Fatal(err)
 	}
 	c.says(t, "")
 }

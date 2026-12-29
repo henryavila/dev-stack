@@ -9,8 +9,10 @@ import (
 	"testing"
 
 	"github.com/henryavila/dev-stack/internal/domain"
+	"github.com/henryavila/dev-stack/internal/host"
 	"github.com/henryavila/dev-stack/internal/provider"
 	"github.com/henryavila/dev-stack/internal/seal"
+	"github.com/henryavila/dev-stack/internal/testkit"
 )
 
 // crew é um cofre de dois escopos com ana, que tem a chave de recuperação e é esta máquina,
@@ -104,7 +106,7 @@ func TestSetRecipients(t *testing.T) {
 			t.Errorf("%s: bia %v, leo %v, ana %v", scope, c.opens(c.bia, scope), c.opens(id, scope), c.opens(c.id, scope))
 		}
 	}
-	got, err := c.person().Recipients(t.Context(), repo)
+	got, _, err := c.person().Recipients(t.Context(), repo)
 	if err != nil || !slices.Equal(got, []provider.Recipient{c.list[0], leo}) {
 		t.Errorf("lista = %+v, %v", got, err)
 	}
@@ -179,15 +181,20 @@ func TestSetRecipientsOutraIdentidade(t *testing.T) {
 	}
 }
 
+func (c crew) rotates(ids []string) error {
+	_, err := c.person().Rotated(c.t.Context(), repo, ids)
+	return err
+}
+
 // Um id que não existe não deixa marcar os outros.
 func TestRotated(t *testing.T) {
 	c := newCrew(t)
-	refused(t, c.person().Rotated(t.Context(), repo, []string{"fixture-a/env/A"}), "nenhuma foi marcada")
+	refused(t, c.rotates([]string{"fixture-a/env/A"}), "nenhuma foi marcada")
 	_, err := c.set(c.list[:1])
 	c.ok(err)
 	before := c.disk()
-	refused(t, c.person().Rotated(t.Context(), repo, []string{"fixture-a/env/A", "fixture-a/env/X"}), "fixture-a/env/X")
-	refused(t, c.person().Rotated(t.Context(), repo, []string{"fixture-a/env"}), "nenhuma foi marcada")
+	refused(t, c.rotates([]string{"fixture-a/env/A", "fixture-a/env/X"}), "fixture-a/env/X")
+	refused(t, c.rotates([]string{"fixture-a/env"}), "nenhuma foi marcada")
 	if !maps.Equal(before, c.disk()) {
 		t.Error("marcou alguma")
 	}
@@ -195,10 +202,14 @@ func TestRotated(t *testing.T) {
 		id   string
 		left int
 	}{{"fixture-b/chave/k.pem", 3}, {"fixture-a/env/", 1}, {"fixture-a/env/", 1}} {
-		c.ok(c.person().Rotated(t.Context(), repo, []string{step.id}))
+		c.ok(c.rotates([]string{step.id}))
 		if _, rows, err := c.person().Status(t.Context(), provider.VaultRef{Repo: repo}); err != nil || len(rows) != step.left {
 			t.Errorf("%s: faltam %+v, %v", step.id, rows, err)
 		}
+	}
+	before = c.disk()
+	if marked, err := c.person().Rotated(t.Context(), repo, []string{"fixture-a/env/"}); marked || err != nil || !maps.Equal(before, c.disk()) {
+		t.Errorf("já feitas: marcou %v, %v", marked, err)
 	}
 	if !strings.Contains(c.text(c.clone()+"/rotation.toml"), "2026-12-29") {
 		t.Error("sem a data")
@@ -209,10 +220,63 @@ func TestRotated(t *testing.T) {
 func TestRecipientsSemClone(t *testing.T) {
 	c := newBox(t)
 	c.ok(c.FS.Remove(c.clone()))
-	if _, err := c.person().Recipients(t.Context(), repo); !errors.Is(err, fs.ErrNotExist) {
+	if _, _, err := c.person().Recipients(t.Context(), repo); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("erro = %v", err)
 	}
-	if _, err := c.person().Recipients(t.Context(), "x"); err == nil {
+	if _, _, err := c.person().Recipients(t.Context(), "x"); err == nil {
 		t.Error("repositório ruim passou")
 	}
+}
+
+// A pessoa continua na lista com outra chave: o replace não deve rotação nenhuma. Só deve a
+// de quem já saiu e podia ler um arquivo que voltou (TestPropostaVelhaDepoisDoRemove).
+func TestReplaceNaoCriaRotacao(t *testing.T) {
+	c := newCrew(t)
+	bia, _ := c.member("bia")
+	owed, err := c.set([]provider.Recipient{c.list[0], bia})
+	if err != nil || len(owed) != 0 || strings.Contains(c.text(c.clone()+"/rotation.toml"), "pending") {
+		t.Errorf("rotações = %+v, %v", owed, err)
+	}
+	if c.opens(c.bia, "fixture-a") {
+		t.Error("a chave velha ainda abre")
+	}
+}
+
+// blind não consegue listar a pasta do clone inteira.
+type blind struct{ *box }
+
+func (b blind) ReadDir(name string) ([]fs.DirEntry, error) {
+	entries, err := b.box.ReadDir(name)
+	return entries[:0], errors.Join(err, errors.New("pasta ilegível"))
+}
+
+func TestSetRecipientsSemListarEscopos(t *testing.T) {
+	c := newCrew(t)
+	before := c.disk()
+	v := NewVault(host.Ports{FS: blind{c.box}, Exec: c.box, Clock: ticking{}, Prompt: testkit.NewPrompt(), Data: data, Home: home}, nil)
+	_, err := v.SetRecipients(t.Context(), repo, c.list[:1], domain.Secret{}, domain.Secret{})
+	refused(t, err, "pasta ilegível")
+	if !maps.Equal(before, c.disk()) {
+		t.Error("mudou a lista sem recifrar")
+	}
+}
+
+// Quem a pessoa está tirando não é perguntado como novo; outro que apareceu, sim, e a
+// resposta que faltou não o deixa aceito.
+func TestNaoPerguntaPorQuemSai(t *testing.T) {
+	c := newCrew(t)
+	leo, _ := c.member("leo")
+	c.ok(c.person().(*vault).accept(c.clone(), c.to[:1])) // o remove que se perdeu tinha aceito só ana
+	_, err := c.person().SetRecipients(t.Context(), repo, c.list[:1], domain.Secret{}, domain.Secret{})
+	c.ok(err)
+	raw, err := seal.FormatRecipients(append(slices.Clone(c.to), seal.Recipient(leo)))
+	c.ok(err)
+	c.put(c.clone()+"/recipients.toml", string(raw))
+	_, err = c.person().SetRecipients(t.Context(), repo, []provider.Recipient{c.list[0], leo}, domain.Secret{}, domain.Secret{})
+	refused(t, err, "leo")
+	if err != nil && strings.Contains(err.Error(), "bia") {
+		t.Errorf("perguntou por quem sai: %v", err)
+	}
+	_, err = c.person().(*vault).recipients(t.Context(), c.clone())
+	refused(t, err, "bia")
 }

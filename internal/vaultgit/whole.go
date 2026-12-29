@@ -32,7 +32,34 @@ func (g Git) Clean(ctx context.Context, repo string) (string, error) {
 // aside guarda também o índice e o arquivo novo, que o git checkout deixaria; nada se perde.
 // escolha do executor: o cartão dizia git checkout.
 func aside(dir string) string {
-	return fmt.Sprintf("rode git -C %q stash push --include-untracked e repita", dir)
+	return fmt.Sprintf("rode git -C %q stash push --include-untracked e repita; se algo ali era seu, git stash pop, na mesma pasta, o devolve depois", dir)
+}
+
+// Proposals são os ramos do remoto, fora o do clone, que têm algum .age: depois de recifrar,
+// nenhum deles é igual ao daqui. O ramo que o clone não consegue ler entra.
+func (g Git) Proposals(ctx context.Context, dir string) (out []string, err error) {
+	git := asking(ctx, g.exec.Run, dir, &err)
+	ours := "refs/heads/" + strings.TrimSpace(git("symbolic-ref", "--short", "HEAD"))
+	for line := range strings.Lines(git("ls-remote", "--heads", "origin")) {
+		tip, name, _ := strings.Cut(strings.TrimSpace(line), "\t")
+		if files, code := g.ask(ctx, dir, "ls-tree", "--name-only", tip); name != ours && (code != 0 || strings.Contains(files+"\n", ".age\n")) {
+			out = append(out, strings.TrimPrefix(name, "refs/heads/"))
+		}
+	}
+	return out, err
+}
+
+// Written é o que file era em cada commit que gravou o name que o clone tem.
+func (g Git) Written(ctx context.Context, dir, name, file string) (out []string, err error) {
+	git := asking(ctx, g.exec.Run, dir, &err)
+	blob := strings.TrimSpace(git("hash-object", "--path="+name, "--", name))
+	for _, at := range strings.Fields(git("log", "--format=%H", "--full-history", "HEAD", "--remotes=origin", "--", name)) {
+		if there, _ := g.ask(ctx, dir, "rev-parse", "--verify", "--quiet", at+":"+name); there == blob {
+			text, _ := g.ask(ctx, dir, "cat-file", "blob", at+":"+file)
+			out = append(out, text)
+		}
+	}
+	return out, err
 }
 
 // Cloned é a pasta do clone que existe; sem ele, o erro é fs.ErrNotExist.

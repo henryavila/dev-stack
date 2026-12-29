@@ -23,11 +23,18 @@ type roteiro struct {
 	steps *[]string
 	ref   *provider.VaultRef
 	diff  []provider.VaultDiff  // nil é o onlyA
+	old   bool                  // a lista não foi enviada, e as rotações já estavam feitas
 	want  *[]provider.Recipient // a lista que o SetRecipients recebeu
 }
 
-func (r roteiro) Recipients(context.Context, string) ([]provider.Recipient, error) {
-	return []provider.Recipient{{Name: "ana", Key: "age1ana", Recovery: true}, {Name: "bia", Key: "age1bia"}}, r.step("recipients")
+func (r roteiro) Recipients(context.Context, string) ([]provider.Recipient, bool, error) {
+	return []provider.Recipient{{Name: "ana", Key: "age1ana", Recovery: true}, {Name: "bia", Key: "age1bia"}}, !r.old, r.step("recipients")
+}
+
+func (r roteiro) Ready(context.Context, string) error { return r.step("ready") }
+
+func (r roteiro) Proposals(context.Context, string) ([]string, error) {
+	return []string{"proposta"}, r.step("proposals")
 }
 
 func (r roteiro) SetRecipients(_ context.Context, _ string, want []provider.Recipient, _, _ domain.Secret) ([]provider.Pending, error) {
@@ -35,8 +42,8 @@ func (r roteiro) SetRecipients(_ context.Context, _ string, want []provider.Reci
 	return []provider.Pending{{ID: "fixture-a/env/A", Member: "bia"}}, r.step("set")
 }
 
-func (r roteiro) Rotated(_ context.Context, _ string, ids []string) error {
-	return r.step("rotated " + strings.Join(ids, " "))
+func (r roteiro) Rotated(_ context.Context, _ string, ids []string) (bool, error) {
+	return !r.old, r.step("rotated " + strings.Join(ids, " "))
 }
 
 func onlyA() []provider.VaultDiff {
@@ -84,9 +91,10 @@ func (r roteiro) Discard() error             { return r.step("discard") }
 type known struct {
 	provider.Identity
 	err error
+	key string
 }
 
-func (k known) Show(context.Context) (string, error) { return "age1", k.err }
+func (k known) Show(context.Context) (string, error) { return "age1" + k.key, k.err }
 
 func (w world) verbs(p host.Prompt, fail map[string]error) (app.Deps, roteiro) {
 	r := roteiro{fail: fail, steps: new([]string), ref: new(provider.VaultRef), want: new([]provider.Recipient)}

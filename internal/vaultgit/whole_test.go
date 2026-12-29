@@ -91,3 +91,32 @@ func TestSaveEScopes(t *testing.T) {
 		t.Error("gravou depois do sinal")
 	}
 }
+
+// Os ramos com .age, fora o do clone; o que não se lê entra, e o remoto que não responde é erro.
+func TestProposals(t *testing.T) {
+	heads := says("1\trefs/heads/main\n2\trefs/heads/x/y\n3\trefs/heads/docs\n4\trefs/heads/novo")
+	reply := map[string]host.Result{"symbolic-ref": says("main"), "ls-remote": heads, "ls-tree": says("a.age\nnotas"),
+		"ls-tree --name-only 3": says("a.age.md"), "ls-tree --name-only 4": code(128)}
+	g, _, dir := newGit(t, true, reply)
+	if got, err := g.Proposals(t.Context(), dir); err != nil || !slices.Equal(got, []string{"x/y", "novo"}) {
+		t.Errorf("%q, %v", got, err)
+	}
+	reply["ls-remote"] = code(128)
+	if _, err := g.Proposals(t.Context(), dir); err == nil {
+		t.Error("o remoto que não responde passou")
+	}
+}
+
+// Só o commit que tem o mesmo blob diz com que lista ele foi gravado.
+func TestWritten(t *testing.T) {
+	reply := map[string]host.Result{"hash-object": says("b1"), "log": says("c1\nc2"), "rev-parse --verify --quiet c1:": says("b1"),
+		"rev-parse --verify --quiet c2:": says("b2"), "cat-file blob c1:": says("lista 1"), "cat-file blob c2:": says("lista 2")}
+	g, _, dir := newGit(t, true, reply)
+	if got, err := g.Written(t.Context(), dir, "a.age", "lista"); err != nil || !slices.Equal(got, []string{"lista 1"}) {
+		t.Errorf("%q, %v", got, err)
+	}
+	reply["log"] = code(128)
+	if _, err := g.Written(t.Context(), dir, "a.age", "lista"); err == nil {
+		t.Error("o log que falhou passou")
+	}
+}

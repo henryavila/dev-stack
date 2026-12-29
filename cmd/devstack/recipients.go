@@ -33,7 +33,7 @@ func recipientsCommands() []command {
 		},
 		change(domain.CommandVaultRecipientsAdd, "põe uma pessoa na lista do cofre", "nome", "chave"),
 		change(domain.CommandVaultRecipientsRemove, "tira uma pessoa e lista cada chave que ela podia ler, para trocar", "nome"),
-		change(domain.CommandVaultRecipientsReplace, "troca a chave de uma pessoa, também a de recuperação", "nome", "chave"),
+		change(domain.CommandVaultRecipientsReplace, "troca a chave de uma pessoa, também a de recuperação; com a mesma chave, só recifra, para quando uma proposta antiga foi juntada", "nome", "chave"),
 		{
 			name: domain.CommandVaultRotated, args: []string{"id"}, many: true, project: true, ports: true, vault: true, save: true, applies: true,
 			help: "marca como feita a rotação de cada id do vault status; o que termina em barra vale por prefixo",

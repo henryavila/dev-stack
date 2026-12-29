@@ -97,13 +97,13 @@ O `vaultgit` ganhou, com `run` do tipo `func(context.Context, host.Call) (host.R
 
 As 1.030 linhas vêm de `provider/*`, o grupo com mais linhas livres. O M2-07 pôs 2.350 e 3.320; o M2-CHAVES passou 150 linhas de `provider/*` para o `provider/vault`, para a recusa de chave pessoal e o M2-08. A soma da tabela continua 21.000, igual ao teto total.
 
-**Mudança do M2-08** (decidida pelo orquestrador em 2026-12-29). Os verbos de recipients e o `rotated` não couberam nas 110 linhas. O que só fala com o git foi para o `vaultgit`, e 140 linhas saíram de `provider/*`; a soma não muda.
+**Mudança do M2-08** (decidida pelo orquestrador em 2026-12-29). Os verbos de recipients e o `rotated` não couberam nas 110 linhas. O que só fala com o git foi para o `vaultgit`, e 230 linhas saíram de `provider/*`, 90 delas na correção da revisão; a soma não muda.
 
 | Pacote | Medido | Teto antes | Teto novo |
 |---|---|---|---|
-| `vaultgit` | 461 | 390 | 480 |
-| `provider/vault` | 2.526 | 2.500 | 2.550 |
-| `provider/*`, sem o `vault` | 2.221 | 3.170 | 3.030 |
+| `vaultgit` | 488 | 390 | 500 |
+| `provider/vault` | 2.592 | 2.500 | 2.620 |
+| `provider/*`, sem o `vault` | 2.221 | 3.170 | 2.940 |
 
 ## Como entra
 
@@ -112,14 +112,14 @@ Um commit só, com a correção do M2-07: este ADR, a linha no índice, as notas
 ## Como é verificado
 
 - `scripts/depguard_test.sh`: o grafo permitido passa; o `vaultdisk` que importa `seal`, `domain`, `provider`, `vaultgit` ou `os/exec` falha, e o `vaultdisk` importado por `app`, `cmd`, outro provider, `platform`, `seal`, `vaultgit` e `e2e/suite` falha (regras `vaultdisk`, `ports` e `vaultdisk-importers`).
-- `scripts/check-limits-go_test.sh`: o `vaultdisk` passa em 640 e falha em 641; `provider/*` passa em 3.030 e falha em 3.031.
+- `scripts/check-limits-go_test.sh`: o `vaultdisk` passa em 640 e falha em 641; `provider/*` passa em 2.940 e falha em 2.941.
 - `internal/vaultdisk` tem testes próprios; a tabela do ADR 0031, item 7, é o `TestCapturaTabela`, em `provider/vault`.
 
 ## Consequências
 
 - O `vaultdisk` fica no teto: o próximo campo do registro pede linhas.
 - O `provider/vault` mede 2.390 depois do M2-CHAVES e fica com 110 linhas para os verbos de recipients e o `rotated` (M2-08), que estimava 130: a guarda do `~/` fora de projeto e a limpeza do rascunho saíram do `vaultdisk` para ele, e o resto é a pendência. Faltaram: ver a mudança do M2-08, acima.
-- `provider/*` fica com 809 linhas livres para o M3 ao M5, contra as 2.200 do orçamento do ADR 0043: faltam 1.391. O M3 traz o `php` e os serviços; o teto volta à mesa na abertura dele.
+- `provider/*` fica com 719 linhas livres para o M3 ao M5, contra as 2.200 do orçamento do ADR 0043: faltam 1.481. O M3 traz o `php` e os serviços; o teto volta à mesa na abertura dele.
 
 ## Alternativas recusadas
 

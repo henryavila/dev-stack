@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"strings"
 	"time"
 
 	"filippo.io/age"
@@ -29,6 +31,20 @@ func sealItem(id *age.HybridIdentity, item, kind, path, text string) ([]byte, er
 }
 
 func sealScope(id *age.HybridIdentity, scope, item, kind, path, text string) ([]byte, error) {
+	return sealFor([]age.Recipient{id.Recipient()}, scope, item, kind, path, text)
+}
+
+// openSealed diz se id abre raw.
+func openSealed(id *age.HybridIdentity, raw string) error {
+	r, err := age.Decrypt(armor.NewReader(strings.NewReader(raw)), id)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(io.Discard, r)
+	return err
+}
+
+func sealFor(to []age.Recipient, scope, item, kind, path, text string) ([]byte, error) {
 	plain, err := json.Marshal(map[string]any{"schema": 1, "scope": scope, "items": map[string]any{
 		item: map[string]any{"kind": kind, "files": []any{map[string]any{
 			"path": path, "mode": "0600", "data": base64.StdEncoding.EncodeToString([]byte(text)),
@@ -39,7 +55,7 @@ func sealScope(id *age.HybridIdentity, scope, item, kind, path, text string) ([]
 	}
 	var out bytes.Buffer
 	arm := armor.NewWriter(&out)
-	w, err := age.Encrypt(arm, id.Recipient())
+	w, err := age.Encrypt(arm, to...)
 	if err != nil {
 		return nil, err
 	}

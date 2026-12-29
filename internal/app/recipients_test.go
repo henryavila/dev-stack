@@ -49,7 +49,10 @@ func TestVaultSetRecipients(t *testing.T) {
 			var text []string
 			d, r := w.verbs(questions{testkit.NewPrompt(strings.Fields(c.answers)...), &text}, nil)
 			got := w.people(d, c.verb, app.VaultPeople{Name: c.who, Key: c.key})
-			steps := "refresh,recipients" + c.steps
+			steps := "refresh,ready,recipients" + c.steps
+			if c.steps != "" && c.verb != domain.CommandVaultRecipientsAdd {
+				steps += ",proposals"
+			}
 			if c.steps == "-" {
 				steps = ""
 			}
@@ -75,10 +78,10 @@ func TestVaultRecipientsParaNoErro(t *testing.T) {
 	broken := errors.New("quebrou")
 	w := newWorld(t, map[string]string{mainFile: fmt.Sprintf(vaultTOML, "fixture-a")})
 	save := app.VaultSave{Dir: dir, Commit: true, Push: true}
-	for _, at := range []string{"refresh", "recipients", "set", "publish true false", "publish true true"} {
+	for _, at := range []string{"refresh", "ready", "recipients", "set", "publish true false", "publish true true"} {
 		d, r := w.verbs(testkit.NewPrompt(), map[string]error{at: broken})
 		got := w.people(d, domain.CommandVaultRecipientsRemove, app.VaultPeople{VaultSave: save, Name: "bia"})
-		if last := got[len(got)-1]; last.State != domain.ItemFail || (*r.steps)[len(*r.steps)-1] != at {
+		if last := got[len(got)-1]; last.State != domain.ItemFail || (*r.steps)[len(*r.steps)-1] != at && (*r.steps)[len(*r.steps)-2] != at {
 			t.Errorf("%s: %+v, %q", at, last, *r.steps)
 		}
 	}
@@ -88,10 +91,10 @@ func TestVaultRecipientsParaNoErro(t *testing.T) {
 		state   domain.ItemState
 		steps   string
 	}{
-		"":                   {"", save, domain.ItemOK, "refresh,rotated a/b/ c/d/e,publish true false,publish true true"},
+		"":                   {"", save, domain.ItemOK, "refresh,ready,rotated a/b/ c/d/e,publish true false,publish true true"},
 		"refresh":            {"", save, domain.ItemFail, "refresh"},
-		"rotated a/b/ c/d/e": {"s", app.VaultSave{Dir: dir}, domain.ItemFail, "refresh,rotated a/b/ c/d/e"},
-		"não":                {"n", app.VaultSave{Dir: dir}, domain.ItemAction, "refresh"},
+		"rotated a/b/ c/d/e": {"s", app.VaultSave{Dir: dir}, domain.ItemFail, "refresh,ready,rotated a/b/ c/d/e"},
+		"não":                {"n", app.VaultSave{Dir: dir}, domain.ItemAction, "refresh,ready"},
 		"sem resposta":       {"", app.VaultSave{Dir: dir}, domain.ItemAction, ""},
 	} {
 		d, r := w.verbs(testkit.NewPrompt(strings.Fields(c.answers)...), map[string]error{at: broken})
@@ -137,7 +140,7 @@ func TestVaultRecipientsIdentidade(t *testing.T) {
 		state   domain.ItemState
 		steps   int
 	}{
-		"certo":     {0o600, []string{"senha"}, domain.ItemOK, 5},
+		"certo":     {0o600, []string{"senha"}, domain.ItemOK, 7},
 		"aberto":    {0o644, []string{"senha"}, domain.ItemFail, 0},
 		"sem senha": {0o600, nil, domain.ItemAction, 0},
 	} {
@@ -151,5 +154,83 @@ func TestVaultRecipientsIdentidade(t *testing.T) {
 		if last := got[len(got)-1]; last.State != c.state || len(*r.steps) != c.steps {
 			t.Errorf("%s: %+v, %q", name, last, *r.steps)
 		}
+	}
+}
+
+// Os ramos com arquivos da lista velha são avisos do remove e do replace, e não do add; não
+// conseguir vê-los também é só aviso.
+func TestVaultRecipientsPropostas(t *testing.T) {
+	save := app.VaultSave{Commit: true, Push: true}
+	for _, c := range []struct {
+		verb domain.Command
+		err  error
+		id   string
+	}{
+		{domain.CommandVaultRecipientsAdd, nil, ""},
+		{domain.CommandVaultRecipientsRemove, nil, "proposal/proposta"},
+		{domain.CommandVaultRecipientsReplace, nil, "proposal/proposta"},
+		{domain.CommandVaultRecipientsRemove, errors.New("sem rede"), "proposal"},
+	} {
+		w := newWorld(t, map[string]string{mainFile: fmt.Sprintf(vaultTOML, "fixture-a")})
+		d, _ := w.verbs(testkit.NewPrompt(), map[string]error{"proposals": c.err})
+		got := w.people(d, c.verb, app.VaultPeople{VaultSave: save, Name: "bia", Key: "age1x"})
+		it := byID(got, c.id)
+		if exit(got) != domain.ExitOK || c.id != "" && (it.State != domain.ItemWarn || !strings.Contains(it.Hint, "recipients replace")) ||
+			c.id == "" && byID(got, "proposal/proposta").ID != "" {
+			t.Errorf("%s, %v: %+v", c.verb, c.err, got)
+		}
+	}
+}
+
+// Tirar a chave desta máquina pergunta à parte, também com --commit.
+func TestVaultRecipientsEuMesmo(t *testing.T) {
+	for name, c := range map[string]struct {
+		verb    domain.Command
+		key     string
+		answers []string
+		state   domain.ItemState
+		asks    int
+	}{
+		"sim":            {domain.CommandVaultRecipientsRemove, "", []string{"s"}, domain.ItemOK, 1},
+		"não":            {domain.CommandVaultRecipientsRemove, "", []string{"n"}, domain.ItemAction, 1},
+		"sem terminal":   {domain.CommandVaultRecipientsRemove, "", nil, domain.ItemAction, 0},
+		"troca de chave": {domain.CommandVaultRecipientsReplace, "age1nova", []string{"n"}, domain.ItemAction, 1},
+		"a mesma chave":  {domain.CommandVaultRecipientsReplace, "age1bia", nil, domain.ItemOK, 0},
+	} {
+		w := newWorld(t, map[string]string{mainFile: fmt.Sprintf(vaultTOML, "fixture-a")})
+		var text []string
+		d, r := w.verbs(questions{testkit.NewPrompt(c.answers...), &text}, nil)
+		d.Identity = known{key: "bia"}
+		got := w.people(d, c.verb, app.VaultPeople{VaultSave: app.VaultSave{Commit: true, Push: true}, Name: "bia", Key: c.key})
+		if last := got[len(got)-1]; last.State != c.state && byID(got, string(c.verb)).State != c.state || len(text) != c.asks {
+			t.Errorf("%s: %+v, %q", name, got, text)
+		}
+		if saved := slices.Contains(*r.steps, "set"); saved != (c.state == domain.ItemOK) {
+			t.Errorf("%s: gravou = %v", name, saved)
+		}
+		if c.asks != 0 && !strings.Contains(text[0], "deixa de abrir o cofre") {
+			t.Errorf("%s: %q", name, text)
+		}
+	}
+}
+
+// A lista que o remoto não tem sai com o aviso, e o rotated que não tem o que marcar não
+// chama o commit.
+func TestVaultRecipientsJaFeito(t *testing.T) {
+	w := newWorld(t, map[string]string{mainFile: fmt.Sprintf(vaultTOML, "fixture-a")})
+	d, r := w.verbs(testkit.NewPrompt(), nil)
+	r.old = true
+	d.Vault = r
+	got := items(func(emit func(domain.Event)) { app.VaultRecipients(t.Context(), d, dir, emit) })
+	if len(got) != 3 || got[2].State != domain.ItemWarn || !strings.Contains(got[2].Detail, "não foi enviada") {
+		t.Errorf("list: %+v", got)
+	}
+	*r.steps = nil
+	got = items(func(emit func(domain.Event)) {
+		app.VaultRotated(t.Context(), d, app.VaultSave{Dir: dir, Commit: true, Push: true}, []string{"a/b/c"}, emit)
+	})
+	if len(got) != 1 || got[0].State != domain.ItemOK || !strings.Contains(got[0].Detail, "não havia o que marcar") ||
+		strings.Join(*r.steps, ",") != "refresh,ready,rotated a/b/c" {
+		t.Errorf("rotated: %+v, %q", got, *r.steps)
 	}
 }

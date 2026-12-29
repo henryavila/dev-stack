@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"path"
+	"slices"
 	"strings"
 
 	"github.com/henryavila/dev-stack/internal/domain"
@@ -87,24 +88,45 @@ func (v *vault) settled(ctx context.Context, repo string) error {
 func (v *vault) recipients(ctx context.Context, clone string) ([]seal.Recipient, error) {
 	list, err := v.list(clone)
 	if err == nil {
-		err = v.accept(ctx, clone, list, false)
+		err = v.confirm(ctx, clone, list, list)
+	}
+	if err == nil {
+		err = v.accept(clone, list)
 	}
 	return list, err
 }
 
-// accept guarda a lista aceita. O que mudou nela pede o sim, salvo se a pessoa já o deu.
-func (v *vault) accept(ctx context.Context, clone string, list []seal.Recipient, agreed bool) error {
+// accept guarda a lista aceita.
+func (v *vault) accept(clone string, list []seal.Recipient) error {
 	b, err := v.readBook()
 	if err != nil {
 		return err
 	}
-	people := make([]vaultdisk.Person, len(list))
+	b.Accept(path.Base(clone), people(list))
+	return b.Save(v.rw)
+}
+
+func people(list []seal.Recipient) []vaultdisk.Person {
+	out := make([]vaultdisk.Person, len(list))
 	for i, r := range list {
-		people[i] = vaultdisk.Person{ID: fmt.Sprintf("%x", sha256.Sum256([]byte(r.Key))), Name: r.Name, Recovery: r.Recovery}
+		out[i] = vaultdisk.Person{ID: fmt.Sprintf("%x", sha256.Sum256([]byte(r.Key))), Name: r.Name, Recovery: r.Recovery}
 	}
-	for _, n := range b.News(path.Base(clone), people) {
-		if agreed {
-			break
+	return out
+}
+
+// confirm pergunta pelo que mudou em list desde a aceita. A chave que a pessoa está pondo, ou
+// tirando, para chegar a want ela já confirmou.
+func (v *vault) confirm(ctx context.Context, clone string, list, want []seal.Recipient) error {
+	b, err := v.readBook()
+	if err != nil {
+		return err
+	}
+	in := func(l []seal.Recipient, id string) bool {
+		return slices.ContainsFunc(people(l), func(p vaultdisk.Person) bool { return p.ID == id })
+	}
+	for _, n := range b.News(path.Base(clone), people(list)) {
+		if in(list, n.ID) != in(want, n.ID) {
+			continue
 		}
 		short := n.ID[:4]
 		for i := 4; i < 32; i += 4 { // como o identity import a mostra
@@ -117,8 +139,7 @@ func (v *vault) accept(ctx context.Context, clone string, list []seal.Recipient,
 			return err
 		}
 	}
-	b.Accept(path.Base(clone), people)
-	return b.Save(v.rw)
+	return nil
 }
 
 func (v *vault) list(clone string) ([]seal.Recipient, error) {
@@ -156,7 +177,7 @@ func (v *vault) Publish(ctx context.Context, repo, message string, push bool) er
 	if len(v.wrote) != 0 {
 		err := v.git.Commit(ctx, clone, message, v.wrote)
 		if err == nil && v.asked != nil {
-			err = v.accept(ctx, clone, v.asked, true)
+			err = v.accept(clone, v.asked)
 		}
 		if err != nil {
 			return err
