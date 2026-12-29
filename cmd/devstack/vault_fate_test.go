@@ -2,9 +2,11 @@ package main
 
 import (
 	"encoding/json/v2"
+	"errors"
 	"strings"
 	"testing"
 
+	"github.com/henryavila/dev-stack/internal/domain"
 	"github.com/henryavila/dev-stack/internal/testkit"
 )
 
@@ -215,5 +217,79 @@ func TestPropostaVelhaEntraPrimeiro(t *testing.T) {
 	f.others("outro")
 	if got := f.state(); got != fateArrived {
 		t.Errorf("a nova %s, quer %s", got, fateArrived)
+	}
+}
+
+// Só a que chegou descarta as mais velhas: a proposta segue esperando quando a nova se
+// perde, também se o cofre dela foi reaplicado sem envio.
+func TestPropostaVelhaContinuaEsperando(t *testing.T) {
+	for name, again := range map[string]func(f *fate){
+		"a nova se perdeu":                func(*fate) {},
+		"a nova foi reaplicada e perdida": func(f *fate) { f.applies(f.t) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFate(t)
+			f.git("branch proposta", "push -q origin proposta", back, "branch -q -D proposta")
+			f.put(t, "3")
+			f.keeps(t, "K: nova")
+			again(f)
+			f.git(back)
+			if got := f.state(); got != fateWaits {
+				t.Fatalf("a proposta %s, quer %s", got, fateWaits)
+			}
+			f.git("push -q origin origin/proposta:main")
+			if got := f.state(); got != fateArrived {
+				t.Errorf("a proposta %s, quer %s", got, fateArrived)
+			}
+		})
+	}
+}
+
+// Dois cofres no mesmo destino: o 3 veio do outro, e a proposta que entra neste não prova
+// que o 2 é o aplicado aqui. A captura pergunta.
+func TestPropostaVelhaDeOutroCofre(t *testing.T) {
+	c := newTarget(t, "env-file")
+	other, clone := c, c.clone(t)
+	other.origin = c.root + "/outro.git"
+	other.repo = "file://" + other.origin
+	c.git(t, c.root, "clone", "-q", "--bare", c.origin, other.origin)
+	other.ref.Repo, other.ref.Items = other.repo, []domain.Resource{envItem(c.dir, other.repo)}
+	c.put(t, "2")
+	c.keeps(t, "K: nova")
+	c.steps(t, clone, "push -q origin HEAD:refs/heads/proposta", back)
+	c.put(t, "3")
+	if diff, err := other.capture(t, other.vault(testkit.NewPrompt("s")), true); err != nil || diff != "K: nova" {
+		t.Fatalf("%q, %v", diff, err)
+	}
+	c.steps(t, clone, "push -q origin origin/proposta:main")
+	if diff, err := c.capture(t, c.vault(testkit.NewPrompt()), true); !errors.Is(err, domain.ErrNeedsUser) {
+		t.Errorf("trocou sem perguntar: %q, %v", diff, err)
+	}
+}
+
+// O destino que a pessoa pôs igual ao ramo do cofre, visto por um apply ou uma captura, não
+// gera pendência; a proposta velha que entra depois também não o faz parecer edição.
+func TestPropostaVelhaDepoisDeIgualAoCofre(t *testing.T) {
+	for name, looks := range map[string]func(f *fate){
+		"apply":   func(f *fate) { f.applies(f.t) },
+		"captura": func(f *fate) { f.sends(f.t, "") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := &fate{target: newTarget(t, "env-file"), t: t}
+			f.clone = f.captor.clone(t)
+			f.put(t, "2")
+			f.keeps(t, "K: nova")
+			f.git("push -q origin HEAD:refs/heads/proposta", back)
+			f.steps(t, f.work, "fetch -q origin", "checkout -q -B main origin/main")
+			f.publish(t, "A=1\nK=3\n")
+			f.put(t, "3")
+			looks(f)
+			f.steps(t, f.work, "checkout -q origin/proposta -- "+sealedFile, "commit -qm proposta", "push -q origin main")
+			f.says(t, "")
+			f.applies(t)
+			f.env(t, "A=1\nK=2\n")
+		})
 	}
 }

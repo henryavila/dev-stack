@@ -1,12 +1,14 @@
 package vault
 
 import (
+	"errors"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/henryavila/dev-stack/internal/host"
 	"github.com/henryavila/dev-stack/internal/provider"
+	"github.com/henryavila/dev-stack/internal/seal"
 )
 
 // armor é um arquivo com o cabeçalho de uma chave e conteúdo falso. Vai montado aos
@@ -94,17 +96,78 @@ func TestCapturaChavePessoalDoCofre(t *testing.T) {
 	c.refuses("item: certs/z.pem tem", "vault edit")
 }
 
-// O padrão do glob não diz o nome dos arquivos: o id_* sem .pub é recusado quando aparece.
+// O padrão do glob não diz o nome dos arquivos. O nome de chave é recusado aqui, com ou sem
+// chave dentro; outro id_* só com uma, também a que noutro nome seria de aplicação.
 func TestCapturaNomeDeChaveNoGlob(t *testing.T) {
+	const byName, byKey = "basta dar outro nome", "tem a chave privada"
+	putty := "PuTTY-User-Key" + "-File-3: x\n" + sentinel
+	for _, f := range []struct{ name, text, says string }{
+		{"ID_rsa", sentinel, byName}, {"id_trabalho", sentinel, byName}, {"id_rsa.pub.bak", sentinel, byName}, {"id_ed25519.old", sentinel, byName},
+		{"id_rsa", apps()[1], byKey}, {"id_trabalho.old", apps()[1], byKey}, {"id_token.key", apps()[0], byKey}, {"id_casa.ppk", putty, byKey},
+		{"id_rsa.pub", "pública", ""}, {"id_mapping.json", "{}", ""}, {"id_token.key", "1", ""}, {"app.key", apps()[1], ""}, {"id.pem", apps()[1], ""},
+	} {
+		c := newCell(t, kindGlob)
+		c.r = ask4(kindGlob, "certs/*")
+		c.ok(c.MkdirAll(project+"/certs", 0o700))
+		c.put(project+"/certs/"+f.name, f.text)
+		if f.says == "" {
+			if _, diff := c.begin(c.person(), project); diff != "certs/"+f.name+": nova" {
+				t.Errorf("%s: %q", f.name, diff)
+			}
+			continue
+		}
+		n := c.n
+		_, _, err := c.person().Capture(t.Context(), ref(project, c.r))
+		refused(t, err, "item: certs/"+f.name+" ")
+		refused(t, err, f.says)
+		if c.n != n || f.says == byName && strings.Contains(err.Error(), "troque") {
+			t.Errorf("%s: gravou %q, ou manda trocar o que não é chave: %v", f.name, c.names[n:], err)
+		}
+	}
+}
+
+// A chave que um glob já pôs no cofre sai pelo edit, esvaziada ou apagada; enquanto está
+// lá, o edit do resto funciona, e quem volta ao editor pode pô-la de novo.
+func TestEditTiraChaveDoGlob(t *testing.T) {
+	const old = "certs/id_rsa"
+	for name, edit := range map[string]func(c cell, dir string) error{
+		"apagada":   func(c cell, dir string) error { return c.FS.Remove(dir + "/id_rsa") },
+		"esvaziada": func(c cell, dir string) error { return c.FS.WriteFile(dir+"/id_rsa", nil, 0o600) },
+		"fica":      func(c cell, dir string) error { return c.FS.WriteFile(dir+"/z.pem", []byte("2"), 0o600) },
+	} {
+		c := newCell(t, kindGlob)
+		c.r = ask4(kindGlob, "certs/*")
+		c.vault("item", kindGlob, old, own()["SSH"], "certs/z.pem", "0")
+		c.edit = func(call host.Call) error { return edit(c, call.Argv[1][:strings.LastIndex(call.Argv[1], "/")]) }
+		d, _ := c.begin(c.person("s"), "")
+		diff, err := d.Edit(t.Context())
+		c.ok(err)
+		c.ok(d.Seal(t.Context()))
+		if want := map[bool]string{true: "certs/z.pem: mudou", false: old + ": saiu"}[name == "fica"]; seen(diff) != want {
+			t.Errorf("%s: %q, quer %q", name, seen(diff), want)
+		}
+		items, err := seal.Decrypt([]byte(c.text(c.clone()+"/fixture-a.age")), "fixture-a", c.id)
+		c.ok(err)
+		if got := len(items[0].Files); got != map[bool]int{true: 2, false: 1}[name == "fica"] {
+			t.Errorf("%s: %d arquivos no cofre", name, got)
+		}
+	}
+
 	c := newCell(t, kindGlob)
 	c.r = ask4(kindGlob, "certs/*")
-	c.ok(c.MkdirAll(project+"/certs", 0o700))
-	c.put(project+"/certs/id_rsa.pub", "pública")
-	if _, diff := c.begin(c.person(), project); diff != "certs/id_rsa.pub: nova" {
-		t.Errorf("%q", diff)
+	c.vault("item", kindGlob, "certs/a", "0", "certs/z", "0")
+	round := 0
+	c.edit = func(call host.Call) error {
+		if round++; round == 1 {
+			c.ok(c.FS.Remove(call.Argv[1]))
+			return c.FS.WriteFile(call.Argv[2], []byte(own()["SSH"]), 0o600)
+		}
+		return errors.Join(c.FS.WriteFile(call.Argv[1], []byte("1"), 0o600), c.FS.WriteFile(call.Argv[2], []byte("0"), 0o600))
 	}
-	c.put(project+"/certs/ID_rsa", apps()[1])
-	c.refuses("item: certs/ID_rsa tem", "pelo nome")
+	d, _ := c.begin(c.person("s", "s"), "")
+	if diff, err := d.Edit(t.Context()); err != nil || seen(diff) != "certs/a: mudou" {
+		t.Errorf("na segunda volta: %q, %v", seen(diff), err)
+	}
 }
 
 // O edit recusa o que a pessoa colou, oferece o editor de novo e não toca no clone; e é

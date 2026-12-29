@@ -271,6 +271,7 @@ func (p applier) commit(ctx context.Context, a ask, b *book, src vaultgit.Source
 		gone = slices.DeleteFunc(gone, func(rel string) bool { return rel == j.rel })
 		mine := slices.Contains(edited, j.rel)
 		b.note(had, a, j, j.have)
+		b.shows(a, j.rel, j.have, j.want)
 		if mine && j.rec.Known() { // fica com o registro dele e com o cofre que já foi visto
 			j.rec.Seen = v.Sealed
 			b.put(a, j.rel, j.rec)

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"path"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -12,13 +13,13 @@ import (
 )
 
 // personal diz que chave privada de uma pessoa data tem; "" é nenhuma. As de aplicação
-// (BEGIN PRIVATE KEY, RSA e EC) passam: não há como saber de quem são.
-func personal(data domain.Secret) string {
-	for _, mark := range [][2]string{
-		{"BEGIN OPENSSH PRIVATE KEY", "SSH"},
-		{"BEGIN PGP PRIVATE KEY BLOCK", "gpg"},
-		{"AGE-SECRET-KEY-", "age"},
-	} {
+// (BEGIN PRIVATE KEY, RSA e EC) passam, salvo num arquivo com nome de pessoa.
+func personal(data domain.Secret, named bool) string {
+	marks := [][2]string{{"BEGIN OPENSSH PRIVATE KEY", "SSH"}, {"BEGIN PGP PRIVATE KEY BLOCK", "gpg"}, {"AGE-SECRET-KEY-", "age"}}
+	if named {
+		marks = append(marks, [2]string{"PRIVATE KEY", "SSH"}, [2]string{"PuTTY-User-Key-File", "SSH"})
+	}
+	for _, mark := range marks {
 		if bytes.Contains(data.Reveal(), []byte(mark[0])) {
 			return mark[1]
 		}
@@ -26,25 +27,30 @@ func personal(data domain.Secret) string {
 	return ""
 }
 
-// private recusa o item que levaria ao cofre a chave privada de uma pessoa. Diz o item e
-// a chave, nunca o valor, e nada a desliga (ADR 0031, item 7).
+// privateName é a regra de mesmo nome do config, que num glob só vê o padrão.
+func privateName(name string) bool {
+	return !strings.HasSuffix(name, ".pub") && regexp.MustCompile(`(?s)^id_([^.]*|(rsa|dsa|ecdsa|ed25519|xmss).*)$`).MatchString(name)
+}
+
+// private recusa a chave privada de uma pessoa, com o item e a chave, nunca o valor, e nada
+// a desliga (ADR 0031, item 7). No edit, passa o que já estava no cofre e não mudou.
 func (p part) private() error {
 	for _, f := range p.now {
-		key, what := f.Path, personal(f.Data)
-		// escolha do executor: o validate só vê o padrão do glob, e o nome de cada arquivo
-		// aparece aqui.
-		if name := fold(path.Base(f.Path)); what == "" && strings.HasPrefix(name, "id_") && !strings.HasSuffix(name, ".pub") {
-			what = "SSH, pelo nome id_*"
-		}
-		if what == "" {
+		if p.here == nil && slices.ContainsFunc(p.old, func(o seal.File) bool { return o.Path == f.Path && bytes.Equal(o.Data.Reveal(), f.Data.Reveal()) }) {
 			continue
 		}
-		switch p.kind {
-		case kindJSON:
+		name, glob := fold(path.Base(f.Path)), p.kind == kindGlob
+		key, what := f.Path, personal(f.Data, glob && strings.HasPrefix(name, "id_") && !strings.HasSuffix(name, ".pub"))
+		switch {
+		case what == "" && glob && privateName(name):
+			return fmt.Errorf("%s: %s foi recusado só pelo nome, que é o de uma chave privada SSH: se é outra coisa, basta dar outro nome", p.item, key)
+		case what == "":
+			continue
+		case p.kind == kindJSON:
 			key = p.key
-		case kindEnv: // num comentário, ou num .env que não se lê, fica o nome do arquivo
+		case p.kind == kindEnv: // num comentário, ou num .env que não se lê, fica o nome do arquivo
 			env, _ := seal.ParseEnv(f.Data)
-			if i := slices.IndexFunc(env.Keys(), func(k string) bool { v, _ := env.Get(k); return personal(v) != "" }); i >= 0 {
+			if i := slices.IndexFunc(env.Keys(), func(k string) bool { v, _ := env.Get(k); return personal(v, false) != "" }); i >= 0 {
 				key = env.Keys()[i]
 			}
 		}

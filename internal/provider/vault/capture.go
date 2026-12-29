@@ -303,6 +303,7 @@ func (v *vault) adopt(ctx context.Context, src vaultgit.Source) error {
 			left = slices.DeleteFunc(left, func(name string) bool { return name == rel })
 			j, err := v.prepare(a, b, rel, f)
 			if (err == nil || errors.Is(err, errEdited)) && j.old.present {
+				b.shows(a, rel, j.was, j.want)
 				b.put(a, rel, b.at(a, rel).Learn(a.version(src.Sum), j.was, j.want))
 			}
 		}

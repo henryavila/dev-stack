@@ -110,7 +110,7 @@ Um commit só, com a correção do M2-07: este ADR, a linha no índice, as notas
 ## Consequências
 
 - O `vaultdisk` e o `vaultgit` ficam no teto: o próximo campo do registro pede linhas.
-- O `provider/vault` mede 2.364 depois do M2-CHAVES e fica com 136 linhas para os verbos de recipients e o `rotated` (M2-08), que estimava 130: a guarda do `~/` fora de projeto e a limpeza do rascunho saíram do `vaultdisk` para ele, e o resto é a pendência. Se faltar, é decisão da abertura do M2-08.
+- O `provider/vault` mede 2.390 depois do M2-CHAVES e fica com 110 linhas para os verbos de recipients e o `rotated` (M2-08), que estimava 130: a guarda do `~/` fora de projeto e a limpeza do rascunho saíram do `vaultdisk` para ele, e o resto é a pendência. Se faltar, é decisão da abertura do M2-08.
 - `provider/*` fica com 949 linhas livres para o M3 ao M5, contra as 2.200 do orçamento do ADR 0043: faltam 1.251. O M3 traz o `php` e os serviços; o teto volta à mesa na abertura dele.
 
 ## Alternativas recusadas
