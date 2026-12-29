@@ -61,6 +61,8 @@ Um commit só, sem mudar comportamento: este ADR, a linha no índice, as notas n
 - **Subir o teto do `provider/vault`:** o tamanho vinha de duas responsabilidades juntas.
 - **Subpacote `provider/vault/git`:** um `provider/*` não importa subpacote do próprio (ADR 0002).
 
+**Mudança posterior:** o [ADR 0048](0048-total-do-nucleo-em-26000-e-tetos-ate-o-m5.md) sobe o teto total para 26.000 e troca o teto do `app` e os demais.
+
 ## Em aberto
 
 Nenhum item.

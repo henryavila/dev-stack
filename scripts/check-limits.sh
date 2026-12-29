@@ -9,7 +9,7 @@
 #     não é medida (pediria um parser de awk);
 #   - hook bash (.sh ou shell sem .sh sob catalog/ ou packs/) com mais de
 #     150 linhas;
-#   - núcleo com mais de 21.000 linhas de Go: .go sob internal/, sem _test.go,
+#   - núcleo com mais de 26.000 linhas de Go: .go sob internal/, sem _test.go,
 #     sem internal/testkit/ e sem gerado;
 #   - pacote Go acima do teto de scripts/limits/ceilings.tsv (ADR 0002,
 #     D05-30; gatelint pelo ADR 0024), contado como o núcleo, por pasta
@@ -59,7 +59,7 @@ set -E # o trap ERR vale também dentro de funções e substituições
 unset CDPATH
 export LC_ALL=C
 
-readonly MAX_FILE=400 MAX_FUNC=60 MAX_HOOK=150 MAX_CORE=21000
+readonly MAX_FILE=400 MAX_FUNC=60 MAX_HOOK=150 MAX_CORE=26000
 
 # Programa awk: lê o `shfmt --to-json` (um membro por linha, indentado por
 # tab) e escreve F<linha><corpo><nome> por função acima do limite, em ordem

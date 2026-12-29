@@ -61,6 +61,8 @@ Um commit só: este ADR, a linha no índice, a nota nos ADRs 0002, 0015, 0024, 0
 - **Cortar funcionalidade para ficar em 15.000:** recusada pelo orquestrador; o que entra no produto é do operador, e cortar sem resposta dele mudaria o plano.
 - **Para voltar atrás,** o operador recusa este ADR e manda reverter o commit que o trouxe: voltam 15.000 e a tabela anterior. Enquanto o núcleo e cada pacote couberem nos tetos antigos, o gate segue verde; depois disso, a volta pede antes o corte de funcionalidade, escolhida por ele.
 
+**Mudança posterior:** o [ADR 0048](0048-total-do-nucleo-em-26000-e-tetos-ate-o-m5.md) sobe o teto total para 26.000 e troca os tetos por pacote, com a autorização do operador; os 21.000 deste ADR são história.
+
 ## Em aberto
 
 A confirmação do total de 21.000 pelo operador.

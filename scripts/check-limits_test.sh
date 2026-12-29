@@ -206,16 +206,16 @@ case_hook() {
   done
 }
 
-# 21.000 linhas no núcleo passam, e as mesmas linhas em _test.go,
-# internal/testkit/, gerado ou fora de internal/ não contam; a linha 21.001
+# 26.000 linhas no núcleo passam, e as mesmas linhas em _test.go,
+# internal/testkit/, gerado ou fora de internal/ não contam; a linha 26.001
 # no núcleo falha e o achado diz o total.
 case_nucleo() {
   local i
   new_repo
-  for i in $(seq 1 52); do
+  for i in $(seq 1 64); do
     write_lines "internal/p$((i % 5))/a$i.go" 400 '// '
   done
-  write_lines internal/p0/resto.go 200 '// '
+  write_lines internal/p0/resto.go 400 '// '
   write_lines internal/p0/a_test.go 400 '// '
   write_lines internal/testkit/fake.go 400 '// '
   write_lines internal/testkit/sub/fake.go 400 '// '
@@ -228,7 +228,7 @@ case_nucleo() {
   expect 0 "total: 0 achado(s)" || return 1
   write_lines internal/p2/um.go 1 '// '
   run_check
-  expect 1 "internal/: núcleo com 21001 linhas de Go (limite 21000)"$'\n'"total: 1 achado(s)"
+  expect 1 "internal/: núcleo com 26001 linhas de Go (limite 26000)"$'\n'"total: 1 achado(s)"
 }
 
 # Grava em $1 um .go de 500 linhas com as linhas de cabeçalho $2.
@@ -365,7 +365,7 @@ case_ps1_strings; report "F05 chave em string e comentário do .ps1" $?
 case_ps1_extensoes; report "F12 .ps1, .psm1 e .psd1 em qualquer caixa" $?
 case_ps1_meio_da_linha; report "definição .ps1 no meio da linha" $?
 case_hook; report "hook em catalog/ e packs/" $?
-case_nucleo; report "núcleo de 21.000 passa e de 21.001 falha" $?
+case_nucleo; report "núcleo de 26.000 passa e de 26.001 falha" $?
 case_gerado; report "gerado fora do limite só no padrão exato; antes do package, fora dele, é achado" $?
 case_gerado_so_go; report "gerado só vale para .go" $?
 case_nome_estranho; report "nome com espaço, aspas e quebra de linha" $?
