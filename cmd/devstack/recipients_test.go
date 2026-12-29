@@ -60,6 +60,76 @@ func TestBinarioRecipients(t *testing.T) {
 	}
 }
 
+// Sem a chave, ou com a mesma, o replace diz que a chave não foi trocada, para quem a
+// esqueceu não achar que trocou a vazada. A troca de verdade não diz isso.
+func TestBinarioReplaceSemAChave(t *testing.T) {
+	const same, how = "a lista continua a mesma, só houve recifragem: ", "passe a nova: devstack vault recipients replace bia <chave>"
+	d := newDesk(t, "A=1\n")
+	d.accept(t)
+	old, next := newPerson(t).Recipient().String(), newPerson(t).Recipient().String()
+	d.does(t, 0, "vault", "recipients", "add", "bia", old)
+	says := func(it jsonItem, kept bool) {
+		t.Helper()
+		if strings.HasPrefix(it.Detail, same) != kept || strings.Contains(it.Hint, how) != kept || strings.Contains(it.Hint, "chave antiga") == kept {
+			t.Errorf("continua = %v: %+v", kept, it)
+		}
+	}
+	const verb = "vault recipients replace"
+	says(d.does(t, 0, "vault", "recipients", "replace", "bia")[verb], true)
+	says(d.does(t, 0, "vault", "recipients", "replace", "bia", old)[verb], true)
+	says(d.does(t, 0, "vault", "recipients", "replace", "bia", next)[verb], false)
+	for kept, args := range map[bool][]string{true: nil, false: {old}} {
+		code, out, errb := d.run(t, d.dir, append([]string{"vault", "recipients", "replace", "bia", "--commit", "--push"}, args...)...)
+		if code != 0 || strings.Contains(out, same) != kept || strings.Contains(out, how) != kept {
+			t.Errorf("texto, continua = %v: %d %s%s", kept, code, out, errb)
+		}
+	}
+	code, js, errb := d.run(t, d.dir, "vault", "recipients", "replace", "bia", "--commit", "--json")
+	it := itemsOf(t, js)[verb]
+	if says(it, true); code != 0 || it.State != "warn" || !strings.Contains(it.Detail, "não foi enviado") || !strings.Contains(it.Hint, "git push") {
+		t.Errorf("sem --push: %d %+v %s", code, it, errb)
+	}
+}
+
+// Com o envio recusado, o replace sem a chave também diz que a chave não foi trocada, sem
+// perder a instrução de enviar. O nome vai na dica do jeito que o shell o lê.
+func TestBinarioReplaceEnvioRecusado(t *testing.T) {
+	const name, same = "Ana D'Ávila", "a lista continua a mesma, só houve recifragem: "
+	const how = `passe a nova: devstack vault recipients replace 'Ana D'\''Ávila' <chave>`
+	d := newDesk(t, "A=1\n")
+	d.accept(t)
+	d.does(t, 0, "vault", "recipients", "add", name, newPerson(t).Recipient().String())
+	hook := d.origin + "/hooks/pre-receive"
+	putFile(t, hook, "#!/bin/sh\nexit 1\n")
+	if err := os.Chmod(hook, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	refused := func(args ...string) (string, string) {
+		t.Helper()
+		code, out, errb := d.run(t, d.dir, append([]string{"vault", "recipients", "replace", name, "--commit", "--push"}, args...)...)
+		d.clean(t, out, errb)
+		if code != 1 {
+			t.Fatalf("%q: %d %s%s", args, code, out, errb)
+		}
+		d.git(t, d.clone(t), "reset", "-q", "--hard", "origin/main")
+		return out, errb
+	}
+	out, errb := refused()
+	if !strings.Contains(out, same) || !strings.Contains(out, how) || !strings.Contains(out, "rode git push") || strings.Contains(out, "chave antiga") {
+		t.Errorf("texto: %s%s", out, errb)
+	}
+	js, _ := refused("--json")
+	it := itemsOf(t, js)["vault recipients replace"]
+	if it.State != "fail" || !strings.HasPrefix(it.Detail, same) || !strings.Contains(it.Detail, "rode git push") ||
+		!strings.Contains(it.Hint, how) || strings.Contains(it.Hint, "chave antiga") {
+		t.Errorf("json: %+v", it)
+	}
+	js, _ = refused(newPerson(t).Recipient().String(), "--json")
+	if it = itemsOf(t, js)["vault recipients replace"]; strings.Contains(it.Detail, same) || !strings.Contains(it.Hint, "chave antiga") {
+		t.Errorf("troca de verdade: %+v", it)
+	}
+}
+
 // Num terminal, a impressão vem na pergunta, antes de gravar; o não deixa tudo como estava.
 func TestBinarioRecipientsPergunta(t *testing.T) {
 	d := newDesk(t, "A=1\n")
