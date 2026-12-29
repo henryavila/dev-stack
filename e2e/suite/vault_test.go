@@ -4,10 +4,13 @@ package suite
 
 import (
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -22,6 +25,8 @@ const (
 	// um comando: o sudo escreve o dele no journal.
 	vaultSentinel = "sentinela-7f3a d'agua-9b2c"
 	vaultEnv      = "# do time\nAPP_NAME=fixture\nSENHA=\"" + vaultSentinel + "\"\n"
+	// vaultEdited é o .env depois que a pessoa mexe na senha.
+	vaultEdited = "# do time\nAPP_NAME=fixture\nSENHA=\"" + vaultSentinel + " da pessoa\"\n"
 )
 
 // teamVault é o cofre de um time: um repositório local, cifrado para uma pessoa e
@@ -70,8 +75,7 @@ func caseVaultApply(t *testing.T, env suiteEnv) {
 	}
 	mustVaultItem(t, run("install"), domain.ItemOK, "false")
 
-	edited := strings.Replace(vaultEnv, vaultSentinel, vaultSentinel+" da pessoa", 1)
-	writeText(t, dest, edited, 0o600)
+	writeText(t, dest, vaultEdited, 0o600)
 	before := stat(t, dest)
 	mustVaultItem(t, run("install"), domain.ItemWarn, "false")
 	argv := env.command("install")
@@ -80,7 +84,7 @@ func caseVaultApply(t *testing.T, env suiteEnv) {
 		t.Errorf("install sem --json, com o .env editado: código %d, quer %d", code, domain.ExitOK)
 	}
 	after := stat(t, dest)
-	if readText(t, dest) != edited || !os.SameFile(before, after) || !after.ModTime().Equal(before.ModTime()) {
+	if readText(t, dest) != vaultEdited || !os.SameFile(before, after) || !after.ModTime().Equal(before.ModTime()) {
 		t.Error("o install tocou no .env editado à mão")
 	}
 
@@ -228,15 +232,47 @@ func semSentinela(t *testing.T, textos ...string) {
 }
 
 // leakedForm procura cada pedaço do segredo, porque o espaço e a aspa mudam com o
-// escape de quem o escreve, e o arquivo em base64, que é como ele está no cofre.
+// escape de quem o escreve: puro, em hexadecimal, como []byte em decimal e em
+// base64, que é como ele está no cofre. O pedaço acha também o texto maior que o
+// tem, como o .env inteiro, o do cofre ou o editado.
 func leakedForm(text string) string {
-	forms := strings.FieldsFunc(vaultSentinel, func(r rune) bool { return r == ' ' || r == '\'' })
-	for _, form := range append(forms, base64.StdEncoding.EncodeToString([]byte(vaultEnv))) {
-		if len(form) > 1 && strings.Contains(text, form) {
+	lower := strings.ToLower(text)
+	for _, piece := range sentinelPieces() {
+		if form := hex.EncodeToString([]byte(piece)); strings.Contains(lower, form) {
 			return form
+		}
+		forms := append(base64Forms(piece), piece, decimalBytes(piece))
+		for _, form := range forms {
+			if strings.Contains(text, form) {
+				return form
+			}
 		}
 	}
 	return ""
+}
+
+// sentinelPieces são os pedaços do segredo sem espaço nem aspa. O "d" sozinho não
+// diz nada.
+func sentinelPieces() []string {
+	pieces := strings.FieldsFunc(vaultSentinel, func(r rune) bool { return r == ' ' || r == '\'' })
+	return slices.DeleteFunc(pieces, func(p string) bool { return len(p) < 2 })
+}
+
+// base64Forms são os três jeitos de o pedaço aparecer no base64 de um texto maior,
+// conforme o resto por 3 da posição dele. Só ficam os caracteres que não dependem
+// dos bytes vizinhos.
+func base64Forms(piece string) []string {
+	var forms []string
+	for before := range 3 {
+		all := base64.RawStdEncoding.EncodeToString([]byte(strings.Repeat("x", before) + piece))
+		forms = append(forms, all[(before*8+5)/6:(before+len(piece))*8/6])
+	}
+	return forms
+}
+
+// decimalBytes é o texto como o fmt escreve um []byte, sem os colchetes.
+func decimalBytes(text string) string {
+	return strings.Trim(fmt.Sprintf("%d", []byte(text)), "[]")
 }
 
 // TestLeakedForm não usa a máquina: confere que o semSentinela veria o segredo em
@@ -246,20 +282,35 @@ func TestLeakedForm(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, c := range map[string]struct {
-		text  string
-		leaks bool
-	}{
-		"inteiro":     {"SENHA=" + vaultSentinel, true},
-		"json":        {string(quoted), true},
-		"shell":       {strings.ReplaceAll(vaultSentinel, "'", `'\''`), true},
-		"só o fim":    {"d'agua-9b2c", true},
-		"só o começo": {"sentinela-7f3a", true},
-		"base64":      {vaultPlain(t), true},
-		"limpo":       {"editado à mão: SENHA: mudou; d'agua", false},
-	} {
-		if got := leakedForm(c.text); (got != "") != c.leaks {
-			t.Errorf("%s: achou %q, quer achar = %v", name, got, c.leaks)
+	encode := func(text string) string { return base64.StdEncoding.EncodeToString([]byte(text)) }
+	leaks := map[string]string{
+		"inteiro":            "SENHA=" + vaultSentinel,
+		"json":               string(quoted),
+		"shell":              strings.ReplaceAll(vaultSentinel, "'", `'\''`),
+		"só o fim":           "d'agua-9b2c",
+		"só o fim, escapado": `d\u0027agua-9b2c`,
+		"só o começo":        "sentinela-7f3a",
+		"cofre aberto":       vaultPlain(t),
+		"base64 do .env":     encode(vaultEnv),
+		"base64 do editado":  encode(vaultEdited),
+		"base64 do valor":    encode(vaultSentinel),
+		"hex":                hex.EncodeToString([]byte(vaultSentinel)),
+		"hex em maiúsculas":  fmt.Sprintf("%X", vaultSentinel),
+		"[]byte em decimal":  "[" + decimalBytes(vaultSentinel) + "]",
+	}
+	// Um pedaço por vez: com os dois, um acharia o que o outro perdeu.
+	for _, piece := range sentinelPieces() {
+		for before := range 3 {
+			leaks[fmt.Sprintf("base64 de %s depois de %d bytes", piece, before)] = encode("SENHA="[:before] + piece + "\" fim")
 		}
+	}
+	for name, text := range leaks {
+		if leakedForm(text) == "" {
+			t.Errorf("%s: não achou o segredo", name)
+		}
+	}
+	clean := "editado à mão: SENHA: mudou; d'agua " + encode("APP_NAME=fixture") + decimalBytes("APP_NAME")
+	if got := leakedForm(clean); got != "" {
+		t.Errorf("limpo: achou %q", got)
 	}
 }
