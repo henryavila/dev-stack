@@ -61,18 +61,8 @@ func caseVaultApply(t *testing.T, env suiteEnv) {
 		return r
 	}
 
-	imported := run("identity", "import", v.identity, "--passphrase-file", v.pass)
-	if got := imported.item(string(domain.CommandIdentityImport)).Data["public"]; got != v.public {
-		t.Fatalf("a identidade importada tem a chave %q, quer a da pessoa, %q", got, v.public)
-	}
-	project := v.newProject(t, "")
-	run("project", "add", project)
-	mustVaultItem(t, run("install"), domain.ItemOK, "true")
+	project := v.bring(t, "", run, func() report { return run("install") })
 	dest := filepath.Join(project, ".env")
-	must(t, "cmp", v.env, dest)
-	if got := stat(t, dest).Mode(); got != 0o600 {
-		t.Errorf("o .env nasceu com o modo %v, quer 0600", got)
-	}
 	mustVaultItem(t, run("install"), domain.ItemOK, "false")
 
 	writeText(t, dest, vaultEdited, 0o600)
@@ -97,6 +87,25 @@ func caseVaultApply(t *testing.T, env suiteEnv) {
 	semSentinela(t, append(said, out, errb, stateText(t), journal(t))...)
 }
 
+// bring leva o .env do cofre à máquina em que o caso está: importa a identidade da
+// pessoa, monta o projeto, com more no devstack.toml, registra e instala.
+func (v teamVault) bring(t *testing.T, more string, run func(...string) report, install func() report) (project string) {
+	t.Helper()
+	imported := run("identity", "import", v.identity, "--passphrase-file", v.pass)
+	if got := imported.item(string(domain.CommandIdentityImport)).Data["public"]; got != v.public {
+		t.Fatalf("a identidade importada tem a chave %q, quer a da pessoa, %q", got, v.public)
+	}
+	project = v.newProject(t, more)
+	run("project", "add", project)
+	mustVaultItem(t, install(), domain.ItemOK, "true")
+	dest := filepath.Join(project, ".env")
+	must(t, "cmp", v.env, dest)
+	if got := stat(t, dest).Mode(); got != 0o600 {
+		t.Errorf("o .env nasceu com o modo %v, quer 0600", got)
+	}
+	return project
+}
+
 func mustVaultItem(t *testing.T, r report, state domain.ItemState, changed string) {
 	t.Helper()
 	if it := r.item(vaultRef); it.State != state || it.Data["changed"] != changed {
@@ -109,7 +118,13 @@ func mustVaultItem(t *testing.T, r report, state domain.ItemState, changed strin
 // máquina da pessoa.
 func newTeamVault(t *testing.T, env suiteEnv) teamVault {
 	t.Helper()
-	root := t.TempDir()
+	return newTeamVaultIn(t, env, t.TempDir())
+}
+
+// newTeamVaultIn é o newTeamVault numa pasta que já existe, para o cofre que fica
+// depois do caso.
+func newTeamVaultIn(t *testing.T, env suiteEnv, root string) teamVault {
+	t.Helper()
 	bare := filepath.Join(root, "cofre.git")
 	v := teamVault{
 		root: root, repo: "file://" + bare, bare: bare, env: filepath.Join(root, "env"),

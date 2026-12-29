@@ -65,7 +65,9 @@ func windowsLimit(half string) time.Duration {
 }
 
 // windowsCases segue uma ordem: o a1_m1 parte da máquina limpa, e cada um dos
-// outros se vira com o que achar (needSite). O desfazer é o último de todos.
+// outros se vira com o que achar (needSite). O a1_m2 deixa um terceiro projeto, e o
+// bloco do hosts com o nome dele: por isso vem depois dos que comparam o bloco. O
+// desfazer é o último de todos.
 func windowsCases(half string) []e2eCase {
 	if half == halfAfter {
 		return []e2eCase{
@@ -92,6 +94,7 @@ func windowsCases(half string) []e2eCase {
 		{name: "usuario_comum_pede", run: caseOtherUser},
 		{name: "chamada_morta", run: caseKilledCall},
 		{name: "a2_antes", run: caseBeforeShutdown},
+		{name: "a1_m2", run: caseVaultSite, consumers: []string{"app-a-cofre"}},
 		{name: "defender", run: caseDefender},
 	}
 }
