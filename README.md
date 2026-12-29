@@ -2,7 +2,9 @@
 
 CLI de plataforma de desenvolvimento. Cada repositório declara em `.devstack/devstack.toml` o que precisa, e o `devstack` instala e configura isso direto no host, sem containers.
 
-**O que já funciona (marco M1):** site estático com HTTPS, redis, pacotes apt e node, no WSL com Ubuntu 26.04 em amd64.
+**O que o marco M1 traz:** site estático com HTTPS, redis, pacotes apt e node, para o WSL com Ubuntu 26.04 em amd64.
+
+Isso está provado só em Ubuntu 26.04 num container Linux. As partes do Windows (confiança no certificado, hosts, UAC e instalador) ainda não rodaram num Windows real.
 
 **O que ainda não funciona:** PHP, Laravel e WordPress, workers, cofre de segredos, perfil pessoal e o comando `remove`.
 
@@ -103,7 +105,7 @@ bash scripts/install-hooks.sh  # liga os hooks de commit e push
 bash scripts/gate.sh           # roda todos os verificadores
 ```
 
-O gate precisa da lista de termos proibidos, em `FORBIDDEN_TERMS` ou no arquivo de `DEVSTACK_FORBIDDEN_TERMS`. Sem ela, ele não passa. O contrato para agentes de IA está em [`CLAUDE.md`](CLAUDE.md) e [`AGENTS.md`](AGENTS.md).
+O gate precisa da lista de termos proibidos, em `FORBIDDEN_TERMS` ou no arquivo de `DEVSTACK_FORBIDDEN_TERMS`. Sem as duas variáveis, ele lê `~/.config/devstack-dev/forbidden-terms.txt`. Sem lista, o gate não passa. O contrato para agentes de IA está em [`CLAUDE.md`](CLAUDE.md) e [`AGENTS.md`](AGENTS.md).
 
 ## Licença
 
