@@ -52,7 +52,7 @@ Nativo no host, sem containers. A plataforma provada para desenvolvimento é o W
 18. **E2E real desde o M0:** Linux em container Ubuntu 26.04 com systemd na CI; Windows/WSL num Windows descartável (seção Infraestrutura de e2e). Em 2026-12-23 o orquestrador, por delegação do operador, trocou a VM dedicada pelo runner hospedado `windows-2025` (ADR 0025, item 9).
 19. **Limites duros na CI**, que bloqueiam o merge:
     - arquivo `.go`, `.sh` ou `.ps1` versionado ≤ 400 linhas, função ≤ 60 (código gerado fora);
-    - núcleo ≤ 21k linhas de Go (eram 15k; o operador confirmou o total em 2026-12-28 e pediu que se apertem arquivo, função e tipo; o ADR 0043 entra com o M2), contado em `internal/` sem `_test.go`, sem `testkit/` e sem código gerado; o ADR 2 distribui o teto por pacote;
+    - núcleo ≤ 26k linhas de Go (eram 15k, depois 21k; o operador autorizou os 26k em 2026-12-29 e pediu que se apertem arquivo, função e tipo; os ADRs 0043 e 0048 entram com o M2), contado em `internal/` sem `_test.go`, sem `testkit/` e sem código gerado; o ADR 2 distribui o teto por pacote;
     - hook bash ≤ 150 linhas;
     - cobertura ≥ 90% em `config`, `resolve` e `plan`;
     - regras de dependência entre pacotes.
@@ -390,7 +390,7 @@ Do D16 em diante, um script na CI calcula estes sinais toda semana. Sinal dispar
 | Mesmo arquivo corrigido 3× em 7 dias | ≥ 5 arquivos (mesh: 62) |
 | Último e2e real verde | > 14 dias ou > 100 commits |
 | PR esperando o e2e WSL | > 7 dias |
-| Crescimento | > 5k linhas/semana, ou núcleo acima de 21k |
+| Crescimento | > 5k linhas/semana, ou núcleo acima de 26k |
 | Estrutura nova sem ADR | qualquer ocorrência |
 | Commits num dia | > 30 sem e2e verde no mesmo dia |
 | Commits só de docs ou plano | > 50% (repositório pessoal: 74%) |
