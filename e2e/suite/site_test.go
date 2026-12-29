@@ -5,6 +5,7 @@ package suite
 import (
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -30,6 +31,10 @@ func siteFromZero(t *testing.T, env suiteEnv) {
 	register(t, env)
 	mustInstall(t, env, "máquina nova")
 
+	// A chave apt. O acl, que só o site pede, o cadeado prova.
+	if _, err := exec.LookPath("zip"); err != nil {
+		t.Errorf("o install não pôs o pacote da chave apt: %v", err)
+	}
 	checkSiteUp(t)
 	checkRedirect(t)
 	checkListen(t)
@@ -38,7 +43,8 @@ func siteFromZero(t *testing.T, env suiteEnv) {
 }
 
 // mustBeNew confere a partida: sem ela, o caso não provaria a pasta pessoal
-// fechada nem as listas vazias.
+// fechada, as listas vazias nem os pacotes: o zip, que a fixture declara, e o acl,
+// que ela não declara e o site pede.
 func mustBeNew(t *testing.T) {
 	t.Helper()
 	st, err := os.Stat(home())
@@ -53,6 +59,11 @@ func mustBeNew(t *testing.T) {
 	}
 	if _, out, _ := runCmd(t, "apt-cache", "policy", "redis-server"); strings.Contains(out, "Candidate: ") {
 		t.Fatalf("as listas do apt não estão vazias:\n%s", out)
+	}
+	for _, name := range []string{"zip", "getfacl", "setfacl"} {
+		if at, err := exec.LookPath(name); err == nil {
+			t.Fatalf("a máquina já tem o %s", at)
+		}
 	}
 }
 

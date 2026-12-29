@@ -80,6 +80,7 @@ func TestLoadExample(t *testing.T) {
 		{Resource: domain.Resource{Kind: domain.KindService, ID: "redis", Spec: map[string]string{
 			domain.SpecMin: "7", domain.SpecBelow: "9", domain.SpecRun: "started",
 		}}, Key: "services.redis"},
+		{Resource: domain.Resource{Kind: domain.KindPackage, ID: "acl"}, Key: "sites.app"},
 		{Resource: domain.Resource{Kind: domain.KindService, ID: "nginx", Spec: started}, Key: "sites.app"},
 		{Resource: domain.Resource{Kind: domain.KindCA, ID: "local"}, Key: "sites.app"},
 		{Resource: domain.Resource{Kind: domain.KindSite, ID: "fixture-a.test", Spec: map[string]string{
@@ -112,7 +113,8 @@ func TestLoadOrder(t *testing.T) {
 	}
 	want := []string{
 		"package/acl", "package/zip", "tool/node", "service/redis",
-		"service/nginx", "ca/local", "site/a.test", "service/nginx", "ca/local", "site/b.test",
+		"package/acl", "service/nginx", "ca/local", "site/a.test",
+		"package/acl", "service/nginx", "ca/local", "site/b.test",
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("ordem = %q, quero %q", got, want)
@@ -159,13 +161,13 @@ func TestLoadSite(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			spec := mustLoad(t, head+base+c.body).Requirements[2].Resource.Spec
+			spec := mustLoad(t, head+base+c.body).Requirements[3].Resource.Spec
 			if spec[c.key] != c.want {
 				t.Fatalf("%s = %q, quero %q", c.key, spec[c.key], c.want)
 			}
 		})
 	}
-	spec := mustLoad(t, head+base+"root = \".\"").Requirements[2].Resource.Spec
+	spec := mustLoad(t, head+base+"root = \".\"").Requirements[3].Resource.Spec
 	if v, ok := spec["aliases"]; !ok || v != "" {
 		t.Errorf("sem aliases, spec = %v; quero a chave presente e vazia, para o plano ver alias velho", spec)
 	}

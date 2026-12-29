@@ -1,7 +1,8 @@
 # Projeto-fixture do e2e (ADR 0028, item 4): site estático, redis, node e um
-# pacote apt. O mise.toml ao lado repete a versão do node.
+# pacote apt, que a imagem não traz. O acl, que o site usa, não se declara: quem o
+# pede é o próprio site. O mise.toml ao lado repete a versão do node.
 schema = 1
-apt = ["acl"]
+apt = ["zip"]
 
 [project]
 id = "fixture-a"

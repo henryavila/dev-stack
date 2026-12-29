@@ -178,7 +178,7 @@ apt = ["acl"]
   | `apt = ["x"]` | `package/x` |
   | `runtimes.node` | `tool/node` com `min` e `below` |
   | `services.redis` | `service/redis` com `min`, `below` e `run = "started"` |
-  | `sites.<nome>` | `service/nginx` (`run = "started"`), `ca/local` e `site/<domain>` com `domain`, `aliases` (ordenados, separados por espaço), `root` (absoluto), `template` e `https` |
+  | `sites.<nome>` | `package/acl`, `service/nginx` (`run = "started"`), `ca/local` e `site/<domain>` com `domain`, `aliases` (ordenados, separados por espaço), `root` (absoluto), `template` e `https` |
 
 - **`max` inclui o que começa por ele:** `max = "8.0"` aceita 8.0.35 e recusa 8.1.
 - **Validações:** `project.id` casa `^[a-z][a-z0-9-]{0,39}$`; domínio e alias casam `^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*\.test$`; `root` é relativo e não sai do projeto por `..`; `services` só aceita `redis`; `template` só `static`; `https` só `redirect`, `both` ou `off`.

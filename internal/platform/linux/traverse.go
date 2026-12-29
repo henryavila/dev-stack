@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"path"
+	"slices"
 	"strings"
 
 	"github.com/henryavila/dev-stack/internal/host"
@@ -32,6 +33,13 @@ func (r *reader) CanTraverse(ctx context.Context, dir string) (bool, error) {
 	dir = path.Clean(dir)
 	what, c := "ler a ACL de "+dir+" com o getfacl, do pacote acl", aclCall(dir)
 	res, err := r.observe(ctx, c)
+	if err != nil && !errors.Is(err, host.ErrLimit) {
+		// O getfacl não rodou. Sem o pacote dele, a resposta é "ainda não": um erro
+		// aqui pararia o install antes de ele pôr o pacote (ADR 0028, item 2).
+		if st, err := r.Package(ctx, "acl"); err == nil && !st.Installed {
+			return false, nil
+		}
+	}
 	if err := failure(what, c, res, err); err != nil {
 		return false, err
 	}
@@ -98,13 +106,6 @@ func (p *platform) AllowTraverse(ctx context.Context, dir string) error {
 // isLink olha o último nome do caminho; o Stat da porta segue os links.
 func (r *reader) isLink(name string) (bool, error) {
 	entries, err := r.files.ReadDir(path.Dir(name))
-	if err != nil {
-		return false, err
-	}
-	for _, e := range entries {
-		if e.Name() == path.Base(name) {
-			return e.Type()&fs.ModeSymlink != 0, nil
-		}
-	}
-	return false, nil
+	i := slices.IndexFunc(entries, func(e fs.DirEntry) bool { return e.Name() == path.Base(name) })
+	return i >= 0 && entries[i].Type()&fs.ModeSymlink != 0, err
 }

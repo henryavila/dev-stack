@@ -131,8 +131,8 @@ func mustSettled(t *testing.T, env suiteEnv) {
 			t.Errorf("install de novo: %s com changed=%q, quer false", it.ID, it.Data["changed"])
 		}
 	}
-	if resources != 6 {
-		t.Errorf("install de novo: %d recursos, quer os 6 da fixture\n%s", resources, r.raw)
+	if resources != 7 {
+		t.Errorf("install de novo: %d recursos, quer os 7 da fixture\n%s", resources, r.raw)
 	}
 }
 
