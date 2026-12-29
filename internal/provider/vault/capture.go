@@ -117,18 +117,26 @@ func (d *draft) fill(ctx context.Context, p *part, b *book, look bool) error {
 			return fmt.Errorf("%s: %w", p.ref, err)
 		}
 	}
-	// escolha do executor: o seal não guarda um caminho duas vezes, e o erro dele viria
-	// depois do editor, sem dizer o que fazer.
+	if err := d.taken(*p); err != nil {
+		return err
+	}
+	if len(p.now) == 0 && len(p.gone) == 0 {
+		return fmt.Errorf("o item %q não está no cofre nem no destino: crie %q e rode devstack vault capture, ou tire-o do devstack.toml",
+			p.item, p.path())
+	}
+	return nil
+}
+
+// taken recusa o caminho que outro item do escopo já tem.
+// escolha do executor: o seal não guarda um caminho duas vezes, e o erro dele viria
+// depois do editor, sem dizer o que fazer.
+func (d *draft) taken(p part) error {
 	for _, it := range d.items {
 		for _, f := range it.Files {
 			if it.ID != p.item && p.kind != kindJSON && slices.ContainsFunc(p.now, func(n seal.File) bool { return n.Path == f.Path }) {
 				return fmt.Errorf("%s: o escopo %q já tem %q no item %q: se é outro projeto, ponha outro scope no [vault] do devstack.toml", p.ref, p.scope, f.Path, it.ID)
 			}
 		}
-	}
-	if len(p.now) == 0 && len(p.gone) == 0 {
-		return fmt.Errorf("o item %q não está no cofre nem no destino: crie %q e rode devstack vault capture, ou tire-o do devstack.toml",
-			p.item, p.path())
 	}
 	return nil
 }

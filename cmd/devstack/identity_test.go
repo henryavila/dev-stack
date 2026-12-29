@@ -2,9 +2,11 @@ package main
 
 import (
 	"errors"
+	"flag"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -173,4 +175,70 @@ func TestIdentityPortas(t *testing.T) {
 			t.Errorf("%s: %+v", c.name, d)
 		}
 	}
+}
+
+// flagsHide confere cada flag que o parse de c aceita: o valor que parece outra flag, junto
+// ou separado, não se repete, e a mensagem diz de qual flag é o erro.
+func (s sandbox) flagsHide(t *testing.T, c command, words []string) {
+	t.Helper()
+	c.flags(&invocation{}).VisitAll(func(f *flag.Flag) {
+		name, value := "--"+f.Name, "-"+passSentinel
+		cases := [][]string{{name + "=" + value}, {name, value}}
+		if _, isBool := f.Value.(interface{ IsBoolFlag() bool }); !isBool {
+			cases = append(cases, []string{name})
+		}
+		for i, extra := range cases {
+			code, out, errb := s.run(t, "", slices.Concat(words, extra)...)
+			said, _, _ := strings.Cut(errb, "\n")
+			// Separado de uma flag sem valor, ele é outra flag, que não existe.
+			if code != 2 || out != "" || strings.Contains(errb, passSentinel) ||
+				!strings.Contains(said, name) && (i != 1 || said != "devstack: flag desconhecida") {
+				t.Errorf("%q: %d %q %q", slices.Concat(words, extra), code, out, said)
+			}
+			if f.Name == "project" && i < 2 && !strings.Contains(said, "./") {
+				t.Errorf("não diz como escrever a pasta: %q", said)
+			}
+		}
+	})
+}
+
+// Nenhum verbo de identity nem de vault repete o que sobra na linha: pode ser a senha.
+// Também não a que parece uma flag, ou o valor de uma.
+func TestBinarioNaoRepeteArgumento(t *testing.T) {
+	s := newSandbox(t)
+	verbs := 0
+	for _, c := range commands() {
+		words := strings.Fields(string(c.name))
+		if words[0] != "identity" && words[0] != "vault" {
+			continue
+		}
+		verbs++
+		if c.arg != "" {
+			words = append(words, "x")
+		}
+		for range c.args {
+			words = append(words, "x")
+		}
+		if c.out {
+			words = append(words, "--out", "y")
+		}
+		extras := [][]string{{"-" + passSentinel}, {"---" + passSentinel}}
+		s.flagsHide(t, c, words)
+		if !c.many { // no rotated, o que vem a mais é outro id
+			extras = append(extras, []string{passSentinel}, []string{"--", "-" + passSentinel}, []string{"y", passSentinel})
+		}
+		for _, extra := range extras {
+			for _, js := range [][]string{nil, {"--json"}} {
+				args := slices.Concat(words, js, extra)
+				code, out, errb := s.run(t, "", args...)
+				if code != 2 || out != "" || strings.Contains(errb, passSentinel) || strings.Count(errb, "uso: devstack") != 1 {
+					t.Errorf("%q: %d %q %.200q", args, code, out, errb)
+				}
+			}
+		}
+	}
+	if verbs < 12 {
+		t.Errorf("só %d verbos", verbs)
+	}
+	noState(t, s)
 }

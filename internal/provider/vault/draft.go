@@ -2,6 +2,7 @@ package vault
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -55,11 +56,15 @@ type part struct {
 // file é o nome, no rascunho, do arquivo j do item i. O número vem antes porque o
 // nome do item pode ser "..".
 func (d *draft) file(i, j int) string {
-	name := path.Join(d.dir, fmt.Sprintf("%d-%s", i+1, d.parts[i].item))
 	if d.parts[i].kind == kindGlob {
-		return path.Join(name, path.Base(d.parts[i].now[j].Path))
+		return path.Join(d.place(i), path.Base(d.parts[i].now[j].Path))
 	}
-	return name
+	return d.place(i)
+}
+
+// place é o arquivo do item i no rascunho, ou a pasta, num glob.
+func (d *draft) place(i int) string {
+	return path.Join(d.dir, fmt.Sprintf("%d-%s", i+1, d.parts[i].item))
 }
 
 // spread grava um arquivo por item; o glob tem uma pasta.
@@ -173,22 +178,26 @@ func (d *draft) Edit(ctx context.Context) ([]provider.VaultDiff, error) {
 			err = fmt.Errorf("saiu com código %d", res.Code)
 		}
 		if err != nil {
-			return nil, fmt.Errorf("o editor %q: %w; nada foi gravado; a variável EDITOR escolhe outro", d.v.editor[0], err)
+			return nil, fmt.Errorf("o editor %q: %w; nada foi gravado, e o rascunho é apagado; a variável EDITOR escolhe outro", d.v.editor[0], err)
 		}
 		diff, err := d.reload()
 		if err == nil {
 			return append(diff, d.left()...), nil
 		}
-		again, asked := d.v.prompt.Confirm(ctx, err.Error()+": abrir o editor de novo?")
+		again, asked := d.v.prompt.Confirm(ctx, err.Error()+". Sem isso, o rascunho é apagado, com o que há nele: abrir o editor de novo?")
 		if asked != nil || !again {
-			return nil, errors.Join(err, asked)
+			return nil, errors.Join(fmt.Errorf("%w; nada foi gravado, e o rascunho é apagado, com o que há nele", err), asked)
 		}
 	}
 }
 
 // reload lê o rascunho de volta. Num glob, o arquivo apagado sai do cofre, e também o
-// esvaziado que tem nome de chave: é a saída de quem já a tem lá.
+// esvaziado que tem nome de chave: é a saída de quem já a tem lá. O arquivo novo entra.
 func (d *draft) reload() ([]provider.VaultDiff, error) {
+	added, err := d.added()
+	if err != nil {
+		return nil, err
+	}
 	for i := range d.parts {
 		var now []seal.File
 		for j, f := range d.parts[i].now {
@@ -202,7 +211,13 @@ func (d *draft) reload() ([]provider.VaultDiff, error) {
 			}
 			now = append(now, f)
 		}
-		d.parts[i].now = now
+		d.parts[i].now = append(now, added[i]...)
+		if len(added[i]) != 0 { // o que a captura confere no destino
+			p := d.parts[i]
+			if err := cmp.Or(p.declared(seal.Item{Kind: p.kind, Files: p.now}), d.taken(p)); err != nil {
+				return nil, err
+			}
+		}
 	}
 	return d.diff()
 }
