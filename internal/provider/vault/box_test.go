@@ -34,7 +34,11 @@ type box struct {
 	ignore  int
 	n, dead int
 	before  func(name string)
-	edit    func(c host.Call) error // o editor
+	edit    func(c host.Call) error         // o editor
+	fake    func(argv []string) host.Result // o git do clone
+	mode    fs.FileMode                     // o que o disco sem permissão dá a tudo
+	names   []string                        // o que cada mudança mudou
+	ahead   string                          // a linha do git status que diz o que falta enviar
 	id      domain.Secret
 	to      []seal.Recipient
 }
@@ -45,7 +49,7 @@ func newBox(t *testing.T) *box {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := &box{FS: testkit.NewFS(), t: t, id: id, before: func(string) {}, to: []seal.Recipient{{Name: "ana", Key: public, Recovery: true}}}
+	b := &box{FS: testkit.NewFS(), t: t, ahead: "# branch.ab +0 -0\n", id: id, before: func(string) {}, to: []seal.Recipient{{Name: "ana", Key: public, Recovery: true}}}
 	dir, _ := vaultgit.Dir(data, repo)
 	b.ok(errors.Join(b.MkdirAll(project+"/.git", 0o755), b.MkdirAll(dir, 0o700)))
 	b.put(data+"/identity.txt", string(id.Reveal()))
@@ -85,8 +89,12 @@ func (b *box) vault(item, kind string, pairs ...string) {
 	b.ok(b.FS.WriteFile(dir+"/fixture-a.age", sealed, 0o600))
 }
 
+// wrote diz se name mudou depois da mudança n.
+func (b *box) wrote(n int, name string) bool { return slices.Contains(b.names[n:], name) }
+
 func (b *box) change(name string, do func() error) error {
 	b.before(name)
+	b.names = append(b.names, name)
 	if b.n++; b.dead != 0 && b.n >= b.dead {
 		return errDead
 	}
@@ -94,6 +102,9 @@ func (b *box) change(name string, do func() error) error {
 }
 
 func (b *box) WriteFile(name string, text []byte, m fs.FileMode) error {
+	if b.mode != 0 {
+		m = b.mode
+	}
 	return b.change(name, func() error { return b.FS.WriteFile(name, text, m) })
 }
 

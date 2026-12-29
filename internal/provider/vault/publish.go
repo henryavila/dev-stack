@@ -105,6 +105,10 @@ func (v *vault) Publish(ctx context.Context, repo, message string, push bool) er
 			return err
 		}
 		v.wrote = nil
+		// Sem a identidade não há como comparar; o envio não depende disso.
+		if err := v.adopt(ctx); err != nil && !errors.Is(err, domain.ErrNeedsUser) {
+			return fmt.Errorf("o commit foi feito, mas o registro desta máquina não foi gravado: %w", err)
+		}
 	}
 	if !push {
 		return nil
@@ -112,7 +116,7 @@ func (v *vault) Publish(ctx context.Context, repo, message string, push bool) er
 	if err := v.git.Push(ctx, clone); err != nil {
 		return err
 	}
-	if err := v.adopt(); err != nil {
+	if err := v.adopt(ctx); err != nil {
 		return fmt.Errorf("o cofre foi enviado, mas o registro desta máquina não foi gravado: %w", err)
 	}
 	return nil

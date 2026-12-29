@@ -21,14 +21,16 @@ O registro e a escolha em três vias só veem impressões, e a guarda dos caminh
 ```go
 package vaultdisk // só o provider/vault importa
 type Version struct{ From, Sealed, Except string; Marks, Keep map[string]string }
-type Record struct{ Applied, Next *Version; Past []string; Seen string; Gone map[string]string; From string }
+type Record struct{ Applied, Next *Version; Past []string; Seen string; Gone map[string]string; From string; Mode fs.FileMode }
 func (r Record) In(from string) Record
 func (r Record) Known() bool
 func (r Record) Keys() []string
 func (r Record) Match(have map[string]string, except []string) (*Version, []Change)
 func (r Record) Choose(have, want map[string]string, except []string) Choice
+func (r Record) Version(v Version, was, have, want map[string]string, sent bool) Version // com as impressões
+func (r Record) Learn(v Version, have, want map[string]string, sent bool) Record         // sem gravar nada
 func (r Record) Done(v Version) Record
-func (r Record) Left() Record
+func (r Record) Left(from string) Record
 type Choice struct{ Theirs, Clash, Doubt, Gone, Back, Out []string }
 type Change struct{ Key, What string }
 func Compare(old, now map[string]string) []Change
@@ -58,25 +60,29 @@ func Purge(fsys host.FS, name string) error
 
 | Campo | O que guarda |
 |---|---|
-| `applied.marks` | a impressão do que esta máquina gravou, ou achou igual ao cofre |
-| `applied.keep` | a do valor que o cofre tem numa chave em que o destino ficou com o da pessoa: nunca foi aplicado |
+| `applied.marks` | a impressão do que esta máquina aplicou com certeza: veio de um commit que o remoto tem, e a gravação terminou ou o destino o mostra |
+| `applied.keep` | a do valor que o cofre daqui tem e que não conta como aplicado: o de um commit não enviado, ou o de uma chave em que o destino ficou com o da pessoa |
 | `next` | a intenção, gravada antes da renomeação; sozinha, não diz que algo foi aplicado |
 | `gone`, `from` | a impressão do que o cofre deixou de ter, e de qual repositório e escopo |
-| `past`, `seen` | os cofres já trocados, e aquele em que um arquivo do `glob` foi achado editado |
+| `past`, `seen` | os cofres já trocados, e aquele em que um destino inteiro foi achado editado |
+| `mode` | a permissão que ficou, num disco que não guarda o 0600 |
 
 `people` tem, por clone, o SHA-256 da chave, o nome e se é a de recuperação: sem o nome, não há como dizer quem saiu.
 
 O formato anterior nunca saiu da branch do M2, e não há migração. Um destino dele não diz de que cofre veio e conta como nunca aplicado, que é o lado seguro; se ele tem pessoas aceitas, o arquivo é erro, e a mensagem manda apagá-lo.
 
+O `vaultgit` ganhou `func Sent(ctx context.Context, run func(context.Context, host.Call) (host.Result, error), dir, name string) (bool, error)`: diz se o que o clone tem em `name` já foi enviado.
+
 **Tetos.** "Medido" é depois da mudança.
 
 | Pacote | Medido | Teto antes | Teto novo |
 |---|---|---|---|
-| `vaultdisk` | 516 | - | 550 |
-| `provider/vault` | 2.000 | 2.200 | 2.200 |
-| `provider/*`, sem o `vault` | 2.221 | 4.200 | 3.650 |
+| `vaultdisk` | 585 | - | 600 |
+| `vaultgit` | 321 | 300 | 330 |
+| `provider/vault` | 2.098 | 2.200 | 2.250 |
+| `provider/*`, sem o `vault` | 2.221 | 4.200 | 3.520 |
 
-As 550 linhas vêm de `provider/*`, o grupo com mais linhas livres. A soma da tabela continua 21.000, igual ao teto total.
+As 680 linhas vêm de `provider/*`, o grupo com mais linhas livres. A soma da tabela continua 21.000, igual ao teto total.
 
 ## Como entra
 
@@ -85,17 +91,17 @@ Um commit só, com a correção do M2-07: este ADR, a linha no índice, as notas
 ## Como é verificado
 
 - `scripts/depguard_test.sh`: o grafo permitido passa; o `vaultdisk` que importa `seal`, `domain`, `provider`, `vaultgit` ou `os/exec` falha, e o `vaultdisk` importado por `app`, `cmd`, outro provider, `platform`, `seal`, `vaultgit` e `e2e/suite` falha (regras `vaultdisk`, `ports` e `vaultdisk-importers`).
-- `scripts/check-limits-go_test.sh`: o `vaultdisk` passa em 550 e falha em 551; `provider/*` passa em 3.650 e falha em 3.651.
+- `scripts/check-limits-go_test.sh`: o `vaultdisk` passa em 600 e falha em 601; `provider/*` passa em 3.520 e falha em 3.521.
 - `internal/vaultdisk` tem testes próprios; a tabela do ADR 0031, item 7, é o `TestCapturaTabela`, em `provider/vault`.
 
 ## Consequências
 
-- O `provider/vault` fica com 200 linhas para os verbos de recipients e o `rotated` (M2-08).
-- `provider/*` fica com 1.429 linhas livres para o M3 ao M5, contra as 2.200 do orçamento do ADR 0043: faltam 771. O M3 traz o `php` e os serviços; o teto volta à mesa na abertura dele.
+- O `provider/vault` fica com 152 linhas para os verbos de recipients e o `rotated` (M2-08).
+- `provider/*` fica com 1.299 linhas livres para o M3 ao M5, contra as 2.200 do orçamento do ADR 0043: faltam 901. O M3 traz o `php` e os serviços; o teto volta à mesa na abertura dele.
 
 ## Alternativas recusadas
 
-- **Subir o teto do `provider/vault`:** o total já está todo repartido, e o tamanho vinha de responsabilidades juntas.
+- **Subir o teto do `provider/vault`:** resolvia só o tamanho, que vinha de responsabilidades juntas.
 - **Mover para o `vaultgit`:** ele cuida do clone, e o registro é dos destinos.
 - **Tirar do `app`:** o ADR 0044 já o deixou com 43 linhas de folga sobre o orçamento.
 

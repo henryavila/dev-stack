@@ -180,3 +180,38 @@ func TestCapturaEscopoComAsterisco(t *testing.T) {
 		t.Errorf("commit = %q", got)
 	}
 }
+
+// O valor de um commit que não foi enviado não conta como aplicado: a pessoa segue a
+// mensagem do push recusado, move o clone, e o apply não troca a edição dela.
+func TestApplyDepoisDeMoverOClone(t *testing.T) {
+	c := newCaptor(t, "A=1\n")
+	apply := func() {
+		t.Helper()
+		v := c.vault(testkit.NewPrompt())
+		if err := v.Refresh(t.Context(), c.repo); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := v.Apply(t.Context(), c.ref, "", false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	putFile(t, c.dir+"/.env", "A=meu\n")
+	if _, err := c.capture(t, c.vault(testkit.NewPrompt("s")), false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.vault(testkit.NewPrompt()).Apply(t.Context(), c.ref, "", false); err != nil {
+		t.Fatal(err)
+	}
+	c.publish(t, "A=1\nB=3\n")
+	clone := c.clone(t)
+	fails(t, c.vault(testkit.NewPrompt()).Publish(t.Context(), c.repo, "cofre", true), clone)
+	if err := os.Rename(clone, clone+".fora"); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		apply()
+		if got := fileText(t, c.dir+"/.env"); got != "A=meu\nB=3\n" {
+			t.Errorf("destino = %q", got)
+		}
+	}
+}

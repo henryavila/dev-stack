@@ -69,6 +69,7 @@ type ask struct {
 	home        bool   // o destino está na pasta pessoal, fora do projeto
 	item, key   string
 	repo, scope string
+	from        string // o cofre de onde o item vem, para o registro
 	except      []string
 	force       bool // troca também o que a pessoa editou, com cópia
 }
@@ -106,7 +107,10 @@ func (r reader) parse(res domain.Resource) (ask, error) {
 	if why != "" {
 		return ask{}, fmt.Errorf("%s: pedido inválido: %s", a.ref, why)
 	}
-	return a, nil
+	// A pasta do clone é uma só para dono/nome e a URL.
+	clone, err := vaultgit.Dir(r.data, a.repo)
+	a.from = path.Base(clone) + "#" + a.scope
+	return a, err
 }
 
 // reserved: o que está ali executa comando ou é do próprio devstack.
@@ -140,9 +144,6 @@ func (a ask) id(rel string) string {
 	}
 	return path.Join(a.base, rel)
 }
-
-// from é o cofre de onde o item vem, para o registro.
-func (a ask) from() string { return a.repo + "#" + a.scope }
 
 func (r reader) source(a ask) (vaultgit.Source, error) {
 	return vaultgit.Read(r.fs, r.data, a.repo, a.scope)

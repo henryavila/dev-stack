@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"path"
 	"slices"
 	"strings"
@@ -42,9 +43,10 @@ type job struct {
 	next  domain.Secret
 	write bool // falso: o destino já está certo, e só o registro muda
 	rec   vaultdisk.Record
-	marks map[string]string
-	keep  map[string]string  // as de marks em que fica o valor da pessoa
-	edits []vaultdisk.Change // o que a pessoa mudou; com force, vai ser trocado
+	// As impressões do que o cofre pede, do destino como estava e de como fica.
+	want, was, have map[string]string
+	held            bool               // o destino inteiro é da pessoa, e o registro já sabia
+	edits           []vaultdisk.Change // o que a pessoa mudou; com force, vai ser trocado
 }
 
 // write confere todos os destinos antes de gravar o primeiro, e devolve o que a
@@ -60,13 +62,17 @@ func (p applier) write(ctx context.Context, a ask) ([]vaultdisk.Change, error) {
 	}
 	var jobs []job
 	var edits []vaultdisk.Change
-	var edited []string // arquivos do glob que ficam como estão
+	var edited []string // arquivos que ficam como estão
+	var refused error
 	for _, f := range files {
 		rel := strings.TrimPrefix(f.Path, "~/")
 		j, err := p.prepare(a, b, rel, f)
 		edits = append(edits, j.edits...)
-		if errors.Is(err, errEdited) && a.kind == kindGlob {
+		if errors.Is(err, errEdited) && a.kind != kindEnv {
 			edited = append(edited, rel)
+			if a.kind != kindGlob && !j.held {
+				refused = err
+			}
 		} else if err != nil {
 			return edits, err
 		}
@@ -80,7 +86,11 @@ func (p applier) write(ctx context.Context, a ask) ([]vaultdisk.Change, error) {
 	if err := p.backup(a, jobs); err != nil {
 		return edits, fmt.Errorf("nada foi gravado: a cópia do que você editou falhou: %w", err)
 	}
-	return edits, p.commit(ctx, a, b, src.Sum, jobs, edited)
+	sent, err := vaultgit.Sent(ctx, p.run, src.Dir, a.scope+".age")
+	if err == nil {
+		err = p.commit(ctx, a, b, a.version(src.Sum), sent, jobs, edited)
+	}
+	return edits, cmp.Or(err, refused)
 }
 
 // load abre o item e o registro, com a chave das impressões pronta.
@@ -143,18 +153,22 @@ func (p applier) prepare(a ask, b *book, rel string, f seal.File) (job, error) {
 	if j.old, err = p.read(a, rel); err != nil {
 		return j, err
 	}
-	if j.marks, err = a.kept(b.mac, f.Data, rel); err != nil {
+	if j.want, err = a.kept(b.mac, f.Data, rel); err != nil {
 		return j, err
 	}
 	var keep []string
 	if j.old.present {
+		if j.was, err = a.marks(b.mac, j.old.data, rel, append(j.rec.Keys(), keysOf(j.want)...)); err != nil {
+			return j, err
+		}
+		j.have = j.was
 		var done bool
-		keep, done, err = j.compare(a, b.mac)
+		keep, done, err = j.compare(a)
 		if a.force && (err == nil || errors.Is(err, errEdited)) {
 			keep, err = nil, nil
 		}
 		if done { // só a permissão pode faltar
-			j.next, j.write = j.old.data, j.old.open
+			j.next, j.write = j.old.data, j.old.open(j.rec)
 		}
 		if done || err != nil {
 			return j, err
@@ -163,39 +177,30 @@ func (p applier) prepare(a ask, b *book, rel string, f seal.File) (job, error) {
 	if j.next, err = a.merge(j.old, f.Data, keep); err != nil {
 		return j, err
 	}
-	// As impressões são do que vai para o disco, que o merge pode ter escrito de
-	// outra forma. As de keep ficam com as do cofre, à parte: até a pessoa pôr o mesmo
-	// valor, o destino conta como editado, e a captura não as dá por aplicadas.
-	written, err := a.marks(b.mac, j.next, rel, keysOf(j.marks))
-	j.keep = map[string]string{}
-	for k, m := range written {
-		if slices.Contains(keep, k) {
-			j.keep[k] = j.marks[k]
-			delete(j.marks, k)
-			continue
+	// As impressões são do que vai para o disco, que o merge pode ter escrito de outra
+	// forma. As de keep ficam com as do cofre: até a pessoa pôr o mesmo valor, o destino
+	// conta como editado, e a captura não as dá por aplicadas.
+	j.have, err = a.marks(b.mac, j.next, rel, keysOf(j.want))
+	for k, m := range j.have {
+		if !slices.Contains(keep, k) {
+			j.want[k] = m
 		}
-		j.marks[k] = m
 	}
-	j.write = !j.old.exists || j.old.open || !bytes.Equal(j.old.data.Reveal(), j.next.Reveal())
+	j.write = !j.old.exists || j.old.open(j.rec) || !bytes.Equal(j.old.data.Reveal(), j.next.Reveal())
 	return j, err
 }
 
 // compare confere o destino que existe com o que foi aplicado nele. keep são as
 // chaves que a pessoa pôs e o cofre passou a ter com outro valor; done diz que o
 // destino já é igual ao cofre.
-func (j *job) compare(a ask, mac domain.Secret) (keep []string, done bool, err error) {
-	have, err := a.marks(mac, j.old.data, j.rel, keysOf(j.marks))
-	if err != nil {
-		return nil, false, err
-	}
-	diff := vaultdisk.Compare(j.marks, have)
+func (j *job) compare(a ask) (keep []string, done bool, err error) {
+	have := maps.Clone(j.was)
+	maps.DeleteFunc(have, func(k, _ string) bool { return j.want[k] == "" })
+	diff := vaultdisk.Compare(j.want, have)
 	if len(diff) == 0 { // já é igual ao cofre, também o que a pessoa editou até ficar
 		return nil, true, nil
 	}
-	base, edits, err := a.matched(mac, j.rec, j.rel, j.old.data)
-	if err != nil {
-		return nil, false, err
-	}
+	base, edits := j.rec.Match(j.was, a.except)
 	if !j.rec.Known() {
 		edits = diff
 	}
@@ -206,11 +211,12 @@ func (j *job) compare(a ask, mac domain.Secret) (keep []string, done bool, err e
 	// O Next seguinte toma o lugar deste, que é o que está no disco.
 	j.rec.Applied = base
 	for _, d := range diff {
-		if _, ours := base.Marks[d.Key]; !ours && have[d.Key] != "" {
+		if have[d.Key] != "" && base.Marks[d.Key] != have[d.Key] {
 			keep, j.edits = append(keep, d.Key), append(j.edits, d)
 		}
 	}
 	if a.kind != kindEnv && len(keep) != 0 { // o destino inteiro é da pessoa
+		j.held = true
 		return nil, false, j.edited()
 	}
 	return keep, false, nil
@@ -220,23 +226,18 @@ func (j *job) edited() error {
 	return fmt.Errorf("%w: %s: %s", errEdited, j.rel, vaultdisk.Text(j.edits))
 }
 
-// version é o que o registro guarda de j. No editado que nunca foi aplicado aqui, nada
-// foi gravado: o que o cofre tem é só para comparar.
-func (j *job) version(a ask, sum string, edited bool) vaultdisk.Version {
-	v := vaultdisk.Version{From: a.from(), Sealed: sum, Except: strings.Join(a.except, " "), Marks: j.marks, Keep: j.keep}
-	if edited {
-		v.Marks, v.Keep = map[string]string{}, j.marks
-	}
-	return v
+// version é a do cofre daqui, ainda sem as impressões.
+func (a ask) version(sum string) vaultdisk.Version {
+	return vaultdisk.Version{From: a.from, Sealed: sum, Except: strings.Join(a.except, " ")}
 }
 
 // commit grava o registro com o que vai ser aplicado, os destinos e o registro de
 // novo. Uma queda em qualquer ponto deixa cada destino numa das duas versões que o
 // registro conhece, e o Observe seguinte pede para terminar.
-func (p applier) commit(ctx context.Context, a ask, b *book, sum string, jobs []job, edited []string) error {
+func (p applier) commit(ctx context.Context, a ask, b *book, v vaultdisk.Version, sent bool, jobs []job, edited []string) error {
 	for _, j := range jobs {
 		if j.write {
-			next := j.version(a, sum, false)
+			next := j.rec.Version(v, j.was, j.have, j.want, sent)
 			j.rec.Next = &next
 			b.Targets[a.id(j.rel)] = j.rec
 		}
@@ -244,11 +245,20 @@ func (p applier) commit(ctx context.Context, a ask, b *book, sum string, jobs []
 	if err := b.Save(p.rw); err != nil {
 		return err
 	}
-	for _, j := range jobs {
-		if j.write {
-			if err := p.replace(ctx, a, j); err != nil {
-				return err
-			}
+	for i, j := range jobs {
+		if !j.write {
+			continue
+		}
+		if err := p.replace(ctx, a, j); err != nil {
+			return err
+		}
+		now, err := p.fs.Lstat(path.Join(a.base, j.rel))
+		if err != nil {
+			return err
+		}
+		jobs[i].rec.Mode = 0
+		if mode := now.Mode().Perm(); mode&0o077 != 0 { // regravar daria no mesmo
+			jobs[i].rec.Mode = mode
 		}
 	}
 	gone := b.files(a)
@@ -256,14 +266,14 @@ func (p applier) commit(ctx context.Context, a ask, b *book, sum string, jobs []
 		gone = slices.DeleteFunc(gone, func(rel string) bool { return rel == j.rel })
 		mine := slices.Contains(edited, j.rel)
 		if mine && j.rec.Known() { // fica com o registro dele e com o cofre que já foi visto
-			j.rec.Seen = sum
+			j.rec.Seen = v.Sealed
 			b.Targets[a.id(j.rel)] = j.rec
 			continue
 		}
-		b.Targets[a.id(j.rel)] = j.rec.Done(j.version(a, sum, mine))
+		b.Targets[a.id(j.rel)] = j.rec.Done(j.rec.Version(v, j.was, j.have, j.want, sent))
 	}
 	for _, rel := range gone { // saiu do cofre: o arquivo passa a ser da pessoa
-		b.Targets[a.id(rel)] = b.Targets[a.id(rel)].Left()
+		b.Targets[a.id(rel)] = b.Targets[a.id(rel)].Left(a.from)
 	}
 	return b.Save(p.rw)
 }

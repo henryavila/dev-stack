@@ -1,12 +1,14 @@
 package vaultgit
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
 	"path"
+	"strings"
 
 	"github.com/henryavila/dev-stack/internal/host"
 )
@@ -57,4 +59,22 @@ func Read(fsys host.ReadFS, data, repo, scope string) (Source, error) {
 	}
 	sum := sha256.Sum256(sealed)
 	return Source{Sealed: sealed, Dir: dir, Sum: hex.EncodeToString(sum[:])}, err
+}
+
+// Sent diz se o que o clone tem em name veio de um commit que o remoto tem: não há
+// commit por enviar, nem mudança fora de um commit.
+func Sent(ctx context.Context, run func(context.Context, host.Call) (host.Result, error), dir, name string) (bool, error) {
+	args := gitArgs("status", "--porcelain=v2", "--branch", "--untracked-files=all", "--", name)
+	res, err := run(ctx, host.Call{Argv: args, Dir: dir, Env: gitEnv(path.Dir(dir)), Limit: cloneLimit})
+	if err == nil && res.Code != 0 {
+		err = fmt.Errorf("git status saiu com código %d em %q", res.Code, dir)
+	}
+	sent := false
+	for line := range strings.Lines(string(res.Stdout)) {
+		if !strings.HasPrefix(line, "# ") {
+			return false, err // name mudou
+		}
+		sent = sent || strings.HasPrefix(line, "# branch.ab +0 ")
+	}
+	return sent, err
 }

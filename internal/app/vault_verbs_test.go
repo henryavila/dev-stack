@@ -211,6 +211,10 @@ func TestVaultCaptureMostraAntes(t *testing.T) {
 		if strings.Join(*r.steps, ",") != c.steps || byID(got, "fixture-a/env").State != c.state || exit(got) != domain.ExitOK {
 			t.Errorf("%s: %+v, %q", name, got, *r.steps)
 		}
+		hint := byID(got, "fixture-a/env").Hint
+		if back := strings.Contains(hint, "devstack vault capture num terminal") && strings.Contains(hint, "apague-a do destino"); back != (c.state == domain.ItemWarn) {
+			t.Errorf("%s: dica = %q", name, hint)
+		}
 		if c.asks == "" && len(text) != 0 || c.asks != "" && !strings.Contains(text[0], c.asks) {
 			t.Errorf("%s: perguntas = %q", name, text)
 		}

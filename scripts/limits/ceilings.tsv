@@ -21,10 +21,10 @@ internal/state	1100	-	0043
 internal/host	400	-	0043
 internal/host/real	1050	-	0043
 internal/provider	150	-	0002
-internal/provider/*	3650	900	0046
-internal/provider/vault	2200	-	0043
-internal/vaultgit	300	-	0044
-internal/vaultdisk	550	-	0046
+internal/provider/*	3520	900	0046
+internal/provider/vault	2250	-	0046
+internal/vaultgit	330	-	0046
+internal/vaultdisk	600	-	0046
 internal/platform/*	4100	-	0043
 internal/app	2100	-	0044
 internal/ui/*	250	-	0043

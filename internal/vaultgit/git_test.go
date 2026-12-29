@@ -192,6 +192,28 @@ func TestCommitEPush(t *testing.T) {
 }
 
 // Ausente, link e pasta são ditos sem erro; o que se lê vem com o SHA-256.
+// Enviado é sem commit por enviar e sem mudança no arquivo; na dúvida, não.
+func TestSent(t *testing.T) {
+	for text, want := range map[string]bool{
+		"# branch.oid a\n# branch.upstream origin/main\n# branch.ab +0 -0": true,
+		"# branch.ab +0 -3":                  true, // só atrasado
+		"# branch.ab +1 -0":                  false,
+		"# branch.oid a\n# branch.head main": false, // sem ramo remoto
+		"# branch.ab +0 -0\n1 .M N... x.age": false,
+		"# branch.ab +0 -0\n? x.age":         false,
+		"":                                   false,
+	} {
+		_, a, dir := newGit(t, true, map[string]host.Result{"status": says(text)})
+		if got, err := Sent(t.Context(), a.Run, dir, "x.age"); err != nil || got != want || !a.limit {
+			t.Errorf("%q: %v, %v, %v", text, got, err, a.limit)
+		}
+	}
+	_, a, dir := newGit(t, true, map[string]host.Result{"status": code(128)})
+	if got, err := Sent(t.Context(), a.Run, dir, "x.age"); err == nil || got {
+		t.Errorf("git que falhou: %v, %v", got, err)
+	}
+}
+
 func TestRead(t *testing.T) {
 	_, a, dir := newGit(t, false, nil)
 	read := func() Source {

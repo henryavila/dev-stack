@@ -150,7 +150,7 @@ func TestCapturaGlobRetirado(t *testing.T) {
 // O que o cofre tem de ruim não trava o edit, que é o conserto; os outros verbos
 // dizem onde ele está.
 func TestValorRuimNoCofre(t *testing.T) {
-	for _, bad := range []string{"RANDOM=a[" + sentinel + "]\nB=1\n", "RANDOM = " + sentinel + "\n"} {
+	for bad, want := range map[string]string{"RANDOM=a[" + sentinel + "]\nB=1\n": "RANDOM: mudou", "RANDOM = " + sentinel + "\n": ".env: mudou"} {
 		c := newCell(t, kindEnv)
 		c.vault("item", kindEnv, ".env", bad)
 		c.put(project+"/.env", "B=1\n")
@@ -165,16 +165,20 @@ func TestValorRuimNoCofre(t *testing.T) {
 		c.edit = func(call host.Call) error {
 			return c.FS.WriteFile(call.Argv[1], []byte("RANDOM=1\nB=1\n"), 0o600)
 		}
-		d, diff := c.begin(c.person("s", "s"), "")
+		p := &asks{} // conserto não é dúvida: não pergunta nada além da lista
+		_, err := c.person("s").(*vault).recipients(t.Context(), c.clone())
+		c.ok(err)
+		d, diff := c.begin(c.asking(p), "")
 		if diff != "" {
 			t.Errorf("antes do editor: %q", diff)
 		}
-		if _, err := d.Edit(t.Context()); err != nil {
-			t.Fatal(err)
+		edits, err := d.Edit(t.Context())
+		if c.ok(err); seen(edits) != want {
+			t.Errorf("diferença = %q", seen(edits))
 		}
 		c.ok(d.Seal(t.Context()))
-		if c.env() != "RANDOM=1\nB=1\n" {
-			t.Errorf("cofre = %q", c.env())
+		if c.env() != "RANDOM=1\nB=1\n" || len(p.text) != 0 {
+			t.Errorf("cofre = %q, perguntou %q", c.env(), p.text)
 		}
 	}
 }
@@ -213,6 +217,30 @@ func TestPessoasAntesDoEditor(t *testing.T) {
 	c.ok(err)
 	if err := d.Seal(t.Context()); err == nil || !strings.Contains(err.Error(), "bia") || c.text(c.clone()+"/fixture-a.age") != sealed {
 		t.Errorf("a pessoa que chegou durante a edição: %v", err)
+	}
+}
+
+// A pergunta diz que quem sai, ou entra, é a chave de recuperação.
+func TestPerguntaDaRecuperacao(t *testing.T) {
+	c := newCell(t, kindEnv)
+	c.there("v1")
+	_, public, err := seal.NewIdentity()
+	c.ok(err)
+	raw, err := seal.FormatRecipients([]seal.Recipient{{Name: "bia", Key: public, Recovery: true}})
+	c.ok(err)
+	p := &asks{yes: true}
+	_, err = c.asking(p).(*vault).recipients(t.Context(), c.clone())
+	c.ok(err)
+	c.put(c.clone()+"/recipients.toml", string(raw))
+	_, err = c.asking(p).(*vault).recipients(t.Context(), c.clone())
+	c.ok(err)
+	if len(p.text) != 2 {
+		t.Fatalf("perguntas = %q", p.text)
+	}
+	for _, q := range p.text {
+		if !strings.Contains(q, "chave de recuperação") {
+			t.Errorf("pergunta = %q", q)
+		}
 	}
 }
 

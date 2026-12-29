@@ -153,7 +153,11 @@ func gitArgs(args ...string) []string {
 // estragado faria o pull na pasta pessoal versionada de alguém. A saída do git não
 // vai para o erro: a URL que ele mostra pode ter credencial do git config.
 func (g Git) run(ctx context.Context, dir string, argv []string) (host.Result, error) {
-	return g.exec.Run(ctx, host.Call{Argv: argv, Dir: dir, Limit: cloneLimit, Env: []string{
-		"GIT_TERMINAL_PROMPT=0", "GIT_LITERAL_PATHSPECS=1", "GIT_CEILING_DIRECTORIES=" + path.Join(g.data, "vault"),
-	}})
+	return g.exec.Run(ctx, host.Call{Argv: argv, Dir: dir, Limit: cloneLimit, Env: gitEnv(path.Join(g.data, "vault"))})
+}
+
+func gitEnv(ceiling string) []string {
+	return []string{
+		"GIT_TERMINAL_PROMPT=0", "GIT_LITERAL_PATHSPECS=1", "GIT_CEILING_DIRECTORIES=" + ceiling,
+	}
 }

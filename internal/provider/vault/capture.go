@@ -1,7 +1,6 @@
 package vault
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -30,7 +29,7 @@ func (v *vault) Capture(ctx context.Context, ref provider.VaultRef) (provider.Dr
 		diff, err = d.diff()
 	}
 	if err == nil && len(diff) == 0 {
-		err = v.adopt() // o cofre daqui é o do remoto: o gather conferiu
+		err = v.adopt(ctx) // o cofre daqui é o do remoto: o gather conferiu
 	}
 	if err == nil {
 		err = d.spread()
@@ -63,7 +62,19 @@ func (v *vault) gather(ctx context.Context, ref provider.VaultRef) (*draft, erro
 	for _, r := range ref.Items {
 		p := part{}
 		if p.ask, err = v.parse(r); err == nil {
+			err = d.renamed(p, b, ref.Items)
+		}
+		if err == nil {
 			err = d.fill(ctx, &p, b, ref.Dir != "")
+		}
+		if err == nil && len(p.gone) != 0 && v.prompt.Interactive() {
+			var yes bool
+			yes, err = v.prompt.Confirm(ctx, fmt.Sprintf("%s: %s: outra pessoa tirou do cofre o que ainda está aqui. Pôr de volta no cofre?",
+				p.item, strings.Join(p.gone, ", ")))
+			if err == nil && yes {
+				p = part{ask: p.ask, back: true}
+				err = d.fill(ctx, &p, b, true)
+			}
 		}
 		if err != nil {
 			return nil, err
@@ -71,6 +82,30 @@ func (v *vault) gather(ctx context.Context, ref provider.VaultRef) (*draft, erro
 		d.parts = append(d.parts, p)
 	}
 	return d, nil
+}
+
+// renamed recusa o item que o cofre tem com outro nome: a captura faria um segundo, e o
+// valor de um deles ficaria velho.
+func (d *draft) renamed(p part, b *book, all []domain.Resource) error {
+	if slices.ContainsFunc(d.items, func(it seal.Item) bool { return it.ID == p.item }) {
+		return nil
+	}
+	for _, it := range d.items {
+		if p.declared(it) != nil || slices.ContainsFunc(all, func(r domain.Resource) bool {
+			other, err := d.v.parse(r)
+			return err == nil && other.item == it.ID
+		}) {
+			continue
+		}
+		if p.kind == kindJSON { // o cofre não diz a key: quem a reconhece é o registro
+			was, err := p.wanted(b.mac, it.Files[0].Data, p.rel)
+			if err != nil || len(b.Targets[p.id(p.rel)].In(p.from).Choose(was, nil, nil).Gone) == 0 {
+				continue
+			}
+		}
+		return fmt.Errorf("%s: o cofre tem este destino com o nome %q, que o devstack.toml não declara: volte a esse nome no devstack.toml", p.ref, it.ID)
+	}
+	return nil
 }
 
 // fill põe em p o que o cofre tem do item e o que vai ter; sem look, os dois são
@@ -156,14 +191,17 @@ func (p *part) pick(b *book, rel string, now dest, kept *domain.Secret) (*domain
 	if err != nil {
 		return nil, err
 	}
-	c := b.Targets[p.id(rel)].In(p.from()).Choose(have, want, p.except)
+	c := b.Targets[p.id(rel)].In(p.from).Choose(have, want, p.except)
+	if p.back { // a pessoa já respondeu que volta
+		c.Gone = nil
+	}
 	if len(c.Clash) != 0 {
 		return nil, fmt.Errorf("%s mudou aqui e também no cofre: rode devstack vault edit para pôr o valor certo no cofre, "+
 			"ou devstack vault apply --force para ficar com o de lá", strings.Join(c.Clash, ", "))
 	}
 	p.gone = append(p.gone, c.Gone...)
 	p.note(c.Doubt, "o cofre já tem outro valor, e o dele nunca foi aplicado neste destino")
-	p.note(c.Back, "foi retirada do cofre, e o valor daqui é outro")
+	p.note(c.Back, removed)
 	if len(have) == 0 {
 		p.note(c.Out, "o destino ficou vazio, e a chave sairia do cofre")
 	}
@@ -175,6 +213,9 @@ func (p *part) pick(b *book, rel string, now dest, kept *domain.Secret) (*domain
 	}
 	return &mine, nil
 }
+
+// removed é a dúvida que o apply --force não resolve: o cofre não tem o que gravar.
+const removed = "foi retirada do cofre, e o valor daqui é outro"
 
 func (p *part) note(keys []string, why string) {
 	for _, k := range keys {
@@ -220,15 +261,15 @@ func (a ask) join(mine domain.Secret, kept *domain.Secret, c vaultdisk.Choice) (
 // que tinha sido aplicado. Nos outros tipos, nada sai do cofre.
 func (p *part) missing(b *book, rel string, kept *domain.Secret) (*domain.Secret, error) {
 	want, err := p.kept(b.mac, *kept, rel)
-	if err != nil || len(b.Targets[p.id(rel)].In(p.from()).Choose(nil, want, nil).Out) == 0 {
+	if err != nil || len(b.Targets[p.id(rel)].In(p.from).Choose(nil, want, nil).Out) == 0 {
 		return kept, err
 	}
 	return nil, nil
 }
 
-// adopt registra como aplicado o destino igual ao cofre publicado. Antes do push não
-// vale: descartado o commit local, a edição da pessoa pareceria versão velha.
-func (v *vault) adopt() error {
+// adopt anota no registro o que o destino tem igual ao cofre daqui. Antes do push, só
+// como visto: descartado o commit local, a edição da pessoa pareceria versão velha.
+func (v *vault) adopt(ctx context.Context) error {
 	for _, r := range v.items {
 		a, err := v.parse(r)
 		if err != nil {
@@ -241,17 +282,21 @@ func (v *vault) adopt() error {
 		if err != nil {
 			return err
 		}
+		sent, err := vaultgit.Sent(ctx, v.run, src.Dir, a.scope+".age")
+		if err != nil {
+			return err
+		}
 		left := b.files(a)
 		for _, f := range files {
 			rel := strings.TrimPrefix(f.Path, "~/")
 			left = slices.DeleteFunc(left, func(name string) bool { return name == rel })
 			j, err := v.prepare(a, b, rel, f)
-			if err == nil && j.old.present && bytes.Equal(j.old.data.Reveal(), j.next.Reveal()) {
-				b.Targets[a.id(rel)] = j.rec.Done(j.version(a, src.Sum, false))
+			if (err == nil || errors.Is(err, errEdited)) && j.old.present {
+				b.Targets[a.id(rel)] = b.Targets[a.id(rel)].Learn(a.version(src.Sum), j.was, j.want, sent)
 			}
 		}
 		for _, rel := range left {
-			b.Targets[a.id(rel)] = b.Targets[a.id(rel)].Left()
+			b.Targets[a.id(rel)] = b.Targets[a.id(rel)].Left(a.from)
 		}
 		if err := b.Save(v.rw); err != nil {
 			return err

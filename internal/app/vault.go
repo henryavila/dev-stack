@@ -93,6 +93,10 @@ func keepDraft(
 	return publish(ctx, d, id, in, ref, changes)
 }
 
+// onlyHere são as duas saídas do que outra pessoa tirou do cofre.
+const onlyHere = "para pôr de volta no cofre, rode devstack vault capture num terminal e responda sim; " +
+	"para aceitar a retirada, apague-a do destino e, se o item saiu inteiro, tire-o do devstack.toml"
+
 // showDiff emite um item por item do cofre e devolve o que muda nele, que as
 // perguntas repetem: com --json, os itens só saem no fim.
 func showDiff(ref provider.VaultRef, diff []provider.VaultDiff, emit func(domain.Event)) string {
@@ -105,7 +109,7 @@ func showDiff(ref provider.VaultRef, diff []provider.VaultDiff, emit func(domain
 		}
 		it := domain.Item{ID: ref.Project + "/" + name, State: domain.ItemOK, Detail: mine}
 		if slices.ContainsFunc(diff, func(v provider.VaultDiff) bool { return v.Item == name && v.Change == provider.OnlyHere }) {
-			it.State, it.Hint = domain.ItemWarn, "para pôr a chave de volta no cofre, use devstack vault edit"
+			it.State, it.Hint = domain.ItemWarn, onlyHere
 		}
 		emitItem(emit, it)
 		if slices.ContainsFunc(diff, func(v provider.VaultDiff) bool { return v.Item == name && v.Change != provider.OnlyHere }) {

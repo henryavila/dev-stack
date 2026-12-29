@@ -1,6 +1,7 @@
 package vault
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -40,11 +41,14 @@ func (v *view) note(format string, args ...any) {
 
 // exposed é o destino que outros usuários podem ler: o Apply o regrava em 0600, menos
 // o que a pessoa editou.
-func (v *view) exposed(rel string, now dest, ours bool) {
-	if now.open && ours {
+func (v *view) exposed(rel string, now dest, rec vaultdisk.Record, ours bool) {
+	switch {
+	case now.open(rec) && ours:
 		v.stale = true
-	} else if now.open {
+	case now.open(rec):
 		v.note("%s pode ser lido por outros usuários: rode chmod 600", rel)
+	case now.mode&0o077 != 0:
+		v.note("o disco de %s não guarda permissão: outros usuários podem ler o segredo", rel)
 	}
 }
 
@@ -122,7 +126,7 @@ func (o observer) see(a ask) (view, error) {
 		v.judge(a, b, src, rel, now)
 	}
 	if len(known) == 0 {
-		err = o.first(a, src, &v)
+		err = o.first(a, b, src, &v)
 	} else if src.Why != "" {
 		v.note("%s", src.Why)
 	}
@@ -167,11 +171,16 @@ func (b *book) files(a ask) []string {
 func (v *view) judge(a ask, b *book, src vaultgit.Source, rel string, now dest) {
 	rec := b.Targets[a.id(rel)]
 	base, diff, err := a.matched(b.mac, rec, rel, now.data)
-	if a.kind == kindGlob && base == nil && src.Why == "" {
+	// O que nunca foi aplicado com certeza é da pessoa: o cofre novo não o troca.
+	held := a.kind != kindEnv && base != nil && len(base.Keep) != 0 && src.Why == "" && base.Sealed != src.Sum
+	if held {
+		base, diff = nil, []vaultdisk.Change{{Key: cmp.Or(a.key, rel), What: "mudou"}}
+	}
+	if (held || a.kind == kindGlob && base == nil) && src.Why == "" {
 		// O cofre novo pode ter outro arquivo: uma vez por versão, o Apply olha.
 		v.stale = v.stale || rec.Seen != src.Sum && (rec.Applied == nil || rec.Applied.Sealed != src.Sum)
 	}
-	v.exposed(rel, now, base != nil)
+	v.exposed(rel, now, rec, base != nil)
 	switch {
 	case err != nil:
 		v.unsure = err
@@ -186,6 +195,10 @@ func (v *view) judge(a ask, b *book, src vaultgit.Source, rel string, now dest) 
 	if rec.Next != nil || src.Why == "" && base.Sealed != src.Sum || base.Except != strings.Join(a.except, " ") {
 		v.stale = true
 	}
+	if len(base.Keep) != 0 {
+		v.note("%s: o commit do cofre com o valor daqui não tinha sido enviado, e o destino não acompanha o cofre: depois do envio, rode devstack vault apply",
+			strings.Join(slices.Sorted(maps.Keys(base.Keep)), ", "))
+	}
 	if src.Why == "" && slices.Contains(rec.Past, src.Sum) {
 		v.note("o cofre voltou a uma versão antiga, que já tinha sido trocada nesta máquina")
 	}
@@ -196,7 +209,7 @@ func (v *view) judge(a ask, b *book, src vaultgit.Source, rel string, now dest) 
 
 // first é o destino que o devstack nunca aplicou: compara com o cofre, se dá para
 // abrir. A chave das impressões só serve a esta comparação.
-func (o observer) first(a ask, src vaultgit.Source, v *view) error {
+func (o observer) first(a ask, b *book, src vaultgit.Source, v *view) error {
 	here, err := o.onDisk(a)
 	if v.refused(a.rel, err) {
 		return nil
@@ -242,12 +255,12 @@ func (o observer) first(a ask, src vaultgit.Source, v *view) error {
 			v.unsure = err
 			v.note("não comparado: %v", err)
 		} else if diff := vaultdisk.Compare(want, have); len(diff) != 0 {
-			v.exposed(rel, now, false)
+			v.exposed(rel, now, b.Targets[a.id(rel)], false)
 			v.edits = append(v.edits, diff...)
 			v.note("diferente do cofre, e nunca aplicado: %s", vaultdisk.Text(diff))
 		} else {
 			v.clean = true
-			v.exposed(rel, now, true)
+			v.exposed(rel, now, b.Targets[a.id(rel)], true)
 		}
 	}
 	return nil

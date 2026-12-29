@@ -2,6 +2,7 @@ package vaultdisk
 
 import (
 	"crypto/hmac"
+	"io/fs"
 	"maps"
 	"slices"
 	"strings"
@@ -9,10 +10,10 @@ import (
 
 const maxPast = 50 // escolha do executor: versões antigas do cofre lembradas
 
-// Version é o que uma gravação deixou num destino: o SHA-256 do cofre, as chaves de
-// except e uma impressão por chave. Marks é o que esta máquina gravou, ou achou igual
-// ao cofre. Keep é o que o cofre tem numa chave em que o destino ficou com o valor da
-// pessoa: esse valor nunca foi aplicado aqui.
+// Version é um estado de um destino: o SHA-256 do cofre, as chaves de except e uma
+// impressão por chave. Marks é só o que foi aplicado com certeza: veio de um commit que
+// o remoto tem, e a gravação terminou ou o destino o mostra. Keep é o que o cofre daqui
+// tem de diferente disso: o valor de um commit não enviado, ou o que a pessoa não aceitou.
 type Version struct {
 	From   string            `json:"from"` // o repositório e o escopo
 	Sealed string            `json:"sealed"`
@@ -21,16 +22,26 @@ type Version struct {
 	Keep   map[string]string `json:"keep,omitempty"`
 }
 
+// full são as impressões da versão: com Keep, vale o dele.
+func (v *Version) full() map[string]string {
+	out := map[string]string{}
+	if v != nil {
+		maps.Copy(out, v.Marks)
+		maps.Copy(out, v.Keep)
+	}
+	return out
+}
+
 // Record é um destino. Next é gravado antes da renomeação e vira Applied depois:
-// quem morre entre as duas deixa um destino que ainda se reconhece, e que não passa
-// por edição da pessoa.
+// quem morre entre as duas não sabe se ele chegou ao disco.
 type Record struct {
 	Applied *Version          `json:"applied,omitempty"`
 	Next    *Version          `json:"next,omitempty"`
 	Past    []string          `json:"past,omitempty"` // SHA-256 dos cofres que Applied já teve
-	Seen    string            `json:"seen,omitempty"` // o cofre em que um arquivo do glob foi achado editado
+	Seen    string            `json:"seen,omitempty"` // o cofre em que o destino foi achado editado
 	Gone    map[string]string `json:"gone,omitempty"` // a impressão do que o cofre deixou de ter
 	From    string            `json:"from,omitempty"` // o cofre do Gone
+	Mode    fs.FileMode       `json:"mode,omitempty"` // o que ficou, num disco que não guarda o 0600
 }
 
 // In é o que o registro sabe do destino num cofre: o que veio de outro não diz o que
@@ -51,10 +62,10 @@ func (r Record) In(from string) Record {
 // Known diz se alguma versão foi aplicada, ou ia ser.
 func (r Record) Known() bool { return r.Applied != nil || r.Next != nil }
 
-// seen são todas as impressões que o cofre já deu a este destino.
+// seen são todas as impressões que o cofre já deu a este destino, a mais nova no fim.
 func (r Record) seen() []map[string]string {
 	out := []map[string]string{r.Gone}
-	for _, v := range []*Version{r.Next, r.Applied} {
+	for _, v := range []*Version{r.Applied, r.Next} {
 		if v != nil {
 			out = append(out, v.Marks, v.Keep)
 		}
@@ -64,35 +75,107 @@ func (r Record) seen() []map[string]string {
 
 // Keys são as chaves que as versões têm.
 func (r Record) Keys() []string {
-	var out []string
-	for _, marks := range r.seen()[1:] {
-		out = slices.AppendSeq(out, maps.Keys(marks))
+	return slices.AppendSeq(slices.Collect(maps.Keys(r.Applied.full())), maps.Keys(r.Next.full()))
+}
+
+// base é o valor de uma chave que esta máquina aplicou com certeza, sabendo o que o
+// destino tem agora; "" é a dúvida. É a regra única do ADR 0031, item 7.
+func (r Record) base(key, mine string) string {
+	next, old, kept := r.Next.full()[key], "", ""
+	if r.Applied != nil {
+		old, kept = r.Applied.Marks[key], r.Applied.Keep[key]
 	}
+	switch {
+	case mine == old:
+		return old
+	case mine != "" && next != "" && mine == r.Next.Marks[key]:
+		return mine
+	case kept != "": // pode ter sido enviado à mão, e outra pessoa pode tê-lo trocado
+		return ""
+	case next != "" && (mine == "" || next != old): // pode ter chegado ao disco, ou não
+		return ""
+	}
+	return old
+}
+
+// Version é a de Sealed depois que o destino, que tinha was, passou a ter have. want é o
+// que o cofre pede, e sent diz se o remoto o tem.
+func (r Record) Version(v Version, was, have, want map[string]string, sent bool) Version {
+	r = r.In(v.From)
+	v.Marks, v.Keep = map[string]string{}, map[string]string{}
+	for k, w := range want {
+		old := r.base(k, was[k])
+		if have[k] == w && sent {
+			old = w
+		}
+		if old != "" {
+			v.Marks[k] = old
+		}
+		if old != w {
+			v.Keep[k] = w
+		}
+	}
+	return v
+}
+
+// Learn anota o que o destino, em que nada foi gravado, tem igual ao que o cofre pede.
+// Se só uma parte das chaves é igual, a versão aplicada continua a mesma; do que é
+// diferente, fica só a lembrança de que o cofre o teve.
+func (r Record) Learn(v Version, have, want map[string]string, sent bool) Record {
+	next := r.Version(v, have, have, want, sent)
+	if len(Compare(want, have)) == 0 {
+		return r.Done(next)
+	}
+	r = r.In(v.From)
+	part := Version{From: v.From, Except: v.Except}
+	if r.Applied != nil {
+		part = *r.Applied
+	}
+	part.Marks, part.Keep, r.Gone, r.From = copied(part.Marks), copied(part.Keep), copied(r.Gone), v.From
+	equal := false
+	for k, w := range want {
+		if have[k] != w {
+			r.Gone[k] = w
+			continue
+		}
+		equal = true
+		delete(part.Keep, k)
+		if sent {
+			part.Marks[k] = w
+		} else if part.Marks[k] != w {
+			part.Keep[k] = w
+		}
+	}
+	if equal {
+		r.Applied = &part
+	}
+	return r
+}
+
+func copied(marks map[string]string) map[string]string {
+	out := map[string]string{}
+	maps.Copy(out, marks)
 	return out
 }
 
 // Done troca o Applied pela versão que acabou de ser gravada, e lembra o que ela já
 // não tem.
 func (r Record) Done(v Version) Record {
-	out := Record{Applied: &v, Past: r.Past, Gone: map[string]string{}, From: v.From}
-	if old := r.Applied; old != nil && old.Sealed != v.Sealed && !slices.Contains(r.Past, old.Sealed) {
+	out := Record{Applied: &v, Past: r.Past, Gone: map[string]string{}, From: v.From, Mode: r.Mode}
+	if old := r.Applied; old != nil && old.Sealed != "" && old.Sealed != v.Sealed && !slices.Contains(r.Past, old.Sealed) {
 		out.Past = append(slices.Clone(r.Past), old.Sealed)
 		out.Past = out.Past[max(0, len(out.Past)-maxPast):]
 	}
 	for _, marks := range r.In(v.From).seen() {
 		maps.Copy(out.Gone, marks)
 	}
-	maps.DeleteFunc(out.Gone, func(k, _ string) bool { return v.Marks[k] != "" || v.Keep[k] != "" })
+	maps.DeleteFunc(out.Gone, func(k, _ string) bool { return v.full()[k] != "" })
 	return out
 }
 
-// Left é o destino que o cofre deixou de ter: não há mais versão aplicada, só a
-// lembrança.
-func (r Record) Left() Record {
-	from := r.From
-	if r.Applied != nil {
-		from = r.Applied.From
-	}
+// Left é o destino que o cofre from deixou de ter: não há mais versão aplicada, só a
+// lembrança, também do que ia ser gravado.
+func (r Record) Left(from string) Record {
 	r = r.Done(Version{From: from})
 	r.Applied = nil
 	return r
@@ -107,11 +190,7 @@ func (r Record) Match(have map[string]string, except []string) (*Version, []Chan
 		if v == nil {
 			continue
 		}
-		want := maps.Clone(v.Marks)
-		if want == nil {
-			want = map[string]string{}
-		}
-		maps.Copy(want, v.Keep)
+		want := v.full()
 		maps.DeleteFunc(want, func(k, _ string) bool { return slices.Contains(except, k) })
 		here := maps.Clone(have)
 		maps.DeleteFunc(here, func(k, _ string) bool { return want[k] == "" })
@@ -140,22 +219,12 @@ type Choice struct {
 // Choose junta em três vias o destino, o cofre e a versão aplicada aqui (ADR 0031,
 // item 7). As de except que o cofre tem são de outro dono: vale a de lá.
 func (r Record) Choose(have, want map[string]string, except []string) Choice {
-	base, _ := r.Match(have, except)
-	if base == nil {
-		base = r.Applied // o Next que não chegou ao destino não é base
-	}
-	var was map[string]string
-	if base != nil {
-		was = base.Marks
-	}
 	var c Choice
-	all := maps.Clone(want)
-	if all == nil {
-		all = map[string]string{}
-	}
+	all := map[string]string{}
+	maps.Copy(all, want)
 	maps.Copy(all, have)
 	for _, k := range slices.Sorted(maps.Keys(all)) {
-		mine, theirs, old := have[k], want[k], was[k]
+		mine, theirs, old := have[k], want[k], r.base(k, have[k])
 		switch {
 		case mine == theirs:
 		case theirs == "":

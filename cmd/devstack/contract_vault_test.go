@@ -57,6 +57,12 @@ func vaultCase() testkit.Case {
 	ignored := testkit.Step{Call: host.Call{
 		Argv: []string{"git", "-c", "core.fsmonitor=false", "check-ignore", "-q", "--", "./.env"}, Dir: project, Limit: time.Second,
 	}}
+	const clone = "/home/pessoa/.local/share/devstack/vault/cf9c038d9fff"
+	sent := testkit.Step{Call: host.Call{
+		Argv: []string{"git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",
+			"status", "--porcelain=v2", "--branch", "--untracked-files=all", "--", "fixture-a.age"},
+		Dir: clone, Limit: time.Minute,
+	}, Result: host.Result{Stdout: []byte("# branch.ab +0 -0\n")}}
 	return testkit.Case{
 		Sample: envItem(project, vaultRepo),
 		Prepare: func(_ context.Context, rw host.Ports) error {
@@ -75,6 +81,6 @@ func vaultCase() testkit.Case {
 				rw.FS.WriteFile(rw.Data+"/identity.txt", []byte(id.String()), 0o600),
 			)
 		},
-		Script: testkit.Script{Create: []testkit.Step{ignored}, Present: []testkit.Step{ignored}},
+		Script: testkit.Script{Create: []testkit.Step{ignored, sent}, Present: []testkit.Step{ignored}},
 	}
 }

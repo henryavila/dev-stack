@@ -49,6 +49,68 @@ func TestChoose(t *testing.T) {
 	}
 }
 
+// O que esta máquina aplicou com certeza, chave a chave; "" é a dúvida.
+func TestBase(t *testing.T) {
+	applied := func(m, keep string) *Version {
+		v := &Version{Marks: marks{}, Keep: marks{}}
+		if m != "" {
+			v.Marks["A"] = m
+		}
+		if keep != "" {
+			v.Keep["A"] = keep
+		}
+		return v
+	}
+	for _, c := range []struct {
+		name          string
+		applied, next *Version
+		mine, want    string
+	}{
+		{"terminou", applied("1", ""), nil, "9", "1"},
+		{"apagado depois de terminar", applied("1", ""), nil, "", "1"},
+		{"não enviado, e editado", applied("1", "2"), nil, "9", ""},
+		{"não enviado, e igual", applied("1", "2"), nil, "2", ""},
+		{"não enviado, e de volta ao aplicado", applied("1", "2"), nil, "1", "1"},
+		{"o Next está no disco", applied("1", ""), applied("2", ""), "2", "2"},
+		{"o Next não chegou", applied("1", ""), applied("2", ""), "1", "1"},
+		{"o Next pode ter chegado", applied("1", ""), applied("2", ""), "9", ""},
+		{"ausente com o mesmo valor no Next", applied("1", ""), applied("1", ""), "", ""},
+		{"editado com o mesmo valor no Next", applied("1", ""), applied("1", ""), "9", "1"},
+		{"o Next não enviado está no disco", applied("1", ""), applied("", "2"), "2", ""},
+		{"só o Next, ausente", nil, applied("2", ""), "", ""},
+	} {
+		if got := (Record{Applied: c.applied, Next: c.next}).base("A", c.mine); got != c.want {
+			t.Errorf("%s: %q, quer %q", c.name, got, c.want)
+		}
+	}
+}
+
+// Learn aprende só o que é igual, e só por certo o que foi enviado.
+func TestLearn(t *testing.T) {
+	v := Version{From: "x", Sealed: "2"}
+	r := Record{From: "x", Applied: &Version{From: "x", Sealed: "1", Marks: marks{"A": "1", "B": "1"}}}
+	have, want := marks{"A": "2", "B": "9"}, marks{"A": "2", "B": "3"}
+	for _, sent := range []bool{true, false} {
+		got := r.Learn(v, have, want, sent)
+		if got.base("A", "2") == "2" != sent || got.Applied.full()["A"] != "2" || got.Applied.Sealed != "1" ||
+			got.base("B", "9") != "1" || got.Gone["B"] != "3" {
+			t.Errorf("parte, enviado %v: %+v", sent, got.Applied)
+		}
+		got = r.Learn(v, want, want, sent)
+		if got.base("B", "3") == "3" != sent || got.Applied.Sealed != "2" || got.base("B", "9") == "3" != sent {
+			t.Errorf("tudo, enviado %v: %+v", sent, got.Applied)
+		}
+	}
+	if r.Applied.Marks["A"] != "1" || r.Applied.Keep != nil {
+		t.Errorf("mudou o de antes: %+v", r.Applied)
+	}
+	// O registro que só tem a intenção guarda a lembrança dela.
+	left := Record{Next: &Version{From: "x", Marks: marks{"A": "2"}}}.Left("x")
+	if got := left.Choose(marks{"A": "2"}, nil, nil); left.Known() || !slices.Equal(got.Gone, []string{"A"}) {
+		t.Errorf("só a intenção, retirada: %+v, %+v", left, got)
+	}
+}
+
 // O que o cofre deixou de ter fica lembrado, até ele ter de novo.
 func TestDone(t *testing.T) {
 	r := Record{}
@@ -65,11 +127,11 @@ func TestDone(t *testing.T) {
 	if !slices.Equal(r.Past, []string{"0", "1"}) {
 		t.Errorf("versões = %q", r.Past)
 	}
-	left := r.Left()
+	left := r.Left("x")
 	if left.Known() || !reflect.DeepEqual(left.Gone, marks{"A": "1", "B": "2", "C": "1"}) || left.From != "x" {
 		t.Errorf("sem o destino no cofre = %+v", left)
 	}
-	if again := left.Left(); !reflect.DeepEqual(again.Gone, left.Gone) {
+	if again := left.Left("x"); !reflect.DeepEqual(again.Gone, left.Gone) {
 		t.Errorf("de novo = %+v", again)
 	}
 	if other := r.Done(Version{From: "y", Marks: marks{}}); len(other.Gone) != 0 {

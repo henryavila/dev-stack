@@ -47,6 +47,7 @@ type part struct {
 	old, now []seal.File
 	doubt    map[string]string // chave que só vai com o sim da pessoa, e por quê
 	gone     []string          // só no destino, com o valor que o cofre deixou de ter
+	back     bool              // a pessoa mandou pôr de volta as de gone
 }
 
 // file é o nome, no rascunho, do arquivo j do item i. O número vem antes porque o
@@ -77,6 +78,7 @@ func (d *draft) spread() error {
 func (p part) sides() (old, now map[string]string, err error) {
 	p.except = nil // o que entra no cofre aparece, também o que o Apply não toca
 	old, now = map[string]string{}, map[string]string{}
+	broken := map[string]bool{} // o .env sem chaves que se leiam é comparado inteiro
 	for _, f := range p.old {
 		rel := strings.TrimPrefix(f.Path, "~/")
 		got, err := p.wanted(domain.Secret{}, f.Data, rel)
@@ -87,14 +89,18 @@ func (p part) sides() (old, now map[string]string, err error) {
 			}
 		}
 		if err != nil {
-			got = map[string]string{rel: seal.Fingerprint(domain.Secret{}, f.Data)}
+			got, broken[f.Path] = map[string]string{rel: seal.Fingerprint(domain.Secret{}, f.Data)}, true
 		}
 		maps.Copy(old, got)
 	}
 	for _, f := range p.now {
-		got, err := p.wanted(domain.Secret{}, f.Data, strings.TrimPrefix(f.Path, "~/"))
+		rel := strings.TrimPrefix(f.Path, "~/")
+		got, err := p.wanted(domain.Secret{}, f.Data, rel)
 		if err != nil {
 			return nil, nil, fmt.Errorf("%s: %w", p.ref, err)
+		}
+		if broken[f.Path] {
+			got = map[string]string{rel: seal.Fingerprint(domain.Secret{}, f.Data)}
 		}
 		maps.Copy(now, got)
 	}
@@ -196,52 +202,66 @@ func (d *draft) read(name string) (domain.Secret, error) {
 	return domain.NewSecret(data), err
 }
 
-// doubts são as mudanças que só vão com o sim da pessoa: as do pick que ainda valem e
-// as que esvaziariam o que o cofre tem.
-func (p part) doubts() (all []vaultdisk.Change, why []string, err error) {
+// doubts são as mudanças do item que só vão com o sim da pessoa, e as que não: as do
+// pick que ainda valem e as que esvaziariam o que o cofre tem. fix é a outra saída.
+func (p part) doubts() (all string, why, fix []string, err error) {
 	old, now, err := p.sides()
-	all = vaultdisk.Compare(old, now)
-	out := 0
-	for _, c := range all {
-		if _, stays := now[c.Key]; !stays {
-			out++
+	changes := vaultdisk.Compare(old, now)
+	kept := 0
+	for k := range old {
+		if _, stays := now[k]; stays {
+			kept++
 		}
 	}
-	for _, c := range all {
+	for _, c := range changes {
 		_, had := old[c.Key]
-		_, stays := now[c.Key]
 		empty := slices.ContainsFunc(p.now, func(f seal.File) bool { return f.Path == c.Key && len(f.Data.Reveal()) == 0 })
+		text := p.doubt[c.Key]
 		switch {
-		case p.doubt[c.Key] != "":
-			why = append(why, c.Key+": "+p.doubt[c.Key])
-		case !stays && out == len(old):
-			why = append(why, c.Key+": nada do que o item tem no cofre ficaria")
+		case text != "":
+		case now[c.Key] == "" && kept == 0:
+			text = "nada do que o item tem no cofre ficaria"
 		case had && empty:
-			why = append(why, c.Key+": o arquivo ficou vazio")
+			text = "o arquivo ficou vazio"
+		default:
+			continue
+		}
+		way := "para ficar com o do cofre, com cópia do daqui, rode devstack vault apply --force --item " + p.item
+		if text == removed {
+			way = fmt.Sprintf("para aceitar a retirada, tire %s de %q", c.Key, p.path())
+		}
+		why = append(why, p.item+": "+c.Key+": "+text)
+		if !slices.Contains(fix, way) {
+			fix = append(fix, way)
 		}
 	}
-	return all, why, err
+	if len(changes) != 0 {
+		all = p.item + ": " + vaultdisk.Text(changes)
+	}
+	return all, why, fix, err
 }
 
 // settle pergunta uma vez por todas as dúvidas, com a mudança inteira na pergunta: com
 // --json, é só ali que a pessoa a vê.
 func (d *draft) settle(ctx context.Context) error {
-	var changes []vaultdisk.Change
-	var doubts []string
+	var changes, doubts, fixes []string
 	for _, p := range d.parts {
-		all, why, err := p.doubts()
+		all, why, fix, err := p.doubts()
 		if err != nil {
 			return err
 		}
-		changes, doubts = append(changes, all...), append(doubts, why...)
+		if all != "" {
+			changes = append(changes, all)
+		}
+		doubts, fixes = append(doubts, why...), append(fixes, fix...)
 	}
 	if len(doubts) == 0 {
 		return nil
 	}
-	what := strings.Join(doubts, "; ")
-	return d.v.agree(ctx, "Muda no cofre: "+vaultdisk.Text(changes)+". "+what+". Trocar no cofre pelo daqui?",
-		fmt.Errorf("%w: %s: rode devstack vault apply --force para ficar com o do cofre, com cópia, ou repita num terminal", domain.ErrNeedsUser, what),
-		fmt.Errorf("%s: não foi trocado, e nada foi gravado", what))
+	what, ways := strings.Join(doubts, "; "), strings.Join(fixes, "; ")
+	return d.v.agree(ctx, "Muda no cofre: "+strings.Join(changes, "; ")+". "+what+". Trocar no cofre pelo daqui?",
+		fmt.Errorf("%w: %s: para trocar no cofre, repita num terminal; %s", domain.ErrNeedsUser, what, ways),
+		fmt.Errorf("%s: não foi trocado, e nada foi gravado: %s", what, ways))
 }
 
 func (d *draft) Seal(ctx context.Context) error {

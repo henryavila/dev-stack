@@ -1,0 +1,273 @@
+package vault
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"math/rand/v2"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/henryavila/dev-stack/internal/domain"
+	"github.com/henryavila/dev-stack/internal/host"
+	"github.com/henryavila/dev-stack/internal/provider"
+	"github.com/henryavila/dev-stack/internal/seal"
+	"github.com/henryavila/dev-stack/internal/testkit"
+	"github.com/henryavila/dev-stack/internal/vaultdisk"
+)
+
+const sequences = 500 // de semente 1 em diante
+
+type world struct {
+	t    *testing.T
+	r    *rand.Rand
+	far  *remote
+	two  []*machine
+	n    int
+	item int // os passos são quase todos sobre um item só
+	says []string
+}
+
+func (w *world) log(format string, args ...any) {
+	w.says = append(w.says, fmt.Sprintf(format, args...))
+}
+
+func (w *world) broken(format string, args ...any) {
+	w.t.Helper()
+	w.t.Fatalf("%s\n%s", fmt.Sprintf(format, args...), strings.Join(w.says, "\n"))
+}
+
+func (w *world) one(n int) bool { return w.r.IntN(n) == 0 }
+
+func (w *world) fresh() string { w.n++; return fmt.Sprintf("v%d", w.n) }
+
+func newWorld(t *testing.T, seed uint64) *world {
+	w := &world{t: t, r: rand.New(rand.NewPCG(seed, 0)), far: &remote{ever: map[unit]map[string]bool{}}}
+	for _, name := range []string{"m1", "m2"} {
+		m := &machine{box: newBox(t), name: name, far: w.far, known: map[unit]map[string]bool{}, left: map[unit]bool{}}
+		if len(w.two) != 0 {
+			m.id, m.to = w.two[0].id, w.two[0].to
+			m.put(data+"/identity.txt", string(m.id.Reveal()))
+		}
+		m.fake = m.answer
+		m.before = func(name string) {
+			if strings.HasSuffix(name, "/applied.json") && (m.dead == 0 || m.n+1 < m.dead) { // chega ao disco
+				m.saves++
+			}
+		}
+		m.ok(errors.Join(m.MkdirAll(project+"/certs", 0o700), vaultdisk.Purge(m.FS, m.clone())))
+		w.two = append(w.two, m)
+	}
+	start := values{}
+	for _, u := range units() {
+		if u.key != "C" && !strings.HasSuffix(u.path, "c.pem") {
+			start[u] = w.fresh()
+		}
+	}
+	w.push(start)
+	for _, m := range w.two {
+		m.ok(m.person().Refresh(t.Context(), repo))
+		_, err := m.person("s").(*vault).recipients(t.Context(), m.clone())
+		m.ok(err)
+	}
+	return w
+}
+
+// sealed é o arquivo do cofre com all.
+func (w *world) sealed(all values) string {
+	var items []seal.Item
+	add := func(u unit, name, text string) {
+		i := slices.IndexFunc(items, func(it seal.Item) bool { return it.ID == u.item })
+		if i < 0 {
+			i, items = len(items), append(items, seal.Item{ID: u.item, Kind: u.kind})
+		}
+		items[i].Files = append(items[i].Files, seal.File{Path: name, Mode: 0o600, Data: domain.NewSecret([]byte(text))})
+	}
+	env := ""
+	for _, u := range units() {
+		switch {
+		case all[u] == "":
+		case u.kind == kindEnv:
+			env += u.key + "=" + all[u] + "\n"
+		case u.kind == kindJSON:
+			add(u, u.path, `"`+all[u]+`"`)
+		default:
+			add(u, u.path, all[u])
+		}
+	}
+	if env != "" {
+		add(units()[0], ".env", env)
+	}
+	text, err := seal.Encrypt("fixture-a", items, w.two[0].to)
+	w.two[0].ok(err)
+	return string(text)
+}
+
+// push é outra pessoa que muda o cofre.
+func (w *world) push(all values) {
+	w.far.publish(w.sealed(all), all)
+}
+
+// run roda uma ação do devstack, que pode morrer no meio.
+func (w *world) run(m *machine, do func() error) (err error, died bool) {
+	m.saves = 0
+	if w.one(4) {
+		m.dead = m.n + 1 + w.r.IntN(9)
+	}
+	err = do()
+	died, m.dead = errors.Is(err, errDead) || m.dead != 0 && m.n >= m.dead, 0
+	w.log("  morreu %v, erro %v", died, err)
+	return err, died
+}
+
+// apply confere a invariante (a): o que some do destino já esteve no remoto, ou há
+// cópia dele, que só o --force dispensa de recusar.
+func (w *world) apply(m *machine, force, install bool) {
+	i := w.item
+	url := []string{repo, "dono/nome"}[w.r.IntN(2)]
+	r := resources(url)[i]
+	w.log("%s: apply %s force=%v install=%v %s", m.name, r.ID, force, install, url)
+	_ = m.person().Refresh(w.t.Context(), url) // o clone que não se atualiza ainda serve
+	old := m.disk()
+	err, died := w.run(m, func() error {
+		if install {
+			return NewApplier(host.Ports{FS: m, Exec: m, Data: data, Home: home}).Apply(w.t.Context(), domain.Action{Effect: domain.EffectRewrite, Resource: r})
+		}
+		_, err := m.person().Apply(w.t.Context(), provider.VaultRef{Project: "fixture-a", Dir: project, Repo: url, Scope: "fixture-a", Items: []domain.Resource{r}}, "", force)
+		return err
+	})
+	now, copies := m.disk(), m.copies()
+	for _, u := range units() {
+		if old[u] != "" && now[u] != old[u] && !m.far.ever[u][old[u]] && (!force || !strings.Contains(copies, old[u])) {
+			w.broken("(a) o apply destruiu %s de %v: agora %q", old[u], u, now[u])
+		}
+		if "fixture-a/"+u.item == r.ID && (now[u] != "" || died && m.saves != 0) {
+			m.left[u] = false
+		}
+	}
+	m.learn()
+	if err == nil && !died && install && m.see(r) == "rewrite" {
+		w.broken("o install se repete em %s", r.ID)
+	}
+}
+
+// always responde o mesmo a tudo.
+type always struct {
+	host.Prompt
+	yes bool
+}
+
+func (a always) Interactive() bool { return true }
+
+func (a always) Confirm(context.Context, string) (bool, error) { return a.yes, nil }
+
+// capture confere (b) e (c), quando não há terminal.
+func (w *world) capture(m *machine, push bool, p host.Prompt) {
+	url := []string{repo, "dono/nome"}[w.r.IntN(2)]
+	v := m.asking(p)
+	w.log("%s: capture push=%v terminal=%v %s", m.name, push, p.Interactive(), url)
+	if err := v.Refresh(w.t.Context(), url); err != nil {
+		w.log("  refresh: %v", err)
+		return
+	}
+	ever := map[unit]map[string]bool{}
+	for u, all := range m.far.ever {
+		ever[u] = maps.Clone(all)
+	}
+	known := map[unit]map[string]bool{}
+	for u, all := range m.known {
+		known[u] = maps.Clone(all)
+	}
+	old := m.inside(m.text(m.clone() + "/fixture-a.age"))
+	_, _ = w.run(m, func() error {
+		d, diff, err := v.Capture(w.t.Context(), provider.VaultRef{Project: "fixture-a", Dir: project, Repo: url, Scope: "fixture-a", Items: resources(url)})
+		if err != nil {
+			return err
+		}
+		if p.Interactive() {
+			diff, err = d.Edit(w.t.Context())
+		}
+		changes := slices.ContainsFunc(diff, func(c provider.VaultDiff) bool { return c.Change != provider.OnlyHere })
+		if err == nil && changes {
+			if err = d.Seal(w.t.Context()); err == nil {
+				err = v.Publish(w.t.Context(), url, "m", push)
+			}
+		}
+		return errors.Join(err, d.Discard())
+	})
+	m.learn()
+	if p.Interactive() {
+		return
+	}
+	now := m.inside(m.text(m.clone() + "/fixture-a.age"))
+	for _, u := range units() {
+		switch {
+		case old[u] == now[u]:
+		case ever[u][now[u]]:
+			w.broken("(c) %v voltou ao cofre com %s, que ele já teve (tinha %q)", u, now[u], old[u])
+		case old[u] == "" && len(known[u]) != 0:
+			w.broken("(c) %v foi retirada, e voltou com %s sem pergunta", u, now[u])
+		case old[u] != "" && !known[u][old[u]]:
+			w.broken("(b) %v saiu do cofre com %s, nunca aplicado aqui: agora %q", u, old[u], now[u])
+		case now[u] == "" && !m.left[u]:
+			w.broken("(b) %v saiu do cofre, e a pessoa não a apagou", u)
+		}
+	}
+}
+
+// step é um passo sorteado.
+func (w *world) step() {
+	m, u := w.two[w.r.IntN(2)], units()[w.r.IntN(len(units()))]
+	if name := []string{"env", "certs", "chave", "doc"}[w.item]; !w.one(10) {
+		mine := slices.DeleteFunc(units(), func(o unit) bool { return o.item != name })
+		u = mine[w.r.IntN(len(mine))]
+	}
+	switch op := w.r.IntN(20); {
+	case op < 5:
+		v := w.fresh()
+		w.log("%s: escreve %v = %s", m.name, u, v)
+		m.write(u, v)
+		m.left[u] = false
+	case op < 7:
+		w.log("%s: apaga %v", m.name, u)
+		m.left[u] = m.left[u] || m.disk()[u] != ""
+		m.write(u, "")
+	case op < 11:
+		w.apply(m, w.one(4), w.one(4))
+	case op < 15:
+		w.capture(m, w.one(2), testkit.NewPrompt())
+	case op == 15:
+		w.capture(m, w.one(2), always{yes: !w.one(4)})
+	case op == 16 && !m.cloned():
+	case op == 16:
+		w.log("%s: git checkout e push", m.name)
+		m.put(m.clone()+"/fixture-a.age", m.head)
+		m.answer([]string{"", "push", ""})
+	case op == 17:
+		w.log("%s: move o clone", m.name)
+		m.ok(vaultdisk.Purge(m.FS, m.clone()))
+		m.ahead = false
+	default:
+		all := m.inside(w.far.text)
+		past := slices.Sorted(maps.Keys(w.far.ever[u]))
+		all[u] = append(past, "", "", "", w.fresh(), w.fresh())[w.r.IntN(len(past)+5)]
+		w.log("outra pessoa: %v = %q no cofre", u, all[u])
+		w.push(all)
+	}
+}
+
+// Sem terminal, nenhum valor se perde nem volta sem certeza: a regra do ADR 0031, item 7.
+func TestSequenciasSorteadas(t *testing.T) {
+	for seed := range uint64(sequences) {
+		t.Run(fmt.Sprintf("semente %d", seed+1), func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t, seed+1)
+			w.item = w.r.IntN(4)
+			for range 25 {
+				w.step()
+			}
+		})
+	}
+}
