@@ -63,7 +63,7 @@ Este ADR registra, depois do fato, como `scripts/check-limits.sh`, `scripts/limi
 
 **Códigos.** Os dois verificadores saem 0 sem achado, 1 com achado e 2 quando não conseguem medir (fora de repositório, argumento, ferramenta ausente, `git ls-files` ou `go list` que falha, saída inesperada do shfmt ou do awk).
 
-**Mudança posterior:** o [ADR 0043](0043-total-do-nucleo-e-tetos-ate-o-m5.md) sobe o teto do núcleo de 15.000 para 21.000 linhas. Os outros limites deste ADR não mudam, e os testes passam a conferir 21.000 e 21.001.
+**Mudança posterior:** o [ADR 0043](0043-total-do-nucleo-e-tetos-ate-o-m5.md) sobe o teto do núcleo de 15.000 para 21.000 linhas. Os outros limites deste ADR não mudam, e os testes passam a conferir 21.000 e 21.001. O [ADR 0048](0048-total-do-nucleo-em-26000-e-tetos-ate-o-m5.md) sobe para 26.000, e os testes passam a conferir 26.000 e 26.001.
 
 ## Como é verificado
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Testes de comportamento de scripts/check-limits.sh só para Go: o teto por
 # pacote da tabela scripts/limits/ceilings.tsv (ADR 0002, D05-30; os números
-# de hoje são dos ADRs 0041, 0043, 0044 e 0046 e a linha própria do vault, do ADR 0042) e o cabeçalho de gerado fora da primeira linha útil
+# de hoje são dos ADRs 0043 e 0048 e a linha própria do vault, do ADR 0042) e o cabeçalho de gerado fora da primeira linha útil
 # (ADR 0015, D05-32). Os outros limites estão em scripts/check-limits_test.sh.
 # Cada caso monta um repositório git temporário e gera nele as fixtures;
 # nenhuma fixture que viola limite é versionada. Os números esperados são os
@@ -101,12 +101,12 @@ copy_check() {
 # teto e ADR. Um pacote por repositório, para provar cada número da tabela.
 case_exatos() {
   local row pkg cap adr
-  for row in internal/domain:900:0043 internal/config:2700:0043 \
-    internal/resolve:350:0043 internal/plan:150:0043 internal/state:1100:0043 \
-    internal/seal:1050:0041 \
-    internal/host:400:0043 internal/host/real:1050:0043 internal/provider:150:0002 \
-    internal/provider/vault:2620:0046 internal/app:2100:0044 internal/vaultgit:500:0046 \
-    internal/vaultdisk:640:0046 gatelint:1600:0043; do
+  for row in internal/domain:950:0048 internal/config:2700:0048 \
+    internal/resolve:400:0048 internal/plan:200:0048 internal/state:1500:0048 \
+    internal/seal:1150:0048 \
+    internal/host:450:0048 internal/host/real:1300:0048 internal/provider:200:0048 \
+    internal/provider/vault:2800:0048 internal/app:2600:0048 internal/vaultgit:520:0048 \
+    internal/vaultdisk:660:0048 gatelint:1600:0043; do
     IFS=: read -r pkg cap adr <<< "$row"
     new_repo
     fill "$pkg" "$cap"
@@ -123,7 +123,7 @@ case_exatos() {
 # contam.
 case_exato_isolado() {
   new_repo
-  fill internal/plan 150
+  fill internal/plan 200
   fill internal/plan/sub 400
   fill internal/plan/testdata 400
   fill internal 400
@@ -133,28 +133,27 @@ case_exato_isolado() {
   ok
 }
 
-# internal/provider/*: os subpacotes diretos somam até 2.940; a raiz, o neto e
+# internal/provider/*: os subpacotes diretos somam até 4.600; a raiz, o neto e
 # o vault, que tem linha própria e está cheio, não entram na soma.
 case_provider_total() {
   local p
   new_repo
-  for p in package tool php; do
+  for p in package tool php ca site; do
     fill "internal/provider/$p" 900
   done
-  fill internal/provider/ca 220
-  fill internal/provider/site 20
-  fill internal/provider/vault 2620
-  fill internal/provider 150
+  fill internal/provider/service 100
+  fill internal/provider/vault 2800
+  fill internal/provider 200
   fill internal/provider/php/sub 400
   run_check
   ok || return 1
-  fill internal/provider/site 1 b
+  fill internal/provider/service 1 b
   run_check
-  one "internal/provider/*: 2941 linhas de Go (teto 2940, ADR 0046)"
+  one "internal/provider/*: 4601 linhas de Go (teto 4600, ADR 0048)"
 }
 
 # Sem linha própria, o subpacote para em 900; o vault, com linha própria, vai
-# a 2.620, e o mesmo tanto noutro nome é achado.
+# a 2.800, e o mesmo tanto noutro nome é achado.
 case_provider_cada() {
   new_repo
   fill internal/provider/php 900
@@ -162,15 +161,15 @@ case_provider_cada() {
   ok || return 1
   fill internal/provider/php 1 b
   run_check
-  one "internal/provider/php: 901 linhas de Go (teto 900, ADR 0046)" || return 1
+  one "internal/provider/php: 901 linhas de Go (teto 900, ADR 0048)" || return 1
   new_repo
-  fill internal/provider/vault 2620
+  fill internal/provider/vault 2800
   run_check
   ok || return 1
   new_repo
-  fill internal/provider/tool 2500
+  fill internal/provider/tool 2800
   run_check
-  one "internal/provider/tool: 2500 linhas de Go (teto 900, ADR 0046)"
+  one "internal/provider/tool: 2800 linhas de Go (teto 900, ADR 0048)"
 }
 
 # A linha própria vale antes ou depois da linha do grupo.
@@ -206,12 +205,12 @@ case_nao_pacote() {
   ok
 }
 
-# Grupos só com total: internal/ui/* (250) e internal/platform/* (4.100),
+# Grupos só com total: internal/ui/* (250) e internal/platform/* (5.000),
 # somados entre subpacotes, sem teto de cada.
 case_grupos() {
-  local row base cap a b
-  for row in internal/ui:250:cli:tui internal/platform:4100:linux:wsl; do
-    IFS=: read -r base cap a b <<< "$row"
+  local row base cap a b adr
+  for row in internal/ui:250:cli:tui:0043 internal/platform:5000:linux:wsl:0048; do
+    IFS=: read -r base cap a b adr <<< "$row"
     new_repo
     fill "$base/$a" $((cap - 1))
     fill "$base/$b" 1
@@ -219,7 +218,7 @@ case_grupos() {
     ok || { echo "  $base no teto"; return 1; }
     fill "$base/$b" 1 b
     run_check
-    one "$base/*: $((cap + 1)) linhas de Go (teto $cap, ADR 0043)" || return 1
+    one "$base/*: $((cap + 1)) linhas de Go (teto $cap, ADR $adr)" || return 1
   done
 }
 
@@ -227,11 +226,11 @@ case_grupos() {
 # linha com /*, em ordem de nome.
 case_varios() {
   new_repo
-  fill internal/plan 151
+  fill internal/plan 201
   fill internal/provider/php 901
   fill internal/provider/tool 901
   run_check
-  expect 1 "internal/plan: 151 linhas de Go (teto 150, ADR 0043)"$'\n'"internal/provider/php: 901 linhas de Go (teto 900, ADR 0046)"$'\n'"internal/provider/tool: 901 linhas de Go (teto 900, ADR 0046)"$'\n'"total: 3 achado(s)"
+  expect 1 "internal/plan: 201 linhas de Go (teto 200, ADR 0048)"$'\n'"internal/provider/php: 901 linhas de Go (teto 900, ADR 0048)"$'\n'"internal/provider/tool: 901 linhas de Go (teto 900, ADR 0048)"$'\n'"total: 3 achado(s)"
 }
 
 # A tabela vem de scripts/limits/ceilings.tsv: a última linha vale sem \n, e
@@ -306,7 +305,7 @@ case_gerado_dentro_do_codigo() {
 
 case_exatos; report "teto exato no limite passa e uma linha acima falha, em cada pacote" $?
 case_exato_isolado; report "pacote exato: subpacote, pai, _test.go e gerado não contam" $?
-case_provider_total; report "internal/provider/* soma até 2.940, sem quem tem linha própria" $?
+case_provider_total; report "internal/provider/* soma até 4.600, sem quem tem linha própria" $?
 case_provider_cada; report "internal/provider/* confere cada subpacote contra 900, e o vault contra a linha dele" $?
 case_linha_propria_ordem; report "linha própria declarada antes ou depois da do grupo dá o mesmo" $?
 case_nao_pacote; report "testdata/, _x e .x não contam numa linha com /*" $?

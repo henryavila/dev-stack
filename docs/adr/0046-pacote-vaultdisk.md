@@ -127,6 +127,8 @@ Um commit só, com a correção do M2-07: este ADR, a linha no índice, as notas
 - **Mover para o `vaultgit`:** ele cuida do clone, e o registro é dos destinos.
 - **Tirar do `app`:** o ADR 0044 já o deixou com 43 linhas de folga sobre o orçamento.
 
+**Mudança posterior:** o [ADR 0048](0048-total-do-nucleo-em-26000-e-tetos-ate-o-m5.md) sobe o teto total para 26.000 e troca os tetos do `vaultdisk`, do `vaultgit`, do `provider/vault` e de `provider/*`.
+
 ## Em aberto
 
 Nenhum item.

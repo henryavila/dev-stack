@@ -1,5 +1,5 @@
 # Teto por pacote do scripts/check-limits.sh: a tabela do ADR 0002 (D05-30)
-# com linhas dos ADRs 0040 a 0044 e 0046, e a do gatelint, do ADR 0024 (item 5), fora do núcleo. Mudar um
+# com linhas dos ADRs 0040 a 0044, 0046 e 0048, e a do gatelint, do ADR 0024 (item 5), fora do núcleo. Mudar um
 # número pede ADR (ADR 0015). Conta-se a linha dos .go do pacote, sem
 # _test.go e sem gerado, como no teto do núcleo.
 # Campos separados por um TAB: pacote, teto, teto de cada subpacote (ou -) e
@@ -12,20 +12,20 @@
 # repetido ou tabela sem linha fazem o check-limits sair 2.
 # Linha própria (ADR 0042): o subpacote com linha exata na tabela segue só
 # ela, em qualquer ordem; fica fora da soma do grupo /* e do "cada um".
-internal/domain	900	-	0043
-internal/config	2700	-	0043
-internal/resolve	350	-	0043
-internal/plan	150	-	0043
-internal/seal	1050	-	0041
-internal/state	1100	-	0043
-internal/host	400	-	0043
-internal/host/real	1050	-	0043
-internal/provider	150	-	0002
-internal/provider/*	2940	900	0046
-internal/provider/vault	2620	-	0046
-internal/vaultgit	500	-	0046
-internal/vaultdisk	640	-	0046
-internal/platform/*	4100	-	0043
-internal/app	2100	-	0044
+internal/domain	950	-	0048
+internal/config	2700	-	0048
+internal/resolve	400	-	0048
+internal/plan	200	-	0048
+internal/seal	1150	-	0048
+internal/state	1500	-	0048
+internal/host	450	-	0048
+internal/host/real	1300	-	0048
+internal/provider	200	-	0048
+internal/provider/*	4600	900	0048
+internal/provider/vault	2800	-	0048
+internal/vaultgit	520	-	0048
+internal/vaultdisk	660	-	0048
+internal/platform/*	5000	-	0048
+internal/app	2600	-	0048
 internal/ui/*	250	-	0043
 gatelint	1600	-	0043

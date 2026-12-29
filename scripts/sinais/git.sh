@@ -120,13 +120,13 @@ core_lines() {
 }
 
 signal_growth() {
-  local limit='> 5000 linhas na semana ou núcleo > 21000' grown core
+  local limit='> 5000 linhas na semana ou núcleo > 26000' grown core
   [[ -z "$history" ]] || { unmeasured crescimento "$limit" "$history"; return; }
   if ! grown="$(net_growth)" || ! core="$(core_lines)"; then
     unmeasured crescimento "$limit" 'o git falhou'
     return
   fi
-  judge crescimento "$grown linhas na semana, núcleo $core" "$limit" $((grown > 5000 || core > 21000))
+  judge crescimento "$grown linhas na semana, núcleo $core" "$limit" $((grown > 5000 || core > 26000))
 }
 
 # 0 se o commit só mexe em docs ou plano, 1 se não, 2 se não deu para ler.

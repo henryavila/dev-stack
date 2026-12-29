@@ -99,6 +99,8 @@ Primeiro commit da `m1/d15`, com a linha no índice, linhas nas regras `gate` e 
 - **Só `SHA256SUMS`, sem hash fixado no script:** quem troca o binário troca o arquivo de hashes junto.
 - **Lock em JSON:** o arquivo é lido e revisado por pessoas no projeto.
 
+**Mudança posterior:** o [ADR 0048](0048-total-do-nucleo-em-26000-e-tetos-ate-o-m5.md) passa o limiar de núcleo do sinal `crescimento` para mais de 26.000 linhas.
+
 ## Em aberto
 
 Nenhum item.
