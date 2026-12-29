@@ -9,12 +9,6 @@ import (
 	"github.com/henryavila/dev-stack/internal/domain"
 )
 
-// unborn é o clone sem commit nenhum.
-func (g Git) unborn(ctx context.Context, dir string) bool {
-	_, head := g.ask(ctx, dir, "rev-parse", "--verify", "--quiet", "HEAD")
-	return head == 1
-}
-
 // Ready recusa, antes de qualquer gravação, o clone em que o commit de sealed não
 // daria certo ou levaria o que não é dele. first é o repositório sem commit nenhum:
 // ali a list ainda é da pessoa, e pode estar solta.
@@ -61,6 +55,13 @@ func (g Git) Commit(ctx context.Context, dir, message string, files []string) er
 	return nil
 }
 
+// again é a saída de quem tem um commit que não entra mais no remoto: dois arquivos
+// cifrados não se juntam, e a edição ainda está no destino.
+func again(dir string) string {
+	return fmt.Sprintf("o seu commit está em %q: mova essa pasta para outro lugar, sem apagá-la, e rode devstack vault apply, "+
+		"que clona de novo e não troca o que você editou; depois repita devstack vault capture, ou o edit, se foi nele que você editou", dir)
+}
+
 // Push nunca força: o que não foi enviado fica no clone, e o erro diz por quê.
 func (g Git) Push(ctx context.Context, dir string) error {
 	branch, _ := g.ask(ctx, dir, "symbolic-ref", "--short", "HEAD")
@@ -71,8 +72,7 @@ func (g Git) Push(ctx context.Context, dir string) error {
 	there, up := g.ask(ctx, dir, "ls-remote", "origin", "refs/heads/"+branch)
 	last, _ := g.ask(ctx, dir, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/"+branch)
 	if theirs, _, _ := strings.Cut(there, "\t"); up == 0 && theirs != last {
-		return fmt.Errorf("o remoto andou, e nada foi sobrescrito nele; o seu commit está em %q: "+
-			"rode devstack vault capture de novo, que diz como juntar os dois", dir)
+		return fmt.Errorf("o remoto andou, e nada foi sobrescrito nele: %s", again(dir))
 	}
 	return errors.Join(ctx.Err(), fmt.Errorf("o commit não foi enviado (código %d) e está em %q: rode git push nela para ver o motivo", code, dir))
 }

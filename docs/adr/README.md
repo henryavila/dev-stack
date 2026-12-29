@@ -49,3 +49,4 @@ Registro das decisões de arquitetura e de processo da devstack. Cada ADR vale s
 | [0042](0042-teto-proprio-do-vault.md) | Teto próprio para o provider do cofre | Proposto | `architecture`, `gate` |
 | [0043](0043-total-do-nucleo-e-tetos-ate-o-m5.md) | Total do núcleo e tetos por pacote até o M5 | Proposto | `architecture`, `gate` |
 | [0044](0044-pacote-vaultgit.md) | Pacote `vaultgit`: o clone do cofre | Proposto | `architecture` |
+| [0046](0046-pacote-vaultdisk.md) | Pacote `vaultdisk`: o registro e os caminhos do cofre | Proposto | `architecture` |

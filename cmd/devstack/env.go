@@ -22,6 +22,7 @@ type environment struct {
 
 	editor []string // programa e argumentos, separados por espaço
 	term   string   // só o editor recebe
+	agent  string   // o soquete do agente de chaves; só o git commit recebe
 }
 
 func readEnvironment(getenv func(string) string) environment {
@@ -30,19 +31,26 @@ func readEnvironment(getenv func(string) string) environment {
 		dataHome: getenv("XDG_DATA_HOME"), cacheHome: getenv("XDG_CACHE_HOME"),
 		user: getenv("USER"), lang: getenv("LANG"),
 		editor: strings.Fields(cmp.Or(strings.TrimSpace(getenv("EDITOR")), "nano")), term: getenv("TERM"),
+		agent: getenv(agentVar),
 	}
 }
 
-// ttyExec dá o TERM só ao processo que herda o terminal: nos outros, o ambiente é
-// uma lista fechada (ADR 0026, item 8).
-type ttyExec struct {
+const agentVar = "SSH_AUTH_SOCK"
+
+// vaultExec dá o TERM só ao processo que herda o terminal, e o agente de chaves só ao
+// commit, que a pessoa pode assinar com ele: nos outros, o ambiente é uma lista
+// fechada (ADR 0026, item 8).
+type vaultExec struct {
 	host.Exec
-	term string
+	term, agent string
 }
 
-func (e ttyExec) Run(ctx context.Context, c host.Call) (host.Result, error) {
+func (e vaultExec) Run(ctx context.Context, c host.Call) (host.Result, error) {
 	if c.TTY && e.term != "" {
 		c.Env = append(slices.Clone(c.Env), "TERM="+e.term)
+	}
+	if e.agent != "" && c.Argv[0] == "git" && slices.Contains(c.Argv, "commit") {
+		c.Env = append(slices.Clone(c.Env), agentVar+"="+e.agent)
 	}
 	return e.Exec.Run(ctx, c)
 }
@@ -127,7 +135,7 @@ func prepare(c command, fs []factory, ad *adapter, inv *invocation, env environm
 		inv.identity, inv.prompt = vault.NewIdentity(rw), real.NewPrompt()
 	}
 	if c.applies || c.vault {
-		rw.Prompt, rw.Exec = inv.prompt, ttyExec{run, env.term}
+		rw.Prompt, rw.Exec = inv.prompt, vaultExec{run, env.term, env.agent}
 		inv.vault = vault.NewVault(rw, env.editor)
 	}
 	// O arquivo do identity fica como foi digitado: resolvê-lo seguiria o link.

@@ -1,7 +1,7 @@
 package vault
 
 import (
-	"cmp"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -14,6 +14,7 @@ import (
 	"github.com/henryavila/dev-stack/internal/domain"
 	"github.com/henryavila/dev-stack/internal/provider"
 	"github.com/henryavila/dev-stack/internal/seal"
+	"github.com/henryavila/dev-stack/internal/vaultdisk"
 	"github.com/henryavila/dev-stack/internal/vaultgit"
 )
 
@@ -24,7 +25,10 @@ func (v *vault) Capture(ctx context.Context, ref provider.VaultRef) (provider.Dr
 	if err != nil {
 		return nil, nil, err
 	}
-	diff, err := d.diff()
+	var diff []provider.VaultDiff
+	if ref.Dir != "" { // o edit ainda não mudou nada, e é o conserto do que o cofre tem de ruim
+		diff, err = d.diff()
+	}
 	if err == nil && len(diff) == 0 {
 		err = v.adopt() // o cofre daqui é o do remoto: o gather conferiu
 	}
@@ -34,7 +38,7 @@ func (v *vault) Capture(ctx context.Context, ref provider.VaultRef) (provider.Dr
 	if err != nil {
 		return nil, nil, errors.Join(err, d.Discard())
 	}
-	return d, diff, nil
+	return d, append(diff, d.left()...), nil
 }
 
 func (v *vault) gather(ctx context.Context, ref provider.VaultRef) (*draft, error) {
@@ -78,13 +82,13 @@ func (d *draft) fill(ctx context.Context, p *part, b *book, look bool) error {
 			return fmt.Errorf("%w: para trocar o tipo ou o caminho, dê outro nome ao item", err)
 		}
 	}
-	p.now = p.old
+	p.now, p.doubt = p.old, map[string]string{}
 	if look {
 		if err := d.v.collect(ctx, p, b); err != nil {
 			return fmt.Errorf("%s: %w", p.ref, err)
 		}
 	}
-	if len(p.now) == 0 {
+	if len(p.now) == 0 && len(p.gone) == 0 {
 		return fmt.Errorf("o item %q não está no cofre nem no destino: crie %q e rode devstack vault capture, ou tire-o do devstack.toml",
 			p.item, p.path())
 	}
@@ -113,11 +117,12 @@ func (v *vault) collect(ctx context.Context, p *part, b *book) error {
 		if err != nil {
 			return err
 		}
-		rec := b.Targets[p.id(rel)]
-		if now.present && kept[rel] != nil && rec.Applied == nil && rec.Next == nil {
-			p.fresh = append(p.fresh, rel)
+		data, err := kept[rel], error(nil)
+		if now.present {
+			data, err = p.pick(b, rel, now, data)
+		} else if data != nil && len(here) != 0 {
+			data, err = p.missing(b, rel, data)
 		}
-		data, err := p.pick(b, rel, now, kept[rel], len(here) != 0)
 		if err != nil {
 			return err
 		}
@@ -125,82 +130,100 @@ func (v *vault) collect(ctx context.Context, p *part, b *book) error {
 			p.now = append(p.now, seal.File{Path: path.Join(path.Dir(p.path()), path.Base(rel)), Mode: 0o600, Data: *data})
 		}
 	}
+	if len(p.now) == 0 { // um item não fica sem arquivo nenhum
+		p.now = p.old
+	}
 	return nil
 }
 
 // pick escolhe, para um arquivo, entre o destino e o cofre, que é nil quando não o
 // tem. Vale o que a pessoa mudou desde o que foi aplicado aqui; o resto é do cofre,
-// que outra pessoa pode ter mudado. A chave que os dois mudaram é erro.
-func (a ask) pick(b *book, rel string, now dest, kept *domain.Secret, others bool) (*domain.Secret, error) {
-	rec := b.Targets[a.id(rel)]
-	if !now.present {
-		return a.missing(b, rel, rec, kept, others)
+// que outra pessoa pode ter mudado. A chave que os dois mudaram é erro, e a que esta
+// máquina não aplicou vai para o doubt, que o settle confirma.
+func (p *part) pick(b *book, rel string, now dest, kept *domain.Secret) (*domain.Secret, error) {
+	full := p.ask
+	full.except = nil
+	mine, want, err := now.data, map[string]string{}, error(nil)
+	if p.kind == kindJSON {
+		if mine, _, err = seal.SubtreeJSON(mine, p.key); err != nil {
+			return nil, err
+		}
 	}
-	mine, err := now.data, error(nil)
-	if a.kind == kindJSON {
-		mine, _, err = seal.SubtreeJSON(mine, a.key)
+	have, err := full.wanted(b.mac, mine, rel)
+	if err == nil && kept != nil {
+		want, err = full.kept(b.mac, *kept, rel)
 	}
 	if err != nil {
 		return nil, err
 	}
-	have, err := a.wanted(b.mac, mine, rel)
-	if err != nil || kept == nil {
-		return &mine, err
-	}
-	want, err := a.wanted(b.mac, *kept, rel)
-	if err != nil {
-		return nil, err
-	}
-	base, _, err := a.matched(b.mac, rec, rel, now.data)
-	if err != nil {
-		return nil, err
-	}
-	theirs, clash := split(have, want, cmp.Or(base, rec.Applied, rec.Next))
-	switch {
-	case len(clash) != 0:
+	c := b.Targets[p.id(rel)].In(p.from()).Choose(have, want, p.except)
+	if len(c.Clash) != 0 {
 		return nil, fmt.Errorf("%s mudou aqui e também no cofre: rode devstack vault edit para pôr o valor certo no cofre, "+
-			"ou devstack vault apply --force para ficar com o de lá", strings.Join(clash, ", "))
-	case a.kind == kindEnv && len(theirs)+len(a.except) != 0:
-		// A chave que outro dono escreve aqui não é notícia para o cofre: vale a de lá.
-		a.except = nil
-		mine, err = a.merge(now, *kept, slices.DeleteFunc(keysOf(want), func(k string) bool { return slices.Contains(theirs, k) }))
-		return &mine, err
-	case len(theirs) != 0:
+			"ou devstack vault apply --force para ficar com o de lá", strings.Join(c.Clash, ", "))
+	}
+	p.gone = append(p.gone, c.Gone...)
+	p.note(c.Doubt, "o cofre já tem outro valor, e o dele nunca foi aplicado neste destino")
+	p.note(c.Back, "foi retirada do cofre, e o valor daqui é outro")
+	if len(have) == 0 {
+		p.note(c.Out, "o destino ficou vazio, e a chave sairia do cofre")
+	}
+	switch {
+	case p.kind == kindEnv:
+		return full.join(mine, kept, c)
+	case len(c.Theirs)+len(c.Gone) != 0:
 		return kept, nil
 	}
 	return &mine, nil
 }
 
-// missing é o destino ausente. Não tira nada do cofre, salvo num glob em que os
-// outros ficaram: ali a pessoa apagou o que tinha sido aplicado.
-func (a ask) missing(b *book, rel string, rec record, kept *domain.Secret, others bool) (*domain.Secret, error) {
-	if kept == nil || a.kind != kindGlob || !others || rec.Applied == nil {
-		return kept, nil
+func (p *part) note(keys []string, why string) {
+	for _, k := range keys {
+		p.doubt[k] = why
 	}
-	want, err := a.wanted(b.mac, *kept, rel)
-	if err != nil || len(compare(a.item, rec.Applied.Marks, want)) != 0 {
+}
+
+// join é o .env que vai para o cofre: o daqui, com as chaves que são de lá. Com
+// chave que não pode voltar, parte do texto do cofre, que não a tem.
+func (a ask) join(mine domain.Secret, kept *domain.Secret, c vaultdisk.Choice) (*domain.Secret, error) {
+	if len(c.Theirs)+len(c.Gone) == 0 {
+		return &mine, nil
+	}
+	var theirs seal.Env
+	if kept != nil {
+		var err error
+		if theirs, err = inert(*kept); err != nil {
+			return nil, err
+		}
+	}
+	ours, err := seal.ParseEnv(mine)
+	if err != nil {
+		return nil, err
+	}
+	if len(c.Gone) == 0 {
+		ours, err = seal.MergeEnv(ours, theirs, slices.DeleteFunc(theirs.Keys(), func(k string) bool { return slices.Contains(c.Theirs, k) }))
+	} else {
+		if len(c.Out) != 0 { // escolha do executor: aqui o cofre perde os comentários
+			theirs, err = seal.MergeEnv(seal.Env{}, theirs, c.Out)
+		}
+		if err == nil {
+			ours, err = seal.MergeEnv(theirs, ours, slices.Concat(c.Theirs, c.Gone))
+		}
+	}
+	if err != nil || len(ours.Keys()) == 0 && kept == nil {
+		return nil, err
+	}
+	out := ours.Bytes()
+	return &out, nil
+}
+
+// missing é o destino ausente de um item que tem outros: num glob, a pessoa apagou o
+// que tinha sido aplicado. Nos outros tipos, nada sai do cofre.
+func (p *part) missing(b *book, rel string, kept *domain.Secret) (*domain.Secret, error) {
+	want, err := p.kept(b.mac, *kept, rel)
+	if err != nil || len(b.Targets[p.id(rel)].In(p.from()).Choose(nil, want, nil).Out) == 0 {
 		return kept, err
 	}
 	return nil, nil
-}
-
-// split diz, das chaves do cofre, quais a pessoa não tocou e quais os dois mudaram.
-// Sem base vale o destino, menos no que ele não tem; quem confirma é o settle.
-func split(have, want map[string]string, base *version) (theirs, clash []string) {
-	var was map[string]string
-	if base != nil {
-		was = base.Marks
-	}
-	for _, k := range slices.Sorted(maps.Keys(want)) {
-		switch {
-		case have[k] == want[k]:
-		case have[k] == was[k]:
-			theirs = append(theirs, k)
-		case base != nil && want[k] != was[k]:
-			clash = append(clash, k)
-		}
-	}
-	return theirs, clash
 }
 
 // adopt registra como aplicado o destino igual ao cofre publicado. Antes do push não
@@ -212,22 +235,25 @@ func (v *vault) adopt() error {
 			return err
 		}
 		src, files, b, err := v.load(a)
+		if src.None || errors.Is(err, errNoItem) {
+			continue // tudo o que há no destino foi retirado do cofre
+		}
 		if err != nil {
 			return err
 		}
-		gone := b.files(a)
+		left := b.files(a)
 		for _, f := range files {
 			rel := strings.TrimPrefix(f.Path, "~/")
-			gone = slices.DeleteFunc(gone, func(name string) bool { return name == rel })
+			left = slices.DeleteFunc(left, func(name string) bool { return name == rel })
 			j, err := v.prepare(a, b, rel, f)
-			if err == nil && j.old.present && !j.write {
-				b.Targets[a.id(rel)] = j.rec.done(version{src.Sum, strings.Join(a.except, " "), j.marks})
+			if err == nil && j.old.present && bytes.Equal(j.old.data.Reveal(), j.next.Reveal()) {
+				b.Targets[a.id(rel)] = j.rec.Done(j.version(a, src.Sum, false))
 			}
 		}
-		for _, rel := range gone {
-			delete(b.Targets, a.id(rel))
+		for _, rel := range left {
+			b.Targets[a.id(rel)] = b.Targets[a.id(rel)].Left()
 		}
-		if err := b.save(v.rw); err != nil {
+		if err := b.Save(v.rw); err != nil {
 			return err
 		}
 	}
@@ -247,7 +273,7 @@ func (v *vault) Apply(ctx context.Context, ref provider.VaultRef, item string, f
 		}
 		a.force = force
 		edits, err := v.write(ctx, a)
-		out = append(out, edits...)
+		out = append(out, a.diffs(edits)...)
 		if err != nil && !errors.Is(err, errEdited) {
 			return out, fmt.Errorf("%s: %w", a.ref, err)
 		}
@@ -255,29 +281,30 @@ func (v *vault) Apply(ctx context.Context, ref provider.VaultRef, item string, f
 	return out, nil
 }
 
-// Status não atualiza o clone nem grava nada.
+// Status não atualiza o clone nem grava nada. As rotações são do repositório, e só
+// saem sem item nenhum: a lista ilegível não esconde o estado dos itens.
 func (v *vault) Status(_ context.Context, ref provider.VaultRef) ([]provider.VaultDiff, []provider.Pending, error) {
-	clone, err := vaultgit.Dir(v.data, ref.Repo)
-	if err != nil {
-		return nil, nil, err
-	}
-	pending, err := v.pending(path.Join(clone, "rotation.toml"))
-	if err != nil {
-		return nil, nil, err
+	if len(ref.Items) == 0 {
+		clone, err := vaultgit.Dir(v.data, ref.Repo)
+		if err != nil {
+			return nil, nil, err
+		}
+		pending, err := v.pending(path.Join(clone, "rotation.toml"))
+		return nil, pending, err
 	}
 	var out []provider.VaultDiff
 	for _, r := range ref.Items {
 		a, err := v.parse(r)
 		if err != nil {
-			return nil, pending, err
+			return nil, nil, err
 		}
 		got, err := observer{v.reader}.see(a)
-		out = append(out, got.edits...)
+		out = append(out, a.diffs(got.edits)...)
 		if err := errors.Join(err, got.unsure); err != nil {
-			return out, pending, fmt.Errorf("%s: %w", a.ref, err)
+			return out, nil, fmt.Errorf("%s: %w", a.ref, err)
 		}
 	}
-	return out, pending, nil
+	return out, nil, nil
 }
 
 // pending são as rotações por fazer do repositório inteiro.

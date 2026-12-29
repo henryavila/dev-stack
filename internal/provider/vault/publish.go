@@ -7,12 +7,12 @@ import (
 	"fmt"
 	"io/fs"
 	"path"
-	"slices"
 
 	"github.com/henryavila/dev-stack/internal/domain"
 	"github.com/henryavila/dev-stack/internal/host"
 	"github.com/henryavila/dev-stack/internal/provider"
 	"github.com/henryavila/dev-stack/internal/seal"
+	"github.com/henryavila/dev-stack/internal/vaultdisk"
 	"github.com/henryavila/dev-stack/internal/vaultgit"
 )
 
@@ -41,7 +41,8 @@ func (v *vault) Refresh(ctx context.Context, repo string) error {
 }
 
 // recipients é a lista do cofre. Quem pode gravar no repositório pode pôr nela uma
-// chave própria: a que esta máquina ainda não viu só passa com um sim da pessoa.
+// chave própria, ou tirar a de recuperação: o que mudou desde a lista aceita nesta
+// máquina só passa com um sim da pessoa.
 func (v *vault) recipients(ctx context.Context, clone string) ([]seal.Recipient, error) {
 	raw, err := vaultgit.File(v.fs, path.Join(clone, recipientsFile))
 	if errors.Is(err, fs.ErrNotExist) {
@@ -59,29 +60,24 @@ func (v *vault) recipients(ctx context.Context, clone string) ([]seal.Recipient,
 	if err != nil {
 		return nil, err
 	}
-	known := b.Recipients[path.Base(clone)]
-	for _, r := range list {
-		id := fmt.Sprintf("%x", sha256.Sum256([]byte(r.Key)))
-		if slices.Contains(known, id) {
-			continue
-		}
-		short := id[:4]
+	people := make([]vaultdisk.Person, len(list))
+	for i, r := range list {
+		people[i] = vaultdisk.Person{ID: fmt.Sprintf("%x", sha256.Sum256([]byte(r.Key))), Name: r.Name, Recovery: r.Recovery}
+	}
+	for _, n := range b.News(path.Base(clone), people) {
+		short := n.ID[:4]
 		for i := 4; i < 32; i += 4 { // como o identity import a mostra
-			short += "-" + id[i:i+4]
+			short += "-" + n.ID[i:i+4]
 		}
-		who := fmt.Sprintf("%s, chave de impressão %s,", r.Name, short)
-		if err := v.agree(ctx, who+" vai poder ler todo este cofre, e é novo para esta máquina. Cifrar também para essa chave?",
-			fmt.Errorf("%w: %s é novo no cofre para esta máquina: rode num terminal, para confirmar", domain.ErrNeedsUser, who),
-			fmt.Errorf("%s não foi aceito, e nada foi cifrado: se não devia estar na lista, tire-o do %s", who, recipientsFile)); err != nil {
+		who := fmt.Sprintf("%s, chave de impressão %s, %s", n.Name, short, n.Text)
+		if err := v.agree(ctx, who+". Aceitar a lista assim?",
+			fmt.Errorf("%w: %s: rode num terminal, para confirmar", domain.ErrNeedsUser, who),
+			fmt.Errorf("%s: não foi aceito, e nada foi cifrado: confira o %s", who, recipientsFile)); err != nil {
 			return nil, err
 		}
-		known = append(slices.Clone(known), id)
 	}
-	if b.Recipients == nil {
-		b.Recipients = map[string][]string{}
-	}
-	b.Recipients[path.Base(clone)] = known
-	return list, b.save(v.rw)
+	b.Accept(path.Base(clone), people)
+	return list, b.Save(v.rw)
 }
 
 // agree devolve nil só com o sim da pessoa; alone é o erro sem terminal, e no, o do não.

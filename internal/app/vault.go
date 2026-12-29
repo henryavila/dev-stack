@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"slices"
 	"strings"
 
 	"github.com/henryavila/dev-stack/internal/domain"
@@ -77,13 +78,9 @@ func keepDraft(
 			return vaultFailure(ctx, id, err)
 		}
 	}
-	if len(diff) == 0 {
+	changes := showDiff(ref, diff, emit)
+	if changes == "" {
 		return domain.Item{ID: id, State: domain.ItemOK, Detail: "o cofre já tem tudo: nada a gravar"}
-	}
-	for _, r := range ref.Items {
-		if mine := diffOf(diff, itemName(r)); mine != "" {
-			emitItem(emit, domain.Item{ID: ref.Project + "/" + itemName(r), State: domain.ItemOK, Detail: mine})
-		}
 	}
 	// Gravar sem commit deixaria o clone parado para a próxima vez.
 	if !in.Commit && !d.Prompt.Interactive() {
@@ -93,12 +90,34 @@ func keepDraft(
 	if err := draft.Seal(ctx); err != nil {
 		return vaultFailure(ctx, id, err)
 	}
-	return publish(ctx, d, id, in, ref)
+	return publish(ctx, d, id, in, ref, changes)
+}
+
+// showDiff emite um item por item do cofre e devolve o que muda nele, que as
+// perguntas repetem: com --json, os itens só saem no fim.
+func showDiff(ref provider.VaultRef, diff []provider.VaultDiff, emit func(domain.Event)) string {
+	var changes []string
+	for _, r := range ref.Items {
+		name := itemName(r)
+		mine := diffOf(diff, name)
+		if mine == "" {
+			continue
+		}
+		it := domain.Item{ID: ref.Project + "/" + name, State: domain.ItemOK, Detail: mine}
+		if slices.ContainsFunc(diff, func(v provider.VaultDiff) bool { return v.Item == name && v.Change == provider.OnlyHere }) {
+			it.State, it.Hint = domain.ItemWarn, "para pôr a chave de volta no cofre, use devstack vault edit"
+		}
+		emitItem(emit, it)
+		if slices.ContainsFunc(diff, func(v provider.VaultDiff) bool { return v.Item == name && v.Change != provider.OnlyHere }) {
+			changes = append(changes, name+": "+mine)
+		}
+	}
+	return strings.Join(changes, "; ")
 }
 
 // publish pergunta o commit e o push que a linha de comando não respondeu.
-func publish(ctx context.Context, d Deps, id string, in VaultSave, ref provider.VaultRef) domain.Item {
-	commit, err := agreed(ctx, d, in.Commit, "Fazer o commit no cofre "+ref.Repo+"?")
+func publish(ctx context.Context, d Deps, id string, in VaultSave, ref provider.VaultRef, changes string) domain.Item {
+	commit, err := agreed(ctx, d, in.Commit, "Muda no cofre: "+changes+". Fazer o commit no cofre "+ref.Repo+"?")
 	if err != nil {
 		return vaultFailure(ctx, id, errors.Join(err, d.Vault.Publish(context.WithoutCancel(ctx), ref.Repo, "", false)))
 	}

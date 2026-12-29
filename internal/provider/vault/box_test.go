@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io/fs"
 	"path"
+	"slices"
 	"strings"
 	"testing"
 
@@ -33,6 +34,7 @@ type box struct {
 	ignore  int
 	n, dead int
 	before  func(name string)
+	edit    func(c host.Call) error // o editor
 	id      domain.Secret
 	to      []seal.Recipient
 }
@@ -103,7 +105,13 @@ func (b *box) Remove(name string) error {
 	return b.change(name, func() error { return b.FS.Remove(name) })
 }
 
-func (b *box) Run(_ context.Context, _ host.Call) (host.Result, error) {
+func (b *box) Run(ctx context.Context, c host.Call) (host.Result, error) {
+	if b.edit != nil && c.TTY {
+		return host.Result{}, b.edit(c)
+	}
+	if !slices.Contains(c.Argv, "check-ignore") {
+		return b.git(c), ctx.Err()
+	}
 	return host.Result{Code: b.ignore}, nil
 }
 

@@ -22,10 +22,18 @@ type roteiro struct {
 	fail  map[string]error
 	steps *[]string
 	ref   *provider.VaultRef
+	diff  []provider.VaultDiff // nil é o onlyA
 }
 
 func onlyA() []provider.VaultDiff {
 	return []provider.VaultDiff{{Item: "env", Key: "A", Change: "mudou"}}
+}
+
+func (r roteiro) changes() []provider.VaultDiff {
+	if r.diff != nil {
+		return r.diff
+	}
+	return onlyA()
 }
 
 func (r roteiro) step(name string) error {
@@ -37,7 +45,7 @@ func (r roteiro) Refresh(context.Context, string) error { return r.step("refresh
 
 func (r roteiro) Capture(_ context.Context, v provider.VaultRef) (provider.Draft, []provider.VaultDiff, error) {
 	*r.ref = v
-	return r, onlyA(), r.step("capture")
+	return r, r.changes(), r.step("capture")
 }
 
 func (r roteiro) Apply(context.Context, provider.VaultRef, string, bool) ([]provider.VaultDiff, error) {
@@ -52,9 +60,11 @@ func (r roteiro) Publish(_ context.Context, _, message string, push bool) error 
 	return r.step(fmt.Sprintf("publish %v %v", message != "", push))
 }
 
-func (r roteiro) Edit(context.Context) ([]provider.VaultDiff, error) { return onlyA(), r.step("edit") }
-func (r roteiro) Seal(context.Context) error                         { return r.step("seal") }
-func (r roteiro) Discard() error                                     { return r.step("discard") }
+func (r roteiro) Edit(context.Context) ([]provider.VaultDiff, error) {
+	return r.changes(), r.step("edit")
+}
+func (r roteiro) Seal(context.Context) error { return r.step("seal") }
+func (r roteiro) Discard() error             { return r.step("discard") }
 
 // known é a máquina com identidade, ou com o erro dela.
 type known struct {
@@ -163,6 +173,46 @@ func TestVaultApplyEStatusComErro(t *testing.T) {
 		}
 		if name == "sem clone" && slices.ContainsFunc(got, func(it domain.Item) bool { return strings.Contains(it.Hint, "install") }) {
 			t.Errorf("a dica manda ao install: %+v", got)
+		}
+	}
+}
+
+// questions anota as perguntas.
+type questions struct {
+	*testkit.Prompt
+	text *[]string
+}
+
+func (q questions) Confirm(ctx context.Context, text string) (bool, error) {
+	*q.text = append(*q.text, text)
+	return q.Prompt.Confirm(ctx, text)
+}
+
+// A pergunta do commit traz a mudança: com --json, os itens só saem no fim. A chave que
+// o cofre deixou de ter é aviso, e sozinha não grava nada.
+func TestVaultCaptureMostraAntes(t *testing.T) {
+	left := provider.VaultDiff{Item: "env", Key: "B", Change: provider.OnlyHere}
+	for name, c := range map[string]struct {
+		diff  []provider.VaultDiff
+		asks  string
+		state domain.ItemState
+		steps string
+	}{
+		"mudou":    {onlyA(), "env: A: mudou", domain.ItemOK, "refresh,capture,edit,seal,publish true false,publish true true,discard"},
+		"retirada": {[]provider.VaultDiff{left}, "", domain.ItemWarn, "refresh,capture,edit,discard"},
+		"as duas":  {append(onlyA(), left), "env: A: mudou, B: só aqui", domain.ItemWarn, "refresh,capture,edit,seal,publish true false,publish true true,discard"},
+	} {
+		w := newWorld(t, map[string]string{mainFile: fmt.Sprintf(vaultTOML, "fixture-a")})
+		var text []string
+		d, r := w.verbs(questions{testkit.NewPrompt("s", "s"), &text}, nil)
+		r.diff = c.diff
+		d.Vault = r
+		got := items(func(emit func(domain.Event)) { app.VaultCapture(t.Context(), d, app.VaultSave{Dir: dir}, emit) })
+		if strings.Join(*r.steps, ",") != c.steps || byID(got, "fixture-a/env").State != c.state || exit(got) != domain.ExitOK {
+			t.Errorf("%s: %+v, %q", name, got, *r.steps)
+		}
+		if c.asks == "" && len(text) != 0 || c.asks != "" && !strings.Contains(text[0], c.asks) {
+			t.Errorf("%s: perguntas = %q", name, text)
 		}
 	}
 }

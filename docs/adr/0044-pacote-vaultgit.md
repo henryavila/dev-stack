@@ -26,7 +26,7 @@ func New(rw host.Ports) Git
 func (g Git) Refresh(ctx context.Context, repo string) error // clona ou faz pull --ff-only
 ```
 
-O M2-07 acrescentou o que o commit do cofre pede, também sem conteúdo aberto: `File` e `ErrNotFile` (lê um arquivo comum do clone), `Source.None`, `Ready`, `Uncommitted`, `Commit` e `Push`. Com isso o pacote mede 296 linhas.
+O M2-07 acrescentou o que o commit do cofre pede, também sem conteúdo aberto: `File` e `ErrNotFile` (lê um arquivo comum do clone), `Source.None`, `Ready`, `Uncommitted`, `Commit` e `Push`. Com isso o pacote mede 297 linhas. O rascunho aberto não passa por ele: quem o lê é o `provider/vault`.
 
 **Tetos.** "Medido" é depois da mudança.
 
@@ -46,6 +46,7 @@ Um commit só, sem mudar comportamento: este ADR, a linha no índice, as notas n
 
 - `scripts/depguard_test.sh`: o grafo permitido passa; o `vaultgit` que importa `seal`, `provider` ou `os/exec` falha, e o `vaultgit` importado por `app`, `cmd`, outro provider, `platform`, `seal` e `e2e/suite` falha (regras `vaultgit`, `ports` e `vaultgit-importers`).
 - `scripts/check-limits-go_test.sh`: o `vaultgit` passa em 300 e falha em 301; o `app` passa em 2.100 e falha em 2.101.
+- `internal/vaultgit` tem testes próprios, com um git de mentira.
 - Que nada dele recebe conteúdo aberto é conferido na revisão; o `gatelint` já recusa `Reveal()` fora de `seal` e `provider/vault`.
 
 ## Consequências

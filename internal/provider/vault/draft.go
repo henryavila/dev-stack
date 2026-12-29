@@ -18,12 +18,14 @@ import (
 	"github.com/henryavila/dev-stack/internal/host"
 	"github.com/henryavila/dev-stack/internal/provider"
 	"github.com/henryavila/dev-stack/internal/seal"
+	"github.com/henryavila/dev-stack/internal/vaultdisk"
 	"github.com/henryavila/dev-stack/internal/vaultgit"
 )
 
 const (
 	draftPrefix = "vault-"
 	editorLimit = 4 * time.Hour
+	maxDraft    = 8 << 20 // o do seal
 )
 
 // draft tem os valores em claro em dir, uma pasta 0700 só dele: o que o editor
@@ -43,7 +45,8 @@ type draft struct {
 type part struct {
 	ask
 	old, now []seal.File
-	fresh    []string // os destinos nunca aplicados aqui que o cofre já tem
+	doubt    map[string]string // chave que só vai com o sim da pessoa, e por quê
+	gone     []string          // só no destino, com o valor que o cofre deixou de ter
 }
 
 // file é o nome, no rascunho, do arquivo j do item i. O número vem antes porque o
@@ -70,25 +73,59 @@ func (d *draft) spread() error {
 	return nil
 }
 
+// sides são as impressões de um item no cofre e no rascunho.
+func (p part) sides() (old, now map[string]string, err error) {
+	p.except = nil // o que entra no cofre aparece, também o que o Apply não toca
+	old, now = map[string]string{}, map[string]string{}
+	for _, f := range p.old {
+		rel := strings.TrimPrefix(f.Path, "~/")
+		got, err := p.wanted(domain.Secret{}, f.Data, rel)
+		if err != nil && p.kind == kindEnv { // o valor ruim que já está lá não impede o conserto
+			var env seal.Env
+			if env, err = seal.ParseEnv(f.Data); err == nil {
+				got, err = envMarks(domain.Secret{}, env, env.Keys())
+			}
+		}
+		if err != nil {
+			got = map[string]string{rel: seal.Fingerprint(domain.Secret{}, f.Data)}
+		}
+		maps.Copy(old, got)
+	}
+	for _, f := range p.now {
+		got, err := p.wanted(domain.Secret{}, f.Data, strings.TrimPrefix(f.Path, "~/"))
+		if err != nil {
+			return nil, nil, fmt.Errorf("%s: %w", p.ref, err)
+		}
+		maps.Copy(now, got)
+	}
+	return old, now, nil
+}
+
 // diff é o que muda no cofre, só com nome de chave.
 func (d *draft) diff() ([]provider.VaultDiff, error) {
 	var out []provider.VaultDiff
 	for _, p := range d.parts {
-		p.except = nil // o que entra no cofre aparece, também o que o Apply não toca
-		var marks [2]map[string]string
-		for side, files := range [][]seal.File{p.old, p.now} {
-			marks[side] = map[string]string{}
-			for _, f := range files {
-				got, err := p.wanted(domain.Secret{}, f.Data, strings.TrimPrefix(f.Path, "~/"))
-				if err != nil {
-					return nil, fmt.Errorf("%s: %w", p.ref, err)
-				}
-				maps.Copy(marks[side], got)
-			}
+		old, now, err := p.sides()
+		if err != nil {
+			return nil, err
 		}
-		out = append(out, compare(p.item, marks[0], marks[1])...)
+		out = append(out, p.diffs(vaultdisk.Compare(old, now))...)
 	}
 	return out, nil
+}
+
+// left são as chaves que ficam só no destino, porque o cofre deixou de tê-las.
+func (d *draft) left() []provider.VaultDiff {
+	var out []provider.VaultDiff
+	for _, p := range d.parts {
+		_, now, _ := p.sides()
+		for _, k := range p.gone {
+			if now[k] == "" { // no editor, a pessoa pode tê-la posto de volta
+				out = append(out, provider.VaultDiff{Item: p.item, Key: k, Change: provider.OnlyHere})
+			}
+		}
+	}
+	return out
 }
 
 // Edit abre os arquivos de texto num editor só. O que não se lê volta ao editor, se
@@ -104,7 +141,12 @@ func (d *draft) Edit(ctx context.Context) ([]provider.VaultDiff, error) {
 		}
 	}
 	if len(argv) == len(d.v.editor) {
-		return d.diff()
+		diff, err := d.diff()
+		return append(diff, d.left()...), err
+	}
+	// Antes do editor: um não aqui, depois dele, jogaria fora o que a pessoa digitou.
+	if _, err := d.v.recipients(ctx, d.clone); err != nil {
+		return nil, err
 	}
 	for {
 		res, err := d.v.exec.Run(ctx, host.Call{Argv: argv, Dir: d.dir, Limit: editorLimit, TTY: true})
@@ -112,11 +154,11 @@ func (d *draft) Edit(ctx context.Context) ([]provider.VaultDiff, error) {
 			err = fmt.Errorf("saiu com código %d", res.Code)
 		}
 		if err != nil {
-			return nil, fmt.Errorf("o editor: %w; nada foi gravado", err)
+			return nil, fmt.Errorf("o editor %q: %w; nada foi gravado; a variável EDITOR escolhe outro", d.v.editor[0], err)
 		}
 		diff, err := d.reload()
 		if err == nil {
-			return diff, nil
+			return append(diff, d.left()...), nil
 		}
 		again, asked := d.v.prompt.Confirm(ctx, err.Error()+": abrir o editor de novo?")
 		if asked != nil || !again {
@@ -130,43 +172,80 @@ func (d *draft) reload() ([]provider.VaultDiff, error) {
 	for i := range d.parts {
 		now := slices.Clone(d.parts[i].now) // o old pode ser o mesmo slice
 		for j := range now {
-			data, err := vaultgit.File(d.v.fs, d.file(i, j))
+			data, err := d.read(d.file(i, j))
 			if err != nil {
 				return nil, err
 			}
-			now[j].Data = domain.NewSecret(data)
+			now[j].Data = data
 		}
 		d.parts[i].now = now
 	}
 	return d.diff()
 }
 
-// settle confirma o que trocaria ou tiraria um valor do cofre a partir de um destino
-// nunca aplicado aqui: sem base, não se sabe qual dos dois é o novo.
-func (d *draft) settle(ctx context.Context, diff []provider.VaultDiff) error {
-	var keys []string
-	for _, p := range d.parts {
-		for _, c := range diff {
-			if c.Item == p.item && c.Change != "nova" && len(p.fresh) != 0 && (p.kind != kindGlob || slices.Contains(p.fresh, c.Key)) {
-				keys = append(keys, c.Key)
-			}
+// read lê um arquivo do rascunho. Ele está em claro: não passa pelo vaultgit.
+func (d *draft) read(name string) (domain.Secret, error) {
+	info, err := d.v.fs.Lstat(name)
+	if err == nil && (!info.Mode().IsRegular() || info.Size() > maxDraft) {
+		err = fmt.Errorf("%q não é mais um arquivo comum de até %d bytes", name, maxDraft)
+	}
+	if err != nil {
+		return domain.Secret{}, err
+	}
+	data, err := d.v.fs.ReadFile(name)
+	return domain.NewSecret(data), err
+}
+
+// doubts são as mudanças que só vão com o sim da pessoa: as do pick que ainda valem e
+// as que esvaziariam o que o cofre tem.
+func (p part) doubts() (all []vaultdisk.Change, why []string, err error) {
+	old, now, err := p.sides()
+	all = vaultdisk.Compare(old, now)
+	out := 0
+	for _, c := range all {
+		if _, stays := now[c.Key]; !stays {
+			out++
 		}
 	}
-	if len(keys) == 0 {
+	for _, c := range all {
+		_, had := old[c.Key]
+		_, stays := now[c.Key]
+		empty := slices.ContainsFunc(p.now, func(f seal.File) bool { return f.Path == c.Key && len(f.Data.Reveal()) == 0 })
+		switch {
+		case p.doubt[c.Key] != "":
+			why = append(why, c.Key+": "+p.doubt[c.Key])
+		case !stays && out == len(old):
+			why = append(why, c.Key+": nada do que o item tem no cofre ficaria")
+		case had && empty:
+			why = append(why, c.Key+": o arquivo ficou vazio")
+		}
+	}
+	return all, why, err
+}
+
+// settle pergunta uma vez por todas as dúvidas, com a mudança inteira na pergunta: com
+// --json, é só ali que a pessoa a vê.
+func (d *draft) settle(ctx context.Context) error {
+	var changes []vaultdisk.Change
+	var doubts []string
+	for _, p := range d.parts {
+		all, why, err := p.doubts()
+		if err != nil {
+			return err
+		}
+		changes, doubts = append(changes, all...), append(doubts, why...)
+	}
+	if len(doubts) == 0 {
 		return nil
 	}
-	what := strings.Join(keys, ", ") + ": o cofre já tem outro valor, e este destino nunca foi aplicado nesta máquina"
-	return d.v.agree(ctx, what+". Trocar no cofre pelo daqui?",
+	what := strings.Join(doubts, "; ")
+	return d.v.agree(ctx, "Muda no cofre: "+vaultdisk.Text(changes)+". "+what+". Trocar no cofre pelo daqui?",
 		fmt.Errorf("%w: %s: rode devstack vault apply --force para ficar com o do cofre, com cópia, ou repita num terminal", domain.ErrNeedsUser, what),
 		fmt.Errorf("%s: não foi trocado, e nada foi gravado", what))
 }
 
 func (d *draft) Seal(ctx context.Context) error {
-	diff, err := d.diff()
-	if err == nil {
-		err = d.settle(ctx, diff)
-	}
-	if err != nil {
+	if err := d.settle(ctx); err != nil {
 		return err
 	}
 	to, err := d.v.recipients(ctx, d.clone)
@@ -176,7 +255,9 @@ func (d *draft) Seal(ctx context.Context) error {
 	items := slices.Clone(d.items)
 	for _, p := range d.parts {
 		items = slices.DeleteFunc(items, func(it seal.Item) bool { return it.ID == p.item })
-		items = append(items, seal.Item{ID: p.item, Kind: p.kind, Files: p.now})
+		if len(p.now) != 0 {
+			items = append(items, seal.Item{ID: p.item, Kind: p.kind, Files: p.now})
+		}
 	}
 	sealed, err := seal.Encrypt(d.vault.scope, items, to)
 	if err != nil {
@@ -211,7 +292,7 @@ func (d *draft) Discard() error {
 	if d.dir == "" {
 		return nil
 	}
-	if err := purge(d.v.rw, d.dir); err != nil {
+	if err := vaultdisk.Purge(d.v.rw, d.dir); err != nil {
 		return fmt.Errorf("o rascunho tem segredo e não foi apagado: apague %q: %w", d.dir, err)
 	}
 	return nil
@@ -227,30 +308,11 @@ func (v *vault) sweepDrafts() error {
 	}
 	for _, e := range entries {
 		if strings.HasPrefix(e.Name(), draftPrefix) {
-			err = errors.Join(err, purge(v.rw, path.Join(folder, e.Name())))
+			err = errors.Join(err, vaultdisk.Purge(v.rw, path.Join(folder, e.Name())))
 		}
 	}
 	if err != nil {
 		return fmt.Errorf("sobrou um rascunho com segredo em %q: %w", folder, err)
 	}
 	return nil
-}
-
-// purge apaga name e o que há dentro, sem seguir link.
-func purge(fsys host.FS, name string) error {
-	info, err := fsys.Lstat(name)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	if err == nil && info.IsDir() {
-		var entries []fs.DirEntry
-		entries, err = fsys.ReadDir(name)
-		for _, e := range entries {
-			err = errors.Join(err, purge(fsys, path.Join(name, e.Name())))
-		}
-	}
-	if err != nil {
-		return err
-	}
-	return fsys.Remove(name)
 }

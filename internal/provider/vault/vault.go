@@ -4,19 +4,18 @@
 package vault
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"io/fs"
 	"path"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/henryavila/dev-stack/internal/domain"
 	"github.com/henryavila/dev-stack/internal/host"
 	"github.com/henryavila/dev-stack/internal/provider"
 	"github.com/henryavila/dev-stack/internal/seal"
+	"github.com/henryavila/dev-stack/internal/vaultdisk"
 	"github.com/henryavila/dev-stack/internal/vaultgit"
 )
 
@@ -25,30 +24,20 @@ const (
 	kindFile = "file"
 	kindGlob = "glob"
 	kindJSON = "json"
-
-	ignoreLimit = 10 * time.Second
 )
-
-// ignoreArgs desliga o core.fsmonitor, que é um comando do config do projeto.
-func ignoreArgs() []string {
-	return []string{"-c", "core.fsmonitor=false", "check-ignore", "-q", "--"}
-}
 
 // Describe declara o único comando que olha. Não remove: os destinos são do
 // usuário (ADR 0036).
 func Describe() provider.Descriptor {
 	return provider.Descriptor{Kind: domain.KindVaultItem, Removal: domain.RemovalNever, Observations: []domain.Observation{
-		{Program: "git", Prefix: ignoreArgs(), Limit: ignoreLimit},
+		{Program: "git", Prefix: vaultdisk.IgnoreArgs(), Limit: vaultdisk.IgnoreLimit},
 	}}
 }
-
-// runner é o Observe da porta de leitura ou o Run da completa.
-type runner func(ctx context.Context, c host.Call) (host.Result, error)
 
 // reader é o que o Observe e o Apply usam para olhar.
 type reader struct {
 	fs         host.ReadFS
-	run        runner
+	run        vaultdisk.Runner
 	data, home string
 }
 
@@ -152,9 +141,14 @@ func (a ask) id(rel string) string {
 	return path.Join(a.base, rel)
 }
 
+// from é o cofre de onde o item vem, para o registro.
+func (a ask) from() string { return a.repo + "#" + a.scope }
+
 func (r reader) source(a ask) (vaultgit.Source, error) {
 	return vaultgit.Read(r.fs, r.data, a.repo, a.scope)
 }
+
+const errNoItem vaultdisk.Refusal = "o cofre não tem o item"
 
 // open abre o cofre e devolve os arquivos do item, que têm de ser os que o
 // devstack.toml declara: o age não diz quem cifrou.
@@ -168,7 +162,7 @@ func (r reader) open(a ask, s vaultgit.Source) ([]seal.File, error) {
 			return it.Files, a.declared(it)
 		}
 	}
-	return nil, fmt.Errorf("o cofre não tem o item %q no escopo %q", a.item, a.scope)
+	return nil, fmt.Errorf("%w: %q no escopo %q", errNoItem, a.item, a.scope)
 }
 
 // unlock são todos os itens do escopo.

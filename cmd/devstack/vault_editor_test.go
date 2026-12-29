@@ -21,7 +21,7 @@ func (d desk) accept(t *testing.T) {
 	was := fileText(t, d.dir+"/.env")
 	putFile(t, d.dir+"/.env", was+"ACEITA=1\n")
 	tty := d.start(t, "vault", "capture")
-	tty.answer(t, "Cifrar também para essa chave?", "s")
+	tty.answer(t, "Aceitar a lista assim?", "s")
 	tty.answer(t, "Fazer o commit", "n")
 	if code := tty.end(t); code != 1 {
 		t.Fatalf("aceitar: %d %s", code, tty.out)
@@ -135,7 +135,7 @@ func TestBinarioVaultEditor(t *testing.T) {
 		t.Error("cifrou para quem não foi aceito")
 	}
 	tty = d.start(t, "vault", "capture")
-	tty.answer(t, "essa chave?", "s")
+	tty.answer(t, "Aceitar a lista assim?", "s")
 	tty.answer(t, "Fazer o commit", "s")
 	tty.answer(t, "Enviar", "s")
 	code := tty.end(t)
@@ -195,6 +195,7 @@ func TestBinarioVaultEditorDeNovo(t *testing.T) {
 // seguinte, sem tocar no que não é do devstack.
 func TestBinarioVaultRascunho(t *testing.T) {
 	d := newDesk(t, "A=1\n")
+	d.accept(t)
 	putFile(t, d.dir+"/.env", "A="+valueSentinel+"\n")
 	d.program(t, "ed", "echo lixo > \"$2~\"; exit 1\n")
 	tty := d.start(t, "vault", "capture")
@@ -269,5 +270,47 @@ func TestBinarioVaultSemCommit(t *testing.T) {
 	d.git(t, clone, "push", "-q", "origin", "HEAD")
 	if code, items := d.both(t, "vault", "capture", "--commit", "--push"); code != 0 {
 		t.Errorf("depois do push: %d %+v", code, items)
+	}
+}
+
+// O TERM vai só para o editor, e o agente de chaves só para o git commit, que a pessoa
+// pode assinar com ele. Com --json, a pergunta mostra a mudança, que só sai no fim.
+func TestBinarioVaultAmbiente(t *testing.T) {
+	d := newDesk(t, "A=1\n")
+	d.accept(t)
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := d.root + "/ambiente"
+	line := "echo \"$* TERM=$TERM AGENTE=$SSH_AUTH_SOCK\" >> " + log + "\n"
+	d.program(t, "git", line+"exec "+git+" \"$@\"\n")
+	d.program(t, "ed", line)
+	d.env = append(d.env, "SSH_AUTH_SOCK=/soquete")
+	putFile(t, d.dir+"/.env", "A=2\n")
+	tty := d.start(t, "vault", "capture", "--json")
+	tty.answer(t, "env: A: mudou. Fazer o commit", "s")
+	tty.answer(t, "Enviar", "s")
+	if code := tty.end(t); code != 0 {
+		t.Fatalf("%d %s", code, tty.out)
+	}
+	if it := itemsOf(t, tty.out.String())[envID]; it.Detail != "A: mudou" {
+		t.Errorf("item = %+v", it)
+	}
+	commits, editors := 0, 0
+	for _, call := range strings.Split(strings.TrimSpace(fileText(t, log)), "\n") {
+		want := " TERM= AGENTE="
+		switch {
+		case strings.Contains(call, " commit --quiet "):
+			want, commits = want+"/soquete", commits+1
+		case strings.HasPrefix(call, "-x "):
+			want, editors = " TERM=xterm-teste AGENTE=", editors+1
+		}
+		if !strings.HasSuffix(call, want) {
+			t.Errorf("chamada %q, quer %q", call, want)
+		}
+	}
+	if commits != 1 || editors != 1 {
+		t.Errorf("%d commits e %d editores", commits, editors)
 	}
 }

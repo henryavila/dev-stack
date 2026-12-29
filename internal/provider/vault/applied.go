@@ -1,86 +1,36 @@
 package vault
 
 import (
-	"bytes"
 	"crypto/rand"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io/fs"
-	"maps"
 	"path"
-	"slices"
-	"strings"
 
 	"github.com/henryavila/dev-stack/internal/domain"
 	"github.com/henryavila/dev-stack/internal/host"
 	"github.com/henryavila/dev-stack/internal/provider"
-	"github.com/henryavila/dev-stack/internal/seal"
+	"github.com/henryavila/dev-stack/internal/vaultdisk"
 )
 
-const (
-	appliedSchema = 1
-	keySize       = 32
-	maxPast       = 50 // escolha do executor: versões antigas do cofre lembradas
-)
+const keySize = 32
 
-// version é o que uma gravação deixou num destino: o SHA-256 do cofre, as chaves
-// de except e uma impressão por chave.
-type version struct {
-	Sealed string            `json:"sealed"`
-	Except string            `json:"except,omitempty"`
-	Marks  map[string]string `json:"marks"`
-}
-
-// record é um destino. Next é gravado antes da renomeação e vira Applied depois:
-// quem morre entre as duas deixa um destino que ainda se reconhece, e que não
-// passa por edição da pessoa.
-type record struct {
-	Applied *version `json:"applied,omitempty"`
-	Next    *version `json:"next,omitempty"`
-	Past    []string `json:"past,omitempty"` // SHA-256 dos cofres que Applied já teve
-	Seen    string   `json:"seen,omitempty"` // o cofre em que um arquivo do glob foi achado editado
-}
-
-type ledger struct {
-	Schema  int               `json:"schema"`
-	Targets map[string]record `json:"targets"`
-	// As pessoas já aceitas nesta máquina: por clone, o SHA-256 de cada chave.
-	Recipients map[string][]string `json:"recipients,omitempty"`
-}
-
-// book é o applied.json e a chave das impressões.
+// book é o registro e a chave das impressões, que o vaultdisk não vê.
 type book struct {
-	ledger
+	*vaultdisk.Book
 	dir string
 	mac domain.Secret // vazia: nada foi aplicado ainda
-	raw []byte        // o arquivo como está no disco
 }
 
-// readBook só lê. Arquivo ausente é "nunca aplicado"; ilegível é erro.
 func (r reader) readBook() (*book, error) {
-	b := &book{ledger: ledger{Schema: appliedSchema, Targets: map[string]record{}}, dir: path.Join(r.data, "vault")}
-	raw, err := r.fs.ReadFile(b.dir + "/applied.json")
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+	b := &book{dir: path.Join(r.data, "vault")}
+	var err error
+	if b.Book, err = vaultdisk.Read(r.fs, b.dir); err != nil {
 		return nil, err
-	}
-	if err == nil {
-		b.raw = raw
-		var head struct {
-			Schema int `json:"schema"`
-		}
-		if json.Unmarshal(raw, &head) == nil && head.Schema > appliedSchema {
-			return nil, fmt.Errorf("%s/applied.json é de uma versão mais nova: atualize o devstack", b.dir)
-		}
-		var l ledger
-		if err := json.Unmarshal(raw, &l, json.RejectUnknownMembers(true)); err != nil || l.Schema != appliedSchema || l.Targets == nil {
-			return nil, fmt.Errorf("%s/applied.json está ilegível: apague-o, e o devstack volta a comparar com o cofre", b.dir)
-		}
-		b.ledger = l
 	}
 	key, err := r.fs.ReadFile(b.dir + "/hmac.key")
 	if errors.Is(err, fs.ErrNotExist) {
-		b.Targets = map[string]record{} // sem a chave, as impressões não dizem nada
+		b.Targets = map[string]vaultdisk.Record{} // sem a chave, as impressões não dizem nada
 		return b, nil
 	}
 	if err == nil && len(key) != keySize {
@@ -96,7 +46,7 @@ func (b *book) ensureKey(fsys host.FS) error {
 	if len(b.mac.Reveal()) != 0 {
 		return nil
 	}
-	if err := b.save(fsys); err != nil {
+	if err := b.Save(fsys); err != nil {
 		return err
 	}
 	key := make([]byte, keySize)
@@ -107,86 +57,20 @@ func (b *book) ensureKey(fsys host.FS) error {
 	return fsys.WriteFile(b.dir+"/hmac.key", key, 0o600)
 }
 
-func (b *book) save(fsys host.FS) error {
-	raw, err := json.Marshal(b.ledger, json.Deterministic(true))
-	if err != nil || bytes.Equal(raw, b.raw) {
-		return err
+// matched é o Match do que está no disco.
+func (a ask) matched(mac domain.Secret, rec vaultdisk.Record, rel string, now domain.Secret) (*vaultdisk.Version, []vaultdisk.Change, error) {
+	have, err := a.marks(mac, now, rel, rec.Keys())
+	if err != nil {
+		return nil, nil, err
 	}
-	if err := fsys.MkdirAll(b.dir, 0o700); err != nil {
-		return err
-	}
-	if err := fsys.WriteFile(b.dir+"/applied.json", raw, 0o600); err != nil {
-		return err
-	}
-	b.raw = raw
-	return nil
+	base, diff := rec.Match(have, a.except)
+	return base, diff, nil
 }
 
-// done troca o Applied pela versão que acabou de ser gravada.
-func (r record) done(v version) record {
-	if old := r.Applied; old != nil && old.Sealed != v.Sealed && !slices.Contains(r.Past, old.Sealed) {
-		r.Past = append(slices.Clone(r.Past), old.Sealed)
-		r.Past = r.Past[max(0, len(r.Past)-maxPast):]
-	}
-	return record{Applied: &v, Past: r.Past}
-}
-
-// matched é a versão que o destino ainda tem; nil é que ele foi editado, e a
-// diferença diz em que chaves. Next vem antes: num .env que só ganhou chaves, o
-// que está no disco também casa com Applied, e a chave nova pareceria da pessoa.
-func (a ask) matched(mac domain.Secret, rec record, rel string, now domain.Secret) (*version, []provider.VaultDiff, error) {
-	var first []provider.VaultDiff
-	for _, v := range []*version{rec.Next, rec.Applied} {
-		if v == nil {
-			continue
-		}
-		want := maps.Clone(v.Marks)
-		maps.DeleteFunc(want, func(k, _ string) bool { return slices.Contains(a.except, k) })
-		have, err := a.marks(mac, now, rel, keysOf(want))
-		if err != nil {
-			return nil, nil, err
-		}
-		diff := compare(a.item, want, have)
-		if len(diff) == 0 {
-			return v, nil, nil
-		}
-		if first == nil || len(diff) < len(first) {
-			first = diff
-		}
-	}
-	return nil, first, nil
-}
-
-// compare diz as chaves que mudaram de old para now, em ordem. É pura e nunca
-// mostra valor.
-func compare(item string, old, now map[string]string) []provider.VaultDiff {
-	all := maps.Clone(old)
-	if all == nil {
-		all = map[string]string{}
-	}
-	maps.Copy(all, now)
+func (a ask) diffs(changes []vaultdisk.Change) []provider.VaultDiff {
 	var out []provider.VaultDiff
-	for _, k := range slices.Sorted(maps.Keys(all)) {
-		before, had := old[k]
-		after, has := now[k]
-		change := "mudou"
-		switch {
-		case !had:
-			change = "nova"
-		case !has:
-			change = "saiu"
-		case seal.SameFingerprint(before, after):
-			continue
-		}
-		out = append(out, provider.VaultDiff{Item: item, Key: k, Change: change})
+	for _, c := range changes {
+		out = append(out, provider.VaultDiff{Item: a.item, Key: c.Key, Change: c.What})
 	}
 	return out
-}
-
-func diffText(diff []provider.VaultDiff) string {
-	parts := make([]string, 0, len(diff))
-	for _, d := range diff {
-		parts = append(parts, d.Key+": "+d.Change)
-	}
-	return strings.Join(parts, ", ")
 }

@@ -35,8 +35,12 @@ type VaultRef struct {
 }
 
 // VaultDiff é uma chave que difere entre duas versões de um item do cofre
-// (ADR 0031, item 7). Nunca leva valor. Change é "nova", "mudou" ou "saiu".
+// (ADR 0031, item 7). Nunca leva valor. Change é "nova", "mudou", "saiu" ou OnlyHere.
 type VaultDiff struct{ Item, Key, Change string }
+
+// OnlyHere é a chave que fica como está: só o destino a tem, com o valor que o cofre
+// deixou de ter. Não muda o cofre.
+const OnlyHere = "só aqui, retirada do cofre"
 
 // Vault são as operações do cofre que não são de um recurso só (ADR 0031, item
 // 7). Os outros métodos do ADR entram com os verbos que os usam.
@@ -47,7 +51,8 @@ type Vault interface {
 	// que a pessoa editou: sem force, ficou como estava; com ele, foi trocado,
 	// depois de copiado.
 	Apply(ctx context.Context, v VaultRef, item string, force bool) ([]VaultDiff, error)
-	// Status só lê: o que a pessoa editou nos destinos e as rotações por fazer.
+	// Status só lê: o que a pessoa editou nos destinos dos itens ou, sem item nenhum,
+	// as rotações por fazer do repositório.
 	Status(ctx context.Context, v VaultRef) ([]VaultDiff, []Pending, error)
 	// Publish faz o commit do que o Seal gravou e, com push, o envia. Sem message
 	// não há commit, e o erro, domain.ErrNeedsUser, diz como fazê-lo à mão.
@@ -64,10 +69,11 @@ type Pending struct{ ID, Member, Since string }
 
 // Draft é um rascunho, com os valores em claro numa pasta 0700.
 type Draft interface {
-	// Edit abre o editor e devolve a diferença contra o cofre.
+	// Edit confirma a lista de pessoas, abre o editor e devolve a diferença contra o
+	// cofre.
 	Edit(ctx context.Context) ([]VaultDiff, error)
-	// Seal cifra e grava no clone, sem commit. Pessoa nova na lista só recebe o
-	// cofre depois de um sim no terminal.
+	// Seal cifra e grava no clone, sem commit. Mudança na lista de pessoas, e troca ou
+	// retirada de valor que esta máquina não aplicou, só com um sim no terminal.
 	Seal(ctx context.Context) error
 	// Discard apaga a pasta. Pode ser chamado de novo.
 	Discard() error

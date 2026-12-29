@@ -180,6 +180,9 @@ func TestBinarioVaultStatus(t *testing.T) {
 	if it := itemsOf(t, js)["rotation"]; code != 2 || it.State != "unverified" || strings.Contains(js, valueSentinel) {
 		t.Errorf("rotation.toml ilegível: %d %+v", code, it)
 	}
+	if it := itemsOf(t, js)[envID]; it.Data["state"] != "atrasado" {
+		t.Errorf("a lista ilegível esconde o item: %+v", it)
+	}
 }
 
 // Sem --force, o editado fica; com ele, a cópia 0600 fica pronta e o cofre vence.

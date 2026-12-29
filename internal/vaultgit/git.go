@@ -70,7 +70,7 @@ func (g Git) Refresh(ctx context.Context, repo string) error {
 	if _, err := g.fs.Lstat(dir + "/.git"); err != nil {
 		return fmt.Errorf("a pasta %q não é um clone do cofre; mova-a para outro lugar e repita: %w", dir, errors.Join(err, fs.ErrNotExist))
 	}
-	pull, err := g.git(ctx, dir, "pull", "--ff-only", "--quiet")
+	pull, err := g.run(ctx, dir, gitArgs("pull", "--ff-only", "--quiet"))
 	if err != nil || pull.Code == 0 {
 		return err
 	}
@@ -95,8 +95,7 @@ func (g Git) stuck(ctx context.Context, dir string, code int) error {
 	}
 	count, _ := g.ask(ctx, dir, "rev-list", "--left-right", "--count", "HEAD...@{upstream}")
 	if ours, theirs, ok := strings.Cut(count, "\t"); ok && ours != "0" && theirs != "0" {
-		return fmt.Errorf("%w: o cofre tem commit que não foi enviado, e o remoto mudou: junte os dois em %q",
-			domain.ErrNeedsUser, dir)
+		return fmt.Errorf("%w: o cofre tem commit que não foi enviado, e o remoto mudou: %s", domain.ErrNeedsUser, again(dir))
 	}
 	return fmt.Errorf("o cofre não foi atualizado (código %d): rode git pull --ff-only em %q para ver o motivo; "+
 		"se a pasta está estragada, mova-a para outro lugar e repita", code, dir)
@@ -104,11 +103,17 @@ func (g Git) stuck(ctx context.Context, dir string, code int) error {
 
 // ask é a saída e o código de um git; -1 é que ele não rodou.
 func (g Git) ask(ctx context.Context, dir string, args ...string) (string, int) {
-	res, err := g.git(ctx, dir, args...)
+	res, err := g.run(ctx, dir, gitArgs(args...))
 	if err != nil {
 		return "", -1
 	}
 	return strings.TrimSpace(string(res.Stdout)), res.Code
+}
+
+// unborn é o clone sem commit nenhum.
+func (g Git) unborn(ctx context.Context, dir string) bool {
+	_, head := g.ask(ctx, dir, "rev-parse", "--verify", "--quiet", "HEAD")
+	return head == 1
 }
 
 // clone só dá o nome à pasta depois do fim: um processo morto deixa a .novo, que
@@ -136,10 +141,6 @@ func (g Git) clone(ctx context.Context, repo, dir string) error {
 		}
 	}
 	return nil
-}
-
-func (g Git) git(ctx context.Context, dir string, args ...string) (host.Result, error) {
-	return g.run(ctx, dir, gitArgs(args...))
 }
 
 // gitArgs desliga o que o config da pessoa faria rodar com o conteúdo do cofre:

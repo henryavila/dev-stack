@@ -10,7 +10,7 @@ import (
 	"strings"
 
 	"github.com/henryavila/dev-stack/internal/domain"
-	"github.com/henryavila/dev-stack/internal/provider"
+	"github.com/henryavila/dev-stack/internal/vaultdisk"
 	"github.com/henryavila/dev-stack/internal/vaultgit"
 )
 
@@ -28,7 +28,7 @@ type view struct {
 	clean   bool // algum destino não foi editado
 	blocked bool // algum destino é recusado, e o Apply só daria erro
 	notes   []string
-	edits   []provider.VaultDiff
+	edits   []vaultdisk.Change
 	unsure  error // por que algum destino não foi comparado
 }
 
@@ -38,9 +38,19 @@ func (v *view) note(format string, args ...any) {
 	}
 }
 
+// exposed é o destino que outros usuários podem ler: o Apply o regrava em 0600, menos
+// o que a pessoa editou.
+func (v *view) exposed(rel string, now dest, ours bool) {
+	if now.open && ours {
+		v.stale = true
+	} else if now.open {
+		v.note("%s pode ser lido por outros usuários: rode chmod 600", rel)
+	}
+}
+
 // refused põe na nota a recusa do destino; falso é que err é outra coisa.
 func (v *view) refused(rel string, err error) bool {
-	var why refusal
+	var why vaultdisk.Refusal
 	if !errors.As(err, &why) {
 		return false
 	}
@@ -70,7 +80,7 @@ func (o observer) Observe(ctx context.Context, r domain.Resource) (domain.State,
 			if a.home || v.blocked {
 				break
 			}
-			why, _, err := o.exposed(ctx, a, rel)
+			why, _, err := vaultdisk.Exposed(ctx, o.fs, o.run, a.base, rel)
 			if err != nil {
 				return domain.State{}, fmt.Errorf("%s: %w", a.ref, err)
 			}
@@ -119,7 +129,7 @@ func (o observer) see(a ask) (view, error) {
 	if err != nil || len(v.present) == 0 {
 		return v, err
 	}
-	left, err := leftovers(o.fs, a.base, path.Dir(a.rel))
+	left, err := vaultdisk.Leftovers(o.fs, a.base, path.Dir(a.rel))
 	if v.blocked {
 		err = nil // a recusa da pasta já está na nota
 	}
@@ -136,7 +146,7 @@ func (o observer) see(a ask) (view, error) {
 // registro: o disco tem os da pessoa, e o cofre só abre com a identidade.
 func (b *book) files(a ask) []string {
 	if a.kind != kindGlob {
-		if _, ok := b.Targets[a.id(a.rel)]; ok {
+		if b.Targets[a.id(a.rel)].Known() {
 			return []string{a.rel}
 		}
 		return nil
@@ -145,7 +155,7 @@ func (b *book) files(a ask) []string {
 	var out []string
 	for _, id := range slices.Sorted(maps.Keys(b.Targets)) {
 		name, ok := strings.CutPrefix(id, a.id(folder)+"/")
-		if ok && a.matches(name) {
+		if ok && a.matches(name) && b.Targets[id].Known() {
 			out = append(out, folder+name)
 		}
 	}
@@ -161,6 +171,7 @@ func (v *view) judge(a ask, b *book, src vaultgit.Source, rel string, now dest) 
 		// O cofre novo pode ter outro arquivo: uma vez por versão, o Apply olha.
 		v.stale = v.stale || rec.Seen != src.Sum && (rec.Applied == nil || rec.Applied.Sealed != src.Sum)
 	}
+	v.exposed(rel, now, base != nil)
 	switch {
 	case err != nil:
 		v.unsure = err
@@ -168,7 +179,7 @@ func (v *view) judge(a ask, b *book, src vaultgit.Source, rel string, now dest) 
 		return
 	case base == nil:
 		v.edits = append(v.edits, diff...)
-		v.note("editado à mão: %s", diffText(diff))
+		v.note("editado à mão: %s", vaultdisk.Text(diff))
 		return
 	}
 	v.clean = true
@@ -220,7 +231,7 @@ func (o observer) first(a ask, src vaultgit.Source, v *view) error {
 			continue
 		}
 		v.present = append(v.present, rel)
-		want, err := a.wanted(domain.Secret{}, f.Data, rel)
+		want, err := a.kept(domain.Secret{}, f.Data, rel)
 		if err != nil {
 			v.unsure = err
 			v.note("não comparado: %v", err)
@@ -230,11 +241,13 @@ func (o observer) first(a ask, src vaultgit.Source, v *view) error {
 		if err != nil {
 			v.unsure = err
 			v.note("não comparado: %v", err)
-		} else if diff := compare(a.item, want, have); len(diff) != 0 {
+		} else if diff := vaultdisk.Compare(want, have); len(diff) != 0 {
+			v.exposed(rel, now, false)
 			v.edits = append(v.edits, diff...)
-			v.note("diferente do cofre, e nunca aplicado: %s", diffText(diff))
+			v.note("diferente do cofre, e nunca aplicado: %s", vaultdisk.Text(diff))
 		} else {
 			v.clean = true
+			v.exposed(rel, now, true)
 		}
 	}
 	return nil
@@ -250,7 +263,7 @@ func (o observer) onDisk(a ask) ([]string, error) {
 		return []string{a.rel}, nil
 	}
 	folder, _ := path.Split(a.rel)
-	if ok, err := walk(o.fs, a.base, path.Clean(folder), true); !ok {
+	if ok, err := vaultdisk.Walk(o.fs, a.base, path.Clean(folder), true); !ok {
 		return nil, err
 	}
 	entries, err := o.fs.ReadDir(path.Join(a.base, folder))

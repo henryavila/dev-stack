@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -104,8 +105,8 @@ func (c captor) capture(t *testing.T, v provider.Vault, push bool) (string, erro
 		}
 		c.noDraft(t)
 	}()
-	if len(diff) == 0 {
-		return "", nil
+	if !slices.ContainsFunc(diff, func(d provider.VaultDiff) bool { return d.Change != provider.OnlyHere }) {
+		return diffLine(diff), nil
 	}
 	if err := draft.Seal(t.Context()); err != nil {
 		return diffLine(diff), err
@@ -272,7 +273,7 @@ func TestCapturaRemotoAndou(t *testing.T) {
 		t.Fatal(err)
 	}
 	clone := c.clone(t)
-	fails(t, v.Publish(t.Context(), c.repo, "cofre", true), "o remoto andou", clone, "vault capture")
+	fails(t, v.Publish(t.Context(), c.repo, "cofre", true), "o remoto andou", clone, "mova essa pasta", "vault apply", "vault capture")
 	mine := c.output(t, clone, "rev-parse", "HEAD")
 	if c.output(t, c.origin, "rev-parse", "main") != theirs || c.output(t, clone, "show", "--format=%s", "-s") != "cofre" {
 		t.Error("o remoto mudou, ou o commit local sumiu")
@@ -284,6 +285,50 @@ func TestCapturaRemotoAndou(t *testing.T) {
 	fails(t, err, clone)
 	if fileText(t, c.dir+"/.env") != "A=2\n" {
 		t.Error("o destino mudou")
+	}
+}
+
+// Quem segue a instrução do push recusado não perde nem a edição daqui nem a de lá:
+// em chaves diferentes, as duas vão; na mesma, a captura para com as duas inteiras.
+func TestCapturaRemotoAndouAteOFim(t *testing.T) {
+	for theirs, want := range map[string]string{"A=1\nB=3\n": "A=2\nB=3\n", "A=3\nB=1\n": ""} {
+		c := newCaptor(t, "A=1\nB=1\n")
+		putFile(t, c.dir+"/.env", "A=2\nB=1\n")
+		v := c.vault(testkit.NewPrompt("s"))
+		draft, _, err := v.Capture(t.Context(), c.ref)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.publish(t, theirs)
+		if err := errors.Join(draft.Seal(t.Context()), draft.Discard()); err != nil {
+			t.Fatal(err)
+		}
+		fails(t, v.Publish(t.Context(), c.repo, "cofre", true), "mova essa pasta")
+		clone, aside := c.clone(t), c.root+"/guardada"
+		if err := os.Rename(clone, aside); err != nil {
+			t.Fatal(err)
+		}
+		v = c.vault(testkit.NewPrompt("s"))
+		c.mustRefresh(t)
+		if _, err := v.Apply(t.Context(), c.ref, "", false); err != nil {
+			t.Fatal(err)
+		}
+		if got := fileText(t, c.dir+"/.env"); !strings.Contains(got, "A=2\n") {
+			t.Fatalf("o apply perdeu a edição: %q", got)
+		}
+		_, err = c.capture(t, v, true)
+		if want == "" {
+			fails(t, err, "A mudou aqui e também no cofre")
+			want = theirs
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		if got := c.published(t); got != want || !strings.Contains(fileText(t, c.dir+"/.env"), "A=2\n") {
+			t.Errorf("cofre = %q, quer %q", got, want)
+		}
+		if c.output(t, aside, "show", "--format=%s", "-s") != "cofre" {
+			t.Error("o commit guardado sumiu")
+		}
 	}
 }
 
