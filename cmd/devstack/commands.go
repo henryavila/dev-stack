@@ -272,6 +272,10 @@ func parse(c command, args []string) (invocation, error) {
 		flags.BoolVar(&inv.force, "force", false, "troca o editado à mão, com cópia")
 	}
 	positional, err := interleaved(flags, args)
+	if err != nil && (c.identity || c.vault) && !errors.Is(err, flag.ErrHelp) {
+		// O flag repete o que não conhece, e pode ser uma senha que começa por "-".
+		err = errors.New("flag desconhecida, sem valor ou com valor inválido")
+	}
 	if err != nil {
 		return inv, err
 	}
@@ -305,9 +309,9 @@ func (inv *invocation) place(c command, positional []string) error {
 	}
 	switch {
 	case len(positional) > len(names) && !c.many:
-		// O texto pode ser uma identidade colada no lugar da chave pública.
-		if c.other {
-			return errors.New("argumento a mais")
+		// O texto pode ser a senha, ou uma identidade colada no lugar da chave pública.
+		if c.identity || c.vault {
+			return errors.New("argumento inesperado: há um argumento a mais, que não é mostrado porque pode ser um segredo")
 		}
 		return fmt.Errorf("argumento inesperado: %q", positional[len(names)])
 	case len(positional) < len(names) && (!c.optional || len(positional) < len(names)-1):

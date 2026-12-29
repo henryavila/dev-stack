@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -173,4 +174,44 @@ func TestIdentityPortas(t *testing.T) {
 			t.Errorf("%s: %+v", c.name, d)
 		}
 	}
+}
+
+// Nenhum verbo de identity nem de vault repete o que sobra na linha: pode ser a senha.
+// Também não a que parece uma flag, ou o valor de uma.
+func TestBinarioNaoRepeteArgumento(t *testing.T) {
+	s := newSandbox(t)
+	verbs := 0
+	for _, c := range commands() {
+		words := strings.Fields(string(c.name))
+		if words[0] != "identity" && words[0] != "vault" {
+			continue
+		}
+		verbs++
+		if c.arg != "" {
+			words = append(words, "x")
+		}
+		for range c.args {
+			words = append(words, "x")
+		}
+		if c.out {
+			words = append(words, "--out", "y")
+		}
+		extras := [][]string{{"-" + passSentinel}, {"--json=" + passSentinel}, {"--passphrase-file", "-" + passSentinel}}
+		if !c.many { // no rotated, o que vem a mais é outro id
+			extras = append(extras, []string{passSentinel}, []string{"--", "-" + passSentinel}, []string{"y", passSentinel})
+		}
+		for _, extra := range extras {
+			for _, js := range [][]string{nil, {"--json"}} {
+				args := slices.Concat(words, js, extra)
+				code, out, errb := s.run(t, "", args...)
+				if code != 2 || out != "" || strings.Contains(errb, passSentinel) || strings.Count(errb, "uso: devstack") != 1 {
+					t.Errorf("%q: %d %q %.200q", args, code, out, errb)
+				}
+			}
+		}
+	}
+	if verbs < 12 {
+		t.Errorf("só %d verbos", verbs)
+	}
+	noState(t, s)
 }

@@ -19,13 +19,15 @@ import (
 const (
 	attrSource = "source"
 	changed    = "mudou"
+	opened     = "aberto" // o conteúdo é o do cofre, e só a permissão está errada
 )
 
 // view junta o que se viu dos arquivos de um item.
 type view struct {
 	present []string // caminhos
 	absent  int
-	stale   bool // há o que gravar
+	stale   bool // há conteúdo a gravar
+	open    bool // há permissão a fechar
 	clean   bool // algum destino não foi editado
 	blocked bool // algum destino é recusado, e o Apply só daria erro
 	notes   []string
@@ -40,11 +42,16 @@ func (v *view) note(format string, args ...any) {
 }
 
 // exposed é o destino que outros usuários podem ler: o Apply o regrava em 0600, menos
-// o que a pessoa editou.
-func (v *view) exposed(rel string, now dest, rec vaultdisk.Record, ours bool) {
+// o que a pessoa editou. same diz que o conteúdo é o do cofre de agora.
+func (v *view) exposed(rel string, now dest, rec vaultdisk.Record, ours, same bool) {
 	switch {
 	case now.open(rec) && ours:
-		v.stale = true
+		v.open = true
+		what := rel + ": "
+		if same {
+			what = rel + " tem o mesmo conteúdo do cofre, mas "
+		}
+		v.note("%soutros usuários podem ler: rode devstack vault apply ou chmod 600", what)
 	case now.open(rec):
 		v.note("%s pode ser lido por outros usuários: rode chmod 600", rel)
 	case now.mode&0o077 != 0:
@@ -77,8 +84,11 @@ func (o observer) Observe(ctx context.Context, r domain.Resource) (domain.State,
 	if len(v.present) == 0 {
 		return domain.State{}, nil
 	}
-	spec := map[string]string{attrSource: changed}
-	if v.blocked || !v.stale && v.absent == 0 {
+	spec, late := map[string]string{attrSource: changed}, v.stale || v.absent != 0
+	if !late {
+		spec[attrSource] = opened
+	}
+	if v.blocked || !late && !v.open {
 		spec = maps.Clone(r.Spec)
 		for _, rel := range v.present {
 			if a.home || v.blocked {
@@ -181,7 +191,8 @@ func (v *view) judge(a ask, b *book, src vaultgit.Source, rel string, now dest) 
 		// O cofre novo pode ter outro arquivo: uma vez por versão, o Apply olha.
 		v.stale = v.stale || rec.Seen != src.Sum && (rec.Applied == nil || rec.Applied.Sealed != src.Sum)
 	}
-	v.exposed(rel, now, rec, base != nil)
+	late := base != nil && (rec.Next != nil || src.Why == "" && base.Sealed != src.Sum || base.Except != strings.Join(a.except, " "))
+	v.exposed(rel, now, rec, base != nil, base != nil && !late && src.Why == "" && len(base.Keep) == 0)
 	switch {
 	case err != nil:
 		v.unsure = err
@@ -193,9 +204,7 @@ func (v *view) judge(a ask, b *book, src vaultgit.Source, rel string, now dest) 
 		return
 	}
 	v.clean = true
-	if rec.Next != nil || src.Why == "" && base.Sealed != src.Sum || base.Except != strings.Join(a.except, " ") {
-		v.stale = true
-	}
+	v.stale = v.stale || late
 	if b.waits(a, rel) && src.Why == "" && base.Sealed == src.Sum {
 		v.note("o commit do cofre com o valor daqui não tinha sido enviado, e ainda não conta como aplicado: rode git push em %q e devstack vault apply", src.Dir)
 	} else if len(base.Keep) != 0 {
@@ -257,12 +266,12 @@ func (o observer) first(a ask, b *book, src vaultgit.Source, v *view) error {
 			v.unsure = err
 			v.note("não comparado: %v", err)
 		} else if diff := vaultdisk.Compare(want, have); len(diff) != 0 {
-			v.exposed(rel, now, b.Targets[a.id(rel)], false)
+			v.exposed(rel, now, b.Targets[a.id(rel)], false, false)
 			v.edits = append(v.edits, diff...)
 			v.note("diferente do cofre, e nunca aplicado: %s", vaultdisk.Text(diff))
 		} else {
 			v.clean = true
-			v.exposed(rel, now, b.Targets[a.id(rel)], true)
+			v.exposed(rel, now, b.Targets[a.id(rel)], true, true)
 		}
 	}
 	return nil

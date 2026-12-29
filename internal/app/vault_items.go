@@ -112,11 +112,25 @@ func vaultItem(ctx context.Context, d Deps, ref provider.VaultRef, r domain.Reso
 		it.Hint = "devstack vault capture leva a edição ao cofre; devstack vault apply --force a troca, com cópia"
 	} else if _, needed := plan.For(r, got); needed {
 		state = "atrasado"
-		it.State, it.Detail, it.Hint = domain.ItemWarn, "o destino não tem o que o cofre tem", "rode devstack vault apply"
+		it.State, it.Detail, it.Hint = domain.ItemWarn, lateWhy(got.Spec), "rode devstack vault apply"
 	} else {
 		it.State = domain.ItemOK
 		it = noted(it, got)
 	}
 	it.Label, it.Data = it.ID+": "+state, map[string]string{"state": state}
 	return it
+}
+
+// lateWhy é o motivo do atrasado: o conteúdo, a permissão, que o provider diz na nota,
+// ou os dois.
+func lateWhy(spec map[string]string) string {
+	const content = "o destino não tem o que o cofre tem"
+	switch note := spec[domain.SpecNote]; {
+	case note == "":
+		return content
+	case spec["source"] == "aberto":
+		return note
+	default:
+		return content + "; " + note
+	}
 }
