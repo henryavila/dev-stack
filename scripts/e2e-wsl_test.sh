@@ -62,19 +62,53 @@ case_interrupcao() {
   log_has "--unregister $NAME"
 }
 
+# O motivo no stderr do run.sh, sem NUL nem CR, e o stdout, que o job
+# consumidor lê, sem ele.
+reason_shown() { # <linha...>
+  local line
+  for line in "$@"; do
+    [[ $'\n'"$ERR"$'\n' == *$'\n'"$line"$'\n'* && "$OUT" != *"$line"* ]] || return 1
+  done
+}
+
+# O wsl.exe escreve o erro no stdout; o stderr continua valendo.
 case_criacao_falha() {
-  new_case criacao_falha
-  run_run FAKE_INSTALL_RC=1
+  local from out err
+  for from in out err ambos; do
+    new_case "criacao_falha_$from"
+    out="" err=""
+    [[ "$from" == err ]] || out="motivo do stdout"
+    [[ "$from" == out ]] || err="motivo do stderr"
+    run_run FAKE_INSTALL_RC=255 FAKE_INSTALL_OUT="$out" FAKE_INSTALL_ERR="$err"
+    [[ "$STATUS" -eq 2 ]] || return 1
+    reason_shown ${out:+"$out"} ${err:+"$err"} \
+      "e2e/windows: wsl.exe --install falhou (código 255)" || return 1
+    log_has "--install Ubuntu-26.04 --name $NAME --no-launch" || return 1
+    ! log_has "--unregister" || return 1
+    ! log_has "-u root -- bash -s" || return 1
+    [[ ! -e "$STATE/name" ]] || return 1
+  done
+}
+
+case_fim_da_saida() {
+  new_case fim_da_saida
+  run_run FAKE_INSTALL_RC=1 FAKE_INSTALL_OUT="$(seq -f 'o%g.' 31)" FAKE_INSTALL_ERR="$(seq -f 'e%g.' 31)"
+  reason_shown o2. o31. e2. e31. || return 1
+  [[ "$ERR" != *o1.* && "$ERR" != *e1.* ]]
+}
+
+case_destruicao_falha() {
+  new_case destruicao_falha
+  run_run FAKE_UNREGISTER_RC=7 FAKE_UNREGISTER_OUT="motivo do unregister"
   [[ "$STATUS" -eq 2 ]] || return 1
-  log_has "--install Ubuntu-26.04 --name $NAME --no-launch" || return 1
-  ! log_has "--unregister" || return 1
-  ! log_has "-u root -- bash -s" || return 1
+  reason_shown "motivo do unregister" "e2e/windows: falha ao destruir $NAME (código 7)"
 }
 
 case_preparacao_falha() {
   new_case preparacao_falha
-  run_run FAKE_PREP_RC=1
+  run_run FAKE_PREP_RC=100 FAKE_PREP_OUT="motivo do preparo"
   [[ "$STATUS" -eq 2 ]] || return 1
+  reason_shown "motivo do preparo" "e2e/windows: a preparação da distro falhou (código 100)" || return 1
   log_has "-d $NAME -u root -- bash -s" || return 1
   log_has "--unregister $NAME" || return 1
   ! log_has "-u devstack" || return 1
@@ -127,7 +161,8 @@ case_criacao_registrada_falha() {
   [[ "$STATUS" -eq 2 ]] || return 1
   log_has "--install Ubuntu-26.04 --name $NAME --no-launch" || return 1
   ! log_has "-u root -- bash -s" || return 1
-  log_has "--unregister $NAME"
+  log_has "--unregister $NAME" || return 1
+  [[ ! -e "$STATE/name" ]]
 }
 
 case_lista_falha_limpeza() {
@@ -179,9 +214,13 @@ report "saída da suíte: stdout inteiro no stdout, stderr só no stderr" $?
 case_interrupcao
 report "interrupção TERM: destrói a distro e sai 2" $?
 case_criacao_falha
-report "criação falha: sai 2 sem desregistrar" $?
+report "criação falha: sai 2, diz o código e o motivo do stdout e do stderr, e nada fica registrado" $?
+case_fim_da_saida
+report "criação falha: mostra as últimas 30 linhas de cada saída" $?
+case_destruicao_falha
+report "destruição falha: sai 2 com o código e o motivo" $?
 case_preparacao_falha
-report "preparação falha (apt-get 1): sai 2 e destrói" $?
+report "preparação falha (apt-get 100): sai 2 com o código e o motivo, e destrói" $?
 case_marcador_outro
 report "marcador com outro nome: não destrói e sai 2" $?
 case_argumento_extra
