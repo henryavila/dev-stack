@@ -94,7 +94,7 @@ jobs:
           listed="$(cut -c 67- SHA256SUMS)"
           [[ "$listed" == "$(printf '%s\n' "${files[@]}")" ]] || { echo "o SHA256SUMS não cita exatamente os arquivos da release" >&2; exit 1; }
           sha256sum --check --strict SHA256SUMS
-          now="$(gh api "repos/$GITHUB_REPOSITORY/commits/tags/$TAG" --jq .sha)"
+          now="$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$TAG" --jq .sha)"
           [[ "$now" == "$COMMIT" ]] || { echo "a tag $TAG mudou de commit durante o build" >&2; exit 1; }
           published="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | select((.draft or .prerelease) | not) | .tag_name')"
           latest=true

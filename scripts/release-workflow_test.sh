@@ -40,7 +40,7 @@ steps[1].run|[[ ! -f install-wsl.ps1 ]] || files+=(install-wsl.ps1)
 steps[1].run|listed="$(cut -c 67- SHA256SUMS)"
 steps[1].run|[[ "$listed" == "$(printf '%s\n' "${files[@]}")" ]] || { echo "o SHA256SUMS não cita exatamente os arquivos da release" >&2; exit 1; }
 steps[1].run|sha256sum --check --strict SHA256SUMS
-steps[1].run|now="$(gh api "repos/$GITHUB_REPOSITORY/commits/tags/$TAG" --jq .sha)"
+steps[1].run|now="$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$TAG" --jq .sha)"
 steps[1].run|[[ "$now" == "$COMMIT" ]] || { echo "a tag $TAG mudou de commit durante o build" >&2; exit 1; }
 steps[1].run|published="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | select((.draft or .prerelease) | not) | .tag_name')"
 steps[1].run|latest=true
@@ -205,7 +205,12 @@ new_artifact() { # [tag publicada...]
 #!/bin/sh
 printf '%s\n' "$@" >> "$FAKE_LOG"
 case "$*" in
-  "api repos/dono/repo/commits/tags/"*) echo "$FAKE_COMMIT" ;;
+  # Como a API: commits/tags/ não acha a tag anotada, e commits/refs/tags/ devolve o commit.
+  "api repos/dono/repo/commits/tags/"*)
+    echo "gh: No commit found for SHA: tags/$TAG (HTTP 422)" >&2
+    exit 1
+    ;;
+  "api repos/dono/repo/commits/refs/tags/$TAG --jq .sha") echo "$FAKE_COMMIT" ;;
   "api --paginate repos/dono/repo/releases?per_page=100 --jq "*)
     jq -r "$5" "$FAKE_RELEASES"
     exit "$FAKE_LIST"
