@@ -59,6 +59,17 @@ e2e_binary_sha() {
   [[ -n "$E2E_SHA" ]] || return 1
 }
 
+# O fim da saída de um comando que falhou, no stderr e sem NUL nem CR: o
+# wsl.exe escreve o erro no stdout, e o que roda na distro, no stderr.
+e2e_show_output() { # <pasta com os arquivos out e err>
+  local stream text
+  for stream in out err; do
+    [[ -s "$1/$stream" ]] || continue
+    text="$(tr -d '\000\r' < "$1/$stream" | tail -n 30)" || true
+    printf 'e2e/%s: fim do std%s:\n%s\n' "$E2E_ENV" "$stream" "$text" >&2
+  done
+}
+
 # Traduz o código da suíte no código do run.sh; sai.
 e2e_report_status() {
   case "$1" in

@@ -25,7 +25,8 @@ root = "public"
 template = "static"
 `
 
-// summary escreve cada pedido como "chave tipo/id spec".
+// summary escreve cada pedido como "chave tipo/id spec", menos os que todo site
+// traz junto.
 func summary(t *testing.T, toml, profile string, files map[string][]byte) []string {
 	t.Helper()
 	p, problems := loadFiles(toml, profile, files)
@@ -34,7 +35,7 @@ func summary(t *testing.T, toml, profile string, files map[string][]byte) []stri
 	}
 	var out []string
 	for _, r := range p.Requirements {
-		if r.Resource.Kind == domain.KindCA || r.Resource.ID == "nginx" {
+		if strings.Contains(r.Key, "sites.") && r.Resource.Kind != domain.KindSite {
 			continue
 		}
 		s := r.Key + " " + r.Resource.Ref().String()
@@ -237,7 +238,7 @@ func TestLoadProfileLists(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			toml := minimal + "[sites.app]\n" + site + c.base + "[profiles.dev.sites.app]\n" + c.over
 			p, problems := loadFiles(toml, "dev", nil)
-			if len(problems) != 0 || p.Requirements[2].Resource.Spec["aliases"] != c.want {
+			if len(problems) != 0 || p.Requirements[3].Resource.Spec["aliases"] != c.want {
 				t.Errorf("pedidos = %+v, problemas = %+v; quero %q", p.Requirements, problems, c.want)
 			}
 		})

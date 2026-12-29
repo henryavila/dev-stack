@@ -18,7 +18,8 @@
 #     job fala em autocrlf;
 #   - "run: |" só tem pares: um comando wsl, sem separador fora de aspas
 #     simples (ou o do start.ps1), e a conferência do $LASTEXITCODE na linha
-#     seguinte;
+#     seguinte, com [Environment]::Exit: o exit do PowerShell, no shell do
+#     runner, troca todo código diferente de 0 por 1;
 #   - o e2e/windows/run.sh roda com pipefail e tee, e depois dele vem o passo
 #     de upload;
 #   - depois do upload vem só a parte que muda o Windows, nesta ordem: o
@@ -98,14 +99,14 @@ read -r -d '' READER << 'AWK'
       nwith++
     }
     BEGIN {
-      check = "if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }"
+      check = "if ($LASTEXITCODE -ne 0) { [Environment]::Exit($LASTEXITCODE) }"
       e2e = "wsl -d devstack-builder -u root -- bash -c " q "set -o pipefail && bash /root/repo/e2e/windows/run.sh | tee casos-wsl.txt" q
       want["name: casos-wsl-${{ github.run_id }}"]
       want["path: casos-wsl.txt"]
       want["if-no-files-found: error"]
       want["overwrite: true"]
       nwant = 4
-      check01 = "if ($LASTEXITCODE -notin 0, 1) { exit $LASTEXITCODE }"
+      check01 = "if ($LASTEXITCODE -notin 0, 1) { [Environment]::Exit($LASTEXITCODE) }"
       half = "wsl -d devstack-builder -u root -- bash /root/repo/e2e/windows/run.sh --windows"
       hosted[1] = "powershell -NoProfile -ExecutionPolicy Bypass -File e2e\\windows\\start.ps1"
       hosted[2] = half
@@ -186,12 +187,20 @@ case_real() {
 }
 
 case_codigo_engolido() {
-  refused "sem a conferência" '/tee casos-wsl\.txt'\''$/{n;s/exit .LASTEXITCODE/exit 0/}' &&
+  refused "sem a conferência" '/tee casos-wsl\.txt'\''$/{n;s/Exit(.LASTEXITCODE)/Exit(0)/}' &&
     refused "sem a conferência" '/tools\.sh'\''$/{n;d}' &&
     refused "comando wsl" 's/tee casos-wsl\.txt'\''$/&; exit 0/' &&
     refused "antes do e2e" 's/tee casos-wsl\.txt'\''$/tee casos-wsl.txt || true'\''/' &&
     refused "antes do e2e" 's/set -o pipefail && bash/bash/' &&
     refused "antes do e2e" 's/windows\/run\.sh | tee/windows\/run.sh; true | tee/'
+}
+
+# O 2 do run.sh, ambiente que não subiu, chegaria ao job como 1.
+case_codigo_trocado() {
+  local job='/^  e2e-wsl:$/,/^  instalador-wsl:$/' after
+  for after in 'no-launch$' 'tools\.sh'\''$' 'casos-wsl\.txt'\''$' 'start\.ps1$' 'run\.sh --windows$' 'wsl --shutdown$' '--depois$'; do
+    refused "sem a conferência" "$job{/$after/{n;s/\[Environment\]::Exit(\(.*\)) }/exit \1 }/}}" || return 1
+  done
 }
 
 case_sem_e2e() {
@@ -304,6 +313,7 @@ case_comando_do_passo() {
 
 case_real; report "e2e.yml: o job e2e-wsl roda o run.sh e confere cada wsl" $?
 case_codigo_engolido; report "mutação: código do wsl engolido é recusado" $?
+case_codigo_trocado; report "mutação: exit do PowerShell, que troca o 2 do run.sh por 1, é recusado" $?
 case_sem_e2e; report "mutação: sem o passo do e2e ou sem o job é recusado" $?
 case_autocrlf; report "mutação: autocrlf true é recusado" $?
 case_job_desligado; report "mutação: job com if:, continue-on-error: ou defaults é recusado" $?

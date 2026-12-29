@@ -52,7 +52,7 @@ Nativo no host, sem containers. A plataforma provada para desenvolvimento é o W
 18. **E2E real desde o M0:** Linux em container Ubuntu 26.04 com systemd na CI; Windows/WSL num Windows descartável (seção Infraestrutura de e2e). Em 2026-12-23 o orquestrador, por delegação do operador, trocou a VM dedicada pelo runner hospedado `windows-2025` (ADR 0025, item 9).
 19. **Limites duros na CI**, que bloqueiam o merge:
     - arquivo `.go`, `.sh` ou `.ps1` versionado ≤ 400 linhas, função ≤ 60 (código gerado fora);
-    - núcleo ≤ 15k linhas de Go, contado em `internal/` sem `_test.go`, sem `testkit/` e sem código gerado; o ADR 2 distribui o teto por pacote;
+    - núcleo ≤ 21k linhas de Go (eram 15k; o operador confirmou o total em 2026-12-28 e pediu que se apertem arquivo, função e tipo; o ADR 0043 entra com o M2), contado em `internal/` sem `_test.go`, sem `testkit/` e sem código gerado; o ADR 2 distribui o teto por pacote;
     - hook bash ≤ 150 linhas;
     - cobertura ≥ 90% em `config`, `resolve` e `plan`;
     - regras de dependência entre pacotes.
@@ -390,7 +390,7 @@ Do D16 em diante, um script na CI calcula estes sinais toda semana. Sinal dispar
 | Mesmo arquivo corrigido 3× em 7 dias | ≥ 5 arquivos (mesh: 62) |
 | Último e2e real verde | > 14 dias ou > 100 commits |
 | PR esperando o e2e WSL | > 7 dias |
-| Crescimento | > 5k linhas/semana, ou núcleo acima de 15k |
+| Crescimento | > 5k linhas/semana, ou núcleo acima de 21k |
 | Estrutura nova sem ADR | qualquer ocorrência |
 | Commits num dia | > 30 sem e2e verde no mesmo dia |
 | Commits só de docs ou plano | > 50% (repositório pessoal: 74%) |
@@ -427,7 +427,7 @@ Interações humanas: administrador e reboot, usuário do Linux, login do GitHub
 
 ## Marcos
 
-Cada marco é vertical: termina com algo usável de ponta a ponta e com o e2e real verde. Cada prova cai no marco que entrega o que ela exige. Os itens de cada marco estão na ordem de execução. Cada tarefa de código passa pela skill `atomic-skills:delegate`, nas regras do Processo.
+Cada marco é vertical: termina com algo usável de ponta a ponta e com o e2e real verde. A ordem de execução e as regras que a auditoria de 2026-12-28 ensinou estão no `2026-12-23-execucao-restante.md`, seções 2 e 7. Cada prova cai no marco que entrega o que ela exige. Os itens de cada marco estão na ordem de execução. Cada tarefa de código passa pela skill `atomic-skills:delegate`, nas regras do Processo.
 
 Até o M4, o `machine/` do App-A continua servindo o App-A sem mudança, e o devstack usa nomes próprios no host e roda só em distro descartável ou no runner do e2e, nunca na distro de trabalho, que usa a mesma porta 443 e os mesmos `.test`.
 
@@ -512,7 +512,7 @@ Na abertura, o ADR de worker (isolamento por worktree, `singleton`).
   - atualização: patches da Sury entram pelo `apt upgrade` normal; a versão menor só muda pelo TOML; depois de um upgrade, o `check` acusa FPM parado ou extensão desativada, e o `install` reinicia o FPM e reativa as extensões;
   - workers chamam o binário da versão do projeto.
 - **D31. Serviços** mysql, postgres, mongod, mailpit e sshd (o nginx veio no M1):
-  - start `demand` e `manual`, permissão por regra de sudoers de texto exato (rascunho do ADR 0033; era polkit, e o operador confirma ao abrir o M3), parada por ociosidade, `ensure` com trava;
+  - start `demand` e `manual`, permissão por regra de sudoers de texto exato (rascunho do ADR 0033; era polkit, e o operador confirmou a troca em 2026-12-27), parada por ociosidade, `ensure` com trava;
   - banco e usuário a partir de chaves do `.env`, com `Secret` por stdin;
   - senha divergente: observar tenta entrar com o valor do `.env`; se falha, a ação é `rewrite` (`ALTER USER` com `Secret` por stdin). É assim que a rotação chega ao banco;
   - faixa de versão e conflito de serviço único, com explicação.

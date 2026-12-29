@@ -55,6 +55,10 @@ for a in "$@"; do
   case "$prev" in -d | --name) distro=$a ;; esac
   prev=$a
 done
+# Como o de verdade: linhas com CR, em UTF-16, que é de onde vem o NUL.
+say() {
+  [ -z "$1" ] || printf '%s\n' "$1" | sed 's/$/\r/' | iconv -f UTF-8 -t UTF-16LE
+}
 case " $* " in
   *" --list --quiet "*)
     rc="${FAKE_LIST_RC:-0}"
@@ -92,18 +96,23 @@ make_fake_wsl() {
       printf '%s' "$distro" > "$FAKE_WSL_STATE/name"
     fi
     : > "$FAKE_WSL_STATE/install_called"
+    say "${FAKE_INSTALL_OUT:-}"
+    say "${FAKE_INSTALL_ERR:-}" >&2
     if [ -n "${FAKE_INSTALL_BLOCK:-}" ]; then
       : > "$FAKE_INSTALL_BLOCK"
       exec sleep 30
     fi
     exit "$rc" ;;
   *" --unregister "*)
+    say "${FAKE_UNREGISTER_OUT:-}"
+    [ "${FAKE_UNREGISTER_RC:-0}" -ne 0 ] || rm -f "$FAKE_WSL_STATE/name"
     exit "${FAKE_UNREGISTER_RC:-0}" ;;
   *" -u root -- bash -s"*)
     cat > "$FAKE_WSL_STATE/prepare"
     share="${!#}"
     [ ! -d "$share" ] || cp -a "$share" "$FAKE_WSL_STATE/share"
     printf '%s' "${FAKE_MARKER:-$distro}" > "$FAKE_WSL_STATE/marker"
+    say "${FAKE_PREP_OUT:-}"
     exit "${FAKE_PREP_RC:-0}" ;;
   *" -u root -- cat /etc/devstack-e2e"*)
     [ -f "$FAKE_WSL_STATE/marker" ] || exit "${FAKE_MARKER_RC:-1}"
