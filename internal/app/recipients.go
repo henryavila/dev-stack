@@ -101,7 +101,7 @@ func VaultSetRecipients(ctx context.Context, d Deps, c domain.Command, in VaultP
 			emitItem(emit, domain.Item{ID: "rotation/" + p.ID, State: domain.ItemWarn, Detail: printable(p.Member) + " podia ler esta chave",
 				Hint: "se é segredo, troque o valor no provedor e no cofre; depois, rode devstack vault rotated"})
 		}
-		it := told(c, send(ctx, d, string(c), in.VaultSave, repo, "cofre: muda a lista de pessoas"))
+		it := told(c, in.Name, slices.Equal(was, want), send(ctx, d, string(c), in.VaultSave, repo, "cofre: muda a lista de pessoas"))
 		if c != domain.CommandVaultRecipientsAdd {
 			proposals(ctx, d, repo, emit)
 		}
@@ -150,15 +150,22 @@ func proposals(ctx context.Context, d Deps, repo string, emit func(domain.Event)
 const reopen = "feche-o sem juntar e refaça a mudança; se já foi juntado, rode devstack vault recipients replace e um nome da lista, " +
 	"sem a chave, que recifra tudo, e troque os segredos que ele trouxe"
 
-// told põe no item o que recifrar não resolve.
+// told põe no item o que recifrar não resolve. same é o replace que não mudou a lista, e
+// quem esqueceu a chave nova não pode sair achando que trocou a vazada.
 // escolha do executor: o replace não cria rotação, só avisa. A pessoa segue na lista, e na
 // maioria das vezes trocou de máquina.
-func told(c domain.Command, it domain.Item) domain.Item {
+// escolha do executor: a mesma chave digitada vale o mesmo que nenhuma.
+func told(c domain.Command, name string, same bool, it domain.Item) domain.Item {
 	const history = "quem tem a chave antiga ainda lê o que está no histórico do git: "
 	more := map[domain.Command]string{
 		domain.CommandVaultRecipientsRemove:  history + "troque os segredos listados e marque cada um com devstack vault rotated <id>",
 		domain.CommandVaultRecipientsReplace: history + "se ela vazou, ou se isto conserta uma proposta antiga que foi juntada, troque também os segredos",
 	}[c]
+	if same && c == domain.CommandVaultRecipientsReplace && (it.State == domain.ItemOK || it.State == domain.ItemWarn) {
+		it.Detail = "a lista continua a mesma, só houve recifragem: " + it.Detail
+		more = fmt.Sprintf("a chave de %s não foi trocada; para trocar, passe a nova: devstack vault recipients replace %[1]s <chave>; "+
+			"se isto conserta uma proposta antiga que foi juntada, troque também os segredos que ela trouxe", printable(name))
+	}
 	it.Hint = strings.TrimPrefix(it.Hint+"; "+more, "; ")
 	it.Hint = strings.TrimSuffix(it.Hint, "; ")
 	return it
