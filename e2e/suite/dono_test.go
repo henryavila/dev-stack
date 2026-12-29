@@ -40,6 +40,7 @@ func containerDonoCases(round string) []e2eCase {
 		{name: "reload_recusado", run: caseReloadRefused, consumers: []string{"app-a-site"}},
 		{name: "umask_fechada", run: caseUmask, consumers: []string{"app-a-site", "app-a-redis"}},
 		{name: "root_cancelado", run: caseRootCancel},
+		{name: "cofre_aplica", run: caseVaultApply, consumers: []string{"app-a-cofre"}},
 		// Por último: tira o nginx da máquina.
 		{name: "porta_443_ocupada", run: casePortTaken, consumers: []string{"app-a-site"}},
 	}
