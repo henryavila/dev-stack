@@ -27,6 +27,7 @@ type vault struct {
 	editor []string
 	items  []domain.Resource // os do último Capture
 	wrote  []string          // o que o Seal gravou no clone, ainda sem commit
+	sealed vaultgit.Source   // o último cofre que ele gravou
 }
 
 // NewVault junta as operações do cofre; o editor é o do capture e do edit.
@@ -41,8 +42,8 @@ func (v *vault) Refresh(ctx context.Context, repo string) error {
 	return errors.Join(v.git.Refresh(ctx, repo), swept, v.settled(ctx, repo))
 }
 
-// settled resolve as pendências do repositório. O cofre que o remoto tem, ou já teve,
-// passa a valer no registro; o que ainda espera no clone fica; o resto nunca chegou.
+// settled resolve as pendências do repositório: a que chegou ao remoto passa a valer, a que
+// se perdeu sai, e a que ainda pode chegar fica.
 func (v *vault) settled(ctx context.Context, repo string) error {
 	clone, err := vaultgit.Dir(v.data, repo)
 	if err == nil {
@@ -55,26 +56,22 @@ func (v *vault) settled(ctx context.Context, repo string) error {
 	if err != nil {
 		return err
 	}
-	for id, rec := range b.Targets {
-		if rec.Pending == nil {
-			continue
-		}
-		scope, ours := strings.CutPrefix(rec.Pending.From, path.Base(clone)+"#")
-		if !ours {
-			continue
-		}
-		there, err := vaultgit.Arrived(ctx, v.run, clone, rec.Pending.Blob)
-		src, unread := vaultgit.Read(v.fs, v.data, repo, scope)
-		switch {
-		case err != nil || unread != nil:
-			return errors.Join(err, unread)
-		case there:
-			b.Targets[id] = rec.Pending.Record
-		case src.Sum != rec.Pending.Sealed:
-			b.Targets[id] = rec.At("")
-		}
-		if err := b.Save(v.rw); err != nil {
-			return err
+	for id := range b.Targets {
+		for _, p := range b.Targets[id].Pending { // na ordem em que nasceram
+			scope, ours := strings.CutPrefix(p.From, path.Base(clone)+"#")
+			if !ours {
+				continue
+			}
+			fate, err := vaultgit.Fate(ctx, v.run, v.fs, clone, scope+".age", vaultgit.Blob{ID: p.Blob, Base: p.Base})
+			if err == nil && fate != vaultgit.Waits {
+				rec := b.Targets[id]
+				valid := map[vaultgit.State]string{vaultgit.Arrived: p.Sealed}[fate]
+				b.Targets[id] = rec.Put(vaultdisk.Pending{Sealed: p.Sealed, Record: rec.At(valid)})
+				err = b.Save(v.rw)
+			}
+			if err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -141,11 +138,6 @@ func (v *vault) Publish(ctx context.Context, repo, message string, push bool) er
 		return vaultgit.Uncommitted(clone, v.wrote)
 	}
 	if len(v.wrote) != 0 {
-		// A pendência vem antes do commit: quem morre depois dele, e envia à mão, não perde
-		// o que o cofre teve. Sem a identidade não há como comparar; o envio não depende disso.
-		if err := v.adopt(ctx); err != nil && !errors.Is(err, domain.ErrNeedsUser) {
-			return errors.Join(fmt.Errorf("o registro desta máquina não foi gravado: %w", err), vaultgit.Uncommitted(clone, v.wrote))
-		}
 		if err := v.git.Commit(ctx, clone, message, v.wrote); err != nil {
 			return err
 		}
@@ -157,7 +149,7 @@ func (v *vault) Publish(ctx context.Context, repo, message string, push bool) er
 	if err := v.git.Push(ctx, clone); err != nil {
 		return err
 	}
-	if err := v.adopt(ctx); err != nil {
+	if err := v.adopt(ctx, v.sealed); err != nil {
 		return fmt.Errorf("o cofre foi enviado, mas o registro desta máquina não foi gravado: %w", err)
 	}
 	return nil

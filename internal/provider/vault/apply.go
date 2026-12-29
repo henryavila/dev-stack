@@ -56,7 +56,11 @@ func (p applier) write(ctx context.Context, a ask) ([]vaultdisk.Change, error) {
 	if err := vaultdisk.Sweep(p.rw, a.base, path.Dir(a.rel)); err != nil {
 		return nil, err
 	}
-	src, files, b, err := p.load(ctx, a)
+	src, err := p.source(a)
+	if err != nil {
+		return nil, err
+	}
+	files, b, err := p.load(ctx, a, src)
 	if err != nil {
 		return nil, err
 	}
@@ -86,18 +90,14 @@ func (p applier) write(ctx context.Context, a ask) ([]vaultdisk.Change, error) {
 	if err := p.backup(a, jobs); err != nil {
 		return edits, fmt.Errorf("nada foi gravado: a cópia do que você editou falhou: %w", err)
 	}
-	return edits, cmp.Or(p.commit(ctx, a, b, a.version(src.Sum), jobs, edited), refused)
+	return edits, cmp.Or(p.commit(ctx, a, b, src, jobs, edited), refused)
 }
 
 // load abre o item e o registro, com a chave das impressões pronta.
-func (p applier) load(ctx context.Context, a ask) (vaultgit.Source, []seal.File, *book, error) {
-	src, err := p.source(a)
-	if err != nil {
-		return src, nil, nil, err
-	}
+func (p applier) load(ctx context.Context, a ask, src vaultgit.Source) ([]seal.File, *book, error) {
 	files, err := p.open(a, src)
 	if err != nil {
-		return src, nil, nil, err
+		return nil, nil, err
 	}
 	b, err := p.readBook()
 	if err == nil {
@@ -105,9 +105,9 @@ func (p applier) load(ctx context.Context, a ask) (vaultgit.Source, []seal.File,
 	}
 	if err == nil {
 		b.sealed = src.Sum
-		b.blob, err = vaultgit.Unsent(ctx, p.run, src.Dir, a.scope+".age")
+		b.blob, err = vaultgit.Unsent(ctx, p.run, src, a.scope+".age")
 	}
-	return src, files, b, err
+	return files, b, err
 }
 
 // backup copia o que a pessoa editou e o force vai trocar, antes da primeira
@@ -236,14 +236,15 @@ func (a ask) version(sum string) vaultdisk.Version {
 // commit grava o registro com o que vai ser aplicado, os destinos e o registro de
 // novo. Uma queda em qualquer ponto deixa cada destino numa das duas versões que o
 // registro conhece, e o Observe seguinte pede para terminar.
-func (p applier) commit(ctx context.Context, a ask, b *book, v vaultdisk.Version, jobs []job, edited []string) error {
-	t := p.theirs(ctx, a, b)
+func (p applier) commit(ctx context.Context, a ask, b *book, src vaultgit.Source, jobs []job, edited []string) error {
+	v := a.version(src.Sum)
+	had := p.theirs(ctx, a, b, src)
 	for _, j := range jobs {
 		if j.write {
 			next := j.rec.Version(v, j.was, j.have, j.want)
 			j.rec.Next = &next
+			b.note(had, a, j, j.was)
 			b.put(a, j.rel, j.rec)
-			t.note(a, b, j, false, false)
 		}
 	}
 	if err := b.Save(p.rw); err != nil {
@@ -269,13 +270,13 @@ func (p applier) commit(ctx context.Context, a ask, b *book, v vaultdisk.Version
 	for _, j := range jobs {
 		gone = slices.DeleteFunc(gone, func(rel string) bool { return rel == j.rel })
 		mine := slices.Contains(edited, j.rel)
+		b.note(had, a, j, j.have)
 		if mine && j.rec.Known() { // fica com o registro dele e com o cofre que já foi visto
 			j.rec.Seen = v.Sealed
 			b.put(a, j.rel, j.rec)
 		} else {
 			b.put(a, j.rel, j.rec.Done(j.rec.Version(v, j.was, j.have, j.want)))
 		}
-		t.note(a, b, j, true, mine)
 	}
 	for _, rel := range gone { // saiu do cofre: o arquivo passa a ser da pessoa
 		b.put(a, rel, b.at(a, rel).Left(a.from))
@@ -283,52 +284,61 @@ func (p applier) commit(ctx context.Context, a ask, b *book, v vaultdisk.Version
 	return b.Save(p.rw)
 }
 
-// theirs é o cofre que o remoto tem, quando o do clone é um commit não enviado: want são
-// as impressões do item, por arquivo.
+// theirs é um cofre que o remoto tem, ou já teve: want são as impressões do item, por arquivo.
 type theirs struct {
 	v    vaultdisk.Version
 	want map[string]map[string]string
 }
 
 // theirs não falha: o que não se lê de lá fica no registro como estava.
-func (p applier) theirs(ctx context.Context, a ask, b *book) theirs {
-	t := theirs{want: map[string]map[string]string{}}
-	if b.blob == "" {
-		return t
-	}
-	src, err := vaultgit.Upstream(ctx, p.run, p.data, a.repo, a.scope)
-	if err != nil {
-		return t
-	}
-	t.v = a.version(src.Sum)
-	files, _ := p.open(a, src)
-	for _, f := range files {
-		rel := strings.TrimPrefix(f.Path, "~/")
-		if want, err := a.kept(b.mac, f.Data, rel); err == nil {
-			t.want[rel] = want
+func (p applier) theirs(ctx context.Context, a ask, b *book, here vaultgit.Source) (out []theirs) {
+	had := []vaultgit.Source{here}
+	if b.blob.ID != "" {
+		had, _ = vaultgit.Upstream(ctx, p.run, here.Dir, a.scope)
+		old, _ := vaultgit.Fate(ctx, p.run, p.fs, here.Dir, a.scope+".age", vaultgit.Blob{ID: b.blob.ID})
+		if old == vaultgit.Arrived { // o clone voltou a ele: os valores são do remoto
+			had = append(had, here)
 		}
 	}
-	return t
+	for _, src := range had {
+		t := theirs{a.version(src.Sum), map[string]map[string]string{}}
+		files, _ := p.open(a, src)
+		for _, f := range files {
+			rel := strings.TrimPrefix(f.Path, "~/")
+			t.want[rel], _ = a.kept(b.mac, f.Data, rel)
+		}
+		out = append(out, t)
+	}
+	return out
 }
 
 // note anota fora da pendência o que o destino vai ter, ou ficou tendo, igual ao cofre do
-// remoto: isso foi aplicado, chegue ou não o commit daqui. mine é o que a pessoa editou.
-func (t theirs) note(a ask, b *book, j job, done, mine bool) {
-	want := t.want[j.rel]
-	if want == nil {
-		return
+// remoto: isso foi aplicado, chegue ou não o que espera. O resto continua como estava.
+// disk é o que ele tem agora, que diz também o que deu na intenção de antes.
+func (b *book) note(all []theirs, a ask, j job, disk map[string]string) {
+	rec, marks := b.Targets[a.id(j.rel)].Found(disk), map[string]string{}
+	v := *cmp.Or(rec.Applied, &vaultdisk.Version{})
+	for k := range v.Marks { // o arquivo volta sem o que esta versão não tem: não foi a pessoa que tirou
+		if !j.old.present && j.have[k] == "" {
+			marks[k] = ""
+		}
 	}
-	rec := b.Targets[a.id(j.rel)]
-	next := rec.At("").Learn(t.v, j.have, want)
-	if !done { // o destino ainda não mudou: é só a intenção
-		will := next.Applied
-		next = rec.At("")
-		next.Next = will
-	} else if !mine {
-		next.Next = nil
+	for _, t := range all {
+		for k, m := range j.have {
+			if t.want[j.rel][k] == m {
+				v, marks[k] = t.v, m
+			}
+		}
 	}
-	next.Pending = rec.Pending
-	b.Targets[a.id(j.rel)] = next
+	v.Marks = marks
+	switch {
+	case len(marks) == 0:
+	case maps.Equal(disk, j.have):
+		rec.Applied = rec.Over(v)
+	default: // ainda é só a intenção
+		rec = rec.Will(v)
+	}
+	b.Targets[a.id(j.rel)] = rec
 }
 
 // replace confere o destino de novo, com o caminho inteiro, e só então o troca.

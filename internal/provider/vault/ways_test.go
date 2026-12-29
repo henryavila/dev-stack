@@ -22,8 +22,10 @@ func (b *box) git(c host.Call) host.Result {
 	}
 	out := ""
 	switch {
-	case slices.Contains(c.Argv, "--porcelain=v2"):
-		out = b.ahead
+	case slices.Contains(c.Argv, "for-each-ref"), slices.Contains(c.Argv, "rev-list") && !slices.Contains(c.Argv, "--count"):
+		out = "ramo"
+	case slices.Contains(c.Argv, "--get-regexp"):
+		out = "branch.main.merge refs/heads/main\n"
 	case slices.Contains(c.Argv, "config"):
 		out = "x"
 	case slices.Contains(c.Argv, "rev-list"):
@@ -31,16 +33,35 @@ func (b *box) git(c host.Call) host.Result {
 	case slices.Contains(c.Argv, "cat-file"):
 		out = b.theirs
 	case slices.Contains(c.Argv, "hash-object"):
-		out = b.blob()
-	case slices.Contains(c.Argv, "log") && slices.ContainsFunc(b.sent, func(blob string) bool { return slices.Contains(c.Argv, "--find-object="+blob) }):
-		out = "x"
+		out = b.hash(c.Argv)
+	case slices.Contains(c.Argv, "ls-tree") && b.ahead:
+		out = change(b.theirs)
+	case slices.Contains(c.Argv, "ls-tree"), slices.Contains(c.Argv, "ls-files"),
+		slices.Contains(c.Argv, "log") && slices.Contains(c.Argv, "HEAD") && b.ahead:
+		out = change(b.text(b.clone() + "/fixture-a.age"))
+	case slices.Contains(c.Argv, "log") && !slices.Contains(c.Argv, "--full-history"):
+		for _, blob := range b.sent {
+			out += ": " + blob + " M\tfixture-a.age\n"
+		}
 	}
 	return host.Result{Stdout: []byte(out)}
 }
 
 // blob é o nome, no git, do <escopo>.age do clone.
-func (b *box) blob() string {
-	return fmt.Sprintf("%x", sha256.Sum256([]byte(b.text(b.clone()+"/fixture-a.age"))))
+func (b *box) blob() string { return blobOf(b.text(b.clone() + "/fixture-a.age")) }
+
+func blobOf(text string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(text))) }
+
+// change serve de linha do ls-tree, do ls-files e do log --raw.
+func change(text string) string { return ": " + blobOf(text) + " M\tfixture-a.age\n" }
+
+// hash é o git hash-object do arquivo que argv traz no fim.
+func (b *box) hash(argv []string) string {
+	name := argv[len(argv)-1]
+	if !strings.HasPrefix(name, "/") {
+		name = b.clone() + "/" + name
+	}
+	return blobOf(b.text(name))
 }
 
 func (b *box) clone() string {

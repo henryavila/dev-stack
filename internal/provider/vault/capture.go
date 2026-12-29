@@ -29,7 +29,7 @@ func (v *vault) Capture(ctx context.Context, ref provider.VaultRef) (provider.Dr
 		diff, err = d.diff()
 	}
 	if err == nil && len(diff) == 0 {
-		err = v.adopt(ctx) // o cofre daqui é o do remoto: o gather conferiu
+		err = v.adopt(ctx, d.src) // o cofre daqui é o do remoto: o gather conferiu
 	}
 	if err == nil {
 		err = d.spread()
@@ -280,16 +280,18 @@ func (p *part) missing(b *book, rel string, kept *domain.Secret) (*domain.Secret
 	return nil, nil
 }
 
-// adopt anota no registro o que o destino tem igual ao cofre daqui; antes do envio, só
-// na pendência.
-func (v *vault) adopt(ctx context.Context) error {
+// adopt anota no registro o que o destino tem igual a src; antes do envio, só na pendência.
+func (v *vault) adopt(ctx context.Context, src vaultgit.Source) error {
+	if src.None {
+		return nil
+	}
 	for _, r := range v.items {
 		a, err := v.parse(r)
 		if err != nil {
 			return err
 		}
-		src, files, b, err := v.load(ctx, a)
-		if src.None || errors.Is(err, errNoItem) {
+		files, b, err := v.load(ctx, a, src)
+		if errors.Is(err, errNoItem) {
 			continue // tudo o que há no destino foi retirado do cofre
 		}
 		if err != nil {

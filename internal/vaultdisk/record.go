@@ -1,6 +1,7 @@
 package vaultdisk
 
 import (
+	"cmp"
 	"crypto/hmac"
 	"io/fs"
 	"maps"
@@ -42,34 +43,81 @@ type Record struct {
 	Gone    map[string]string `json:"gone,omitempty"` // a impressão do que o cofre deixou de ter
 	From    string            `json:"from,omitempty"` // o cofre do Gone
 	Mode    fs.FileMode       `json:"mode,omitempty"` // o que ficou, num disco que não guarda o 0600
-	Pending *Pending          `json:"pending,omitempty"`
+	Pending []Pending         `json:"pending,omitempty"`
 }
 
 // Pending é o registro que passa a valer se o remoto tiver o cofre Sealed, que só este
-// clone tem. Blob é o nome dele no git. Até lá, nada do resto do registro muda.
+// clone tem. Blob é o nome dele no git, e Base, o commit em que o ramo do remoto estava
+// quando ela nasceu. Até lá, nada do resto do registro muda.
 type Pending struct {
 	From   string `json:"from"`
 	Sealed string `json:"sealed"`
 	Blob   string `json:"blob"`
+	Base   string `json:"base,omitempty"`
 	Record Record `json:"record"`
 }
 
 // At é o registro visto do cofre sealed: com a pendência, se for o dela.
 func (r Record) At(sealed string) Record {
-	if r.Pending != nil && r.Pending.Sealed == sealed {
-		return r.Pending.Record
+	if i := slices.IndexFunc(r.Pending, func(p Pending) bool { return p.Sealed == sealed }); i >= 0 {
+		return r.Pending[i].Record
 	}
 	r.Pending = nil
 	return r
 }
 
-// Put troca o registro pelo de p, que veio do At. Se o remoto não tem o Blob, p espera.
+// Put troca o registro pelo de p, que veio do At. Se o remoto não tem o Blob, p espera, com
+// a base em que nasceu. As outras pendências ficam.
 func (r Record) Put(p Pending) Record {
-	if p.Blob == "" {
-		return p.Record
+	var rest []Pending
+	for _, old := range r.Pending {
+		if old.Sealed == p.Sealed {
+			p.Base = old.Base
+			continue
+		}
+		rest = append(rest, old)
 	}
-	r.Pending = &p
+	if p.Blob == "" {
+		r = p.Record
+	} else {
+		rest = append(rest, p)
+	}
+	r.Pending = rest
 	return r
+}
+
+// Found troca a intenção, também a de cada pendência, pelo que o destino mostra: was.
+func (r Record) Found(was map[string]string) Record {
+	wait, left := slices.Clone(r.Pending), r.Next.full()
+	maps.DeleteFunc(left, func(k, m string) bool { return m == was[k] || r.Applied != nil && m == r.Applied.Marks[k] })
+	if r.Next != nil && len(left) == 0 {
+		r = r.Done(*r.Next)
+	}
+	for i := range wait {
+		wait[i].Record = wait[i].Record.Found(was)
+	}
+	r.Pending = wait
+	return r
+}
+
+// Will é o registro com a intenção de pôr v no destino, também para quem espera.
+func (r Record) Will(v Version) Record {
+	r.Next, r.Pending = r.Over(v), slices.Clone(r.Pending)
+	for i := range r.Pending {
+		r.Pending[i].Record = r.Pending[i].Record.Will(v)
+	}
+	return r
+}
+
+// Over é v por cima do que já foi aplicado; a impressão vazia é do que saiu do destino.
+func (r Record) Over(v Version) *Version {
+	old := cmp.Or(r.Applied, &Version{})
+	marks, keep := copied(old.Marks), copied(old.Keep)
+	maps.Copy(marks, v.Marks)
+	maps.DeleteFunc(marks, func(_, m string) bool { return m == "" })
+	maps.DeleteFunc(keep, func(k, _ string) bool { _, ok := v.Marks[k]; return ok })
+	v.Marks, v.Keep = marks, keep
+	return &v
 }
 
 // In é o que o registro sabe do destino num cofre: o que veio de outro não diz o que
@@ -181,22 +229,20 @@ func (r Record) Learn(v Version, have, want map[string]string) Record {
 		return r.Done(next)
 	}
 	r = r.Retire(v.From, want)
-	part := Version{Item: v.Item, From: v.From, Except: v.Except, Marks: map[string]string{}, Keep: map[string]string{}}
+	v.Sealed = ""
 	if r.Applied != nil {
-		part = *r.Applied
+		v = *r.Applied
 	}
-	equal := false
+	v.Marks, v.Keep = map[string]string{}, nil
 	for k, w := range want {
-		if have[k] != w {
+		if have[k] == w {
+			v.Marks[k] = w
+		} else {
 			r.Gone[k] = w
-			continue
 		}
-		equal = true
-		delete(part.Keep, k)
-		part.Marks[k] = w
 	}
-	if equal {
-		r.Applied = &part
+	if len(v.Marks) != 0 {
+		r.Applied = r.Over(v)
 	}
 	return r
 }
@@ -207,8 +253,7 @@ func copied(marks map[string]string) map[string]string {
 	return out
 }
 
-// Done troca o Applied pela versão que acabou de ser gravada, e lembra o que ela já
-// não tem.
+// Done troca o Applied pela versão que foi gravada, e lembra o que ela já não tem.
 func (r Record) Done(v Version) Record {
 	out := Record{Applied: &v, Past: r.Past, Gone: map[string]string{}, From: v.From, Mode: r.Mode}
 	if old := r.Applied; old != nil && old.Sealed != "" && old.Sealed != v.Sealed && !slices.Contains(r.Past, old.Sealed) {
@@ -222,8 +267,7 @@ func (r Record) Done(v Version) Record {
 	return out
 }
 
-// Left é o destino que o cofre from deixou de ter: não há mais versão aplicada, só a
-// lembrança, também do que ia ser gravado.
+// Left é o destino que o cofre from deixou de ter: só fica a lembrança, também do que ia.
 func (r Record) Left(from string) Record {
 	r = r.Done(Version{From: from})
 	r.Applied = nil
@@ -269,8 +313,7 @@ type Choice struct {
 // item 7). As de except que o cofre tem são de outro dono: vale a de lá.
 func (r Record) Choose(have, want map[string]string, except []string) Choice {
 	var c Choice
-	all := map[string]string{}
-	maps.Copy(all, want)
+	all := copied(want)
 	maps.Copy(all, have)
 	for _, k := range slices.Sorted(maps.Keys(all)) {
 		mine, theirs, old := have[k], want[k], r.base(k, have[k])
@@ -311,30 +354,27 @@ type Change struct{ Key, What string }
 
 // Compare diz as chaves que mudaram de old para now, em ordem.
 func Compare(old, now map[string]string) []Change {
-	all := map[string]string{}
-	maps.Copy(all, old)
+	all := copied(old)
 	maps.Copy(all, now)
 	var out []Change
 	for _, k := range slices.Sorted(maps.Keys(all)) {
 		before, had := old[k]
 		after, has := now[k]
-		what := "mudou"
 		switch {
 		case !had:
-			what = "nova"
+			out = append(out, Change{k, "nova"})
 		case !has:
-			what = "saiu"
-		case hmac.Equal([]byte(before), []byte(after)):
-			continue
+			out = append(out, Change{k, "saiu"})
+		case !hmac.Equal([]byte(before), []byte(after)):
+			out = append(out, Change{k, "mudou"})
 		}
-		out = append(out, Change{k, what})
 	}
 	return out
 }
 
 // Text junta as mudanças, só com nome de chave.
 func Text(diff []Change) string {
-	parts := make([]string, 0, len(diff))
+	var parts []string
 	for _, d := range diff {
 		parts = append(parts, d.Key+": "+d.What)
 	}

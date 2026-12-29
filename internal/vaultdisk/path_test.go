@@ -50,16 +50,6 @@ func TestWalk(t *testing.T) {
 	}
 }
 
-func TestOutsideProjects(t *testing.T) {
-	f := disk(t, "/h/p/.devstack/x")
-	if err := OutsideProjects(f, "/h", "p/sub/a.json"); err == nil {
-		t.Error("aceitou o destino dentro de um projeto")
-	}
-	if err := OutsideProjects(f, "/h", "q/a.json"); err != nil {
-		t.Error(err)
-	}
-}
-
 // A pergunta é feita na pasta que existe, e só o 0 é "ignorado".
 func TestExposed(t *testing.T) {
 	for _, c := range []struct {
@@ -87,14 +77,13 @@ func TestExposed(t *testing.T) {
 	}
 }
 
-// Só sai o temporário do devstack, e nada atrás de um link.
-func TestSweepEPurge(t *testing.T) {
-	f := disk(t, "/p/.devstack-7", "/p/.devstack-meu", "/p/r/d/a", "/fora/x")
+// Só sai o temporário do devstack.
+func TestSweep(t *testing.T) {
+	f := disk(t, "/p/.devstack-7", "/p/.devstack-meu")
 	if err := f.WriteFile("/p/.devstack-8", nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	f.Symlink("/fora", "/p/r/d/link")
-	if err := errors.Join(Sweep(f, "/p", "."), Purge(f, "/p/r"), Purge(f, "/p/r")); err != nil {
+	if err := Sweep(f, "/p", "."); err != nil {
 		t.Fatal(err)
 	}
 	var names []string
@@ -102,7 +91,7 @@ func TestSweepEPurge(t *testing.T) {
 	for _, e := range entries {
 		names = append(names, e.Name())
 	}
-	if _, err := f.Lstat("/fora/x"); err != nil || !slices.Equal(names, []string{".devstack-8", ".devstack-meu"}) {
-		t.Errorf("sobrou %q, %v", names, err)
+	if !slices.Equal(names, []string{".devstack-8", ".devstack-meu"}) {
+		t.Errorf("sobrou %q", names)
 	}
 }

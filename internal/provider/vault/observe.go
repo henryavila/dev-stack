@@ -196,7 +196,7 @@ func (v *view) judge(a ask, b *book, src vaultgit.Source, rel string, now dest) 
 	if rec.Next != nil || src.Why == "" && base.Sealed != src.Sum || base.Except != strings.Join(a.except, " ") {
 		v.stale = true
 	}
-	if b.Targets[a.id(rel)].Pending != nil && src.Why == "" && base.Sealed == src.Sum {
+	if b.waits(a, rel) && src.Why == "" && base.Sealed == src.Sum {
 		v.note("o commit do cofre com o valor daqui não tinha sido enviado, e ainda não conta como aplicado: rode git push em %q e devstack vault apply", src.Dir)
 	} else if len(base.Keep) != 0 {
 		v.note("%s: o destino não acompanha o cofre: rode devstack vault apply", strings.Join(slices.Sorted(maps.Keys(base.Keep)), ", "))

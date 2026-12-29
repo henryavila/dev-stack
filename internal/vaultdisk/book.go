@@ -105,7 +105,7 @@ func (b *Book) News(clone string, now []Person) []News {
 		if !slices.ContainsFunc(now, func(p Person) bool { return p.ID == o.ID }) {
 			text := "saiu da lista, e não vai mais abrir o cofre"
 			if o.Recovery {
-				text = "era a chave de recuperação e saiu da lista, e não vai mais abrir o cofre"
+				text = "era a chave de recuperação e " + text
 			}
 			out = append(out, News{o, text})
 		}

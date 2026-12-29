@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/henryavila/dev-stack/internal/domain"
-	"github.com/henryavila/dev-stack/internal/host"
 	"github.com/henryavila/dev-stack/internal/seal"
 	"github.com/henryavila/dev-stack/internal/vaultdisk"
 )
@@ -78,7 +77,7 @@ func TestVoltaDepoisDoEnvioAMao(t *testing.T) {
 			c := newCell(t, kind)
 			c.last("aplicado")
 			sent := c.ahead
-			c.ahead = "# branch.ab +1 -0\n"
+			c.ahead = true
 			c.there("meu")
 			c.ok(c.applied(false))
 			c.here(here)
@@ -122,29 +121,22 @@ func TestRetiradaAceitaNaoEEdicao(t *testing.T) {
 	}
 }
 
-// A pendência é gravada antes do commit, e o resto do registro não muda com ela.
-func TestRegistroAntesDoCommit(t *testing.T) {
+// A pendência é gravada antes de o cofre existir no clone, e o resto do registro não muda
+// com ela.
+func TestPendenciaAntesDoCofre(t *testing.T) {
 	for _, kind := range kinds() {
 		c := newCell(t, kind)
 		c.there("")
 		c.ok(c.MkdirAll(project+"/certs", 0o700))
 		c.here("meu")
-		seen, commits := false, 0
-		c.fake = func(argv []string) host.Result {
-			if slices.Contains(argv, "commit") {
-				rec := c.record()
-				seen, commits = !rec.Known() && rec.Gone == nil && rec.Pending != nil && rec.Pending.Blob == c.blob(), commits+1
+		var then vaultdisk.Record
+		c.before = func(name string) {
+			if name == c.clone()+"/fixture-a.age" {
+				then = c.record()
 			}
-			if commits == 0 && slices.Contains(argv, "--porcelain=v2") {
-				return host.Result{} // o arquivo mudou, e o commit ainda não há
-			}
-			fake := c.fake
-			defer func() { c.fake = fake }()
-			c.fake = nil
-			return c.git(host.Call{Argv: argv})
 		}
-		if got := c.capture(); got != "vai" || commits != 1 || !seen {
-			t.Errorf("%s: %s, %d commits, registrado antes %v", kind, got, commits, seen)
+		if got := c.capture(); got != "vai" || then.Known() || then.Gone != nil || len(then.Pending) != 1 || then.Pending[0].Blob != c.blob() {
+			t.Errorf("%s: %s, registrado antes %+v", kind, got, then)
 		}
 	}
 }
@@ -156,13 +148,13 @@ func TestAplicadoComCommitQueSePerde(t *testing.T) {
 		start := func(z string) (cell, func()) {
 			c := newCell(t, kind)
 			c.there("v1")
-			c.theirs, c.ahead = c.text(c.clone()+"/fixture-a.age"), "# branch.ab +1 -0\n"
+			c.theirs, c.ahead = c.text(c.clone()+"/fixture-a.age"), true
 			c.there("v1") // o mesmo valor, noutro commit
 			if kind == kindEnv {
 				c.vault("item", kindEnv, ".env", "Z="+z+"\nK=v1\n")
 			}
 			c.interrupted("gravou", false)
-			return c, func() { c.ahead, c.theirs = "# branch.ab +0 -0\n", "" }
+			return c, func() { c.ahead, c.theirs = false, "" }
 		}
 		c, lost := start("0")
 		lost()
@@ -188,7 +180,7 @@ func TestAplicadoComCommitQueSePerde(t *testing.T) {
 // que o remoto teve.
 func TestRefreshResolveAPendencia(t *testing.T) {
 	c := newCell(t, kindFile)
-	c.ahead = "# branch.ab +1 -0\n"
+	c.ahead = true
 	c.there("v1")
 	c.ok(c.applied(false))
 	refresh := func() vaultdisk.Record {
@@ -196,18 +188,20 @@ func TestRefreshResolveAPendencia(t *testing.T) {
 		return c.record()
 	}
 	waits := refresh()
-	if waits.Pending == nil || waits.Known() {
+	if len(waits.Pending) != 1 || waits.Known() {
 		t.Errorf("no clone: %+v", waits)
 	}
-	c.sent = []string{c.blob()}
+	c.sent, c.ahead = []string{c.blob()}, false
 	c.there("v2")
-	if got := refresh(); got.Pending != nil || got.Applied == nil || got.Applied.Sealed != waits.Pending.Sealed {
+	if got := refresh(); got.Pending != nil || got.Applied == nil || got.Applied.Sealed != waits.Pending[0].Sealed {
 		t.Errorf("no remoto: %+v", got)
 	}
+	c.ahead = true
 	c.there("v1")
 	c.ok(c.applied(false))
+	c.ahead = false
 	c.there("v2")
-	if got := refresh(); got.Pending != nil || got.Applied == nil || got.Applied.Sealed != waits.Pending.Sealed {
+	if got := refresh(); got.Pending != nil || got.Applied == nil || got.Applied.Sealed != waits.Pending[0].Sealed {
 		t.Errorf("perdida: %+v", got)
 	}
 }

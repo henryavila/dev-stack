@@ -21,10 +21,13 @@ O registro e a escolha em três vias só veem impressões, e a guarda dos caminh
 ```go
 package vaultdisk // só o provider/vault importa
 type Version struct{ Item, From, Sealed, Except string; Marks, Keep map[string]string }
-type Record struct{ Applied, Next *Version; Past []string; Seen string; Gone map[string]string; From string; Mode fs.FileMode; Pending *Pending }
-type Pending struct{ From, Sealed, Blob string; Record Record } // espera o commit chegar ao remoto
+type Record struct{ Applied, Next *Version; Past []string; Seen string; Gone map[string]string; From string; Mode fs.FileMode; Pending []Pending }
+type Pending struct{ From, Sealed, Blob, Base string; Record Record } // espera o commit chegar ao ramo do cofre
 func (r Record) At(sealed string) Record                     // o registro visto desse cofre
-func (r Record) Put(p Pending) Record                        // sem Blob, p já vale
+func (r Record) Put(p Pending) Record                        // sem Blob, p já vale; as outras pendências ficam
+func (r Record) Found(was map[string]string) Record          // resolve a intenção pelo que o destino mostra
+func (r Record) Over(v Version) *Version                     // v por cima do que já foi aplicado; impressão vazia sai
+func (r Record) Will(v Version) Record                       // a intenção de pôr v, também em quem espera
 func (r Record) In(from string) Record
 func (r Record) Known() bool
 func (r Record) Keys() []string
@@ -53,11 +56,9 @@ type Runner func(ctx context.Context, c host.Call) (host.Result, error)
 type Refusal string // recusa sobre o destino
 func (r Refusal) Error() string
 func Walk(fsys host.ReadFS, base, rel string, folder bool) (bool, error)
-func OutsideProjects(fsys host.ReadFS, base, rel string) error
 func Exposed(ctx context.Context, fsys host.ReadFS, run Runner, base, rel string) (why string, deny bool, err error)
 func Leftovers(fsys host.ReadFS, base, folder string) ([]string, error)
 func Sweep(fsys host.FS, base, folder string) error
-func Purge(fsys host.FS, name string) error
 ```
 
 **Formato do `applied.json`** (0600, dono único o `provider/vault`). Por destino:
@@ -70,7 +71,7 @@ func Purge(fsys host.FS, name string) error
 | `next` | a intenção, gravada antes da renomeação; sozinha, não diz que algo foi aplicado |
 | `gone`, `from` | a impressão do que o cofre deixou de ter, e de qual repositório e escopo |
 | `past`, `seen` | os cofres já trocados, e aquele em que um destino inteiro foi achado editado |
-| `pending` | o registro que passa a valer se o remoto tiver o cofre que só este clone tem: de qual repositório e escopo, o SHA-256 dele, o nome no git (`blob`) e o registro inteiro. Nada fora dele muda por causa desse cofre |
+| `pending` | uma lista, na ordem em que nasceram. Cada uma é o registro que passa a valer se o ramo do cofre tiver o arquivo que só este clone tem: de qual repositório e escopo, o SHA-256 dele, o nome no git (`blob`), o commit do ramo quando ela nasceu (`base`, ausente com o remoto vazio) e o registro inteiro. Nada fora dela muda por causa desse cofre |
 | `mode` | a permissão que ficou, num disco que não guarda o 0600 |
 
 `people` tem, por clone, o SHA-256 da chave, o nome e se é a de recuperação: sem o nome, não há como dizer quem saiu.
@@ -79,20 +80,22 @@ O formato anterior nunca saiu da branch do M2, e não há migração. Um destino
 
 O `vaultgit` ganhou, com `run` do tipo `func(context.Context, host.Call) (host.Result, error)`:
 
-- `func Unsent(ctx, run, dir, name string) (blob string, err error)`: o nome, no git, do que o clone tem em `name`, se o remoto não o tem; enviado, é vazio.
-- `func Arrived(ctx, run, dir, blob string) (bool, error)`: o remoto tem, ou já teve, o `blob`. Só lê o que o clone sabe do remoto.
-- `func Upstream(ctx, run, data, repo, scope string) (Source, error)`: o `<escopo>.age` que o remoto tem.
+- `type Blob struct{ ID, Base string }`: o nome do arquivo no git e o commit do ramo do cofre quando ele nasceu.
+- `func Unsent(ctx, run, src Source, name string) (Blob, error)`: o `Blob` do que está, ou vai estar, em `name`, se o ramo do cofre não tem o mesmo ali; enviado, é vazio.
+- `type State int`, com `Waits`, `Arrived` e `Lost`, e `func Fate(ctx, run, fsys host.ReadFS, dir, name string, b Blob) (State, error)`: a consulta única dos três estados do ADR 0031, item 7. Só lê o que o clone sabe do remoto.
+- `func Upstream(ctx, run, dir, scope string) ([]Source, error)`: o `<escopo>.age` que o ramo do cofre tem, e o que tinha quando o clone se separou dele.
+- `func Seen(sealed []byte, dir, file string) Source`: o `Source` de um conteúdo que ainda não está no clone. `Source.File` diz onde ele está.
 
 **Tetos.** "Medido" é depois da mudança.
 
 | Pacote | Medido | Teto antes | Teto novo |
 |---|---|---|---|
-| `vaultdisk` | 634 | - | 640 |
-| `vaultgit` | 355 | 300 | 360 |
-| `provider/vault` | 2.220 | 2.200 | 2.350 |
-| `provider/*`, sem o `vault` | 2.221 | 4.200 | 3.350 |
+| `vaultdisk` | 640 | - | 640 |
+| `vaultgit` | 390 | 300 | 390 |
+| `provider/vault` | 2.287 | 2.200 | 2.350 |
+| `provider/*`, sem o `vault` | 2.221 | 4.200 | 3.320 |
 
-As 850 linhas vêm de `provider/*`, o grupo com mais linhas livres. A soma da tabela continua 21.000, igual ao teto total.
+As 880 linhas vêm de `provider/*`, o grupo com mais linhas livres. A soma da tabela continua 21.000, igual ao teto total.
 
 ## Como entra
 
@@ -101,13 +104,14 @@ Um commit só, com a correção do M2-07: este ADR, a linha no índice, as notas
 ## Como é verificado
 
 - `scripts/depguard_test.sh`: o grafo permitido passa; o `vaultdisk` que importa `seal`, `domain`, `provider`, `vaultgit` ou `os/exec` falha, e o `vaultdisk` importado por `app`, `cmd`, outro provider, `platform`, `seal`, `vaultgit` e `e2e/suite` falha (regras `vaultdisk`, `ports` e `vaultdisk-importers`).
-- `scripts/check-limits-go_test.sh`: o `vaultdisk` passa em 640 e falha em 641; `provider/*` passa em 3.350 e falha em 3.351.
+- `scripts/check-limits-go_test.sh`: o `vaultdisk` passa em 640 e falha em 641; `provider/*` passa em 3.320 e falha em 3.321.
 - `internal/vaultdisk` tem testes próprios; a tabela do ADR 0031, item 7, é o `TestCapturaTabela`, em `provider/vault`.
 
 ## Consequências
 
-- O `provider/vault` fica com 130 linhas para os verbos de recipients e o `rotated` (M2-08).
-- `provider/*` fica com 1.129 linhas livres para o M3 ao M5, contra as 2.200 do orçamento do ADR 0043: faltam 1.071. O M3 traz o `php` e os serviços; o teto volta à mesa na abertura dele.
+- O `vaultdisk` e o `vaultgit` ficam no teto: o próximo campo do registro pede linhas.
+- O `provider/vault` fica com 63 linhas para os verbos de recipients e o `rotated` (M2-08), que estimava 130: a guarda do `~/` fora de projeto e a limpeza do rascunho saíram do `vaultdisk` para ele, e o resto é a pendência. O que faltar é decisão da abertura do M2-08.
+- `provider/*` fica com 1.099 linhas livres para o M3 ao M5, contra as 2.200 do orçamento do ADR 0043: faltam 1.101. O M3 traz o `php` e os serviços; o teto volta à mesa na abertura dele.
 
 ## Alternativas recusadas
 

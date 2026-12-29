@@ -143,21 +143,17 @@ func (g Git) clone(ctx context.Context, repo, dir string) error {
 	return nil
 }
 
-// gitArgs desliga o que o config da pessoa faria rodar com o conteúdo do cofre:
-// hooks e fsmonitor.
+// gitArgs desliga o que o config da pessoa faria rodar com o conteúdo do cofre: hooks e fsmonitor.
 func gitArgs(args ...string) []string {
 	return append([]string{"git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"}, args...)
 }
 
-// run não deixa o git procurar o repositório acima da pasta do cofre: um clone
-// estragado faria o pull na pasta pessoal versionada de alguém. A saída do git não
-// vai para o erro: a URL que ele mostra pode ter credencial do git config.
+// run não deixa o git procurar o repositório acima da pasta do cofre: um clone estragado faria
+// o pull na pasta de alguém. A saída não vai para o erro: a URL dela pode ter credencial.
 func (g Git) run(ctx context.Context, dir string, argv []string) (host.Result, error) {
 	return g.exec.Run(ctx, host.Call{Argv: argv, Dir: dir, Limit: cloneLimit, Env: gitEnv(path.Join(g.data, "vault"))})
 }
 
 func gitEnv(ceiling string) []string {
-	return []string{
-		"GIT_TERMINAL_PROMPT=0", "GIT_LITERAL_PATHSPECS=1", "GIT_CEILING_DIRECTORIES=" + ceiling,
-	}
+	return []string{"GIT_TERMINAL_PROMPT=0", "GIT_LITERAL_PATHSPECS=1", "GIT_CEILING_DIRECTORIES=" + ceiling}
 }

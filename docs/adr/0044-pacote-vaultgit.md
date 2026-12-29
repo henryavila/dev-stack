@@ -26,7 +26,7 @@ func New(rw host.Ports) Git
 func (g Git) Refresh(ctx context.Context, repo string) error // clona ou faz pull --ff-only
 ```
 
-O M2-07 acrescentou o que o commit do cofre pede, também sem conteúdo aberto: `File` e `ErrNotFile` (lê um arquivo comum do clone), `Source.None`, `Ready`, `Uncommitted`, `Commit` e `Push`. A segunda correção dele acrescentou, e a quarta trocou por `Unsent`, `Arrived` e `Upstream`, o que diz se um arquivo do clone já chegou ao remoto. Com isso o pacote mede 355 linhas, e o teto dele passa a 360 pelo [ADR 0046](0046-pacote-vaultdisk.md). O rascunho aberto não passa por ele: quem o lê é o `provider/vault`.
+O M2-07 acrescentou o que o commit do cofre pede, também sem conteúdo aberto: `File` e `ErrNotFile` (lê um arquivo comum do clone), `Source.None`, `Ready`, `Uncommitted`, `Commit` e `Push`. As correções dele acrescentaram o que diz se um arquivo do clone chegou ao ramo do cofre, se perdeu ou ainda espera: `Unsent`, `Fate`, com `Blob` e `State`, `Upstream` e `Seen`. As definições estão no [ADR 0031](0031-cofre.md), item 7, e os nomes, no 0046. Com isso o pacote mede 390 linhas, e o teto dele passa a 390 pelo [ADR 0046](0046-pacote-vaultdisk.md). O rascunho aberto não passa por ele: quem o lê é o `provider/vault`.
 
 **Tetos.** "Medido" é depois da mudança.
 

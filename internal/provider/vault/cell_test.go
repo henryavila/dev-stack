@@ -179,7 +179,7 @@ func (c cell) unsure(name string) {
 		}
 		c.there("v1")
 		sent := c.ahead
-		c.ahead = "# branch.ab +1 -0\n"
+		c.ahead = true
 		c.ok(c.applied(false))
 		c.ahead = sent
 		if name == "enviado à mão" {

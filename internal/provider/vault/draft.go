@@ -302,6 +302,9 @@ func (d *draft) Seal(ctx context.Context) error {
 		return err
 	}
 	name := d.vault.scope + ".age"
+	if err := d.waits(ctx, vaultgit.Seen(sealed, d.clone, path.Join(d.dir, "cifrado"))); err != nil {
+		return fmt.Errorf("o registro desta máquina não foi gravado, e o cofre não mudou: %w", err)
+	}
 	d.v.wrote = []string{name}
 	if d.first { // a lista que a pessoa escreveu entra no primeiro commit
 		list, err := seal.FormatRecipients(to)
@@ -313,14 +316,29 @@ func (d *draft) Seal(ctx context.Context) error {
 		}
 		d.v.wrote = append(d.v.wrote, recipientsFile)
 	}
-	return d.v.rw.WriteFile(path.Join(d.clone, name), sealed, 0o600)
+	d.v.sealed = vaultgit.Seen(sealed, d.clone, path.Join(d.clone, name))
+	return d.v.rw.WriteFile(d.v.sealed.File, sealed, 0o600)
+}
+
+// waits põe a pendência no registro antes de o cofre existir no clone: quem morre depois,
+// ou recusa o commit, e o faz à mão, não perde o que o cofre teve. Sem a identidade não há
+// como comparar, e o envio não depende disso.
+func (d *draft) waits(ctx context.Context, src vaultgit.Source) error {
+	err := d.v.rw.WriteFile(src.File, src.Sealed, 0o600)
+	if err == nil {
+		err = d.v.adopt(ctx, src)
+	}
+	if errors.Is(err, domain.ErrNeedsUser) {
+		return nil
+	}
+	return err
 }
 
 func (d *draft) Discard() error {
 	if d.dir == "" {
 		return nil
 	}
-	if err := vaultdisk.Purge(d.v.rw, d.dir); err != nil {
+	if err := purge(d.v.rw, d.dir); err != nil {
 		return fmt.Errorf("o rascunho tem segredo e não foi apagado: apague %q: %w", d.dir, err)
 	}
 	return nil
@@ -336,7 +354,7 @@ func (v *vault) sweepDrafts() error {
 	}
 	for _, e := range entries {
 		if strings.HasPrefix(e.Name(), draftPrefix) {
-			err = errors.Join(err, vaultdisk.Purge(v.rw, path.Join(folder, e.Name())))
+			err = errors.Join(err, purge(v.rw, path.Join(folder, e.Name())))
 		}
 	}
 	if err != nil {

@@ -15,7 +15,6 @@ import (
 	"github.com/henryavila/dev-stack/internal/provider"
 	"github.com/henryavila/dev-stack/internal/seal"
 	"github.com/henryavila/dev-stack/internal/testkit"
-	"github.com/henryavila/dev-stack/internal/vaultdisk"
 )
 
 const sequences = 500 // de semente 1 em diante
@@ -60,7 +59,7 @@ func newWorld(t *testing.T, seed uint64) *world {
 				m.saves++
 			}
 		}
-		m.ok(errors.Join(m.MkdirAll(project+"/certs", 0o700), m.MkdirAll(project2+"/certs", 0o700), m.MkdirAll(project2+"/.git", 0o755), vaultdisk.Purge(m.FS, m.clone())))
+		m.ok(errors.Join(m.MkdirAll(project+"/certs", 0o700), m.MkdirAll(project2+"/certs", 0o700), m.MkdirAll(project2+"/.git", 0o755), purge(m.FS, m.clone())))
 		w.two = append(w.two, m)
 	}
 	start := values{}
@@ -143,13 +142,13 @@ func (w *world) apply(m *machine, force, install bool) {
 		_, err := m.person().Apply(w.t.Context(), provider.VaultRef{Project: "fixture-a", Dir: project, Repo: url, Scope: "fixture-a", Items: []domain.Resource{r}}, "", force)
 		return err
 	})
-	now, copies := m.disk(), m.copies()
+	now, copies, in := m.disk(), m.copies(), m.inside(m.text(m.clone()+"/fixture-a.age"))
 	for _, u := range units() {
 		// O arquivo inteiro que falta o apply repõe; a chave, não.
 		if u.kind == kindEnv && exists && !force && m.gone[u] != 0 && m.gone[u] == m.far.turn[u] && now[u] != "" {
 			w.broken("(d) a pessoa apagou %v, o cofre não a mudou, e ela voltou", u)
 		}
-		if now[u] != "" || died && m.saves != 0 {
+		if now[u] != "" || died && m.saves != 0 || u.kind == kindEnv && !exists && r.ID == "fixture-a/env" { // o arquivo é outro
 			delete(m.gone, u)
 		}
 		if died && m.saves != 0 {
@@ -159,11 +158,11 @@ func (w *world) apply(m *machine, force, install bool) {
 			w.broken("(a) o apply destruiu %s de %v: agora %q", old[u], u, now[u])
 		}
 		// A intenção de um commit não enviado pode ser descartada com ele.
-		if "fixture-a/"+u.item == r.ID && (now[u] != "" || died && m.saves != 0 && !m.waits()) {
+		if "fixture-a/"+u.item == r.ID && (now[u] != "" || died && m.saves != 0 && in[u] != "" && !m.waits()) {
 			m.left[u] = false
 		}
 	}
-	if in := m.inside(m.text(m.clone() + "/fixture-a.age")); err == nil && !died {
+	if err == nil && !died {
 		mine := slices.DeleteFunc(units(), func(u unit) bool { return "fixture-a/"+u.item != r.ID || in[u] == "" })
 		if !slices.ContainsFunc(mine, func(u unit) bool { return in[u] != now[u] }) { // com edição, nada foi registrado
 			for _, u := range mine {
@@ -314,23 +313,13 @@ func (w *world) rename(m *machine) {
 	}
 }
 
-// lose captura o que mudou, talvez com u apagado, e o commit nunca chega ao remoto.
-func (w *world) lose(m *machine, u unit) {
-	if w.one(2) {
-		w.log("%s: apaga %v", m.name, u)
-		m.erase(u)
-	}
-	w.capture(m, false, testkit.NewPrompt())
-	if m.cloned() {
-		w.log("%s: git reset --hard @{upstream}", m.name)
-		m.put(m.clone()+"/fixture-a.age", m.far.sent[m.upN-1])
-		m.head, m.ahead = m.far.sent[m.upN-1], false
-	}
-	if w.one(2) {
-		w.capture(m, false, testkit.NewPrompt())
-	} else {
-		w.apply(m, false, false)
-	}
+// writes é a pessoa que põe um valor novo.
+func (w *world) writes(m *machine, u unit) {
+	v := w.fresh()
+	w.log("%s: escreve %v = %s", m.name, u, v)
+	m.write(u, v)
+	m.left[u] = false
+	delete(m.gone, u)
 }
 
 // step é um passo sorteado.
@@ -340,13 +329,9 @@ func (w *world) step() {
 		mine := slices.DeleteFunc(units(), func(o unit) bool { return o.item != name })
 		u = mine[w.r.IntN(len(mine))]
 	}
-	switch op := w.r.IntN(24); {
+	switch op := w.r.IntN(30); {
 	case op < 5:
-		v := w.fresh()
-		w.log("%s: escreve %v = %s", m.name, u, v)
-		m.write(u, v)
-		m.left[u] = false
-		delete(m.gone, u)
+		w.writes(m, u)
 	case op < 7:
 		w.log("%s: apaga %v", m.name, u)
 		m.erase(u)
@@ -363,8 +348,8 @@ func (w *world) step() {
 		m.answer([]string{"", "push", ""})
 	case op == 17:
 		w.log("%s: move o clone", m.name)
-		m.ok(vaultdisk.Purge(m.FS, m.clone()))
-		m.ahead = false
+		m.ok(purge(m.FS, m.clone()))
+		m.ahead, m.split, m.other = false, false, nil
 	case op == 18: // apaga, e morre ao repor
 		w.log("%s: apaga %v, e o apply morre ao repor", m.name, u)
 		m.erase(u)
@@ -374,8 +359,8 @@ func (w *world) step() {
 		w.capture(m, w.one(2), testkit.NewPrompt())
 	case op == 19:
 		w.rename(m)
-	case op < 22:
-		w.lose(m, u)
+	case op < 28:
+		w.clone(op, m, u)
 	default:
 		all := m.inside(w.far.text)
 		past := slices.Sorted(maps.Keys(w.far.ever[u]))

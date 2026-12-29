@@ -39,7 +39,7 @@ type box struct {
 	fake    func(argv []string) host.Result // o git do clone
 	mode    fs.FileMode                     // o que o disco sem permissão dá a tudo
 	names   []string                        // o que cada mudança mudou
-	ahead   string                          // a linha do git status que diz o que falta enviar
+	ahead   bool                            // o <escopo>.age do clone é de um commit por enviar
 	theirs  string                          // o <escopo>.age do remoto, com commit por enviar
 	sent    []string                        // os blobs que o remoto já teve
 	id      domain.Secret
@@ -52,7 +52,7 @@ func newBox(t *testing.T) *box {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := &box{FS: testkit.NewFS(), t: t, ahead: "# branch.ab +0 -0\n", id: id, before: func(string) {}, to: []seal.Recipient{{Name: "ana", Key: public, Recovery: true}}}
+	b := &box{FS: testkit.NewFS(), t: t, id: id, before: func(string) {}, to: []seal.Recipient{{Name: "ana", Key: public, Recovery: true}}}
 	dir, _ := vaultgit.Dir(data, repo)
 	b.ok(errors.Join(b.MkdirAll(project+"/.git", 0o755), b.MkdirAll(dir, 0o700)))
 	b.put(data+"/identity.txt", string(id.Reveal()))

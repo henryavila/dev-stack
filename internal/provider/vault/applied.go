@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"io/fs"
 	"path"
+	"slices"
 
 	"github.com/henryavila/dev-stack/internal/domain"
 	"github.com/henryavila/dev-stack/internal/host"
 	"github.com/henryavila/dev-stack/internal/provider"
 	"github.com/henryavila/dev-stack/internal/vaultdisk"
+	"github.com/henryavila/dev-stack/internal/vaultgit"
 )
 
 const keySize = 32
@@ -20,15 +22,22 @@ type book struct {
 	*vaultdisk.Book
 	dir string
 	mac domain.Secret // vazia: nada foi aplicado ainda
-	// O SHA-256 do <escopo>.age do clone e, se o remoto não o tem, o nome dele no git.
-	sealed, blob string
+	// O SHA-256 do <escopo>.age e, se o remoto não o tem, o que o git sabe dele.
+	sealed string
+	blob   vaultgit.Blob
 }
 
 // at é o registro de um destino visto do cofre daqui, e put grava o que veio dele.
 func (b *book) at(a ask, rel string) vaultdisk.Record { return b.Targets[a.id(rel)].At(b.sealed) }
 
+// waits diz se há pendência com o cofre daqui.
+func (b *book) waits(a ask, rel string) bool {
+	return slices.ContainsFunc(b.Targets[a.id(rel)].Pending, func(p vaultdisk.Pending) bool { return p.Sealed == b.sealed })
+}
+
 func (b *book) put(a ask, rel string, next vaultdisk.Record) {
-	b.Targets[a.id(rel)] = b.Targets[a.id(rel)].Put(vaultdisk.Pending{From: a.from, Sealed: b.sealed, Blob: b.blob, Record: next})
+	b.Targets[a.id(rel)] = b.Targets[a.id(rel)].Put(vaultdisk.Pending{From: a.from, Sealed: b.sealed,
+		Blob: b.blob.ID, Base: b.blob.Base, Record: next})
 }
 
 func (r reader) readBook() (*book, error) {

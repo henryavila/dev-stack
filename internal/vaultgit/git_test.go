@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -191,52 +192,84 @@ func TestCommitEPush(t *testing.T) {
 	}
 }
 
-// Ausente, link e pasta são ditos sem erro; o que se lê vem com o SHA-256.
-// Enviado é sem commit por enviar e sem mudança no arquivo; na dúvida, não.
+// follows é o clone que acompanha o ramo main, que está em tip, com o que há em more.
+func follows(tip string, more map[string]host.Result) map[string]host.Result {
+	out := map[string]host.Result{
+		"config":       says("branch.main.merge refs/heads/main\nbranch.x.merge refs/heads/x"),
+		"for-each-ref": code(1),
+		"for-each-ref --format=%(objectname) refs/remotes/origin/main": says(tip),
+		"hash-object": says("abc"),
+	}
+	maps.Copy(out, more)
+	return out
+}
+
+// Enviado é o que o ramo do cofre tem igual; o que não é igual leva a base.
 func TestUnsent(t *testing.T) {
-	for text, want := range map[string]bool{
-		"# branch.oid a\n# branch.upstream origin/main\n# branch.ab +0 -0": true,
-		"# branch.ab +0 -3":                  true, // só atrasado
-		"# branch.ab +1 -0":                  false,
-		"# branch.oid a\n# branch.head main": false, // sem ramo remoto
-		"# branch.ab +0 -0\n1 .M N... x.age": false,
-		"# branch.ab +0 -0\n? x.age":         false,
-		"":                                   false,
+	for name, c := range map[string]struct {
+		tip   string
+		there host.Result
+		want  Blob
+	}{
+		"igual":        {"u1", says("100644 blob abc\tx.age"), Blob{}},
+		"outro":        {"u1", says("100644 blob abd\tx.age"), Blob{ID: "abc", Base: "u1"}},
+		"não há lá":    {"u1", host.Result{}, Blob{ID: "abc", Base: "u1"}},
+		"remoto vazio": {"", code(128), Blob{ID: "abc"}},
 	} {
-		_, a, dir := newGit(t, true, map[string]host.Result{"status": says(text), "hash-object": says("abc\n")})
-		if got, err := Unsent(t.Context(), a.Run, dir, "x.age"); err != nil || got != map[bool]string{false: "abc"}[want] || !a.limit {
-			t.Errorf("%q: %v, %v, %v", text, got, err, a.limit)
+		_, a, dir := newGit(t, true, follows(c.tip, map[string]host.Result{"ls-tree u1 -- x.age": c.there}))
+		got, err := Unsent(t.Context(), a.Run, Source{Dir: dir, File: "/novo"}, "x.age")
+		if err != nil || got != c.want || !a.limit || !slices.Contains(a.calls, "hash-object --path=x.age -- /novo") {
+			t.Errorf("%s: %+v, %v, %v, %q", name, got, err, a.limit, a.calls)
 		}
 	}
-	for _, bad := range []map[string]host.Result{{"status": code(128)}, {"status": says(""), "hash-object": code(128)}, {"status": says("")}} {
-		_, a, dir := newGit(t, true, bad)
-		if got, err := Unsent(t.Context(), a.Run, dir, "x.age"); err == nil || got != "" {
-			t.Errorf("git que falhou: %q, %v", got, err)
+	for _, bad := range []map[string]host.Result{
+		{"config": code(1)}, {"config": {}}, {"for-each-ref --format=%(objectname) refs/remotes/origin/main": code(128)},
+		{"hash-object": code(128)}, {"hash-object": says("")}, {"ls-tree": code(128)},
+	} {
+		_, a, dir := newGit(t, true, follows("u1", bad))
+		if got, err := Unsent(t.Context(), a.Run, Source{Dir: dir, File: "x.age"}, "x.age"); err == nil {
+			t.Errorf("git que falhou em %v: %+v, %v", bad, got, err)
 		}
 	}
 }
 
-// O que o remoto teve e o que ele tem saem do clone, sem rede; git que falha é erro.
-func TestArrived(t *testing.T) {
-	for want, res := range map[bool]host.Result{true: says("oid"), false: {}} {
-		_, a, dir := newGit(t, true, map[string]host.Result{"log": res})
-		if got, err := Arrived(t.Context(), a.Run, dir, "abc"); err != nil || got != want || !a.limit {
-			t.Errorf("chegou = %v, %v, quer %v", got, err, want)
+// Git que falha é erro, e não um estado.
+func TestFateNaDuvida(t *testing.T) {
+	const ours = "log --format= --raw -c --no-abbrev --no-renames --ignore-missing --full-history"
+	for name, bad := range map[string]map[string]host.Result{
+		"ramo": {"config": code(1)}, "histórico": {"log": code(128)}, "ramos": {ours: code(128)}, "índice": {"ls-files": code(128)},
+		"pasta": {"hash-object": code(128)},
+	} {
+		_, a, dir := newGit(t, true, follows("u2", bad))
+		if err := a.WriteFile(dir+"/x.age", []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := Fate(t.Context(), a.Run, a, dir, "x.age", Blob{ID: "b1", Base: "u1"}); err == nil {
+			t.Errorf("%s: %v, %v", name, got, err)
 		}
 	}
-	_, a, dir := newGit(t, true, map[string]host.Result{"log": code(128), "cat-file": code(128)})
-	if _, err := Arrived(t.Context(), a.Run, dir, "abc"); err == nil {
-		t.Error("o git log que falhou passou")
+}
+
+// O que o remoto tem sai do clone, sem rede.
+func TestUpstream(t *testing.T) {
+	for name, bad := range map[string]map[string]host.Result{
+		"vazio": follows("", map[string]host.Result{"cat-file blob refs/vazio:": code(128)}), "sem o escopo": follows("u1", map[string]host.Result{"cat-file": code(128)}), "sem ramo": {"config": code(1)},
+	} {
+		_, a, dir := newGit(t, true, bad)
+		if _, err := Upstream(t.Context(), a.Run, dir, "e"); err == nil {
+			t.Errorf("%s: passou", name)
+		}
 	}
-	if _, err := Upstream(t.Context(), a.Run, "/data", repo, "e"); err == nil {
-		t.Error("o ramo sem remoto passou")
-	}
-	_, a, dir = newGit(t, true, map[string]host.Result{"cat-file": says("cifrado")})
-	if got, err := Upstream(t.Context(), a.Run, "/data", repo, "e"); err != nil || string(got.Sealed) != "cifrado\n" || got.Dir != dir || len(got.Sum) != 64 {
+	_, a, dir := newGit(t, true, follows("u1", map[string]host.Result{
+		"merge-base HEAD u1": says("u0"), "cat-file blob u1:e.age": says("cifrado"), "cat-file blob u0:e.age": says("antes"),
+	}))
+	got, err := Upstream(t.Context(), a.Run, dir, "e")
+	if err != nil || len(got) != 2 || string(got[0].Sealed) != "cifrado\n" || string(got[1].Sealed) != "antes\n" || got[0].Dir != dir || len(got[0].Sum) != 64 {
 		t.Errorf("remoto = %+v, %v", got, err)
 	}
 }
 
+// Ausente, link e pasta são ditos sem erro; o que se lê vem com o SHA-256.
 func TestRead(t *testing.T) {
 	_, a, dir := newGit(t, false, nil)
 	read := func() Source {

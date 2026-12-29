@@ -2,11 +2,11 @@ package vault
 
 import (
 	"cmp"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/henryavila/dev-stack/internal/domain"
@@ -59,6 +59,10 @@ type machine struct {
 	head  string // o último commit do clone
 	upN   int
 	ahead bool
+	split bool                     // o clone e o remoto andaram, e o clone sabe
+	fork  int                      // o upN de quando se separaram
+	other []string                 // o que outros ramos têm: o de proposta, ou o de um rebase no meio
+	moved bool                     // no meio de um rebase: o clone está fora do ramo
 	seen  map[unit]map[string]bool // o que esteve igual no destino e no clone
 	left  map[unit]bool            // a pessoa apagou, e nenhuma aplicação tentou repor
 	done  map[unit]bool            // o apply a pôs no registro, e o cofre ainda a tem
@@ -134,7 +138,7 @@ func (m *machine) answer(argv []string) host.Result {
 	age, line := m.clone()+"/fixture-a.age", strings.Join(argv, " ")
 	has := func(words string) bool { return strings.Contains(line, words) }
 	work := func(text string) {
-		m.upN, m.head, m.ahead = m.far.n, text, false
+		m.upN, m.head, m.ahead, m.split = m.far.n, text, false, false
 		m.ok(m.FS.WriteFile(age, []byte(text), 0o600))
 	}
 	switch {
@@ -142,31 +146,63 @@ func (m *machine) answer(argv []string) host.Result {
 		list, err := seal.FormatRecipients(m.to)
 		m.ok(errors.Join(err, m.FS.MkdirAll(m.clone()+"/.git", 0o700), m.FS.WriteFile(m.clone()+"/recipients.toml", list, 0o600)))
 		work(m.far.text)
-	case has(" pull ") && m.ahead && m.upN != m.far.n:
+	case has(" pull ") && m.ahead && (m.split || m.upN != m.far.n):
+		if !m.split {
+			m.fork = m.upN
+		}
+		m.split, m.upN = true, m.far.n // o fetch dele deu certo
+		return host.Result{Code: 1}
+	case has(" pull ") && m.moved:
 		return host.Result{Code: 1}
 	case has(" pull ") && !m.ahead && m.text(age) == m.head:
 		work(m.far.text)
-	case has(" push ") && m.upN != m.far.n:
+	case has(" push ") && (m.split || m.upN != m.far.n):
 		return host.Result{Code: 1}
 	case has(" commit "):
 		m.head, m.ahead = m.text(age), true
 	case has(" push "):
 		m.far.publish(m.head, m.inside(m.head))
 		work(m.head)
-	case has("=v2") && m.text(age) == m.head && !m.ahead:
-		return host.Result{Stdout: []byte("# branch.ab +0 -0\n")}
 	case has(" status ") && m.text(age) != m.head:
 		return host.Result{Stdout: []byte(" M fixture-a.age")}
+	default:
+		return m.tells(argv, line)
+	}
+	return host.Result{}
+}
+
+// tells são as perguntas que não mudam nada.
+func (m *machine) tells(argv []string, line string) host.Result {
+	has := func(words string) bool { return strings.Contains(line, words) }
+	switch {
 	case has("hash-object"):
-		return host.Result{Stdout: []byte(m.blob())}
-	case has("--find-object") && slices.ContainsFunc(m.far.sent[:m.upN], func(text string) bool {
-		return has(fmt.Sprintf("%x", sha256.Sum256([]byte(text))))
-	}):
-		return host.Result{Stdout: []byte("x")}
-	case has("@{upstream}:"):
-		return host.Result{Stdout: []byte(m.far.sent[m.upN-1])}
+		return host.Result{Stdout: []byte(m.hash(argv))}
+	case has("--get-regexp"):
+		return host.Result{Stdout: []byte("branch.main.merge refs/heads/main\n")}
+	case has("for-each-ref"):
+		return host.Result{Stdout: []byte(fmt.Sprintf("c%03d", m.upN))}
+	case has("ls-tree"):
+		return host.Result{Stdout: []byte(change(m.far.sent[m.upN-1]))}
+	case has("ls-files"):
+		return host.Result{Stdout: []byte(change(m.head))}
+	case has(" log "):
+		return host.Result{Stdout: []byte(m.history(line))}
+	case has("merge-base") && m.split:
+		return host.Result{Stdout: []byte(fmt.Sprintf("c%03d\n", m.fork))}
+	case has("merge-base"):
+		return host.Result{Stdout: []byte(fmt.Sprintf("c%03d\n", m.upN))}
+	case has("cat-file"):
+		n, err := strconv.Atoi(argv[len(argv)-1][1:4])
+		m.ok(err)
+		return host.Result{Stdout: []byte(m.far.sent[n-1])}
 	case has("--left-right"):
 		return host.Result{Stdout: []byte("1\t1")}
+	case has("rev-list c"):
+		all := ""
+		for n := range m.upN {
+			all += fmt.Sprintf("c%03d\n", n+1)
+		}
+		return host.Result{Stdout: []byte(all)}
 	case has("rev-list") && m.ahead:
 		return host.Result{Stdout: []byte("1")}
 	case has("rev-list"):
@@ -179,6 +215,26 @@ func (m *machine) answer(argv []string) host.Result {
 		return host.Result{Stdout: []byte("main")}
 	}
 	return host.Result{}
+}
+
+// history são os cofres dos commits do git log: os que só este clone tem, os do ramo, ou os
+// dele depois da base.
+func (m *machine) history(line string) string {
+	texts, out := m.far.sent[:m.upN], ""
+	if strings.Contains(line, " HEAD ") {
+		texts = slices.Clone(m.other)
+		if m.ahead {
+			texts = append(texts, m.head)
+		}
+	} else if _, from, ok := strings.Cut(line, " --not c"); ok {
+		base, err := strconv.Atoi(from[:3])
+		m.ok(err)
+		texts = texts[base:]
+	}
+	for _, text := range texts {
+		out += change(text)
+	}
+	return out
 }
 
 // waits diz se o clone tem o que o remoto não tem.

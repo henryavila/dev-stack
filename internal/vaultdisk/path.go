@@ -70,21 +70,6 @@ func Walk(fsys host.ReadFS, base, rel string, folder bool) (bool, error) {
 	return true, nil
 }
 
-// OutsideProjects recusa o ~/ que cai dentro de um projeto do devstack.
-// escolha do executor: o pedido não diz a pasta do projeto, e o que se procura é a
-// .devstack.
-func OutsideProjects(fsys host.ReadFS, base, rel string) error {
-	for dir := path.Dir(rel); dir != "."; dir = path.Dir(dir) {
-		mark := path.Join(base, dir, ".devstack")
-		if _, err := fsys.Lstat(mark); err == nil {
-			return refuse("~/%s fica dentro de um projeto do devstack: use o caminho relativo a ele", rel)
-		} else if !errors.Is(err, fs.ErrNotExist) {
-			return err
-		}
-	}
-	return nil
-}
-
 // Exposed diz por que o destino pode ir para um commit; "" é que o git o ignora.
 // Arquivo já rastreado conta como não ignorado. Fora do git, deny é falso. Pergunta
 // na pasta mais funda que já existe: ela pode ser outro repositório.
@@ -148,23 +133,4 @@ func Sweep(fsys host.FS, base, folder string) error {
 		err = fsys.Remove(names[i])
 	}
 	return err
-}
-
-// Purge apaga name e o que há dentro, sem seguir link.
-func Purge(fsys host.FS, name string) error {
-	info, err := fsys.Lstat(name)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	if err == nil && info.IsDir() {
-		var entries []fs.DirEntry
-		entries, err = fsys.ReadDir(name)
-		for _, e := range entries {
-			err = errors.Join(err, Purge(fsys, path.Join(name, e.Name())))
-		}
-	}
-	if err != nil {
-		return err
-	}
-	return fsys.Remove(name)
 }

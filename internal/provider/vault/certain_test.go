@@ -40,7 +40,7 @@ func TestApplyDeCommitNaoEnviado(t *testing.T) {
 		c.here("meu")
 		sent := c.ahead
 		c.there("meu")
-		c.ahead = "# branch.ab +1 -0\n"
+		c.ahead = true
 		c.ok(c.applied(false))
 		if got := c.see(c.r); !strings.Contains(got, "não tinha sido enviado") {
 			t.Errorf("%s: sem o aviso: %q", kind, got)
