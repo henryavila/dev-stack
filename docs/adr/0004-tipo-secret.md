@@ -37,6 +37,11 @@ No motor antigo (`machine/` do App-A), segredo era string. Os hooks eram carrega
 
 **Implementado no D06:** o tipo `Secret` (`internal/domain/secret.go`) e, no cartão de lints da mesma leva, o analisador (L-SEC do `gatelint`, item 5), que roda sobre esse tipo nos passos "gatelint" do gate.
 
+**Decisões de 2026-12-22**
+
+- **Segredo em env e em argv** (decidido pelo operador em 2026-12-22, D05-83): proibido também em variável de ambiente, que outro processo do mesmo usuário lê no `/proc`. O hook que precisa de um segredo o recebe por stdin ou por arquivo 0600; o cliente que só lê env usa o arquivo de opções dele (`--defaults-extra-file`, `.pgpass`). **Ainda não implementado (M2).**
+- **Segredo na memória** (decidido pelo operador em 2026-12-22, D05-84): o devstack não promete zerar o valor depois do uso, porque o Go não garante que nenhuma cópia fica.
+
 ## Como é verificado
 
 | O quê | Verificador | Situação |
@@ -69,5 +74,4 @@ No motor antigo (`machine/` do App-A), segredo era string. Os hooks eram carrega
 
 ## Em aberto
 
-1. **Segredo por variável de ambiente.** O ADR [0005](0005-hooks-como-processo.md) dá aos hooks entrada por env ou JSON, e alguns clientes só aceitam senha por env (`MYSQL_PWD`, `PGPASSWORD`). O ambiente é legível pelo mesmo usuário no `/proc`. Recomendação: proibir `Secret` em env e em argv; hook que precisa de segredo o recebe por stdin ou por arquivo 0600. Custo: clientes que só leem env pedem arquivo de opções (`--defaults-extra-file`, `.pgpass`).
-2. **Valor do segredo na memória.** O escopo não fala de zerar o buffer depois do uso. Recomendação: não prometer; o Go não garante que a cópia some, e prometer seria falso.
+Nenhum item.

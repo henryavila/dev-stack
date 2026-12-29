@@ -31,10 +31,6 @@ type job struct {
 	errOut    io.Writer // erros
 }
 
-func loadMode() packages.LoadMode {
-	return packages.LoadSyntax | packages.NeedModule
-}
-
 // lint carrega os pacotes com os testes, tira os main gerados pelo go test,
 // confere os tipos do item 11 e roda os lints pelo checker. Erro de carga
 // vence diagnóstico; no pacote com erro, só o erro sai. Saída que não se
@@ -59,7 +55,7 @@ func lint(j job) int {
 
 // check devolve os diagnósticos, já ordenados e sem repetição, e os erros.
 func check(j job) (lines, errs []string) {
-	pkgs, err := packages.Load(&packages.Config{Mode: loadMode(), Dir: j.dir, Tests: true}, j.patterns...)
+	pkgs, err := packages.Load(&packages.Config{Mode: packages.LoadSyntax | packages.NeedModule, Dir: j.dir, Tests: true}, j.patterns...)
 	if err != nil {
 		return nil, []string{"carga: " + err.Error()}
 	}

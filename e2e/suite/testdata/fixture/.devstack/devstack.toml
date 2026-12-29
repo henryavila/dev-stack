@@ -1,0 +1,19 @@
+# Projeto-fixture do e2e (ADR 0028, item 4): site estático, redis, node e um
+# pacote apt, que a imagem não traz. O acl, que o site usa, não se declara: quem o
+# pede é o próprio site. O mise.toml ao lado repete a versão do node.
+schema = 1
+apt = ["zip"]
+
+[project]
+id = "fixture-a"
+
+[runtimes]
+node = "22"
+
+[services.redis]
+min = "7"
+
+[sites.main]
+domain = "fixture-a.test"
+root = "public"
+template = "static"

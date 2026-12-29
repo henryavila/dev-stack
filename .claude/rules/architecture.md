@@ -15,7 +15,7 @@ Vale ao criar ou mudar qualquer código Go de `internal/` ou `cmd/`.
 | Deixe units do systemd, launchd e caminhos do sistema fora do modelo | [0001](../../docs/adr/0001-modelo-de-recursos-e-providers.md) |
 | Importe só o que a tabela permite; pacote novo, de topo ou subpacote de `internal/`, pede ADR e uma linha em `scripts/gate-packages.txt`; cada linha é um pacote exato; o gate recusa todo outro pacote com pasta no repositório que o `go list` alcança (inclusive `testdata/` e módulo aninhado por `replace`) e o symlink sob `internal/` ou `cmd/`; `GOROOT` ou `GOMODCACHE` sobre arquivo rastreado e `realpath` que falha dão 2 | [0002](../../docs/adr/0002-dependencias-nucleo-e-teto-por-pacote.md) |
 | Não importe `host/real` fora de `cmd/devstack` nem `testkit` fora de `_test.go` | [0002](../../docs/adr/0002-dependencias-nucleo-e-teto-por-pacote.md) |
-| Respeite o teto de 15.000 linhas do núcleo | [0002](../../docs/adr/0002-dependencias-nucleo-e-teto-por-pacote.md) |
+| Respeite o teto de 15.000 linhas do núcleo e o de cada pacote (`scripts/limits/ceilings.tsv`) | [0002](../../docs/adr/0002-dependencias-nucleo-e-teto-por-pacote.md), [0040](../../docs/adr/0040-tetos-por-pacote-medidos.md), [0041](../../docs/adr/0041-tetos-redistribuidos.md) |
 | Não crie variável de pacote mutável; leia ambiente só em `cmd` e `config` (AP-2) | [0002](../../docs/adr/0002-dependencias-nucleo-e-teto-por-pacote.md) |
 | Defina vocabulários como tipos em `domain`; não compare literal (AP-5) | [0002](../../docs/adr/0002-dependencias-nucleo-e-teto-por-pacote.md) |
 | Gere schema, help e tabelas do código; nunca edite à mão | [0002](../../docs/adr/0002-dependencias-nucleo-e-teto-por-pacote.md) |
@@ -29,6 +29,9 @@ Vale ao criar ou mudar qualquer código Go de `internal/` ou `cmd/`.
 | Dê limite a toda chamada de `Exec` e encerre a árvore de filhos | [0010](../../docs/adr/0010-execucao-install-remove-ensure.md) |
 | Remova só o que a devstack criou, com plano, `--apply` e contagem de referências | [0010](../../docs/adr/0010-execucao-install-remove-ensure.md) |
 | Teste a remoção de todo provider que cria, ou declare que ele não remove | [0010](../../docs/adr/0010-execucao-install-remove-ensure.md) |
+| No núcleo do M1, exporte só os nomes que os ADRs 0023 e 0026 listam; nome novo pede ADR | [0026](../../docs/adr/0026-nucleo-do-m1.md) |
+| Método novo em `Platform` pede ADR | [0028](../../docs/adr/0028-plataforma-linux-e-providers-do-m1.md) |
+| A tarefa SYSTEM só lê pedido validado e nunca instala CA; nada que o usuário comum grava roda elevado sem conferir o hash | [0029](../../docs/adr/0029-plataforma-wsl.md) |
 
 ## Antes de mudar
 

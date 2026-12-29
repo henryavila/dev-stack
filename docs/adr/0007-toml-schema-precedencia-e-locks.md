@@ -63,12 +63,53 @@ Os campos de `sites`, `workers` e `vault` acima são os que o escopo já fixa. O
 
 **Perfil pessoal.** O `profile.toml` seleciona ferramentas, arquivos e o cofre pessoal. Ele, o `profile.lock` e o provider `file` (modos `overwrite`, `once` e `managed_block`, templates por SO, `files capture`; decisão 11) chegam no M5, com o ADR de `files` aberto naquele marco.
 
+**Decisões de 2026-12-22**
+
+- **Faixa do devstack** (decidido pelo operador em 2026-12-22, D05-53): a chave é `project.devstack`, por exemplo `">=0.3,<0.4"`.
+- **Faixa com vários projetos** (decidido pelo operador em 2026-12-22, D05-54): em desenvolvimento, o binário instalado cabe na faixa de todos os projetos registrados, e o `validate` acusa quem não cabe. Em prod vale a versão exata do `devstack.lock`. Um projeto atrasado segura a atualização dos outros; dois binários disputariam o mesmo estado.
+- **Schema ou chave desconhecidos** (decidido pelo operador em 2026-12-22, D05-55): os dois são erro do `validate`, com o caminho da chave.
+- **Desligar uma seção** (decidido pelo operador em 2026-12-22, D05-56): com `inherit = true`, o perfil lista as seções em `disable`, por exemplo `disable = ["workers"]`. Cada seção mantém um tipo só no schema. Nome que não é seção, `project` ou seção que o mesmo perfil também declara são erro do `validate`.
+- **`prod` com `inherit = true`** (decidido pelo operador em 2026-12-22, D05-57): erro do `validate`.
+- **`devstack.lock` na lista de escrita** (decidido pelo operador em 2026-12-22, D05-58): o `.devstack/devstack.lock` entra no que o devstack escreve no projeto, só pelo `devstack update`, nunca por `install` ou `check`.
+- **Comando que atualiza os locks** (decidido pelo operador em 2026-12-22, D05-59): `devstack update`. Ele resolve de novo as versões e grava os locks; não aplica nada no host.
+- **Efeito do step** (consequência do D05-44, [ADR 0003](0003-efeitos-executor-so-leitura-e-sandbox.md)): cada item de `steps` declara em `effects` os efeitos além de `read`; sem declaração, o `step run` recusa.
+
+Desta lista, **implementado**:
+- Schema ou chave desconhecidos são erro, com o caminho da chave e a linha. A biblioteca aceita `ID` no lugar de `id`; o `config` recusa e diz a forma certa (`TestLoadProblems`, `TestLoadExample`).
+- `project.devstack` é a faixa. O `app` a confere contra a versão do binário em cada projeto que lê: no `validate`, no `check`, no `project add` e, no `install`, em todos os registrados. Fora da faixa é falha; versão que não é de release é aviso (`TestValidate`).
+- `disable` e `prod` com `inherit = true` ("Perfis de projeto", abaixo).
+- A versão exata do lock em prod ("`devstack.lock` no `config`", abaixo).
+
+**Ainda não implementados:** o `devstack update`, que grava os locks, e o efeito do step: a seção `steps` é recusada.
+
+**Limites e recusas do `config`** (decididos pelo orquestrador na revisão do M1-05, 2026-12-27; **implementado**):
+- **Tamanho:** `devstack.toml` acima de 64 KiB é erro, antes de decodificar. Prova: `TestLoadSizeLimit`.
+- **Chaves desconhecidas:** saem uma a uma até 100; depois, um problema a mais diz quantas ficaram de fora e a partir de que linha. Acima de 100, as que têm o mesmo pai desconhecido viram uma linha só, sem conta; as de caixa errada não passam pelo limite nem entram na conta. A biblioteca gasta o quadrado do número delas. Prova: `TestLoadManyUnknown`.
+- **Nome em `apt`:** casa `^[a-z0-9][a-z0-9+.-]*[a-z0-9+]$`. O apt lê `nginx-` como remover e `nginx=1` como versão. O padrão não basta: se o pacote não existe, o apt lê o `+` do fim como instalar (`nginx+` instala o `nginx`) e o ponto como expressão regular (`libc6.dev` casa `libc6-dev`), e há pacote real com os dois. O provider de `package` tem de conferir que o nome exato existe antes de instalar. Prova: `TestLoadAptName`.
+- **`sites.<nome>.root`:** recusa caractere de controle e `;`, `{`, `}`, `$`, `"`, `'`, `\`, `#` e crase, que têm sentido na configuração do nginx. O provider de `site` continua obrigado a escapar o que grava. Prova: `TestLoadRootChars`.
+- **Mensagens:** o erro de TOML do `devstack.toml` sai como a biblioteca escreve, sem corte; o caractere de controle e o de inversão de texto saem escapados, como os nomes de perfil listados. Valor citado de um arquivo, também do `devstack.toml`, é cortado em 100 bytes sem partir caractere, e o motivo do erro sai inteiro. Prova: `TestLoadTOMLErrorText`, `TestLoadTOMLErrorBidi`, `TestLoadProfileNames`, `TestLoadSourceMessages` e `TestLoadCitaCortado`.
+- **`schema = 1.0`:** o `config` recusa; o JSON Schema o lê como o inteiro 1, e a descrição do schema avisa. Prova: `TestSchemaFloatVersion`.
+
+**Perfis de projeto no `config`** (**implementado**, cartão M1-06):
+- A base e o perfil pedido são fundidos e validados uma vez só; a chave e a linha do erro, e o `Requirement.Key`, apontam para onde a coisa está escrita (`profiles.dev.apt`). Perfil que não existe é erro que lista os que existem. Prova: `TestLoadProfileMerge` e `TestLoadProfileProblems`.
+- O `disable` inválido e o `prod` com `inherit = true` são erro em qualquer perfil do arquivo, pedido ou não. O `disable` aceita também o nome de seção ainda não suportada, como `workers`. Prova: `TestLoadProfileProblems` e `TestLoadProfileMerge`.
+- Com `inherit = false` ou `runtimes` no `disable`, o perfil não lê as fontes de versão. Prova: `TestLoadProfileSources`.
+
+**Fontes de versão do node no `config`** (**implementado**, cartão M1-06; [ADR 0026](0026-nucleo-do-m1.md), item 4):
+- **Ordem no mesmo nível** (escolha do executor): `mise.toml`, `.tool-versions`, `.nvmrc`, `package.json`. O pedido leva a faixa da primeira, com o nome do arquivo em `Requirement.Key`; duas legíveis que não se cruzam são erro. Prova: `TestLoadSourcePairs`.
+- **Com `runtimes.node` no TOML:** é aviso a fonte que não se lê e a que não contém toda a faixa do TOML. Prova: `TestLoadSourceTOML` e `TestLoadSourceUnreadable`.
+- **Fonte que não se lê** (`lts/*`, `latest`, `||`, arquivo inválido, mais de uma versão): erro quando é a primeira, aviso quando não é. Prova: `TestLoadSourceUnreadable` e `TestLoadSourceShapes`.
+- **Espaço depois de `>=`, `>`, `<=`, `<`, `^` e `~`** é tirado nas fontes, e só nelas. Prova: `TestLoadSourceSpaces`.
+- **Tamanho:** 64 KiB por fonte; 1 MiB no `package.json` (escolha do executor). Prova: `TestLoadSourceSize`.
+
+**`devstack.lock` no `config`** (**implementado**, cartão M1-42; [ADR 0030](0030-release-bootstrap-e-preflight.md), item 3): o `config` lê a versão do lock, e o `check --profile prod` a exige (D05-54). A seção de runtimes e a escrita pelo `devstack update` seguem **ainda não implementadas**.
+
 ## Como é verificado
 
 - **Pureza do `config`:** o `depguard` do `.golangci.yml` (regra `pure`) já recusa import de `config` fora de `domain`.
 - **Cobertura ≥ 90% em `config` e `resolve`:** o `scripts/check-coverage.sh` já mede `internal/config`, `internal/resolve` e `internal/plan` (ADR 0015).
-- **Precedência, faixa e perfis:** testes de tabela e golden no `config` e no `resolve` ([0012](0012-estrategia-de-testes.md)), no D12.
-- **Schema gerado:** o passo da CI que compara o schema versionado com o gerado ainda não existe; nasce no D12 com o `config`.
+- **Precedência, faixa e perfis:** testes de tabela no `config` (`source_test.go`, `profile_test.go`) e no `resolve` ([0012](0012-estrategia-de-testes.md)).
+- **Schema gerado:** o `TestSchema` (`internal/config/schema_test.go`) compara `docs/schema/devstack-1.schema.json` com o gerado, no `go test` do gate, e regenera com `-update`.
 - **Seleção por pasta e faixa da Sury:** a prova A3 (M3).
 - **Mudança de formato:** mudar o `devstack.toml`, o `profile.toml` ou um lock exige atualizar este ADR e a regra `config-state` no mesmo commit (`keeping-rules-current`, item 2).
 
@@ -91,10 +132,4 @@ Os campos de `sites`, `workers` e `vault` acima são os que o escopo já fixa. O
 
 ## Em aberto
 
-1. **Nome da chave da faixa do devstack em `project`.** Recomendação: `project.devstack` (ex.: `">=0.3,<0.4"`), como no exemplo do relatório de consumidores. Custo baixo; o risco é só de nome.
-2. **Faixa × lock entre projetos.** Com vários projetos registrados que pedem faixas diferentes, qual binário vale na máquina de desenvolvimento? Opções: (a) o binário instalado precisa caber na faixa de todos, e o `validate` acusa quem não cabe; (b) o lock de cada projeto manda. Recomendação: (a) em desenvolvimento e versão exata do lock em prod (o `preflight/fetch.sh`, que chega no D15, baixa a versão fixada). Custo de (a): um projeto atrasado segura a atualização dos outros. Risco de (b): dois binários no mesmo host disputando o mesmo estado.
-3. **Schema desconhecido e chave desconhecida.** O escopo não diz o que o devstack faz com `schema = 2` ou com uma chave que ele não conhece. Recomendação: os dois são erro do `validate`, que diz o caminho da chave. Custo: projeto com chave nova não roda num devstack velho. Risco de só avisar: erro de digitação silencioso.
-4. **Como o perfil de projeto desliga uma seção** com `inherit = true` (ex.: `workers = false`?). Recomendação: decidir no D12, com teste de tabela; a forma escolhida entra no schema gerado.
-5. **`profiles.prod` com `inherit = true` explícito.** Recomendação: erro do `validate`, em vez de trocar o valor em silêncio.
-6. **O `devstack.lock` fora da lista de escrita.** O escopo lista o que o devstack escreve no projeto e não inclui o `.devstack/devstack.lock`, que o comando explícito de atualização grava. É lacuna do escopo. Recomendação: incluir o lock na lista, escrito só por esse comando, nunca por `install` ou `check`. Custo: nenhum. Risco de não incluir: o comando de atualização viola o contrato que este ADR declara.
-7. **Nome do comando que atualiza os locks.** O escopo só diz que é explícito. Recomendação: decidir no D12; o comando entra no help gerado da CLI ([0011](0011-cli-publica-como-api.md)).
+Nenhum item.

@@ -64,15 +64,6 @@ func isVocab(c config, t types.Type) bool {
 }
 
 func domainConst(pass *analysis.Pass, c config, e ast.Expr) bool {
-	var id *ast.Ident
-	switch x := e.(type) {
-	case *ast.Ident:
-		id = x
-	case *ast.SelectorExpr:
-		id = x.Sel
-	default:
-		return false
-	}
-	k, ok := pass.TypesInfo.Uses[id].(*types.Const)
+	k, ok := pass.TypesInfo.Uses[named(e)].(*types.Const)
 	return ok && k.Pkg() != nil && k.Pkg().Path() == c.vocabPkg
 }

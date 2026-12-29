@@ -4,8 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"os/exec"
-	"path/filepath"
+	"maps"
 	"strings"
 	"testing"
 
@@ -15,7 +14,7 @@ import (
 
 func TestRunJSON(t *testing.T) {
 	var out, errb bytes.Buffer
-	code := run([]string{"version", "--json"}, &out, &errb)
+	code := run([]string{"version", "--json"}, testEnv(t), &out, &errb)
 	if code != domain.ExitOK {
 		t.Fatalf("código = %d, quer %d", code, domain.ExitOK)
 	}
@@ -46,7 +45,7 @@ func TestRunJSON(t *testing.T) {
 
 func TestRunTexto(t *testing.T) {
 	var out, errb bytes.Buffer
-	code := run([]string{"version"}, &out, &errb)
+	code := run([]string{"version"}, testEnv(t), &out, &errb)
 	if code != domain.ExitOK {
 		t.Fatalf("código = %d, quer %d", code, domain.ExitOK)
 	}
@@ -71,7 +70,7 @@ func TestRunUso(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			var out, errb bytes.Buffer
-			code := run(c.args, &out, &errb)
+			code := run(c.args, testEnv(t), &out, &errb)
 			if code != domain.ExitIncomplete {
 				t.Errorf("código = %d, quer %d", code, domain.ExitIncomplete)
 			}
@@ -103,7 +102,7 @@ func TestRunErroDeEscrita(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			var errb bytes.Buffer
-			code := run(c.args, escritaFalha{}, &errb)
+			code := run(c.args, testEnv(t), escritaFalha{}, &errb)
 			if code != domain.ExitIncomplete {
 				t.Errorf("código = %d, quer %d", code, domain.ExitIncomplete)
 			}
@@ -123,7 +122,7 @@ func (escritaPanico) Write([]byte) (int, error) {
 
 func TestRunPanico(t *testing.T) {
 	var errb bytes.Buffer
-	code := run([]string{"version", "--json"}, escritaPanico{}, &errb)
+	code := run([]string{"version", "--json"}, testEnv(t), escritaPanico{}, &errb)
 	if code != domain.ExitIncomplete {
 		t.Errorf("código = %d, quer %d", code, domain.ExitIncomplete)
 	}
@@ -132,32 +131,18 @@ func TestRunPanico(t *testing.T) {
 	}
 }
 
-func TestProvidersVazio(t *testing.T) {
-	if got := len(providers()); got != 0 {
-		t.Errorf("providers() tem %d itens, quer 0", got)
-	}
+// Os providers do registro.
+func TestProvidersRegistrados(t *testing.T) {
+	got := map[domain.ResourceKind]bool{}
 	for _, f := range providers() {
-		_ = f.describe
-		_ = f.newObserver
-		_ = f.newApplier
+		got[f.describe().Kind] = true
 	}
-}
-
-// runBinary roda o binário compilado e devolve código, stdout e stderr.
-func runBinary(t *testing.T, bin string, args []string) (int, string, string) {
-	t.Helper()
-	var out, errb bytes.Buffer
-	cmd := exec.Command(bin, args...)
-	cmd.Stdout = &out
-	cmd.Stderr = &errb
-	err := cmd.Run()
-	if err != nil {
-		var exitErr *exec.ExitError
-		if !errors.As(err, &exitErr) {
-			t.Fatalf("processo falhou: %v\nstderr: %s", err, errb.String())
-		}
+	want := map[domain.ResourceKind]bool{
+		domain.KindPackage: true, domain.KindService: true, domain.KindCA: true, domain.KindSite: true, domain.KindTool: true,
 	}
-	return cmd.ProcessState.ExitCode(), out.String(), errb.String()
+	if !maps.Equal(got, want) {
+		t.Errorf("providers() = %v, quer %v", got, want)
+	}
 }
 
 // checkEnvelopeJSON confere que a saída é o documento schema 1 do version.
@@ -176,11 +161,6 @@ func checkEnvelopeJSON(t *testing.T, out string) {
 }
 
 func TestBinarioReal(t *testing.T) {
-	bin := filepath.Join(t.TempDir(), "devstack")
-	build := exec.Command("go", "build", "-o", bin, ".")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("go build: %v\n%s", err, out)
-	}
 	cases := []struct {
 		name     string
 		args     []string
@@ -196,7 +176,7 @@ func TestBinarioReal(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			code, out, errb := runBinary(t, bin, c.args)
+			code, out, errb := newSandbox(t).run(t, "", c.args...)
 			if code != c.code {
 				t.Errorf("código = %d, quer %d", code, c.code)
 			}

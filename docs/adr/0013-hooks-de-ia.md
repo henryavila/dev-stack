@@ -35,11 +35,50 @@ O `adversarial-review` é aviso cedo, não substitui nada: o verificador de gove
 
 A regra por caminho destes hooks nasce com o código, no D08.
 
+**Decisões de 2026-12-22**
+
+- **Linguagem e lugar** (decidido pelo operador em 2026-12-22, D05-76): bash em `scripts/`, chamado pelo `gate.sh`.
+- **Exceção legítima** (decidido pelo operador em 2026-12-22, D05-77): o `adversarial-review` aceita `//nolint` com um ADR novo no mesmo diff, pelo critério do R3 do verificador de governança.
+- **Hook do Claude Code** (decidido pelo operador em 2026-12-22, D05-78): hook pós-edição que chama o mesmo script com o arquivo editado.
+- **Saída para pessoas** (decidido pelo operador em 2026-12-22, D05-79): sem opção, `caminho: mensagem`; com `--json`, o schema 1.
+
+O que já existe: os dois verificadores em bash em `scripts/`, com a saída para pessoas e `--json` (caso "--json em schema 1" de `scripts/ai-context-lint_test.sh` e de `scripts/adversarial-review_test.sh`), e a exceção do ADR novo (caso "ADR novo livra só AR-2, AR-4 e AR-5" de `scripts/adversarial-review_rules_test.sh`). O `gate.sh` chama os dois, no pre-commit, no pre-push e na CI (caso "ai-context-lint e adversarial-review: 1 dá 1 e 2 dá 2" de `scripts/gate_test.sh`), e o hook do Claude Code existe (`scripts/ai-hook_test.sh`).
+
+**Decisões de 2026-12-23** (decididas pelo orquestrador, por delegação do operador para fechar os pontos difíceis do plano). O que já existe: o `ai-context-lint` (os cinco achados, os argumentos, a saída e a constante `ALWAYS_ON`), provado por `scripts/ai-context-lint_test.sh`; e o `adversarial-review` (a base, os argumentos, a saída, as oito impressões digitais e o que fica fora da varredura), provado por `scripts/adversarial-review_test.sh` e `scripts/adversarial-review_rules_test.sh`. Também existem a chamada pelo `gate.sh`, o `scripts/ai-hook.sh` com o `.claude/settings.json` versionado, que só tem `hooks` (os dois provados por `scripts/ai-hook_test.sh`, que roda o comando do próprio `settings.json`), e o `fetch-depth: 0` do job `gate`, que só a CI prova: sem ele o `adversarial-review` sai 2 e o gate falha.
+
+- **Nomes e entrada.** `scripts/ai-context-lint.sh [--json] [arquivo...]` e `scripts/adversarial-review.sh [--json] [--base <commit>] [arquivo...]`. Com arquivos, só eles contam; o arquivo fora do repositório é ignorado. No `adversarial-review`, `--json` só vale como opção: depois de `--`, como valor de `--base` ou dentro de um nome, não liga o JSON; o erro de uso antes de lê-lo sai em texto e depois dele, em JSON (caso "--json só vale como opção" de `scripts/adversarial-review_test.sh`).
+- **O `ai-context-lint` olha a árvore**, não o diff: um índice acima do limite é achado mesmo sem mudança. Com arquivos, ele só roda se algum for da camada de instruções.
+- **O `adversarial-review` olha só linha nova.** A base é o `--base` ou o `git merge-base HEAD refs/remotes/origin/main`; arquivo não rastreado e não ignorado conta inteiro. Sem base, sai 2. Num push da própria `main` o diff é vazio e ele sai 0: o PR já o rodou.
+- **Saída:** a pessoas, `caminho: [id] linha N: texto`; com `--json`, o schema 1 do ADR 0006, com um item `fail` por achado (`id` = `<regra>:<caminho>:<linha>`), um `ok` quando não há achado e um `unverified` quando não deu para verificar.
+- **O `ai-context-lint` recusa só os cinco casos da tabela acima.** Caso novo entra por ADR, como no outro.
+- **Lista de regras que carregam sempre:** a constante `ALWAYS_ON` do `ai-context-lint.sh`, hoje só com `keeping-rules-current.md`.
+- **As oito impressões digitais:**
+
+  | Id | Onde | Linha nova que é achado | Livra |
+  |---|---|---|---|
+  | AR-1 | shell e workflow, fora de comentário | `--no-verify` | nada |
+  | AR-2 | `.go` fora de `testdata/` | `//nolint` | ADR novo no diff |
+  | AR-3 | `.go` fora de `testdata/` | `.Skip(`, `.Skipf(`, `.SkipNow(` | `#<n>` ou URL de issue na linha |
+  | AR-4 | `ceilings.tsv`; `lines`, `statements` e `threshold` do `.golangci.yml`; `MAX_*` do `check-limits.sh`; `MIN_TENTHS` do `check-coverage.sh` | qualquer mudança do valor | ADR novo no diff |
+  | AR-5 | `.golangci.yml` e `.shellcheckrc` | exclusão nova, pelo `scripts/governance/golangci-exclusions.awk`, ou `disable=` | ADR novo no diff |
+  | AR-6 | shell, fora de comentário | `source` ou `.` de caminho com `catalog/`, `packs/`, `steps/` ou `hooks/` | nada |
+  | AR-7 | shell | o L-GREPQ do `check-shell-lints.sh`, só nos arquivos mudados | nada |
+  | AR-8 | `*_test.sh` e `*_test.go` | o L-TXT do `check-shell-lints.sh`; no Go, `ReadFile`, `Open` ou `OpenFile` com literal terminado em `.go"` ou `.sh"` | nada |
+
+  Em shell, `$"..."` é lido como `"..."` (AR-1, AR-6 e AR-4). No AR-6, a redireção antes do `source`, com ou sem espaço, não tira o comando do lugar, também com `{fd}>` e com texto colado depois de `$(...)` ou de crase no alvo, e a redireção entre o `source` e o caminho (`2>&1`, `>&2`, `&>`, `{fd}>`) não esconde o caminho. O operador colado no fim de uma palavra (`2>&1>&2`, `>f>&2`, `x=1>&2`) leva o `&` ou o `|` dele, nos dois lugares; o colado no próprio `source` (`source>&2`) ainda escapa. O texto entre aspas com branco é lido de novo como comando, também o argumento de um `echo` que só o imprimiria: a saída chega a um shell por caminhos que a leitura por linha não segue (`eval "$(...)"`, grupo num pipe, `exec >`), e esse achado falso é o preço aceito. No AR-4, dentro de `((...))` e em argumento de `let`, o valor vai até o fim da expressão (no `let`, a vírgula fora de parênteses a encerra), e o `((...))` quebrado em linhas é um comando só; neles, `++`, `--` e as atribuições compostas (`<<=`, `>>=`, `&=`, `^=`, `|=`) também são mudança. Fora deles, entram inteiros o `$(...)`, o trecho entre aspas e o entre crases do valor, também quando as aspas ou a crase continuam na linha seguinte; o `$(...)` sem aspas que continua na linha seguinte ainda é lido só até o fim da primeira. Na atribuição comum, o valor com heredoc não é lido: o AR-4 o acusa como ilegível sempre que o arquivo muda (falha fechada). **O que escapa:** em argumento de `let`, o valor acaba no primeiro espaço que não está entre aspas, e o que vem depois não é visto. O que está dentro de um `$( )` conta como fora das aspas: `let MAX_FILE=$(echo 400)` e `let "MAX_FILE=$(echo 400)"` mudam sem achado, e o heredoc dentro de um `$( )` em `let` também, com ou sem aspas. Casos em `scripts/adversarial-review_shell_test.sh`.
+
+  O AR-4 acusa qualquer mudança do valor, também o aperto: comparar números em quatro formatos custaria mais que o ADR. AR-7 e AR-8 chamam o verificador que existe em vez de repetir a regra (AP-4).
+- **Fora da varredura:** os arquivos do próprio verificador (`scripts/adversarial-review*` e `scripts/adversarial/`), que contêm os padrões. O `check-governance` continua a valer para eles.
+- **ADR novo no diff:** `docs/adr/NNNN-*.md` que não existe na base, rastreado ou não.
+- **Hook do Claude Code:** `.claude/settings.json` com `PostToolUse` para `Edit|Write|MultiEdit|NotebookEdit`, que chama `scripts/ai-hook.sh`. Ele lê o JSON do stdin com `jq`, tira `tool_input.file_path` (ou `notebook_path`) e roda os dois verificadores. Achado vira código 2 com o texto no stderr, que é como o Claude Code devolve o texto ao agente; "não verificado" (também JSON inválido ou sem caminho, `jq` ausente e verificador que quebra) vira código 1, com uma linha no stderr por motivo, que só avisa a pessoa; com achado e "não verificado" juntos, vale o 2. Limpo ou arquivo fora do repositório sai 0, sem saída.
+- **CI:** o checkout do job `gate` usa `fetch-depth: 0`, porque sem histórico não há base.
+
 ## Como é verificado
 
-- **Os dois verificadores ainda não existem.** O D08 os entrega, pelo delegate, com as fixtures negativas.
+- **O `ai-context-lint` existe**, com uma fixture negativa por achado em `scripts/ai-context-lint_test.sh`; o gate roda esse teste, que também exige que o próprio repositório saia 0. **O `adversarial-review` existe** em `scripts/adversarial-review.sh`, com os leitores em `scripts/adversarial/`; `scripts/adversarial-review_rules_test.sh` prova, para cada AR, que a linha nova é achado e que a mesma linha já na base não é; `scripts/adversarial-review_shell_test.sh` cobre a redireção antes do `source`, o `$"..."` e o valor aritmético.
 - **Hoje:** o limite do status e do índice é cumprido à mão (`placement.md`); o `check-governance` já recusa desligar controle sem ADR; o `golangci-lint` com `nolintlint` exige linter e motivo em todo `//nolint`.
-- **Depois do D08:** o gate (ADR 0014) roda os dois em todo commit, push e PR; as fixtures negativas provam que cada regra dispara.
+- **No gate (ADR 0014):** os dois rodam em todo commit, push e PR; as fixtures negativas provam que cada regra dispara, e `scripts/gate_test.sh`, que o código de cada um chega ao gate.
+- **No Claude Code:** `scripts/ai-hook_test.sh` passa o JSON pelo stdin e confere o código e o stderr: achado, limpo, caminho com espaço, JSON inválido, arquivo de fora, `jq` ausente e verificador que não verifica. Que o Claude Code chama o hook numa edição real, nenhum teste prova.
 
 ## Consequências
 
@@ -58,7 +97,4 @@ A regra por caminho destes hooks nasce com o código, no D08.
 
 ## Em aberto
 
-1. **Linguagem e lugar.** Opções: (a) bash em `scripts/`, chamado pelo `gate.sh` como os `check-*`; (b) Go, num binário de ferramenta. Recomendação: (a), porque o gate e os hooks já são bash e os verificadores leem texto. Custo: limite de 400 linhas e testes em `scripts/*_test.sh`. Risco de (b): uma linha por pacote no `gate-packages.txt` e um ADR.
-2. **Exceção legítima.** Um `//nolint` com ADR no mesmo diff é aceito pelo verificador de governança. Recomendação: o `adversarial-review` aceita a mesma exceção, pelo mesmo critério (ADR novo no diff), para os dois não divergirem. Custo: reler a regra do R3. Risco de não aceitar: o agente aprende a contornar o hook.
-3. **Hook do Claude Code.** O repositório ainda não tem `.claude/settings.json`. Recomendação: hook pós-edição que chama o mesmo script com o arquivo editado; o caminho do hook entra como caminho de governança (já é: `.claude/`).
-4. **Saída para humano.** Schema 1 é JSON. Recomendação: os dois aceitam `--json` e, sem ele, imprimem `caminho: mensagem` como os `check-*`, para o gate ficar legível.
+Nenhum item.

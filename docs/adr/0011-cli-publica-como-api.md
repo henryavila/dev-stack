@@ -30,7 +30,7 @@ Os dois lados precisam de um contrato que não dependa de onde os arquivos estã
 **Chamada de volta.** O devstack roda o comando da seção `[doctor]` do projeto, que emite schema 1, e valida a saída. No `check` de desenvolvimento, o `doctor` do projeto só roda com `doctor.read_only = true` e dentro do `bwrap` (ADR 0003). Em prod, nunca roda.
 
 **Concorrência.** `ensure` e `step run` mudam o host e passam pela trava global do ADR 0010; dois `ensure` ao mesmo tempo não duplicam nada. `check` não trava.
-- **Chamada aninhada** (decidido pelo operador em 2026-12-15, D05-73): um step ou hook dentro de um `install` ou de um `doctor --fix` que chama `devstack ensure` recebe do pai um token de posse, emitido pelo `state` e válido só para a operação em curso, e não espera a trava que o pai segura. O desenho fica no [ADR 0010](0010-execucao-install-remove-ensure.md). **Ainda não implementado (D12).**
+- **Chamada aninhada** (decidido pelo operador em 2026-12-15, D05-73): um step ou hook dentro de um `install` ou de um `doctor --fix` que chama `devstack ensure` recebe do pai um token de posse, emitido pelo `state` e válido só para a operação em curso, e não espera a trava que o pai segura. O desenho fica no [ADR 0010](0010-execucao-install-remove-ensure.md). **Ainda não implementado (M3).**
 
 **O que é mudança de API.** Remover ou renomear um dos comandos públicos (os quatro da tabela e o `version --json`) ou uma flag deles, mudar o significado de um código de saída, ou mudar o schema 1 de forma que um leitor do schema 1 quebre. Essa mudança exige ADR novo e a atualização da regra `cli-api` no mesmo commit (`keeping-rules-current`, itens 2 e 4).
 
@@ -40,13 +40,19 @@ Os dois lados precisam de um contrato que não dependa de onde os arquivos estã
 
 **Casos de uso** ficam em `internal/app`: `validate`, `install`, `check`, `remove`, `doctor`, `ensure`, `step`, `vault`, `identity`, `project`, `profile`, `files` e `version`. Só os quatro da tabela acima e o `version --json` (D05-43) são API pública estável neste ADR.
 
+**Decisões de 2026-12-22**
+
+- **Política de transição** (decidido pelo operador em 2026-12-22, D05-70): a CLI segue semver. Mudança de API só em versão maior, e o comando antigo é aceito, com aviso, por uma versão menor antes.
+- **Flags** (decidido pelo operador em 2026-12-22, D05-71): `ensure`, `step run`, `check` e `doctor` aceitam `--project <pasta>` (padrão: a pasta atual) e `--json`; `--profile` só existe no `check`. **Implementado no `check`** (M1-11): `--project`, `--profile` e `--json`; `ensure`, `step run` e `doctor` ainda não existem.
+- **Nome do serviço em `ensure`** (decidido pelo operador em 2026-12-22, D05-72): o id da seção `services` do `devstack.toml` (`mysql`, `postgres`), validado contra o catálogo. **Ainda não implementado (M3).**
+
 ## Como é verificado
 
 - **Imports de `ui` e `app`:** o `depguard` do `.golangci.yml` já tem as regras desses pacotes.
 - **Contrato nos dois sentidos:** a prova A17, com um projeto-fixture Laravel no M3 (D33) e com a app-a no M4.
 - **Preflight:** as provas A16 (M4) e A11 parte 3 (M4).
 - **`ensure` concorrente:** a prova A13, item 3 (M3).
-- **Help gerado:** o passo da CI que compara o help ainda não existe; nasce no D12, com a CLI.
+- **Help gerado:** **Implementado no D12:** o `usage` e [`docs/cli.md`](../cli.md) saem da tabela de comandos de `cmd/devstack`; `TestDocCLI`, que o `go test` do gate roda (local e CI), falha na diferença e regenera com `-update`.
 - **Saída `--json`:** testes golden contra o schema 1, no D12 e no D33.
 - **`version --json`** (D05-43, D05-102): teste do binário real do `cmd` (`TestBinarioReal`), desde o D06, e o hello do D07.
 
@@ -70,8 +76,4 @@ Os dois lados precisam de um contrato que não dependa de onde os arquivos estã
 
 ## Em aberto
 
-Os D05-43, 73 e 102 foram decididos pelo operador em 2026-12-15 e estão na Decisão. Continuam em aberto:
-
-1. **Política de transição.** O escopo diz "API versionada", mas não diz como se anuncia uma mudança. Recomendação: semver do devstack; mudança de API só em versão maior, com o comando antigo aceito e avisando por uma versão menor antes. Custo: manter dois caminhos por um tempo. Risco sem política: a app-a quebra num deploy.
-2. **Flags de `step run` e `doctor`.** O escopo não fixa `--project`, `--profile` e `--json` em todos os quatro. Recomendação: os quatro aceitam `--project <pasta>` (padrão: a pasta atual) e `--json`; `--profile` só no `check`. Decidir no D12.
-3. **Nome do serviço em `ensure`.** Recomendação: o id da seção `services` do `devstack.toml` (`mysql`, `postgres`), validado contra o catálogo.
+Nenhum item.

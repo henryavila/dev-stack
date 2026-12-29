@@ -12,7 +12,7 @@ Este ADR registra, depois do fato, a convenção que `scripts/modes_test.sh` con
 
 ## Decisão
 
-**Modos no índice** (em `scripts/` e em `scripts/hooks/`; as outras subpastas seguem a lista de entradas do D05-23, abaixo):
+**Modos no índice** (em `scripts/`, em `scripts/hooks/` e nos scripts da instalação; as outras subpastas seguem a lista de entradas do D05-23, abaixo):
 
 | Arquivo | Modo | Por quê |
 |---|---|---|
@@ -20,6 +20,10 @@ Este ADR registra, depois do fato, a convenção que `scripts/modes_test.sh` con
 | `scripts/*.sh` com shebang (`#!` na primeira linha do blob do índice) | 100755 | roda direto: `bash scripts/x.sh` ou `./scripts/x.sh` |
 | `scripts/*_testlib.sh` | 100644 | biblioteca dos testes, carregada por `source` |
 | `scripts/*.sh` sem shebang | 100644 | não roda sozinho |
+| `bootstrap.sh` e `preflight/fetch.sh` | 100755 | a pessoa ou a CI os roda direto ([ADR 0030](0030-release-bootstrap-e-preflight.md)) |
+| o resto de `preflight/` | 100644 | dado ou biblioteca |
+
+As duas últimas linhas são a lista fechada `ROOT_ENTRIES` do `modes_test.sh` (M1-40), a única parte fora de `scripts/`. Caminho que não está no índice não é achado. Entrada nova fora de `scripts/` muda a lista e esta tabela no mesmo commit.
 
 O shebang é lido do blob do índice, como o modo: um script apagado da árvore e ainda no índice não trava o `commit -a`.
 
@@ -38,12 +42,12 @@ Uma entrada nova numa subpasta muda a lista no mesmo commit. **Implementado:** a
 | `scripts/nongoals/` | `rules.txt` (tabela), `rules.awk`, `scan.awk`, `gomod.awk`; `test-helpers.sh` | `check-nongoals.sh`; o `test-helpers.sh` só pelos testes, por `source` |
 | `scripts/governance/` | `controls.sh`, `names.sh`, `paths.sh` (bibliotecas por `source`), os `.awk`, `disabling-lines.tsv`, `shellcheck-allowed.txt` (lista do D05-07, ADR 0017); `test-fixture.sh` | `check-governance.sh` (ADR 0017); o `test-fixture.sh` só pelos testes |
 | `scripts/terms/` | `objects.sh` (biblioteca por `source`, só no modo `--objects`) | `check-terms.sh` (ADR 0016) |
-| `scripts/gate/` | `packages.sh` (biblioteca por `source`: o passo "pacotes permitidos", ADR 0002) | `gate.sh` (ADR 0014) |
+| `scripts/gate/` | `packages.sh` (o passo "pacotes permitidos", ADR 0002), `gatelint.sh` (os passos "módulos Go" e "gatelint", ADR 0024) e `tests.sh` (os testes de `scripts/` ao mesmo tempo, ADR 0014), bibliotecas por `source`; `testdata/`, só dos testes | `gate.sh` (ADR 0014) |
 | `scripts/shell/` | `shebang.sh` (biblioteca por `source`: o `shell_shebang`, que reconhece o shell sem `.sh` pelo shebang, ADR 0015) | `gate.sh` (shellcheck), `check-limits.sh` (limites) e `check-governance.sh` (em que arquivo o R3 procura a diretiva do shellcheck, ADR 0017), a mesma função nos três; testada sozinha em `scripts/shell-shebang_test.sh` |
 
 Nessas pastas, os `.sh`, `.awk`, `.txt` e `.tsv` estão em 100644. Os arquivos de dados da raiz de `scripts/` (`tools.versions`, `gate-packages.txt`, `wsl-ssh-sign.versions`) também.
 
-**Os auxiliares andam com o verificador.** O verificador acha o auxiliar pelo caminho do próprio script (`dirname "${BASH_SOURCE[0]}"`; o `check-terms.sh` usa `${BASH_SOURCE[0]%/*}`, que dá a mesma pasta), nunca pelo diretório atual. Esse caminho é o da chamada: se o verificador é chamado por um link simbólico, a pasta é a do link, não a do alvo (o `pwd -P` do `check-nongoals.sh` resolve a pasta, não o link do arquivo). Um `terms/objects.sh` (ou outro auxiliar) posto ao lado de um link é o que carrega; quem chama o verificador por link responde pela pasta do link. Na CI, o `terms-verifier` chama `../verifier/scripts/check-terms.sh`, e o caminho é o do checkout do verificador da base, nunca o do PR (ADR 0016). Sem o auxiliar, nada passa: o `check-limits.sh` e o `check-nongoals.sh` saem 2, e o `check-terms.sh --objects` também; o `gate.sh` sem `gate/packages.sh` ou sem `shell/shebang.sh` sai 2 antes de qualquer passo; o `check-governance.sh` também sai 2 (D05-26, abaixo). Mudar a tabela `nongoals/rules.txt` é mudar o `docs/SPEC.md` no mesmo commit (ADR 0020).
+**Os auxiliares andam com o verificador.** O verificador acha o auxiliar pelo caminho do próprio script (`dirname "${BASH_SOURCE[0]}"`; o `check-terms.sh` usa `${BASH_SOURCE[0]%/*}`, que dá a mesma pasta), nunca pelo diretório atual. Esse caminho é o da chamada: se o verificador é chamado por um link simbólico, a pasta é a do link, não a do alvo (o `pwd -P` do `check-nongoals.sh` resolve a pasta, não o link do arquivo). Um `terms/objects.sh` (ou outro auxiliar) posto ao lado de um link é o que carrega; quem chama o verificador por link responde pela pasta do link. Na CI, o `terms-verifier` chama `../verifier/scripts/check-terms.sh`, e o caminho é o do checkout do verificador da base, nunca o do PR (ADR 0016). Sem o auxiliar, nada passa: o `check-limits.sh` e o `check-nongoals.sh` saem 2, e o `check-terms.sh --objects` também; o `gate.sh` sem `gate/packages.sh`, `gate/gatelint.sh`, `gate/tests.sh` ou `shell/shebang.sh` sai 2 antes de qualquer passo; o `check-governance.sh` também sai 2 (D05-26, abaixo). Mudar a tabela `nongoals/rules.txt` é mudar o `docs/SPEC.md` no mesmo commit (ADR 0020).
 
 **O que o gate faz com cada tipo** (ADR 0014):
 - shellcheck em todo `.sh`, inclusive nas subpastas, e em `scripts/hooks/*`;
@@ -57,7 +61,7 @@ Nessas pastas, os `.sh`, `.awk`, `.txt` e `.tsv` estão em 100644. Os arquivos d
 
 ## Como é verificado
 
-`scripts/modes_test.sh`, rodado pelo gate como teste de scripts. Ele confere o repositório real e, para provar que acusa, um repositório temporário com script em 100644, biblioteca em 100755 e hook em 100644 (achados) e script certo, `.sh` sem shebang em 100644 e auxiliar de subpasta em 100644 (sem achado), e outro com a lista de entradas das subpastas (D05-23). Também prova que um script apagado com `rm` não trava o `commit -a`. O verificador de governança recusa hook que perde o bit de execução sem ADR (ADR 0017).
+`scripts/modes_test.sh`, rodado pelo gate como teste de scripts. Ele confere o repositório real e, para provar que acusa, um repositório temporário com script em 100644, biblioteca em 100755 e hook em 100644 (achados) e script certo, `.sh` sem shebang em 100644 e auxiliar de subpasta em 100644 (sem achado), outro com a lista de entradas das subpastas (D05-23) e outro com os scripts da instalação (sem o bit, e auxiliar de `preflight/` com o bit, são achados). Também prova que um script apagado com `rm` não trava o `commit -a`. O verificador de governança recusa hook que perde o bit de execução sem ADR (ADR 0017).
 
 ## Consequências
 

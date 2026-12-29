@@ -115,18 +115,7 @@ func packageWrites(pass *analysis.Pass, f *ast.File) {
 }
 
 func packageWrite(pass *analysis.Pass, e ast.Expr) {
-	if e == nil {
-		return
-	}
-	var id *ast.Ident
-	switch x := ast.Unparen(e).(type) {
-	case *ast.Ident:
-		id = x
-	case *ast.SelectorExpr:
-		id = x.Sel
-	default:
-		return
-	}
+	id := named(ast.Unparen(e)) // e nil (range sem chave) dá nil
 	v, ok := pass.TypesInfo.Uses[id].(*types.Var)
 	if !ok || v.IsField() || v.Pkg() == nil || v.Pkg().Scope().Lookup(v.Name()) != v {
 		return

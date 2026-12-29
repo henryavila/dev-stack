@@ -50,6 +50,10 @@ Este ADR registra, depois do fato, o que `scripts/check-nongoals.sh`, `scripts/n
 
 **Exceções.** Uma exceção a um sinal exige ADR e muda `rules.txt` (ou o verificador) e o `docs/SPEC.md` no mesmo commit. Hoje não há nenhuma.
 
+**Decisões de 2026-12-22**
+
+- **Exceções previstas para SSH** (decidido pelo operador em 2026-12-22, D05-89): o sshd do M3 e as chaves SSH depois do M4 ganham um ADR de exceção na abertura de cada marco, com o escopo mais estreito possível (por exemplo, só o literal dentro do adaptador de plataforma). O `ssh` continua na tabela.
+
 ## Como é verificado
 
 `scripts/check-nongoals_test.sh`, `_evasion_test.sh`, `_literal_test.sh` e `_structure_test.sh`, rodados pelo gate (ADR 0014). Cobrem: import em bloco, com alias e em teste; testdata compilado; symlink; outro GOOS e GOARCH; `require`, `replace`, `tool` e `ignore` do `go.mod`; literais, basename, `.exe`, `.sock` e escape; `kind` não casa; `wp` só como literal; preâmbulo cgo e `go:generate`; as formas do `#cgo pkg-config`; framework por palavra e camelCase, isento em `testdata/` e `_test.go`; cada estrutura não analisada; falhas que saem 2; o repositório real passa.
@@ -71,8 +75,4 @@ Este ADR registra, depois do fato, o que `scripts/check-nongoals.sh`, `scripts/n
 
 ## Em aberto
 
-O D05-34 (sinal do "Linux nativo e Mac") foi decidido pelo operador em 2026-12-15 e está na Decisão. Continua em aberto:
-
-1. **Exceções já previstas.** O serviço sshd do M3 (no Ubuntu a unit se chama `ssh`, e o literal `"ssh"` é sinal de frota) e a integração de chaves SSH depois do M4 (que deve precisar de `golang.org/x/crypto/ssh`).
-   - Opção A, um ADR de exceção na abertura de cada marco, com o escopo mais estreito possível, por exemplo só o literal dentro do adaptador de plataforma (recomendada).
-   - Opção B, tirar `ssh` da tabela de literais agora: menos atrito no M3; o risco é perder o sinal de frota mais comum.
+Nenhum item.

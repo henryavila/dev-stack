@@ -1,0 +1,188 @@
+# E2E do hello (ADR 0025), em todo PR e em push na main; sem segredo, com
+# token só de leitura. O e2e-linux roda no container: o Podman sem root já vem
+# na imagem do runner ubuntu-26.04, e o bwrap dentro dele não depende do
+# ci-userns (ADR 0012, D05-80). O e2e-wsl roda numa distro WSL descartável, no
+# runner windows-2025 (ADR 0025, item 9).
+#
+# Os dois guardam o stdout do run.sh e o publicam; o job consumidor lê os dois
+# e confere o par Consumidor/Prova do PR (ADR 0027). O número da execução no
+# nome do artefato recusa a saída de outra. O overwrite é para o job rodado de
+# novo na mesma execução.
+name: e2e
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  e2e-linux:
+    name: e2e-linux
+    runs-on: ubuntu-26.04
+    # As três rodadas da suíte têm 52 min de prazo somados; o resto é o preparo
+    # e folga. O e2e-bootstrap_test.sh confere a soma. O comum são uns 10 min.
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .tools/cache
+          key: tools-${{ runner.os }}-${{ hashFiles('scripts/tools.versions') }}
+      - run: bash scripts/tools.sh
+      # Sem "shell:", o GitHub roda o passo sem pipefail: sem ele, o código do
+      # tee esconderia o do e2e.
+      - name: rodar o e2e
+        run: |
+          set -o pipefail
+          bash e2e/linux/run.sh | tee "$RUNNER_TEMP/casos-linux.txt"
+      - name: publicar a saída
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: casos-linux-${{ github.run_id }}
+          path: ${{ runner.temp }}/casos-linux.txt
+          if-no-files-found: error
+          overwrite: true
+
+  # Os passos usam o pwsh, o shell padrão do runner Windows. O wsl.exe entrega
+  # o comando ao shell da distro antes do "bash -c": o corpo entre aspas
+  # simples não leva cifrão, crase nem aspas. Cada wsl.exe tem o código
+  # conferido, e o do run.sh (0, 1 ou 2) é o do job.
+  # O exit do PowerShell não serve: o runner chama pwsh -command ". 'script'",
+  # que troca todo código diferente de 0 por 1. O [Environment]::Exit o conserva.
+  e2e-wsl:
+    name: e2e-wsl
+    runs-on: windows-2025
+    # As três suítes têm 45 min de prazo somados; o resto é o preparo, estimado em
+    # uns 12 min, e folga. O e2e-wsl-job_test.sh confere a soma.
+    timeout-minutes: 75
+    env:
+      WSL_UTF8: "1"
+      # As duas variáveis da trava dos casos que mudam o Windows, para o run.sh.
+      WSLENV: GITHUB_ACTIONS/u:RUNNER_ENVIRONMENT/u
+    steps:
+      # Antes do checkout: CRLF num .sh o quebra dentro da distro.
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Distro construtora: tem o Go e chama o wsl.exe que cria a do teste.
+      # Morre com a máquina do job. A espera do systemd vem antes do apt.
+      - name: instalar a distro construtora
+        run: |
+          wsl --install Ubuntu-26.04 --name devstack-builder --no-launch
+          if ($LASTEXITCODE -ne 0) { [Environment]::Exit($LASTEXITCODE) }
+          wsl -d devstack-builder -u root -- systemctl is-system-running --wait
+          if ($LASTEXITCODE -ne 0) { [Environment]::Exit($LASTEXITCODE) }
+          wsl -d devstack-builder -u root -- bash -c 'apt-get update -qq && apt-get install -y -qq git curl ca-certificates xz-utils jq'
+          if ($LASTEXITCODE -ne 0) { [Environment]::Exit($LASTEXITCODE) }
+      # O wsl.exe abre a distro na pasta atual do Windows, que é a do checkout,
+      # em qualquer drive. O pwd e o ls param aqui se não for ela. O cp sem -a
+      # deixa a cópia com root de dono.
+      - name: copiar o checkout para o ext4
+        run: |
+          wsl -d devstack-builder -u root -- bash -c 'pwd && ls -l e2e/windows/run.sh && mkdir /root/repo && cp -r . /root/repo && git config --global --add safe.directory /root/repo'
+          if ($LASTEXITCODE -ne 0) { [Environment]::Exit($LASTEXITCODE) }
+      - name: instalar as ferramentas
+        run: |
+          wsl -d devstack-builder -u root -- bash -c 'cd /root/repo && bash scripts/tools.sh'
+          if ($LASTEXITCODE -ne 0) { [Environment]::Exit($LASTEXITCODE) }
+      # O tee grava na pasta atual, que é a do checkout no Windows, de onde o
+      # upload lê. O pipefail faz o código ser o do run.sh.
+      - name: rodar o e2e
+        run: |
+          wsl -d devstack-builder -u root -- bash -c 'set -o pipefail && bash /root/repo/e2e/windows/run.sh | tee casos-wsl.txt'
+          if ($LASTEXITCODE -ne 0) { [Environment]::Exit($LASTEXITCODE) }
+      - name: publicar a saída
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: casos-wsl-${{ github.run_id }}
+          path: casos-wsl.txt
+          if-no-files-found: error
+          overwrite: true
+      # Daqui para baixo o job muda o Windows do runner. O start.ps1, o run.sh e
+      # a suíte só rodam no runner hospedado; nenhum deles chama o shutdown, que
+      # derruba todas as distros da máquina e só existe aqui.
+      # escolha do executor: a saída fica no log; o job consumidor só conhece os casos do container e do wsl.
+      - name: preparar o Windows
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File e2e\windows\start.ps1
+          if ($LASTEXITCODE -ne 0) { [Environment]::Exit($LASTEXITCODE) }
+      # O 1 da primeira metade é caso que falhou: a segunda roda mesmo assim, e
+      # devolve o pior dos dois códigos.
+      - name: rodar o e2e do Windows
+        run: |
+          wsl -d devstack-builder -u root -- bash /root/repo/e2e/windows/run.sh --windows
+          if ($LASTEXITCODE -notin 0, 1) { [Environment]::Exit($LASTEXITCODE) }
+          wsl --shutdown
+          if ($LASTEXITCODE -ne 0) { [Environment]::Exit($LASTEXITCODE) }
+          wsl -d devstack-builder -u root -- bash /root/repo/e2e/windows/run.sh --windows --depois
+          if ($LASTEXITCODE -ne 0) { [Environment]::Exit($LASTEXITCODE) }
+
+  # O windows/install-wsl.ps1 (ADR 0030, item 6), no Windows PowerShell 5.1, o
+  # da máquina zerada. A segunda execução sai 0 e não muda nada.
+  # escolha do executor: job próprio, porque no e2e-wsl o comando do run.sh é o
+  # último (ADR 0025, item 9; scripts/e2e-wsl-job_test.sh).
+  instalador-wsl:
+    name: instalador-wsl
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # O que o script vai ler, para o erro ser entendido sem repetir o job.
+      - name: mostrar conta, build e componentes
+        run: |
+          powershell.exe -NoProfile -Command {
+            Write-Host "conta: $([Security.Principal.WindowsIdentity]::GetCurrent().Name)"
+            Write-Host "console: $((Get-CimInstance Win32_ComputerSystem).UserName)"
+            Write-Host "build: $((Get-CimInstance Win32_OperatingSystem).BuildNumber)"
+            foreach ($name in 'VirtualMachinePlatform', 'Microsoft-Windows-Subsystem-Linux') {
+              Write-Host "$name = $((Get-WindowsOptionalFeature -Online -FeatureName $name).State)"
+            }
+            $msi = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Lxss\MSI' -ErrorAction SilentlyContinue
+            Write-Host "WSL MSI: $($msi.InstallLocation) $($msi.Version)"
+          }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: instalar e repetir sem mudança
+        run: |
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File windows\install-wsl.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $out = powershell.exe -NoProfile -ExecutionPolicy Bypass -File windows\install-wsl.ps1 | Out-String
+          $code = $LASTEXITCODE
+          Write-Host $out
+          if ($code -ne 0) { exit $code }
+          if ($out -notmatch '(?m)^nada mudou\s*$') { exit 1 }
+
+  # O always() faz o job falhar, em vez de ser pulado, quando o e2e falha. O
+  # que decide mora no scripts/consumer-job.sh. O download sem token só vê os
+  # artefatos desta execução, e o checkout padrão é o merge do PR.
+  consumidor:
+    name: consumidor
+    needs: [e2e-linux, e2e-wsl]
+    if: always()
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: casos-*
+          path: ${{ runner.temp }}/casos
+      - name: conferir o consumidor
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESULT_LINUX: ${{ needs.e2e-linux.result }}
+          RESULT_WSL: ${{ needs.e2e-wsl.result }}
+        run: bash scripts/consumer-job.sh --artifacts "$RUNNER_TEMP/casos"

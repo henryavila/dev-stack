@@ -95,10 +95,20 @@ func TestRemoval(t *testing.T) {
 }
 
 func TestCommand(t *testing.T) {
-	if domain.CommandVersion != "version" || !domain.CommandVersion.Valid() {
-		t.Errorf("CommandVersion = %q, válido %v", domain.CommandVersion, domain.CommandVersion.Valid())
+	declared := []domain.Command{
+		domain.CommandVersion, domain.CommandValidate, domain.CommandProjectAdd,
+		domain.CommandProjectList, domain.CommandCheck, domain.CommandInstall,
 	}
-	checkInvalid(t, domain.Command.Valid, "install")
+	want := []domain.Command{"version", "validate", "project add", "project list", "check", "install"}
+	if !slices.Equal(declared, want) {
+		t.Errorf("constantes = %q, quer %q", declared, want)
+	}
+	for _, c := range declared {
+		if !c.Valid() {
+			t.Errorf("%q é inválido", c)
+		}
+	}
+	checkInvalid(t, domain.Command.Valid, "remove")
 }
 
 func TestEventKind(t *testing.T) {

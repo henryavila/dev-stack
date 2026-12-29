@@ -1,0 +1,122 @@
+# 0028. Porta `Platform`, adaptador `linux` e os providers do M1
+
+- **Status:** Proposto (2026-12-23)
+- **Substitui:** nenhum. Cumpre o que o [ADR 0009](0009-contrato-de-plataforma.md) deixou para o primeiro adaptador.
+- **Origem:** escopo v2, D13, D14 e "Na abertura do marco, o ADR de site"; ADRs 0003, 0008, 0010 e 0026. Decidido pelo orquestrador em 2026-12-23, por delegação do operador.
+
+## Contexto
+
+O M1 leva um projeto-fixture com site estático e redis do zero ao cadeado. Os providers precisam instalar pacote, subir serviço, gravar em pastas do sistema e confiar numa CA, sem conhecer apt, systemd nem caminho absoluto. O processo comum não escreve em `/etc`.
+
+## Decisão
+
+### 1. A porta
+
+`domain` ganha `PlatformID` (`PlatformLinux = "linux"`, `PlatformWSL = "wsl"`, `PlatformMacOS = "macos"`, com `Valid()`) e `ErrUnsupportedPlatform`. `internal/host` ganha:
+
+```go
+// ReadPlatform observa. É o que check e prod recebem.
+type ReadPlatform interface {
+	ID() domain.PlatformID
+	Package(ctx context.Context, name string) (PackageState, error)
+	Service(ctx context.Context, id string) (ServiceState, error)
+	Site(ctx context.Context, id string) (SiteState, error)
+	SitePaths(id string) (cert, key string) // o provider cita os caminhos no .conf sem conhecê-los (L-ABS)
+	CATrusted(ctx context.Context, certPEM []byte) (bool, error)
+	Hosts(ctx context.Context) ([]string, error) // só os nomes do bloco do devstack
+	CanTraverse(ctx context.Context, dir string) (bool, error)
+}
+type Platform interface {
+	ReadPlatform
+	InstallPackage(ctx context.Context, name string) error
+	InstallService(ctx context.Context, id string) error
+	StartService(ctx context.Context, id string) error
+	RemoveService(ctx context.Context, id string) error // para e desabilita; não desinstala
+	WriteSite(ctx context.Context, id string, f SiteFiles) error
+	RemoveSite(ctx context.Context, id string) error
+	TrustCA(ctx context.Context, certPEM []byte) error
+	UntrustCA(ctx context.Context, certPEM []byte) error
+	SetHosts(ctx context.Context, names []string) error
+	AllowTraverse(ctx context.Context, dir string) error
+}
+type PackageState struct{ Installed bool; Version string }
+type ServiceState struct{ Installed, Enabled, Active bool; Version, Candidate string } // Candidate: a versão que seria instalada
+type SiteState struct{ Exists bool; Conf, CertPEM []byte }
+type SiteFiles struct{ Conf, CertPEM, KeyPEM []byte }
+```
+
+`ReadPorts` e `Ports` ganham `Platform` (de leitura e completa), `Clock`, `Data string`, a pasta de dados do usuário (`$XDG_DATA_HOME/devstack`), e `Home string`, a pasta pessoal. O `cmd` resolve as duas.
+
+`internal/testkit` ganha `NewPlatform(id domain.PlatformID) *Platform`, que implementa `host.Platform` em memória, `(*Platform).ReadOnly() host.ReadPlatform` e `(*Platform).Fail(method string, err error)`, que faz o próximo uso daquele método falhar. O harness de contrato preenche as portas com ele.
+
+### 2. Adaptador `linux`
+
+`linux.New(p host.Ports) host.Platform`, `linux.NewRead(p host.ReadPorts) host.ReadPlatform`, `linux.Observations() []domain.Observation` e `linux.Probe(ro host.ReadFS, goos string) bool`. O `cmd` monta o `ReadExec` do adaptador com a declaração dele, separado do de cada provider: quem observa por meio da plataforma não ganha os comandos dela.
+
+| Área | Como observa | Como aplica |
+|---|---|---|
+| Pacote | `dpkg-query -W -f=${db:Status-Status} ${Version}`; código 1 é "não instalado" | `apt-get update` uma vez por execução e `apt-get install -y --no-install-recommends`, como root, com `DEBIAN_FRONTEND=noninteractive` por `env` no argv de root; limite de 10 min |
+| Serviço | `systemctl show <unit> --property=LoadState,UnitFileState,ActiveState` a versão do pacote e, se não está instalado, a candidata de `apt-cache policy` | instala o pacote; `systemctl enable --now` |
+| Site | lê os três arquivos por `ReadFS`, menos a chave | grava e recarrega o nginx |
+| CA do sistema | compara `/usr/local/share/ca-certificates/devstack-local.crt` e procura o certificado em `/etc/ssl/certs/ca-certificates.crt` | grava e `update-ca-certificates` |
+| Hosts | bloco `# devstack:begin` … `# devstack:end` do `/etc/hosts` | reescreve só o bloco, com `127.0.0.1` |
+| Travessia | `getfacl -cp <pasta>`; nunca `test`, que o uutils responde sem olhar ACL | `setfacl -m u:www-data:x <pasta>` |
+
+- **Serviços conhecidos**, numa função com tabela fechada: `redis` → pacote `redis-server`, unit `redis-server.service`; `nginx` → `nginx`, `nginx.service`. Outro id é erro. O `catalog/` em TOML nasce no M3, com o terceiro consumidor.
+- **Versão:** tira a época (`5:`) e o que vem depois do primeiro `-` ou `+`; o resto vai ao `ParseVersion`.
+- **Gravar como root:** o conteúdo vai para um temporário 0600 em `Ports.Data`, e `install -D -m <modo> -o root -g root <tmp> <destino>`, como root, põe no lugar. O temporário sai sempre, também no erro. A chave do site é 0600 de root: só o mestre do nginx a lê.
+- **Caminhos do site:** `/etc/nginx/sites-enabled/devstack-<id>.conf`, `/etc/devstack/sites/<id>.crt` e `.key`.
+- **Nginx:** depois de gravar, `nginx -t` como root. Se reprova, o adaptador repõe o `.conf` anterior (ou o apaga), e devolve o erro com o texto do `nginx -t`. Só depois, `systemctl reload nginx`.
+- **Porta 443 com outro dono:** antes de subir o nginx pela primeira vez, `ss -Hltnp sport = :443` como root. Ocupada por processo que não é o nginx: erro com o nome dele.
+- **Privilégio:** toda aplicação usa `Call.Root`. O produto não instala regra de sudoers no M1; no M3, o `ensure` sem terminal vai precisar de uma, com ADR.
+
+### 3. Providers
+
+| Provider | ID | `Spec` observado | Aplica | Remoção |
+|---|---|---|---|---|
+| `package` | nome apt | vazio | `create` instala | não remove (`RemovalNever`): pacote pode ser de outro (ADR 0008) |
+| `service` | `redis`, `nginx` | `min`, `below` ou `version`; `run` | `create` recusa a candidata fora da faixa, sem instalar; senão instala e sobe; `start` habilita e sobe; `rewrite` é erro "a versão instalada (X) está fora da faixa; o devstack não migra versão" | testada: para e desabilita |
+| `ca` | `local` | vazio | `create` gera e confia | testada: tira a confiança e apaga |
+| `site` | domínio | os atributos do pedido | `create` e `rewrite` gravam | testada: tira o `.conf`, o certificado e o nome do hosts |
+| `tool` | `node` | `min`, `below` ou `version` | mise | não remove |
+
+- **CA:** ECDSA P-256, 10 anos, `CN=devstack local CA`, `MaxPathLen` 0, só `keyCertSign` e `cRLSign`, e **restrição de nome a `.test`** (`PermittedDNSDomains`, crítica): se a chave vazar, ela não assina um domínio real. Fica em `Data/ca/`: `ca.crt` 0644 e `ca.key` 0600, a pasta 0700. Existe só se os dois arquivos existem, são um par e o host confia; vencimento em menos de 90 dias é "não existe". A restrição foi medida: o OpenSSL aceita `a.test` e recusa `exemplo.com` assinado pela mesma CA.
+- **Certificado do site:** ECDSA P-256, 397 dias, `serverAuth`, com o domínio e os aliases em SAN. Renova (o `Observe` devolve `cert = "vencendo"`, que leva a `rewrite`) com menos de 30 dias, SAN diferente ou assinado por outra CA.
+- **`site` compara o `.conf` inteiro** com o que ele geraria. Igual: devolve os atributos do pedido. Diferente: devolve `conf = "diferente"` e não os atributos, o que leva a `rewrite`.
+- **Template `static`:** `listen 443 ssl` e `[::]:443`, `http2 on`, `server_name`, `root`, `index index.html`, `try_files $uri $uri/ =404`, `location ~ /\.` negado, log na pasta padrão. `redirect` acrescenta o servidor da 80 com 301; `both` serve nas duas; `off` só na 80 e sem certificado. O texto escapa `root` entre aspas e recusa `"`, `\`, `$`, `;`, `{`, `}` e quebra de linha no caminho.
+- **ACL da raiz:** travessia (`x`) do `www-data` em cada pasta de `Ports.Home` até a raiz do site, uma a uma, só onde falta. O conteúdo já é legível no umask padrão; o que não for aparece no e2e como 403 e é do projeto.
+- **`tool` e o mise:** versão v2026.12.14, `mise-v2026.12.14-linux-x64.tar.gz`, SHA-256 `96d3df4db1da424866732d9b0c1b7341b9ecc7b8e683268b301369e7bd8321a3`; o binário é `mise/bin/mise` no pacote. Baixa com `curl -fsSL --proto =https` para `Data/tmp`, confere o hash em Go antes de extrair e põe em `Data/bin/mise`. O runtime entra com `mise install node@<min>`. Observar é `mise ls --installed --json node` (lista as versões) e, na maior que cabe na faixa, `mise exec node@<versão> -- node --version`: observar confere que roda. No arm64, erro "arquitetura não suportada". Os quatro comandos foram medidos em 2026-12-23, com a versão e o hash acima.
+- **Ativação do mise:** bloco gerenciado no `~/.bashrc`, e no `~/.zshrc` se existir, com `# devstack:begin mise` e `# devstack:end mise` e uma linha: `eval "$(<Data>/bin/mise activate bash)"`. Só o bloco é do devstack; sem quebra de linha no fim do arquivo, acrescenta uma antes. Dois blocos ou bloco sem fim: erro, sem tocar no arquivo. O texto é dado em Go, não shell do repositório: o L-EVAL não o vê.
+
+### 4. e2e no container
+
+O container ganha um segundo usuário, `dono`, com `NOPASSWD: ALL`, no papel de quem configura a própria máquina. O usuário `devstack` continua sem sudo, e o caso `sudo_negado` continua com ele. É uma diferença do [ADR 0012](0012-estrategia-de-testes.md), que só previa regras instaladas pelo produto: elas chegam no M3, e serão provadas com o `devstack`. O `run.sh` roda a suíte duas vezes, uma por usuário, com `DEVSTACK_E2E_ENV=container` e `container-dono`.
+
+## Como entra
+
+Primeiro commit da `m1/d13`: este ADR, a linha no índice, e as regras `providers` (porta, privilégio, "o Observe responde nos termos do pedido"), `architecture` e `testing`. O L-PLAT passa a ver as constantes de `PlatformID` no cartão M1-28, como o ADR 0009 manda. O `gatelint` está no teto de 1.500 linhas: o cartão ganha as linhas simplificando, sem subir o teto.
+
+**O que fica para o M3, sem consumidor no M1:** o lock do host com a versão de cada serviço (só há uma versão por serviço no repositório da distro) e a espera e o token da trava (`ensure`).
+
+**Plataforma não suportada:** `ErrUnsupportedPlatform` vira item `unverified`, "plataforma não suportada", e o comando sai 2 antes de qualquer efeito (D05-87).
+
+## Como é verificado
+
+Contrato fake × real por provider no container; casos `site_com_cadeado`, `redis_responde`, `check_nao_muda_o_host` (A11 parte 1), `install_interrompido` (A18), `porta_443_ocupada`, `mise_num_shell_novo`.
+
+## Consequências
+
+- Cada área nova da plataforma cresce a porta por ADR.
+- O `install` instala o nginx da distro inteiro; o site `default` dele fica, e só responde a nome que não é nosso.
+- A CA com restrição de nome não serve para domínio fora de `.test`. É o que se quer.
+
+## Alternativas descartadas
+
+- **mkcert:** decidido contra na tabela de decisões por padrão.
+- **`tee` com sudo para gravar:** arquivo truncado se morre no meio, e conteúdo no stdin de root.
+- **Provider falando com apt e systemd:** é o que o ADR 0009 proíbe.
+- **Regra de sudoers já no M1:** sem consumidor; o `install` tem uma pessoa no terminal.
+
+## Em aberto
+
+Nenhum item.

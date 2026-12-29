@@ -11,13 +11,50 @@ import (
 	"github.com/henryavila/dev-stack/internal/provider"
 )
 
-// Case é um provider registrado: as três funções do pacote dele e o recurso de
-// exemplo que o harness cria e remove.
+// Case é um provider registrado: as três funções do pacote dele, o recurso de
+// exemplo que o harness cria e remove e, se o provider precisar, o resto.
 type Case struct {
 	Describe    func() provider.Descriptor
 	NewObserver func(ro host.ReadPorts) provider.Observer
 	NewApplier  func(rw host.Ports) provider.Applier
 	Sample      domain.Resource
+
+	// Prepare põe no host o que o provider espera achar pronto, como a CA que o
+	// site lê em Data/ca; nunca o próprio recurso. Faz parte do começo: não conta
+	// como mudança do create, e nada do que o provider faz pode mexer nele. Roda
+	// uma vez por host novo.
+	Prepare func(ctx context.Context, rw host.Ports) error
+	// Script são os comandos do provider. Sem ele, todo comando é erro.
+	Script Script
+	// Repairs são os consertos que o provider sabe fazer. O tipo service tem de
+	// trazer um start, e o site, um rewrite.
+	Repairs []Repair
+}
+
+// Script é o roteiro de cada chamada ao provider, em ordem. Passo que sobra
+// reprova, como o comando fora do roteiro. No Apply, cada comando é repetido
+// com código de saída 1, e o provider tem de devolver erro; o passo que já tem
+// outro código é resposta esperada e não é repetido assim.
+type Script struct {
+	Absent  []Step // Observe antes do create e depois da remoção
+	Create  []Step // Apply de create
+	Present []Step // Observe depois do create
+	Remove  []Step // Apply de destructive
+}
+
+// Repair é um conserto: num host novo, o harness aplica o create e confere que
+// Check passa, chama Break, confere que Check falha, aplica Effect e confere que
+// Check passa de novo.
+type Repair struct {
+	Effect domain.Effect // start ou rewrite
+	// Break estraga o host, sem mexer no que é de outro projeto; o que ele muda
+	// no que o Prepare pôs deixa de ser conferido. Para envelhecer um certificado:
+	// rw.Clock.(*Clock).Advance.
+	Break func(ctx context.Context, rw host.Ports) error
+	// Check devolve erro se o recurso não está como o pedido. Não tem comandos:
+	// olha o FS e a Platform.
+	Check  func(ctx context.Context, ro host.ReadPorts) error
+	Script []Step // Apply de Effect
 }
 
 // Contract roda o harness de contrato (ADRs 0001, 0003, 0010 e 0012; D05-35).
@@ -72,6 +109,10 @@ func checkDescriptor(t testing.TB, d provider.Descriptor) bool {
 		t.Errorf("contrato: %s: remoção inválida", d.Kind)
 		return false
 	}
+	if want, ok := rules()[d.Kind]; ok && d.Removal != want.removal {
+		t.Errorf("contrato: %s: a remoção declarada tem de ser %s", d.Kind, want.removal)
+		return false
+	}
 	for _, o := range d.Observations {
 		if reason := observationReason(o); reason != "" {
 			t.Errorf("contrato: %s: observação inválida: %s", d.Kind, reason)
@@ -99,28 +140,54 @@ func observationReason(o domain.Observation) string {
 func runCase(t testing.TB, c Case) {
 	t.Helper()
 	d := c.Describe()
-	f := NewFS()
-	start := f.snapshot()
-	ro := host.ReadPorts{FS: f.ReadOnly(), Exec: readExec{decl: d.Observations}}
-	rw := host.Ports{FS: f, Exec: refuseExec{}}
-	if !checkDescriptor(t, d) {
+	if !checkDescriptor(t, d) || !checkRepairs(t, c, d) || !checkLife(t, c, d) {
 		return
 	}
-	if !checkPorts(t, ro) {
-		return
+	for _, r := range c.Repairs {
+		if !checkRepair(t, c, d, r) {
+			return
+		}
 	}
-	if !checkObserve(t, c, ro, f, start) {
-		return
+}
+
+// rule é o que o ADR 0028, item 3, fixa para um tipo.
+type rule struct {
+	removal domain.Removal
+	repair  domain.Effect // reparo que o Case tem de trazer; zero é nenhum
+}
+
+// rules é a tabela dos tipos do M1; tipo fora dela não tem regra.
+func rules() map[domain.ResourceKind]rule {
+	return map[domain.ResourceKind]rule{
+		domain.KindPackage: {removal: domain.RemovalNever},
+		domain.KindTool:    {removal: domain.RemovalNever},
+		domain.KindCA:      {removal: domain.RemovalTested},
+		domain.KindService: {removal: domain.RemovalTested, repair: domain.EffectStart},
+		domain.KindSite:    {removal: domain.RemovalTested, repair: domain.EffectRewrite},
 	}
-	if !checkRead(t, c, rw, f, start) {
-		return
+}
+
+// checkRepairs confere a lista de reparos, sem rodar nenhum.
+func checkRepairs(t testing.TB, c Case, d provider.Descriptor) bool {
+	t.Helper()
+	var none domain.Effect
+	want := rules()[d.Kind].repair
+	missing := want != none
+	for _, r := range c.Repairs {
+		if r.Effect != domain.EffectStart && r.Effect != domain.EffectRewrite {
+			t.Errorf("contrato: %s: reparo com efeito que não é start nem rewrite: %q", d.Kind, r.Effect)
+			return false
+		}
+		if r.Break == nil || r.Check == nil {
+			t.Errorf("contrato: %s: reparo sem Break ou sem Check", d.Kind)
+			return false
+		}
+		missing = missing && r.Effect != want
 	}
-	if !checkCreate(t, c, ro, rw, f, start) {
-		return
+	if missing {
+		t.Errorf("contrato: %s: falta o reparo %s", d.Kind, want)
 	}
-	if d.Removal == domain.RemovalTested {
-		checkRemoval(t, c, ro, rw, f, start)
-	}
+	return !missing
 }
 
 func checkPorts(t testing.TB, ro host.ReadPorts) bool {
@@ -134,91 +201,9 @@ func checkPorts(t testing.TB, ro host.ReadPorts) bool {
 		t.Errorf("contrato: harness: ReadExec implementa host.Exec")
 		ok = false
 	}
+	if _, isPlatform := ro.Platform.(host.Platform); isPlatform {
+		t.Errorf("contrato: harness: ReadPlatform implementa host.Platform")
+		ok = false
+	}
 	return ok
-}
-
-func checkObserve(t testing.TB, c Case, ro host.ReadPorts, f *FS, start map[string]file) bool {
-	t.Helper()
-	if _, err := c.NewObserver(ro).Observe(context.Background(), c.Sample); err != nil {
-		t.Errorf("contrato: %s: Observe falhou: %v", c.Sample.Kind, err)
-		return false
-	}
-	if !equal(f.snapshot(), start) {
-		t.Errorf("contrato: %s: Observe mudou o fake", c.Sample.Kind)
-		return false
-	}
-	return true
-}
-
-func checkRead(t testing.TB, c Case, rw host.Ports, f *FS, start map[string]file) bool {
-	t.Helper()
-	a := domain.Action{Effect: domain.EffectRead, Resource: c.Sample}
-	if !applyChecked(t, c.NewApplier(rw), a, c.Sample.Kind) {
-		return false
-	}
-	if !equal(f.snapshot(), start) {
-		t.Errorf("contrato: %s: ação read mudou o fake", c.Sample.Kind)
-		return false
-	}
-	return true
-}
-
-func checkCreate(t testing.TB, c Case, ro host.ReadPorts, rw host.Ports, f *FS, start map[string]file) bool {
-	t.Helper()
-	a := domain.Action{Effect: domain.EffectCreate, Resource: c.Sample}
-	if !applyChecked(t, c.NewApplier(rw), a, c.Sample.Kind) {
-		return false
-	}
-	if equal(f.snapshot(), start) {
-		t.Errorf("contrato: %s: ação create não mudou o fake", c.Sample.Kind)
-		return false
-	}
-	after := f.snapshot()
-	st, err := c.NewObserver(ro).Observe(context.Background(), c.Sample)
-	if err != nil {
-		t.Errorf("contrato: %s: Observe depois do create falhou: %v", c.Sample.Kind, err)
-		return false
-	}
-	if !st.Exists {
-		t.Errorf("contrato: %s: Observe depois do create não diz Exists", c.Sample.Kind)
-		return false
-	}
-	if !equal(f.snapshot(), after) {
-		t.Errorf("contrato: %s: Observe depois do create mudou o fake", c.Sample.Kind)
-		return false
-	}
-	return true
-}
-
-func checkRemoval(t testing.TB, c Case, ro host.ReadPorts, rw host.Ports, f *FS, start map[string]file) {
-	t.Helper()
-	a := domain.Action{Effect: domain.EffectDestructive, Resource: c.Sample}
-	if !applyChecked(t, c.NewApplier(rw), a, c.Sample.Kind) {
-		return
-	}
-	if !equal(f.snapshot(), start) {
-		t.Errorf("contrato: %s: remoção não voltou o fake ao começo", c.Sample.Kind)
-		return
-	}
-	st, err := c.NewObserver(ro).Observe(context.Background(), c.Sample)
-	if err != nil {
-		t.Errorf("contrato: %s: Observe depois da remoção falhou: %v", c.Sample.Kind, err)
-		return
-	}
-	if st.Exists {
-		t.Errorf("contrato: %s: Observe depois da remoção ainda diz Exists", c.Sample.Kind)
-	}
-}
-
-func applyChecked(t testing.TB, ap provider.Applier, a domain.Action, kind domain.ResourceKind) bool {
-	t.Helper()
-	if err := a.Validate(); err != nil {
-		t.Errorf("contrato: %s: ação inválida: %v", kind, err)
-		return false
-	}
-	if err := ap.Apply(context.Background(), a); err != nil {
-		t.Errorf("contrato: %s: Apply falhou: %v", kind, err)
-		return false
-	}
-	return true
 }

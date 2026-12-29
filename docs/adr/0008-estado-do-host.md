@@ -13,7 +13,7 @@ Uma operação que morre no meio precisa deixar rastro suficiente para a próxim
 ## Decisão
 
 **Lugar.** Todo o estado do host fica em `~/.local/state/devstack`. Nada de estado dentro do projeto.
-- **Raiz por `XDG_STATE_HOME`** (decidido pelo operador em 2026-12-15, D05-61): o `cmd` lê `XDG_STATE_HOME` (padrão `~/.local/state`) e passa ao `state`, pelo construtor, a raiz `devstack` dentro dessa pasta; a leitura de ambiente fica no `cmd` (AP-2). Onde este ADR diz `~/.local/state/devstack`, vale a raiz resolvida assim. **Ainda não implementado (D12):** o `state` só ganha código no D12 (D05-103).
+- **Raiz por `XDG_STATE_HOME`** (decidido pelo operador em 2026-12-15, D05-61): o `cmd` lê `XDG_STATE_HOME` (padrão `~/.local/state`) e passa ao `state`, pelo construtor, a raiz `devstack` dentro dessa pasta; a leitura de ambiente fica no `cmd` (AP-2). Onde este ADR diz `~/.local/state/devstack`, vale a raiz resolvida assim. **Implementado:** o `state` recebe a raiz por `state.New` (M1-09), e o `cmd` lê a variável, ignorando o caminho relativo (M1-10, `TestBinarioPastaDoEstado`).
 
 **Dono único.** Só o pacote `internal/state` escreve nesse diretório, com escrita atômica. Os outros pacotes leem e pedem mudanças pela API dele. `state` importa só `domain` e as interfaces de `host`.
 - **O que o D06 entrega do `state`** (decidido pelo operador em 2026-12-15, D05-103, `state` no D06): só a interface, declarada no ADR 0023 com as outras assinaturas do D06. Nenhuma implementação até o D12, que traz registry, journal, origem e trava global (escopo). O cartão condicional do `state` sai da leva do D06.
@@ -52,11 +52,22 @@ Uma operação que morre no meio precisa deixar rastro suficiente para a próxim
 
 A trava global e a retomada pelo journal são do ADR 0010.
 
+**Decisões de 2026-12-22**
+
+- **Formato** (decidido pelo operador em 2026-12-22, D05-60): JSON, um arquivo por item da tabela, com um campo `schema`. Só o pacote `state` migra de uma versão para outra. **Implementado (M1-09)** para `projects.json`, `journal.json` e `origins.json`, com `schema` 1: arquivo cortado, com chave repetida ou de outra caixa, com campo ou valor desconhecido ou de outro schema é erro e fica como estava (`TestArquivoRuim`). Registro de `projects.json` com pasta ou pasta git comum não normalizada (`/a/`, `/a/../b`) também é erro. O `schema` é conferido antes das chaves: o arquivo de um formato maior é dito pelo número dele (`TestSchemaAntesDasChaves`). O arquivo do lock do host ainda não existe.
+- **`project.id` repetido** (decidido pelo operador em 2026-12-22, D05-62): o `project add` recusa o segundo registro com o mesmo id em outra pasta que não seja worktree do mesmo repositório. **Implementado (M1-09)** em `Session.AddProject`, pela pasta git comum (`TestAddProject`), e no comando `project add` (M1-10, `TestBinarioWorktree`).
+- **Uma pasta, um registro** (decidido pelo orquestrador em 2026-12-27, M1-09): registrar a mesma pasta com `project.id` novo troca o id e a pasta git comum do registro dela, no mesmo lugar, salvo se o id novo já é de outra pasta que não é worktree do mesmo repositório. Dois registros da mesma pasta fariam o projeto conflitar consigo mesmo na união; um `projects.json` que já os traga é erro. **Implementado (M1-09)** (`TestAddProjectTrocaID`, `TestArquivoRuim`).
+- **Pasta git comum do mesmo registro** (decidido pelo orquestrador, M1-LIMPEZA-GO): registrar a mesma pasta com o mesmo id e outra pasta git comum, não vazia, atualiza o registro; vazia não apaga a que há, e o registro igual não grava nada. Se uma worktree registrada com o mesmo id deixar de casar com a nova, é o erro de id repetido, sem gravar, salvo se o `.git` dela já aponta para a nova ("Principal movido", abaixo). Vale no lugar do "repetir a mesma pasta não faz nada" do [ADR 0026](0026-nucleo-do-m1.md), item 6. **Implementado** (`TestAddProjectPastaGit`).
+- **Projeto que mudou de pasta** (decidido pelo orquestrador, M1-LIMPEZA-3): o `project add` de um id registrado noutra pasta que **não existe mais** tira esse registro e põe o novo; os recursos e as origens continuam. Só o "não existe" conta: sem permissão ou qualquer outro erro mantém a recusa. Entre worktrees, só saem as que sumiram, e a que sobrou e vinha primeiro continua primeiro. Um link pendente, na pasta ou acima, também mantém o registro (decisão do executor). **Implementado** (`TestAddProjectPastaQueSumiu`, `TestAddProjectTrocaInterrompida`).
+- **Principal movido** (decidido pelo orquestrador, M1-LIMPEZA-3-fix2): um registro vivo do mesmo id com outra pasta git comum só deixa de barrar quando a pasta dele é hoje worktree do repositório que se registra: `<pasta>/.git` é um arquivo comum cuja única linha, `gitdir: <caminho>` (relativo é resolvido a partir da pasta), aponta para dentro de `<pasta git comum nova>/worktrees/`. Aí o registro dele recebe a pasta git nova, na mesma gravação. Arquivo ausente, ilegível, pasta no lugar dele, texto fora do formato ou caminho de outro repositório barram, também com o principal ausente ou o disco desmontado: um clone alheio não entra. Se barra e a pasta git comum do registro vivo não existe mais, a dica manda rodar `git worktree repair` no repositório movido e registrar de novo. **Implementado** (`TestAddProjectWorktreeReligada`, `TestAddProjectGitPasta`, `TestAddProjectRecusaNaoReliga`, `TestProjectAddDicaDoRepair`, `TestBinarioRepoMovido`, `TestBinarioRepoMovidoSemRepair`, `TestBinarioCloneAlheio`).
+- **Ação sem root** (decidido pelo orquestrador, M1-LIMPEZA-3): a ação que falhou com `host.ErrNoRoot` não rodou, e a origem volta a ser a de antes do `Begin`; um `create` sem `sudo` não deixa "criado". Vale sobre o resultado do `Apply` inteiro: se o provider mudou algo antes do comando de root, o recurso é depois "adotado", e não sai sozinho. Uma queda antes de o `Done` chegar ao disco ainda deixa a ação aberta, retomada como interrompida. **Implementado** (`TestDoneSemRoot`, `TestDoneSemRootInterrompido`).
+- **Retenção do journal** (decidido pelo operador em 2026-12-22, D05-63): ficam as entradas da última operação completa e de todas as incompletas. **Implementado (M1-09)** em `Session.Finish`, na forma do [ADR 0026](0026-nucleo-do-m1.md), item 6: ficam as entradas da operação atual e as que não terminaram bem, de qualquer operação (`TestFinishPoda`).
+
 ## Como é verificado
 
 - **Imports do `state`:** o `depguard` (regras `state` e `state-test` do `.golangci.yml`) já existe.
 - **Dono único (AP-14):** o L-AP14 do `gatelint`, nos passos "gatelint" do gate. Existe (cartão de lints do D06). Os testes provam o literal recusado num pacote qualquer e aceito em `internal/state`, em `cmd/devstack`, no `gatelint` e em teste, e desligar a regra ou uma exceção derruba o teste.
-- **Origem e retomada:** testes de unidade sobre um journal de fixture, no D12; a prova A18 (M1) mata o processo entre aplicar e gravar.
+- **Origem e retomada:** **implementado (M1-09)** em `internal/state`: `TestResolveOpen` tem a tabela da retomada, `TestDone` a origem por efeito, e `TestQuedaEmCadaEscrita` interrompe um `install` em cada escrita, e a retomada em cada escrita dela, e confere que o que já existia nunca fica "criado" e que a `Session` recusa gravar depois de uma escrita que falhou; a prova A18 (M1) mata o processo entre aplicar e gravar.
 - **Remoção:** o harness de contrato do `testkit` (D06) recusa provider sem remoção testada nem declaração; as provas A8 (M4), A8b (M5) e A14 (M4, adoção).
 - **Lock do host:** a prova A13, itens 4 e 5 (M3).
 
@@ -81,8 +92,4 @@ A trava global e a retomada pelo journal são do ADR 0010.
 
 ## Em aberto
 
-Os D05-61 e 103 foram decididos pelo operador em 2026-12-15 e estão na Decisão. Continuam em aberto:
-
-1. **Formato e versão dos arquivos de estado.** Recomendação: JSON, um arquivo por item da tabela, cada um com campo `schema` e migração feita só pelo `state`. Custo: escrever a migração quando o formato mudar. Risco de não versionar: um binário novo lê estado velho errado.
-2. **Dois registros com o mesmo `project.id`** em pastas diferentes (que não são worktrees do mesmo repositório). Recomendação: o `project add` recusa. Custo: um clone extra do mesmo projeto precisa de outro id.
-3. **Retenção do journal.** Recomendação: guardar as entradas da última operação completa e das incompletas; decidir no D12.
+Nenhum item.

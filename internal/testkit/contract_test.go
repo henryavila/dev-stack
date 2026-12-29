@@ -38,8 +38,11 @@ type fake struct {
 	removal                  domain.Removal
 	obs                      []domain.Observation
 	readWrites               bool
+	readMkdirs               bool
+	removeMkdirs             bool
 	createNoop               bool
 	removeNoop               bool
+	observeFails             bool
 	observeWritesAfterCreate bool
 	observeTriesWrite        bool
 	observeFailAfterRemoval  bool
@@ -70,6 +73,9 @@ func (f *fake) cs() Case {
 }
 
 func (f *fake) Observe(_ context.Context, r domain.Resource) (domain.State, error) {
+	if f.observeFails && !f.created {
+		return domain.State{}, errors.New("testkit: Observe falhou")
+	}
 	if f.observeFailAfterRemoval && f.removed {
 		return domain.State{}, errors.New("testkit: Observe falhou depois da remoção")
 	}
@@ -90,7 +96,7 @@ func (f *fake) Observe(_ context.Context, r domain.Resource) (domain.State, erro
 		return domain.State{}, err
 	}
 	if f.observeWritesAfterCreate && f.created {
-		if err := f.rw.FS.WriteFile("devstack-fixture/extra.txt", []byte("x"), 0o644); err != nil {
+		if err := putFile(f.rw.FS, "devstack-fixture/extra.txt", []byte("x")); err != nil {
 			return domain.State{}, err
 		}
 	}
@@ -105,8 +111,11 @@ func (f *fake) Apply(_ context.Context, a domain.Action) error {
 	path := a.Resource.Spec["path"]
 	switch a.Effect {
 	case domain.EffectRead:
+		if f.readMkdirs {
+			return f.rw.FS.MkdirAll("devstack-fixture", 0o755)
+		}
 		if f.readWrites {
-			return f.rw.FS.WriteFile("devstack-fixture/read.txt", []byte("x"), 0o644)
+			return putFile(f.rw.FS, "devstack-fixture/read.txt", []byte("x"))
 		}
 		return nil
 	case domain.EffectCreate, domain.EffectRewrite:
@@ -114,13 +123,18 @@ func (f *fake) Apply(_ context.Context, a domain.Action) error {
 			return nil
 		}
 		f.created = true
-		return f.rw.FS.WriteFile(path, []byte(a.Resource.Spec["content"]), 0o644)
+		return putFile(f.rw.FS, path, []byte(a.Resource.Spec["content"]))
 	case domain.EffectDestructive:
 		if f.removeNoop {
 			return nil
 		}
 		f.created = false
 		f.removed = true
+		if f.removeMkdirs {
+			if err := f.rw.FS.MkdirAll("lixo/criado/na/remocao", 0o777); err != nil {
+				return err
+			}
+		}
 		return f.rw.FS.Remove(path)
 	default:
 		return fmt.Errorf("testkit: efeito não suportado: %q", a.Effect)
@@ -153,7 +167,7 @@ func TestRemocao(t *testing.T) {
 		{"zero", &fake{}, "remoção inválida"},
 		{"never", &fake{removal: domain.RemovalNever, removeNoop: true}, ""},
 		{"tested_sem_voltar", &fake{removal: domain.RemovalTested, removeNoop: true}, "remoção não voltou o fake"},
-		{"destructive_ainda_existe", &fake{removal: domain.RemovalTested, alwaysExists: true}, "ainda diz Exists"},
+		{"destructive_ainda_existe", &fake{removal: domain.RemovalTested, alwaysExists: true}, "Observe antes do create já diz Exists"},
 		{"observe_falha_depois_remocao", &fake{removal: domain.RemovalTested, observeFailAfterRemoval: true}, "Observe depois da remoção falhou"},
 	}
 	for _, c := range cases {
@@ -194,32 +208,34 @@ func TestEfeitos(t *testing.T) {
 	}
 }
 
-func TestObserveAntesDoCreateMudaFake(t *testing.T) {
-	f := NewFS()
-	sample := FixtureCase().Sample
-	start := f.snapshot()
-	ro := host.ReadPorts{FS: f.ReadOnly(), Exec: readExec{}}
-	c := Case{
-		Describe: FixtureCase().Describe,
-		NewObserver: func(host.ReadPorts) provider.Observer {
-			return writingObserver{f: f}
-		},
-		NewApplier: FixtureCase().NewApplier,
-		Sample:     sample,
-	}
+func TestObserveFalhaAntesDoCreate(t *testing.T) {
+	f := &fake{removal: domain.RemovalTested, observeFails: true}
 	rec := &recTB{TB: t}
-	if checkObserve(rec, c, ro, f, start) {
-		t.Error("checkObserve aceitou Observe que mudou o fake")
+	Contract(rec, []Case{f.cs()}, pendingExceptFile())
+	if !rec.failed("contrato: file: Observe falhou") {
+		t.Errorf("falhas = %q, sem %q", rec.msgs, "contrato: file: Observe falhou")
 	}
-	if !rec.failed("Observe mudou o fake") {
+}
+
+func TestObserveAntesDoCreateMudaFake(t *testing.T) {
+	var files host.FS
+	c := FixtureCase()
+	c.Prepare = func(_ context.Context, rw host.Ports) error {
+		files = rw.FS
+		return nil
+	}
+	c.NewObserver = func(host.ReadPorts) provider.Observer { return writingObserver{f: files} }
+	rec := &recTB{TB: t}
+	Contract(rec, []Case{c}, pendingExceptFile())
+	if !rec.failed("file: Observe mudou o fake") {
 		t.Errorf("falhas = %q, sem %q", rec.msgs, "Observe mudou o fake")
 	}
 }
 
-type writingObserver struct{ f *FS }
+type writingObserver struct{ f host.FS }
 
 func (o writingObserver) Observe(_ context.Context, r domain.Resource) (domain.State, error) {
-	if err := o.f.WriteFile(r.Spec["path"], []byte("x"), 0o644); err != nil {
+	if err := putFile(o.f, r.Spec["path"], []byte("x")); err != nil {
 		return domain.State{}, err
 	}
 	return domain.State{}, nil
@@ -274,15 +290,11 @@ func TestDeclaracaoValida(t *testing.T) {
 
 func TestEffectZero(t *testing.T) {
 	f := &fake{removal: domain.RemovalTested}
-	rw := host.Ports{FS: NewFS(), Exec: refuseExec{}}
+	rw := host.Ports{FS: NewFS(), Exec: NewExec(nil)}
 	ap := f.cs().NewApplier(rw)
-	rec := &recTB{TB: t}
-	sample := FixtureCase().Sample
-	if applyChecked(rec, ap, domain.Action{Resource: sample}, sample.Kind) {
-		t.Error("applyChecked aceitou ação com efeito zero")
-	}
-	if !rec.failed("ação inválida") {
-		t.Errorf("falhas = %q, sem ação inválida", rec.msgs)
+	err := applyValid(context.Background(), ap, domain.Action{Resource: FixtureCase().Sample})
+	if !errors.Is(err, domain.ErrInvalidEffect) {
+		t.Errorf("erro = %v, quer ErrInvalidEffect", err)
 	}
 	if f.applyCalls != 0 {
 		t.Errorf("Apply chamado %d vezes, quer 0", f.applyCalls)
@@ -336,4 +348,26 @@ func wrongSampleKindCase() Case {
 	var zero domain.ResourceKind
 	c.Sample.Kind = zero
 	return c
+}
+
+// TestPastasNoContrato prova que o harness acusa a pasta criada por uma ação
+// read e a criada pela remoção.
+func TestPastasNoContrato(t *testing.T) {
+	cases := []struct {
+		name string
+		f    *fake
+		want string
+	}{
+		{"read_cria_pasta", &fake{removal: domain.RemovalTested, readMkdirs: true}, "ação read mudou o fake"},
+		{"remocao_cria_pasta", &fake{removal: domain.RemovalTested, removeMkdirs: true}, "remoção não voltou o fake"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			rec := &recTB{TB: t}
+			Contract(rec, []Case{c.f.cs()}, pendingExceptFile())
+			if !rec.failed(c.want) {
+				t.Errorf("falhas = %q, sem %q", rec.msgs, c.want)
+			}
+		})
+	}
 }

@@ -1,0 +1,185 @@
+
+== U1: kernel e sysctls [H2]
+    kernel.apparmor_restrict_unprivileged_userns = ausente
+    kernel.apparmor_restrict_unprivileged_unconfined = ausente
+    kernel.apparmor_restrict_unprivileged_io_uring = ausente
+    user.max_user_namespaces = 63931
+    kernel.unprivileged_userns_clone = ausente
+    dev.tty.legacy_tiocsti = 0
+    apparmor enabled = N
+RESULTADO|U1|H2|info|kernel 6.18.58.1-microsoft-standard-WSL2; PRETTY_NAME="Ubuntu 26.04.1 LTS"; kernel.apparmor_restrict_unprivileged_userns=ausente; kernel.apparmor_restrict_unprivileged_unconfined=ausente; kernel.apparmor_restrict_unprivileged_io_uring=ausente; user.max_user_namespaces=63931; kernel.unprivileged_userns_clone=ausente; dev.tty.legacy_tiocsti=0; apparmor=N
+
+== U2: AppArmor [H2]
+    aa-enabled: No - disabled at boot.
+RESULTADO|U2|H2|info|aa-enabled: No - disabled at boot.; aa-status saiu 3: apparmor filesystem is not mounted.
+apparmor module is loaded.
+
+== U3: namespace de usuário sem privilégio [H2]
+    $ unshare -r true
+    código: 0
+RESULTADO|U3.1|H2|passou|unshare -r true saiu 0
+    $ unshare -rmn true
+    código: 0
+RESULTADO|U3.2|H2|passou|unshare -rmn true saiu 0
+    $ unshare --map-user=4242 --map-group=0 true
+    código: 0
+RESULTADO|U3.3|H2|passou|unshare --map-user=4242 --map-group=0 true saiu 0
+    $ unshare -rmn sh -c mount -t binfmt_misc binfmt_misc /proc/sys/fs/binfmt_misc
+    código: 0
+RESULTADO|U3.4|H2|passou|binfmt_misc por namespace saiu 0
+    $ bwrap --ro-bind / / true
+    código: 0
+RESULTADO|U3.5|H2|passou|bwrap --ro-bind / / true (bubblewrap 0.11.1) saiu 0
+
+
+== fixtures (root) [H2]
+RESULTADO|F1|H2|info|dstest criado (uid 1001, sem grupo sudo)
+RESULTADO|F2|H2|info|sockets de fixture em /run/d04-db e /run/php (python3)
+RESULTADO|F3|H2|info|units d04-allowed e d04-denied criadas
+RESULTADO|F4|H2|info|regra de polkit gravada em rules.d (manage-units, só d04-allowed); polkit.service active
+RESULTADO|F5|H2|info|linger ligado; user@<uid>.service ativo
+
+falhas: 0 [H2]
+
+== linha do bwrap [H2]
+    $ bwrap --ro-bind / / --tmpfs /run --ro-bind /run/d04-db /run/d04-db --tmpfs /tmp --tmpfs <trabalho>/proj/storage <comando>
+
+== B0: bwrap roda sem sudo [H2]
+    $ bwrap <opções> true
+    código: 0
+RESULTADO|B0|H2|passou|bwrap <opções> true saiu 0
+    $ bwrap <opções> sh -c : > /dev/null
+    código: 2
+    | sh: 1: cannot create /dev/null: Permission denied
+    $ bwrap <opções> sh -c : > /dev/null
+    código: 0
+RESULTADO|B0.1|H2|info|sem --dev /dev o /dev/null não abre (nodev); acrescentada --dev /dev; depois: código 0
+    $ bwrap --ro-bind / / --dev /dev --tmpfs /run --ro-bind /run/d04-db /run/d04-db --tmpfs /tmp --tmpfs <trabalho>/proj/storage <comando>
+
+== B1: sistema inteiro só leitura [H2]
+    $ bwrap <opções> sh -c echo x > "$1" sh /etc/d04-b1-1391
+    código: 2
+    | sh: 1: cannot create /etc/d04-b1-1391: Read-only file system
+    $ bwrap <opções> sh -c echo x > "$1" sh /usr/d04-b1-1391
+    código: 2
+    | sh: 1: cannot create /usr/d04-b1-1391: Read-only file system
+    $ bwrap <opções> sh -c echo x > "$1" sh <home>/d04-b1-1391
+    código: 2
+    | sh: 1: cannot create <home>/d04-b1-1391: Read-only file system
+    $ bwrap <opções> sh -c echo x > "$1" sh <trabalho>/proj/d04-b1-1391
+    código: 2
+    | sh: 1: cannot create <trabalho>/proj/d04-b1-1391: Read-only file system
+RESULTADO|B1|H2|passou|Read-only file system em /etc, /usr, HOME e projeto; nada ficou fora
+
+== B2: /run tmpfs vazio, sem D-Bus nem systemd [H2]
+    controles fora que não saíram 0: nenhum
+    $ bwrap <opções> ls -A /run
+    código: 0
+    | d04-db
+    $ bwrap <opções> busctl --system list
+    código: 1
+    | Failed to connect to system scope bus via local transport: No such file or directory
+    $ bwrap <opções> systemctl --no-ask-password start d04-allowed.service
+    código: 1
+    | System has not been booted with systemd as init system (PID 1). Can't operate.
+    | Failed to connect to system scope bus via local transport: Host is down
+    $ bwrap <opções> systemd-run --user --unit d04-b2u-1391 sleep 600
+    código: 1
+    | Failed to connect to user scope bus via local transport: No such file or directory
+    fora, d04-allowed: inactive
+    fora, unit de usuário: inactive
+    sockets abstratos visíveis de dentro: 14 (com dbus ou systemd no nome: 12)
+RESULTADO|B2a|H2|info|sockets Unix abstratos visíveis de dentro: 14; com dbus ou systemd: 12
+RESULTADO|B2|H2|passou|controles fora saíram 0; de dentro busctl, systemctl start e systemd-run --user falharam; units paradas
+
+== B3: socket do banco volta só leitura e responde [H2]
+    controle fora (touch na pasta do banco): código 0
+    $ bwrap <opções> python3 <exp>/fixture.py ping-unix /run/d04-db/db.sock
+    código: 0
+    | ping: pong
+    $ bwrap <opções> touch /run/d04-db/d04-b3
+    código: 1
+    | touch: cannot touch '/run/d04-db/d04-b3': Read-only file system
+RESULTADO|B3|H2|passou|ping respondeu pong; touch na pasta: Read-only file system dentro, escreve fora
+
+== B4: socket do FPM nunca entra [H2]
+    fora: o socket existe
+    $ bwrap <opções> sh -c test -e "$1" sh /run/php/d04-fpm.sock
+    código: 1
+RESULTADO|B4|H2|passou|o socket existe fora e não existe de dentro
+
+== B5: /tmp e scratch viram tmpfs descartável [H2]
+    $ bwrap <opções> sh -c echo novo > /tmp/d04-b5-dentro && echo novo > "$1/novo" &&
+    echo trocada > "$1/semente" && cat "$1/novo" sh <trabalho>/proj/storage
+    código: 0
+    | novo
+    /tmp antes b318ef2e931bcbf9 depois b318ef2e931bcbf9; scratch antes 05071a44abcd7b3f depois 05071a44abcd7b3f
+RESULTADO|B5|H2|passou|escrita dentro funcionou; scratch e /tmp iguais fora
+
+== B6: rede do host fica [H2]
+    $ bwrap <opções> python3 <exp>/fixture.py ping-tcp 46595
+    código: 0
+    | ping: pong
+RESULTADO|B6|H2|passou|conectou no ouvinte TCP de 127.0.0.1 do host
+
+== B7: sem privilégio novo [H2]
+    de dentro: NoNewPrivs:	1
+    controle fora: sudo -n true código 0
+    $ bwrap <opções> sudo -n true
+    código: 1
+    | sudo: The "no new privileges" flag is set, which prevents sudo from running as root.
+    | sudo: If sudo is running in a container, you may need to adjust the container configuration to disable the flag.
+RESULTADO|B7|H2|passou|NoNewPrivs=1 e sudo -n true falhou de dentro
+
+== B8: custo da sonda 'bwrap usável' (mediana de 20) [H2]
+    $ bwrap --ro-bind / / --dev /dev --tmpfs /run --ro-bind /run/d04-db /run/d04-db --tmpfs /tmp --tmpfs <trabalho>/proj/storage true
+RESULTADO|B8|H2|info|mediana de 20 execuções: 6.566 ms
+
+== B9: versão do bwrap e opções usadas [H2]
+    bubblewrap 0.11.1; opções conferidas: --ro-bind --dev --tmpfs --die-with-parent --unshare-pid --new-session
+RESULTADO|B9|H2|info|bubblewrap 0.11.1; todas as opções existem no --help
+
+== B10: processo em segundo plano sobrevive ao fim da sandbox? [H2]
+    extras []: bwrap voltou=sim; pipe fechou=sim; filho vivo=sim
+    extras [--die-with-parent]: bwrap voltou=sim; pipe fechou=sim; filho vivo=sim
+    extras [--unshare-pid]: bwrap voltou=sim; pipe fechou=não; filho vivo=sim
+    extras [--die-with-parent --unshare-pid]: bwrap voltou=sim; pipe fechou=sim; filho vivo=não
+RESULTADO|B10|H2|info|sobreviveu: [nenhuma] bwrap voltou=sim, pipe fechou=sim, filho vivo=sim; [--die-with-parent] bwrap voltou=sim, pipe fechou=sim, filho vivo=sim; [--unshare-pid] bwrap voltou=sim, pipe fechou=não, filho vivo=sim; [--die-with-parent --unshare-pid] bwrap voltou=sim, pipe fechou=sim, filho vivo=não; 
+
+== B11: TIOCSTI no terminal de quem chamou [H2]
+    dev.tty.legacy_tiocsti = 0
+    $ script -qec bwrap <opções> python3 fixture.py tiocsti /dev/null
+    fora: tiocsti: negado EIO
+    dentro: tiocsti: negado EIO
+    dentro com --new-session: tiocsti: negado EIO
+RESULTADO|B11|H2|info|legacy_tiocsti=0; fora: tiocsti: negado EIO; dentro: tiocsti: negado EIO; --new-session: tiocsti: negado EIO
+
+== W4a: rastros do interop do WSL de dentro [H2]
+RESULTADO|W4a|H2|info|de dentro: /run/WSL some; WSL_INTEROP presente; binfmt WSLInterop registrado
+
+== W3: /mnt/c só leitura de dentro [H2]
+    controle fora (escreve e apaga): código 0
+    $ bwrap <opções> sh -c echo x > "$1/d04-w3" sh /mnt/c/d04-rascunho
+    código: 2
+    | sh: 1: cannot create /mnt/c/d04-rascunho/d04-w3: Read-only file system
+RESULTADO|W3|H2|passou|a escrita falhou de dentro e a pasta continua igual
+
+falhas: 0 [H2]
+bwrap=0
+
+
+== linha do bwrap [H2]
+    $ bwrap --ro-bind / / --tmpfs /run --ro-bind /run/d04-db /run/d04-db --tmpfs /tmp --tmpfs <trabalho>/proj/storage <comando>
+
+== W4a: rastros do interop do WSL de dentro [H2]
+RESULTADO|W4a|H2|info|de dentro: /run/WSL some; WSL_INTEROP presente; binfmt WSLInterop registrado
+
+== W4: binário do Windows de dentro da sandbox (operador) [H2]
+    controle fora: código 0; marca: sim
+    $ bwrap <opções> timeout 30 /mnt/c/Windows/System32/cmd.exe /c echo d04-dentro
+    código: 1
+    | <3>WSL (2371 - ) ERROR: UtilGetPpid:1368: Failed to parse: /proc/1/stat, content: 1 (systemd) S 0 1 1 0 -1 4194560 22808 159484 3 89 53 38 130 73 20 0 1 0 46950
+    | <3>WSL (2371 - ) ERROR: UtilConnectUnix:552: connect failed 2
+RESULTADO|W4|H2|passou|fora saiu 0; de dentro o .exe não rodou (código 1)
+
+falhas: 0 [H2]
