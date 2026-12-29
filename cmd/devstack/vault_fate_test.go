@@ -172,3 +172,48 @@ func TestPendenciaNumaProposta(t *testing.T) {
 		t.Run(name, s.check)
 	}
 }
+
+// A proposta com K=2 entra por último, com o arquivo dela, depois de K=3 no ramo do cofre: o
+// 2 não foi o último aplicado aqui, e a captura não o troca pelo 3 sem perguntar.
+func TestPropostaVelhaEntraPorUltimo(t *testing.T) {
+	for name, sends := range map[string]func(f *fate){
+		"envio do devstack":        func(f *fate) { f.sends(f.t, "K: nova") },
+		"envio à mão":              func(f *fate) { f.keeps(f.t, "K: nova"); f.git("push -q"); _ = f.state() },
+		"as duas no mesmo Refresh": func(f *fate) { f.keeps(f.t, "K: nova"); f.git("push -q") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := &fate{target: newTarget(t, "env-file"), t: t}
+			f.clone = f.captor.clone(t)
+			f.put(t, "2")
+			f.keeps(t, "K: nova")
+			f.git("branch proposta", "push -q origin proposta", back)
+			f.put(t, "3")
+			sends(f)
+			f.steps(t, f.work, "fetch -q origin", "checkout -q -B main origin/main",
+				"checkout -q origin/proposta -- "+sealedFile, "commit -qm proposta", "push -q origin main")
+			f.says(t, "")
+			f.applies(t) // sem --force: o 3 é o aplicado aqui, e não edição da pessoa
+			f.env(t, "A=1\nK=2\n")
+		})
+	}
+}
+
+// A mais velha que chega com a nova ainda esperando vale, e a nova continua.
+func TestPropostaVelhaEntraPrimeiro(t *testing.T) {
+	f := newFate(t)
+	f.git("branch proposta", "push -q origin proposta", back)
+	f.put(t, "3")
+	f.keeps(t, "K: nova")
+	f.git("branch nova", "push -q origin origin/proposta:main")
+	if got := f.state(); got != fateWaits {
+		t.Fatalf("a nova %s, quer %s", got, fateWaits)
+	}
+	f.git("fetch -q", "reset -q --hard origin/main")
+	f.says(t, "K: mudou") // o 1 da proposta foi aplicado aqui
+	f.git("checkout -q nova -- "+sealedFile, "commit -qm nova", "push -q")
+	f.others("outro")
+	if got := f.state(); got != fateArrived {
+		t.Errorf("a nova %s, quer %s", got, fateArrived)
+	}
+}

@@ -109,10 +109,14 @@ func (p part) sides() (old, now map[string]string, err error) {
 	return old, now, nil
 }
 
-// diff é o que muda no cofre, só com nome de chave.
+// diff é o que muda no cofre, só com nome de chave. Todo conteúdo que vai para lá passa
+// por aqui, antes de qualquer gravação: é onde a chave privada de uma pessoa é recusada.
 func (d *draft) diff() ([]provider.VaultDiff, error) {
 	var out []provider.VaultDiff
 	for _, p := range d.parts {
+		if err := p.private(); err != nil {
+			return nil, err
+		}
 		old, now, err := p.sides()
 		if err != nil {
 			return nil, err
