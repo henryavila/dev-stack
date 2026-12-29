@@ -134,6 +134,12 @@ const (
 	CommandVaultApply   Command = "vault apply"
 	CommandVaultStatus  Command = "vault status"
 	CommandVaultList    Command = "vault list"
+
+	CommandVaultRecipientsList    Command = "vault recipients list"
+	CommandVaultRecipientsAdd     Command = "vault recipients add"
+	CommandVaultRecipientsRemove  Command = "vault recipients remove"
+	CommandVaultRecipientsReplace Command = "vault recipients replace"
+	CommandVaultRotated           Command = "vault rotated"
 )
 
 // Valid é verdadeiro só para os comandos declarados.
@@ -142,7 +148,9 @@ func (c Command) Valid() bool {
 	case CommandVersion, CommandValidate, CommandProjectAdd,
 		CommandProjectList, CommandCheck, CommandInstall,
 		CommandIdentityNew, CommandIdentityImport, CommandIdentityShow,
-		CommandVaultCapture, CommandVaultEdit, CommandVaultApply, CommandVaultStatus, CommandVaultList:
+		CommandVaultCapture, CommandVaultEdit, CommandVaultApply, CommandVaultStatus, CommandVaultList,
+		CommandVaultRecipientsList, CommandVaultRecipientsAdd, CommandVaultRecipientsRemove, CommandVaultRecipientsReplace,
+		CommandVaultRotated:
 		return true
 	}
 	return false

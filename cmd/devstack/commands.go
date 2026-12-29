@@ -18,18 +18,21 @@ import (
 // command descreve um comando: dele saem o parse, o usage e o docs/cli.md.
 type command struct {
 	name     domain.Command
-	arg      string // nome do argumento obrigatório; "" quando não há
-	project  bool   // aceita --project, que vale a pasta atual
-	profile  bool   // aceita --profile; sem ele, vale a base
-	ports    bool   // usa as portas do host e o estado
-	identity bool   // mexe na identidade do cofre; o arg, se há, é um arquivo
-	out      bool   // exige --out
-	secret   bool   // aceita --passphrase-file
-	vault    bool   // mexe no cofre de um projeto
-	save     bool   // aceita --commit e --push
-	item     bool   // aceita --item e --force
-	adapter  bool   // precisa do adaptador de plataforma
-	applies  bool   // muda o host: não morre no segundo sinal e, fora do vault, monta os Applier
+	arg      string   // nome do argumento obrigatório; "" quando não há
+	args     []string // idem, dos comandos em que ele não é uma pasta nem um arquivo
+	many     bool     // o último de args pode se repetir
+	other    bool     // aceita --identity, com a senha do --passphrase-file
+	project  bool     // aceita --project, que vale a pasta atual
+	profile  bool     // aceita --profile; sem ele, vale a base
+	ports    bool     // usa as portas do host e o estado
+	identity bool     // mexe na identidade do cofre; o arg, se há, é um arquivo
+	out      bool     // exige --out
+	secret   bool     // aceita --passphrase-file
+	vault    bool     // mexe no cofre de um projeto
+	save     bool     // aceita --commit e --push
+	item     bool     // aceita --item e --force
+	adapter  bool     // precisa do adaptador de plataforma
+	applies  bool     // muda o host: não morre no segundo sinal e, fora do vault, monta os Applier
 	help     string
 	run      func(context.Context, invocation, func(domain.Event))
 }
@@ -40,6 +43,8 @@ type invocation struct {
 	profile  string
 	asJSON   bool
 	out      string // o --out, como foi digitado
+	args     []string
+	other    string // o --identity
 	passFile string // o --passphrase-file
 	commit   bool
 	push     bool
@@ -95,7 +100,7 @@ func commands() []command {
 				app.Install(ctx, inv.full(), emit)
 			},
 		},
-	}, identityCommands(), vaultCommands())
+	}, identityCommands(), vaultCommands(), recipientsCommands())
 }
 
 // identityCommands são os da identidade do cofre, na tabela única.
@@ -191,10 +196,18 @@ func (c command) synopsis() string {
 	if c.arg != "" {
 		parts = append(parts, "<"+c.arg+">")
 	}
+	for _, name := range c.args {
+		parts = append(parts, "<"+name+">")
+	}
+	if c.many {
+		parts[len(parts)-1] += "…"
+	}
 	if c.out {
 		parts = append(parts, "--out <arquivo>")
 	}
-	if c.secret {
+	if c.other {
+		parts = append(parts, "[--identity <arquivo> [--passphrase-file <arquivo>]]")
+	} else if c.secret {
 		parts = append(parts, "[--passphrase-file <arquivo>]")
 	}
 	if c.project {
@@ -240,6 +253,9 @@ func parse(c command, args []string) (invocation, error) {
 	if c.out {
 		flags.Func("out", "cópia cifrada", named(&inv.out, "o arquivo do --out"))
 	}
+	if c.other {
+		flags.Func("identity", "arquivo de outra identidade", named(&inv.other, "o arquivo do --identity"))
+	}
 	if c.secret {
 		flags.Func("passphrase-file", "arquivo da senha", named(&inv.passFile, "o arquivo da senha"))
 	}
@@ -255,23 +271,16 @@ func parse(c command, args []string) (invocation, error) {
 	if err != nil {
 		return inv, err
 	}
-	want := 0
-	if c.arg != "" {
-		want = 1
+	if err := inv.place(c, positional); err != nil {
+		return inv, err
 	}
 	switch {
-	case len(positional) > want:
-		return inv, fmt.Errorf("argumento inesperado: %q", positional[want])
-	case len(positional) < want:
-		return inv, fmt.Errorf("falta o argumento <%s>", c.arg)
-	case want == 1:
-		inv.dir = positional[0]
-	}
-	if c.out && inv.out == "" {
+	case c.out && inv.out == "":
 		return inv, errors.New("falta --out <arquivo>")
-	}
-	if inv.push && !inv.commit {
+	case inv.push && !inv.commit:
 		return inv, errors.New("--push só vale com --commit")
+	case c.other && inv.passFile != "" && inv.other == "":
+		return inv, errors.New("--passphrase-file só vale com --identity")
 	}
 	// Uma variável de shell vazia não pode virar a pasta atual.
 	if (c.project || c.arg != "") && inv.dir == "" {
@@ -282,6 +291,31 @@ func parse(c command, args []string) (invocation, error) {
 		return inv, fmt.Errorf("--project %q parece uma flag; para uma pasta assim, use ./%s", inv.dir, inv.dir)
 	}
 	return inv, nil
+}
+
+// place confere os argumentos e os põe no lugar.
+func (inv *invocation) place(c command, positional []string) error {
+	names := c.args
+	if c.arg != "" {
+		names = []string{c.arg}
+	}
+	switch {
+	case len(positional) > len(names) && !c.many:
+		// O texto pode ser uma identidade colada no lugar da chave pública.
+		if c.other {
+			return errors.New("argumento a mais")
+		}
+		return fmt.Errorf("argumento inesperado: %q", positional[len(names)])
+	case len(positional) < len(names):
+		return fmt.Errorf("falta o argumento <%s>", names[len(positional)])
+	case c.arg != "":
+		inv.dir = positional[0]
+	case slices.Contains(positional, ""):
+		return errors.New("argumento vazio")
+	default:
+		inv.args = positional
+	}
+	return nil
 }
 
 // named guarda o valor da flag e recusa o vazio e o que parece outra flag.
@@ -335,7 +369,9 @@ func docMarkdown() string {
 	b.WriteString("\n`--project` vale a pasta atual quando falta. `--profile` escolhe um perfil do projeto; " +
 		"sem ele, vale a base. A senha da identidade vem do terminal ou de `--passphrase-file`, um arquivo 0600, " +
 		"e nunca de argumento nem do ambiente. No `vault`, `--commit` e `--push` respondem sim às perguntas, " +
-		"e `--item` é o nome do item, com ou sem o projeto na frente. O editor é o `$EDITOR`, ou o nano. `--json` escreve o " +
+		"e `--item` é o nome do item, com ou sem o projeto na frente. " +
+		"Os verbos de recipients e o rotated valem para o cofre inteiro do projeto da pasta; `--identity` abre com outra identidade, " +
+		"a de recuperação, e o id do rotated que termina em barra vale por prefixo. O editor é o `$EDITOR`, ou o nano. `--json` escreve o " +
 		"[schema 1](schema/output-1.schema.json).\n\n")
 	b.WriteString("Códigos de saída: 0, verificado e como o desejado; 1, achou falha; " +
 		"2, incompleto (também o erro de uso, com a mensagem só no stderr).\n")

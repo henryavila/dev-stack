@@ -154,7 +154,7 @@ const errNoItem vaultdisk.Refusal = "o cofre não tem o item"
 // open abre o cofre e devolve os arquivos do item, que têm de ser os que o
 // devstack.toml declara: o age não diz quem cifrou.
 func (r reader) open(a ask, s vaultgit.Source) ([]seal.File, error) {
-	items, err := r.unlock(a.scope, s)
+	items, err := r.unlock(a.scope, s, domain.Secret{})
 	if err != nil {
 		return nil, err
 	}
@@ -166,22 +166,24 @@ func (r reader) open(a ask, s vaultgit.Source) ([]seal.File, error) {
 	return nil, fmt.Errorf("%w: %q no escopo %q", errNoItem, a.item, a.scope)
 }
 
-// unlock são todos os itens do escopo.
-func (r reader) unlock(scope string, s vaultgit.Source) ([]seal.Item, error) {
+// unlock são todos os itens do escopo. Sem secret, abre com a identidade desta máquina.
+func (r reader) unlock(scope string, s vaultgit.Source, secret domain.Secret) ([]seal.Item, error) {
 	if s.Why != "" {
 		return nil, errors.New(s.Why)
 	}
-	name := path.Join(r.data, "identity.txt")
-	id, err := r.fs.ReadFile(name)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, fmt.Errorf("%w: falta a identidade do cofre nesta máquina: rode devstack identity import", domain.ErrNeedsUser)
-	}
-	if err != nil {
-		return nil, err
-	}
-	secret := domain.NewSecret(id)
-	if _, err := seal.PublicKey(secret); err != nil {
-		return nil, fmt.Errorf("%q está estragado: %w; %s", name, err, restore)
+	if len(secret.Reveal()) == 0 {
+		name := path.Join(r.data, "identity.txt")
+		id, err := r.fs.ReadFile(name)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, fmt.Errorf("%w: falta a identidade do cofre nesta máquina: rode devstack identity import", domain.ErrNeedsUser)
+		}
+		if err != nil {
+			return nil, err
+		}
+		secret = domain.NewSecret(id)
+		if _, err := seal.PublicKey(secret); err != nil {
+			return nil, fmt.Errorf("%q está estragado: %w; %s", name, err, restore)
+		}
 	}
 	items, err := seal.Decrypt(s.Sealed, scope, secret)
 	if err != nil {

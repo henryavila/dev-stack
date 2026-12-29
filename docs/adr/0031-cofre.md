@@ -170,7 +170,7 @@ type Vault interface {
 	Apply(ctx context.Context, v VaultRef, item string, force bool) ([]VaultDiff, error)
 	Status(ctx context.Context, v VaultRef) ([]VaultDiff, []Pending, error)
 	Recipients(ctx context.Context, repo string) ([]Recipient, error)
-	SetRecipients(ctx context.Context, repo string, want []Recipient, identity domain.Secret) ([]Pending, error)
+	SetRecipients(ctx context.Context, repo string, want []Recipient, identity, pass domain.Secret) ([]Pending, error)
 	Rotated(ctx context.Context, repo string, ids []string) error
 	Publish(ctx context.Context, repo, message string, push bool) error
 	Refresh(ctx context.Context, repo string) error // clona ou faz pull --ff-only
@@ -185,9 +185,9 @@ type Draft interface{ Edit(ctx context.Context) ([]VaultDiff, error); Seal(ctx c
 | `vault edit [--project] [--commit [--push]]` | o mesmo, partindo do conteúdo do cofre |
 | `vault apply [--project] [--item <id>] [--force]` | grava os destinos; `--force` é o único jeito de sobrescrever o editado à mão, e guarda cópia 0600 em `Data/vault/backup/` |
 | `vault status [--project]`, `vault list [--project]` | por item: aplicado, editado, atrasado; e as rotações pendentes. Sai 1 com rotação pendente |
-| `vault recipients list` | nomes e chaves públicas |
-| `vault recipients add <nome> <chave>`, `remove <nome>`, `replace <nome> <chave>` | muda `recipients.toml` e recifra **todos** os `*.age` do repositório |
-| `vault rotated <id>…` | marca como rotacionada; `<escopo>/<item>/` marca todas do item |
+| `vault recipients list [--project]` | nomes e impressões; a chave pública inteira só no `--json` |
+| `vault recipients add <nome> <chave>`, `remove <nome>`, `replace <nome> <chave>`, com `[--project] [--identity <arquivo> [--passphrase-file <arquivo>]] [--commit [--push]]` | muda `recipients.toml` e recifra **todos** os `*.age` do repositório |
+| `vault rotated <id>… [--project] [--commit [--push]]` | marca como rotacionada; `<escopo>/<item>/` marca todas do item |
 
 - **`--identity <arquivo>`** nos verbos de recipients usa outra identidade, a de recuperação: é o caminho da A12.
 - **`remove`** grava em `rotation.toml` uma linha por chave que a pessoa podia ler, e as lista. Muitas não são segredo (`APP_NAME`); quem decide é o admin, com `vault rotated`.
@@ -195,7 +195,7 @@ type Draft interface{ Edit(ctx context.Context) ([]VaultDiff, error); Seal(ctx c
 - **Commit e push:** com terminal, pergunta cada um. Sem terminal, só com `--commit` e `--push`.
 - **Nada de valor na saída**, em nenhum verbo: nem no erro, nem com `--json`.
 
-**Implementado** (M2-07) em `internal/provider/vault` (`capture.go`, `draft.go`, `publish.go`), `internal/vaultgit` (o git: conferir o clone, commit e push; [ADR 0044](0044-pacote-vaultgit.md)), `internal/vaultdisk` (o registro, a escolha em três vias e os caminhos; [ADR 0046](0046-pacote-vaultdisk.md)) e `internal/app` (`vault.go`, `vault_items.go`): `capture`, `edit`, `apply`, `status` e `list`. Os de recipients e o `rotated` ainda não.
+**Implementado** (M2-07) em `internal/provider/vault` (`capture.go`, `draft.go`, `publish.go`), `internal/vaultgit` (o git: conferir o clone, commit e push; [ADR 0044](0044-pacote-vaultgit.md)), `internal/vaultdisk` (o registro, a escolha em três vias e os caminhos; [ADR 0046](0046-pacote-vaultdisk.md)) e `internal/app` (`vault.go`, `vault_items.go`): `capture`, `edit`, `apply`, `status` e `list`. Os de recipients e o `rotated` (M2-08) estão em `recipients.go`, no `provider/vault` e no `app`, e em `whole.go`, no `vaultgit`.
 
 - **Interface:** o `Edit` devolve a diferença, porque a do `Capture` é a de antes do editor. `VaultRef.Dir` vazio no `Capture` parte do cofre, sem olhar os destinos: é o `vault edit`. `Publish` sem `message` não faz commit e devolve `ErrNeedsUser` com a pasta e os comandos.
 - **Três vias:** por chave no `env-file` e por arquivo nos outros, vai para o cofre o que a pessoa mudou desde o que foi aplicado nesta máquina; o resto é do cofre. O que os dois mudaram é erro, com a chave e as duas saídas. O que há em cada estado está na tabela abaixo. Chave de `except` não troca a do cofre; a que o cofre não tem aparece como `nova` (`TestCapturaTresVias`, `TestCapturaExcept`). Destino ausente não tira nada do cofre, salvo o arquivo de um `glob` em que outros ficaram (`TestCapturaOutrosTipos`). Link e destino que o git não ignora são recusados (`TestCapturaRecusaDestino`).
@@ -376,6 +376,11 @@ type Draft interface{ Edit(ctx context.Context) ([]VaultDiff, error); Seal(ctx c
 - **Rascunho:** `Data/tmp/vault-<aleatório>/`, 0700, com um arquivo por item (uma pasta por `glob`), e no `json` só o valor da `key`. Sai inteira, com o que o editor deixar, no sucesso, no erro e no sinal. A de um processo morto sai no `Refresh` seguinte, com a trava, sem seguir link (`TestBinarioVaultEditor`, `TestBinarioVaultRascunho`). Texto que não se lê volta ao editor, se a pessoa quiser (`TestBinarioVaultEditorDeNovo`). Arquivo que não é texto não abre no editor. **Limite aceito:** o histórico que o editor guarda fora da pasta (`~/.viminfo`) é dele.
 - **O clone nunca é desfeito nem refeito:** sem `user.name` ou `user.email`, com mudança sem commit no `<escopo>.age` ou no `recipients.toml`, ou com commit sem envio, a captura para antes de gravar e diz a pasta e o comando (`TestCapturaParaAntes`, `TestBinarioVaultSemCommit`). O commit leva só os arquivos que o comando gravou (`TestCapturaIndiceDaPessoa`). O push nunca é forçado: se o remoto andou, o commit fica no clone, e o erro diz o caminho sem perda: mover a pasta do clone, `vault apply`, que clona de novo e não troca o editado, e repetir a captura, que só para na chave que os dois mudaram (`TestCapturaRemotoAndou`, `TestCapturaRemotoAndouAteOFim`).
 - **Destino capturado** só conta como aplicado depois que o commit chega ao remoto (`TestCapturaRegistra`); até lá é a pendência.
+- **Recifrar é tudo ou nada** (M2-08): todos os `*.age` são abertos e cifrados na memória, e só então o primeiro arquivo é gravado. Escopo que não abre, nome ou chave repetida e lista sem recuperação não mudam nada no disco (`TestSetRecipientsNadaMuda`). Os verbos de recipients e o `rotated` pedem o clone inteiro limpo: sem commit por enviar e sem mudança em arquivo nenhum, porque o `.age` apagado do clone ficaria cifrado para a lista velha (`TestRecifraArquivoApagado`). A queda no meio deixa mudança sem commit, que o comando seguinte recusa com `git stash push --include-untracked`: um `git checkout` deixaria o índice e o `rotation.toml` novo (`TestRecifraQueda`). Com o remoto que andou, vale o caminho da captura (`TestRecifraRemotoAndou`).
+- **Recifrar não é edição:** muda o blob de todos os arquivos e valor nenhum. A captura não vê diferença em máquina nenhuma, e a pendência que espera continua esperando (`TestRecifraNaoEEdicao`, `TestRecifraNaoMexeNaPendencia`, `TestRecifraComPropostaAberta`). **Limites aceitos:** o `status` não abre o cofre e diz `atrasado` até o próximo `apply`; e a proposta aberta antes da recifragem traz o `<escopo>.age` cifrado para a lista velha, em que quem saiu ainda abre: quem a junta refaz a captura.
+- **A pergunta** mostra o nome e a impressão da chave antes de gravar, e o sim, ou o `--commit`, vale pela aceitação da lista, que entra em `people` com o commit. Quem não está no terminal e não pôs `--commit` não grava nada (`TestVaultSetRecipients`, `TestBinarioRecipientsPergunta`).
+- **`--identity`** recebe o arquivo do `identity new`, que é cifrado: por isso o `SetRecipients` recebe também a senha, e só o `provider/vault` o abre. O arquivo tem de ser comum e 0600. A identidade da máquina não muda (`TestSetRecipientsOutraIdentidade`, `TestBinarioRecipientsRecuperacao`).
+- **Rotação:** o `remove` põe uma linha por chave no `env-file` e uma por arquivo no resto; a que a pessoa já devia não se repete (`TestOwe`). A única chave de recuperação não sai, só troca. O `replace` não cria linha, e avisa que, se a chave vazou, os segredos também se trocam. O `rotated` com um id que não existe não marca nenhum, e o prefixo só vale com a barra no fim (`TestRotated`, `TestRotate`).
 - **Repositório vazio** é o cofre que vai nascer: a pessoa cria o `recipients.toml` no clone, e a primeira captura o leva no mesmo commit (`TestCapturaPrimeiroCofre`).
 - **Pessoa nova** aparece com o nome e a impressão curta do `identity import`, porque a chave tem 1.959 caracteres. As aceitas ficam em `people` do `applied.json`, por clone (`TestCapturaPessoaNova`, `TestPessoaQueSai`). A pergunta diz se quem entra, ou sai, é a chave de recuperação (`TestPerguntaDaRecuperacao`). A lista é conferida antes de abrir o editor e de novo antes de cifrar: um não depois do editor jogaria fora o que a pessoa digitou (`TestPessoasAntesDoEditor`). Sem terminal, é recusa.
 - **Sem terminal,** o `capture` não abre editor, e sem `--commit` nada é gravado; `--push` exige `--commit`; o `edit` recusa (`TestBinarioVaultSemTerminal`).
@@ -407,6 +412,8 @@ func ParseRecipients(b []byte) ([]Recipient, error)
 func FormatRecipients(r []Recipient) ([]byte, error)
 func ParseRotation(b []byte) ([]Pending, error)
 func FormatRotation(p []Pending) ([]byte, error)
+func Owe(rows *[]Pending, scope string, items []Item, member, since string) []Pending // acrescenta e devolve o que member podia ler
+func Rotate(rows []Pending, id, date string) bool // marca; falso é que não há nenhuma
 func Encrypt(scope string, items []Item, to []Recipient) ([]byte, error) // recusa zero ou duas recovery
 func Decrypt(age []byte, scope string, identity domain.Secret) ([]Item, error) // recusa outro escopo
 func NewIdentity() (identity domain.Secret, public string, err error)

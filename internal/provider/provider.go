@@ -58,7 +58,17 @@ type Vault interface {
 	// Status só lê: o que a pessoa editou nos destinos dos itens ou, sem item nenhum,
 	// as rotações por fazer do repositório.
 	Status(ctx context.Context, v VaultRef) ([]VaultDiff, []Pending, error)
-	// Publish faz o commit do que o Seal gravou e, com push, o envia. Sem message
+	// Recipients é a lista de pessoas do clone que há; sem clone, fs.ErrNotExist.
+	Recipients(ctx context.Context, repo string) ([]Recipient, error)
+	// SetRecipients troca a lista por want e recifra todos os escopos, ou nada. identity é
+	// o arquivo do Identity.New, que pass abre; vazia, é a desta máquina. Devolve as chaves
+	// que quem saiu podia ler.
+	// escolha do executor: o pass entrou porque só o provider/vault abre aquele arquivo.
+	SetRecipients(ctx context.Context, repo string, want []Recipient, identity, pass domain.Secret) ([]Pending, error)
+	// Rotated marca as rotações de ids. O que termina em barra vale por prefixo; com um
+	// que não casa nenhuma, nada é marcado.
+	Rotated(ctx context.Context, repo string, ids []string) error
+	// Publish faz o commit do que o Seal, o SetRecipients ou o Rotated gravou e, com push, o envia. Sem message
 	// não há commit, e o erro, domain.ErrNeedsUser, diz como fazê-lo à mão.
 	Publish(ctx context.Context, repo, message string, push bool) error
 	// Refresh clona o repositório ou faz pull --ff-only. O erro diz o que há:
@@ -70,6 +80,12 @@ type Vault interface {
 // Pending é uma chave que Member podia ler quando saiu da lista, e que ainda não
 // foi trocada no provedor.
 type Pending struct{ ID, Member, Since string }
+
+// Recipient é uma pessoa da lista do cofre, com a chave pública dela.
+type Recipient struct {
+	Name, Key string
+	Recovery  bool
+}
 
 // Draft é um rascunho, com os valores em claro numa pasta 0700.
 type Draft interface {

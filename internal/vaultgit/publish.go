@@ -59,7 +59,8 @@ func (g Git) Commit(ctx context.Context, dir, message string, files []string) er
 // cifrados não se juntam, e a edição ainda está no destino.
 func again(dir string) string {
 	return fmt.Sprintf("o seu commit está em %q: mova essa pasta para outro lugar, sem apagá-la, e rode devstack vault apply, "+
-		"que clona de novo e não troca o que você editou; depois repita devstack vault capture, ou o edit, se foi nele que você editou", dir)
+		"que clona de novo e não troca o que você editou; depois repita o comando que gravou no cofre: "+
+		"devstack vault capture, edit, recipients ou rotated", dir)
 }
 
 // Push nunca força: o que não foi enviado fica no clone, e o erro diz por quê.

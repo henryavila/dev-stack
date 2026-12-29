@@ -27,6 +27,7 @@ type vault struct {
 	editor []string
 	items  []domain.Resource // os do último Capture
 	wrote  []string          // o que o Seal gravou no clone, ainda sem commit
+	asked  []seal.Recipient  // a lista que a pessoa pediu, aceita com o commit dela
 	sealed vaultgit.Source   // o último cofre que ele gravou
 }
 
@@ -84,27 +85,27 @@ func (v *vault) settled(ctx context.Context, repo string) error {
 // chave própria, ou tirar a de recuperação: o que mudou desde a lista aceita nesta
 // máquina só passa com um sim da pessoa.
 func (v *vault) recipients(ctx context.Context, clone string) ([]seal.Recipient, error) {
-	raw, err := vaultgit.File(v.fs, path.Join(clone, recipientsFile))
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, fmt.Errorf("%w: o cofre não diz para quem cifrar: crie %q com schema = 1 e uma tabela [[recipient]] por pessoa, "+
-			"com name, key (devstack identity show) e, em exatamente uma, recovery = true", domain.ErrNeedsUser, path.Join(clone, recipientsFile))
+	list, err := v.list(clone)
+	if err == nil {
+		err = v.accept(ctx, clone, list, false)
 	}
-	if err != nil {
-		return nil, err
-	}
-	list, err := seal.ParseRecipients(raw)
-	if err != nil {
-		return nil, err
-	}
+	return list, err
+}
+
+// accept guarda a lista aceita. O que mudou nela pede o sim, salvo se a pessoa já o deu.
+func (v *vault) accept(ctx context.Context, clone string, list []seal.Recipient, agreed bool) error {
 	b, err := v.readBook()
 	if err != nil {
-		return nil, err
+		return err
 	}
 	people := make([]vaultdisk.Person, len(list))
 	for i, r := range list {
 		people[i] = vaultdisk.Person{ID: fmt.Sprintf("%x", sha256.Sum256([]byte(r.Key))), Name: r.Name, Recovery: r.Recovery}
 	}
 	for _, n := range b.News(path.Base(clone), people) {
+		if agreed {
+			break
+		}
 		short := n.ID[:4]
 		for i := 4; i < 32; i += 4 { // como o identity import a mostra
 			short += "-" + n.ID[i:i+4]
@@ -113,11 +114,23 @@ func (v *vault) recipients(ctx context.Context, clone string) ([]seal.Recipient,
 		if err := v.agree(ctx, who+". Aceitar a lista assim?",
 			fmt.Errorf("%w: %s: rode num terminal, para confirmar", domain.ErrNeedsUser, who),
 			fmt.Errorf("%s: não foi aceito, e nada foi cifrado: confira o %s", who, recipientsFile)); err != nil {
-			return nil, err
+			return err
 		}
 	}
 	b.Accept(path.Base(clone), people)
-	return list, b.Save(v.rw)
+	return b.Save(v.rw)
+}
+
+func (v *vault) list(clone string) ([]seal.Recipient, error) {
+	raw, err := vaultgit.File(v.fs, path.Join(clone, recipientsFile))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("%w: o cofre não diz para quem cifrar: crie %q com schema = 1 e uma tabela [[recipient]] por pessoa, "+
+			"com name, key (devstack identity show) e, em exatamente uma, recovery = true", domain.ErrNeedsUser, path.Join(clone, recipientsFile))
+	}
+	if err != nil {
+		return nil, err
+	}
+	return seal.ParseRecipients(raw)
 }
 
 // agree devolve nil só com o sim da pessoa; alone é o erro sem terminal, e no, o do não.
@@ -141,10 +154,14 @@ func (v *vault) Publish(ctx context.Context, repo, message string, push bool) er
 		return vaultgit.Uncommitted(clone, v.wrote)
 	}
 	if len(v.wrote) != 0 {
-		if err := v.git.Commit(ctx, clone, message, v.wrote); err != nil {
+		err := v.git.Commit(ctx, clone, message, v.wrote)
+		if err == nil && v.asked != nil {
+			err = v.accept(ctx, clone, v.asked, true)
+		}
+		if err != nil {
 			return err
 		}
-		v.wrote = nil
+		v.wrote, v.asked = nil, nil
 	}
 	if !push {
 		return nil

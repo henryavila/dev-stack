@@ -25,7 +25,11 @@ const (
 // sealItem cifra um cofre com um item só, de um arquivo, no formato do ADR 0031, item 2. O cmd
 // não importa o seal: o formato é escrito aqui de novo, a partir do ADR.
 func sealItem(id *age.HybridIdentity, item, kind, path, text string) ([]byte, error) {
-	plain, err := json.Marshal(map[string]any{"schema": 1, "scope": "fixture-a", "items": map[string]any{
+	return sealScope(id, "fixture-a", item, kind, path, text)
+}
+
+func sealScope(id *age.HybridIdentity, scope, item, kind, path, text string) ([]byte, error) {
+	plain, err := json.Marshal(map[string]any{"schema": 1, "scope": scope, "items": map[string]any{
 		item: map[string]any{"kind": kind, "files": []any{map[string]any{
 			"path": path, "mode": "0600", "data": base64.StdEncoding.EncodeToString([]byte(text)),
 		}}},

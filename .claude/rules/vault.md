@@ -20,6 +20,7 @@ Vale ao mudar cifra, formato, identidade, destino ou verbo do cofre.
 | A pendência que chega, e só ela, descarta as mais velhas do mesmo destino; o destino visto igual ao cofre do remoto corrige as que esperam | [0031](../../docs/adr/0031-cofre.md), item 7 |
 | Destino editado à mão só é sobrescrito por `vault apply --force`, com cópia | [0031](../../docs/adr/0031-cofre.md) |
 | Mudar recipients recifra todos os `*.age` antes de gravar qualquer um, e exige uma chave de recuperação | [0031](../../docs/adr/0031-cofre.md) |
+| Verbo que grava no cofre inteiro começa pelo `vaultgit.Clean`, e a recifragem não muda registro, pendência nem o que a captura vê | [0031](../../docs/adr/0031-cofre.md), item 7 |
 | O arquivo cifrado é lido até o fim antes de usar qualquer byte dele | [0031](../../docs/adr/0031-cofre.md) |
 
 ## Antes de mudar

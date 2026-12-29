@@ -22,7 +22,21 @@ type roteiro struct {
 	fail  map[string]error
 	steps *[]string
 	ref   *provider.VaultRef
-	diff  []provider.VaultDiff // nil é o onlyA
+	diff  []provider.VaultDiff  // nil é o onlyA
+	want  *[]provider.Recipient // a lista que o SetRecipients recebeu
+}
+
+func (r roteiro) Recipients(context.Context, string) ([]provider.Recipient, error) {
+	return []provider.Recipient{{Name: "ana", Key: "age1ana", Recovery: true}, {Name: "bia", Key: "age1bia"}}, r.step("recipients")
+}
+
+func (r roteiro) SetRecipients(_ context.Context, _ string, want []provider.Recipient, _, _ domain.Secret) ([]provider.Pending, error) {
+	*r.want = want
+	return []provider.Pending{{ID: "fixture-a/env/A", Member: "bia"}}, r.step("set")
+}
+
+func (r roteiro) Rotated(_ context.Context, _ string, ids []string) error {
+	return r.step("rotated " + strings.Join(ids, " "))
 }
 
 func onlyA() []provider.VaultDiff {
@@ -75,7 +89,7 @@ type known struct {
 func (k known) Show(context.Context) (string, error) { return "age1", k.err }
 
 func (w world) verbs(p host.Prompt, fail map[string]error) (app.Deps, roteiro) {
-	r := roteiro{fail: fail, steps: new([]string), ref: new(provider.VaultRef)}
+	r := roteiro{fail: fail, steps: new([]string), ref: new(provider.VaultRef), want: new([]provider.Recipient)}
 	return app.Deps{ReadDeps: w.deps(), Vault: r, Identity: known{}, Prompt: p}, r
 }
 

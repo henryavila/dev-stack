@@ -105,7 +105,7 @@ case_exatos() {
     internal/resolve:350:0043 internal/plan:150:0043 internal/state:1100:0043 \
     internal/seal:1050:0041 \
     internal/host:400:0043 internal/host/real:1050:0043 internal/provider:150:0002 \
-    internal/provider/vault:2500:0046 internal/app:2100:0044 internal/vaultgit:390:0046 \
+    internal/provider/vault:2550:0046 internal/app:2100:0044 internal/vaultgit:480:0046 \
     internal/vaultdisk:640:0046 gatelint:1600:0043; do
     IFS=: read -r pkg cap adr <<< "$row"
     new_repo
@@ -133,7 +133,7 @@ case_exato_isolado() {
   ok
 }
 
-# internal/provider/*: os subpacotes diretos somam até 3.170; a raiz, o neto e
+# internal/provider/*: os subpacotes diretos somam até 3.030; a raiz, o neto e
 # o vault, que tem linha própria e está cheio, não entram na soma.
 case_provider_total() {
   local p
@@ -141,20 +141,20 @@ case_provider_total() {
   for p in package tool php; do
     fill "internal/provider/$p" 900
   done
-  fill internal/provider/ca 450
+  fill internal/provider/ca 310
   fill internal/provider/site 20
-  fill internal/provider/vault 2500
+  fill internal/provider/vault 2550
   fill internal/provider 150
   fill internal/provider/php/sub 400
   run_check
   ok || return 1
   fill internal/provider/site 1 b
   run_check
-  one "internal/provider/*: 3171 linhas de Go (teto 3170, ADR 0046)"
+  one "internal/provider/*: 3031 linhas de Go (teto 3030, ADR 0046)"
 }
 
 # Sem linha própria, o subpacote para em 900; o vault, com linha própria, vai
-# a 2.500, e o mesmo tanto noutro nome é achado.
+# a 2.550, e o mesmo tanto noutro nome é achado.
 case_provider_cada() {
   new_repo
   fill internal/provider/php 900
@@ -164,7 +164,7 @@ case_provider_cada() {
   run_check
   one "internal/provider/php: 901 linhas de Go (teto 900, ADR 0046)" || return 1
   new_repo
-  fill internal/provider/vault 2500
+  fill internal/provider/vault 2550
   run_check
   ok || return 1
   new_repo
@@ -306,7 +306,7 @@ case_gerado_dentro_do_codigo() {
 
 case_exatos; report "teto exato no limite passa e uma linha acima falha, em cada pacote" $?
 case_exato_isolado; report "pacote exato: subpacote, pai, _test.go e gerado não contam" $?
-case_provider_total; report "internal/provider/* soma até 3.170, sem quem tem linha própria" $?
+case_provider_total; report "internal/provider/* soma até 3.030, sem quem tem linha própria" $?
 case_provider_cada; report "internal/provider/* confere cada subpacote contra 900, e o vault contra a linha dele" $?
 case_linha_propria_ordem; report "linha própria declarada antes ou depois da do grupo dá o mesmo" $?
 case_nao_pacote; report "testdata/, _x e .x não contam numa linha com /*" $?
